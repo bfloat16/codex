@@ -85,6 +85,9 @@ pub(crate) struct FooterProps {
     /// When both this label and the configured status line are available, they are rendered on the
     /// same row separated by ` · `.
     pub(crate) active_agent_label: Option<String>,
+    pub(crate) permission_mode_badge: Option<super::footer_two_line::PermissionModeBadge>,
+    pub(crate) background_tasks: super::footer_two_line::BackgroundTasksFooterState,
+    pub(crate) background_tasks_disabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -221,6 +224,9 @@ pub(crate) fn reset_mode_after_activity(current: FooterMode) -> FooterMode {
 }
 
 pub(crate) fn footer_height(props: &FooterProps) -> u16 {
+    if super::footer_two_line::uses_two_line_footer(props) {
+        return 2;
+    }
     let show_shortcuts_hint = match props.mode {
         FooterMode::ComposerEmpty => true,
         FooterMode::ComposerHasDraft => false,
@@ -760,6 +766,7 @@ fn footer_from_props_lines(
                 queue_submissions: props.queue_submissions,
                 is_wsl: props.is_wsl,
                 collaboration_modes_enabled: props.collaboration_modes_enabled,
+                background_tasks_disabled: props.background_tasks_disabled,
                 key_hints,
             };
             shortcut_overlay_lines(state)
@@ -891,6 +898,7 @@ struct ShortcutsState {
     queue_submissions: bool,
     is_wsl: bool,
     collaboration_modes_enabled: bool,
+    background_tasks_disabled: bool,
     key_hints: FooterKeyHints,
 }
 
@@ -923,6 +931,7 @@ fn shortcut_overlay_lines(state: ShortcutsState) -> Vec<Line<'static>> {
     let mut external_editor = Line::from("");
     let mut edit_previous = Line::from("");
     let mut history_search = Line::from("");
+    let mut background_command = Line::from("");
     let mut quit = Line::from("");
     let mut show_transcript = Line::from("");
     let mut change_mode = Line::from("");
@@ -941,6 +950,7 @@ fn shortcut_overlay_lines(state: ShortcutsState) -> Vec<Line<'static>> {
                 ShortcutId::ExternalEditor => external_editor = text,
                 ShortcutId::EditPrevious => edit_previous = text,
                 ShortcutId::HistorySearch => history_search = text,
+                ShortcutId::BackgroundCommand => background_command = text,
                 ShortcutId::Quit => quit = text,
                 ShortcutId::ShowTranscript => show_transcript = text,
                 ShortcutId::ChangeMode => change_mode = text,
@@ -960,10 +970,11 @@ fn shortcut_overlay_lines(state: ShortcutsState) -> Vec<Line<'static>> {
         external_editor,
         edit_previous,
         history_search,
-        quit,
-        reasoning_down,
-        reasoning_up,
     ];
+    if background_command.width() > 0 {
+        ordered.push(background_command);
+    }
+    ordered.extend([quit, reasoning_down, reasoning_up]);
     if change_mode.width() > 0 {
         ordered.push(change_mode);
     }
@@ -1055,6 +1066,7 @@ enum ShortcutId {
     ExternalEditor,
     EditPrevious,
     HistorySearch,
+    BackgroundCommand,
     Quit,
     ShowTranscript,
     ChangeMode,
@@ -1081,6 +1093,7 @@ enum DisplayCondition {
     WhenNotShiftEnterHint,
     WhenUnderWSL,
     WhenCollaborationModesEnabled,
+    WhenBackgroundTasksEnabled,
 }
 
 impl DisplayCondition {
@@ -1091,6 +1104,7 @@ impl DisplayCondition {
             DisplayCondition::WhenNotShiftEnterHint => !state.use_shift_enter_hint,
             DisplayCondition::WhenUnderWSL => state.is_wsl,
             DisplayCondition::WhenCollaborationModesEnabled => state.collaboration_modes_enabled,
+            DisplayCondition::WhenBackgroundTasksEnabled => !state.background_tasks_disabled,
         }
     }
 }
@@ -1121,6 +1135,7 @@ impl ShortcutDescriptor {
             | ShortcutId::ShellCommands
             | ShortcutId::FilePaths
             | ShortcutId::PasteImage
+            | ShortcutId::BackgroundCommand
             | ShortcutId::Quit
             | ShortcutId::ChangeMode => self
                 .binding_for(state)
@@ -1254,6 +1269,15 @@ const SHORTCUTS: &[ShortcutDescriptor] = &[
         }],
         prefix: "",
         label: " search history",
+    },
+    ShortcutDescriptor {
+        id: ShortcutId::BackgroundCommand,
+        bindings: &[ShortcutBinding {
+            key: key_hint::ctrl(KeyCode::Char('b')),
+            condition: DisplayCondition::WhenBackgroundTasksEnabled,
+        }],
+        prefix: "",
+        label: " to background command",
     },
     ShortcutDescriptor {
         id: ShortcutId::Quit,

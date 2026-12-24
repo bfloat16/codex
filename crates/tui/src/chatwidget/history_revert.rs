@@ -28,7 +28,9 @@ impl ChatWidget {
         self.plan_stream_controller = None;
         self.unified_exec_wait_streak = None;
         self.unified_exec_processes.clear();
+        self.foreground_unified_exec_calls.clear();
         self.interrupted_unified_exec_calls.clear();
+        self.sync_background_tasks_footer_state();
         self.transcript.running_tool_cells.clear();
         self.output_free_interrupt_turn_id = None;
         self.finalize_turn();

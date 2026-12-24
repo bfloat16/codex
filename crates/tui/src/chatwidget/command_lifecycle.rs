@@ -35,11 +35,12 @@ impl ChatWidget {
             self.restore_status_indicator_after_modal();
         }
         if is_unified_exec_source(*source) {
-            if *source == ExecCommandSource::UnifiedExecStartup {
-                self.track_unified_exec_process_begin(id, process_id.as_deref(), command);
-            }
             if !self.bottom_pane.is_task_running() {
                 return;
+            }
+            if *source == ExecCommandSource::UnifiedExecStartup {
+                self.foreground_unified_exec_calls.insert(id.clone());
+                self.track_unified_exec_process_begin(id, process_id.as_deref(), command);
             }
             self.bottom_pane.ensure_status_indicator();
         }
@@ -148,6 +149,8 @@ impl ChatWidget {
         }
         if is_unified_exec_source(*source) {
             let render_after_interrupt = self.interrupted_unified_exec_calls.remove(id);
+            let was_tracked_unified_exec =
+                self.is_tracked_unified_exec_process(id, process_id.as_deref());
             if let Some(process_id) = process_id.as_deref()
                 && self
                     .unified_exec_wait_streak
@@ -159,6 +162,7 @@ impl ChatWidget {
             self.track_unified_exec_process_end(id, process_id.as_deref());
             if !self.bottom_pane.is_task_running()
                 && !render_after_interrupt
+                && !was_tracked_unified_exec
                 && !self.transcript.running_tool_cells.contains_key(id)
                 && !self
                     .transcript
@@ -175,6 +179,17 @@ impl ChatWidget {
             InterruptManager::push_item_completed,
             Self::handle_command_execution_completed_now,
         );
+    }
+
+    pub(super) fn is_tracked_unified_exec_process(
+        &self,
+        call_id: &str,
+        process_id: Option<&str>,
+    ) -> bool {
+        let key = process_id.unwrap_or(call_id);
+        self.unified_exec_processes
+            .iter()
+            .any(|process| process.key == key || process.call_id == call_id)
     }
 
     pub(super) fn track_unified_exec_process_begin(
@@ -202,6 +217,7 @@ impl ChatWidget {
                 recent_chunks: Vec::new(),
             });
         }
+        self.sync_background_tasks_footer_state();
     }
 
     pub(super) fn track_unified_exec_process_end(
@@ -211,7 +227,57 @@ impl ChatWidget {
     ) {
         let key = process_id.unwrap_or(call_id);
         self.unified_exec_processes
-            .retain(|process| process.key != key);
+            .retain(|process| process.key != key && process.call_id != call_id);
+        self.foreground_unified_exec_calls.remove(call_id);
+        self.sync_background_tasks_footer_state();
+    }
+
+    pub(super) fn can_background_foreground_command(&self) -> bool {
+        self.bottom_pane.is_task_running()
+            && !self.foreground_unified_exec_calls.is_empty()
+            && !crate::bottom_pane::is_background_tasks_disabled()
+    }
+
+    pub(super) fn clear_foreground_unified_exec_calls(&mut self) {
+        if self.foreground_unified_exec_calls.is_empty() {
+            return;
+        }
+        self.foreground_unified_exec_calls.clear();
+        self.sync_background_tasks_footer_state();
+    }
+
+    pub(super) fn sync_background_tasks_footer_state(&mut self) {
+        let background_terminal_count = self
+            .unified_exec_processes
+            .iter()
+            .filter(|process| {
+                !self
+                    .foreground_unified_exec_calls
+                    .contains(&process.call_id)
+            })
+            .count();
+        let can_background_foreground = self.can_background_foreground_command();
+        self.bottom_pane.set_background_tasks_footer_state(
+            crate::bottom_pane::BackgroundTasksFooterState {
+                background_terminal_count,
+                can_background_foreground,
+            },
+        );
+    }
+
+    pub(crate) fn on_foreground_commands_backgrounded(&mut self, backgrounded: u32) {
+        if backgrounded == 0 {
+            return;
+        }
+        self.foreground_unified_exec_calls.clear();
+        self.sync_background_tasks_footer_state();
+        let label = if backgrounded == 1 {
+            "Moved command to background (/ps to inspect)".to_string()
+        } else {
+            format!("Moved {backgrounded} commands to background (/ps to inspect)")
+        };
+        self.bottom_pane
+            .show_footer_flash(Line::from(label).cyan(), Duration::from_secs(3));
     }
 
     /// Record recent stdout/stderr lines for `/ps` output.
@@ -423,7 +489,7 @@ impl ChatWidget {
                 );
                 let completed = cell.complete_call(&id, output, duration);
                 debug_assert!(completed, "new exec cell should contain {id}");
-                if cell.should_flush() {
+                if cell.should_flush() || !self.bottom_pane.is_task_running() {
                     self.add_to_history(cell);
                 } else {
                     self.transcript.active_cell = Some(Box::new(cell));
@@ -432,8 +498,11 @@ impl ChatWidget {
                 }
             }
         }
-        // Mark that actual work was done (command executed)
-        self.transcript.had_work_activity = true;
+        // Mark that actual work was done during the active turn (avoid mutating
+        // turn metrics when a background command finishes while idle).
+        if self.bottom_pane.is_task_running() {
+            self.transcript.had_work_activity = true;
+        }
         if is_user_shell {
             self.maybe_send_next_queued_input();
         }

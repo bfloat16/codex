@@ -1220,6 +1220,11 @@ impl MessageProcessor {
                     .thread_background_terminals_terminate(params)
                     .await
             }
+            ClientRequest::ThreadBackgroundTerminalsBackground { params, .. } => {
+                self.thread_processor
+                    .thread_background_terminals_background(params)
+                    .await
+            }
             ClientRequest::ThreadRollback { params, .. } => {
                 self.thread_processor
                     .thread_rollback(&request_id, params, app_server_client_name.as_deref())

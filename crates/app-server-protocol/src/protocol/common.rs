@@ -684,6 +684,12 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadBackgroundTerminalsTerminateResponse,
     },
+    #[experimental("thread/backgroundTerminals/background")]
+    ThreadBackgroundTerminalsBackground => "thread/backgroundTerminals/background" {
+        params: v2::ThreadBackgroundTerminalsBackgroundParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadBackgroundTerminalsBackgroundResponse,
+    },
     ThreadRollback => "thread/rollback" {
         params: v2::ThreadRollbackParams,
         serialization: thread_id(params.thread_id),

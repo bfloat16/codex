@@ -1,0 +1,6 @@
+---
+source: crates/tui/src/bottom_pane/footer_two_line_tests.rs
+expression: rendered
+---
+"  gpt-5.4 · high · codex · 100% left                                                      "
+"  ⏵⏵ Full Access · 1 background terminal · /ps · esc to stop · ← for agents               "

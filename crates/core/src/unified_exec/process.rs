@@ -1,11 +1,13 @@
 #![allow(clippy::module_inception)]
 
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::sync::broadcast;
+use tokio::sync::mpsc;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -36,6 +38,47 @@ use super::head_tail_buffer::HeadTailBuffer;
 use super::process_state::ProcessState;
 
 const EARLY_EXIT_GRACE_PERIOD: Duration = Duration::from_millis(150);
+/// Cap early buffering before `attach_disk_sink` runs (normally <150ms after spawn).
+const MAX_PRE_ATTACH_DISK_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+
+/// Lossless sink mirroring every output byte to the disk output writer from byte 0.
+enum DiskSink {
+    Buffering { bytes: Vec<u8>, closed: bool },
+    Forwarding(mpsc::UnboundedSender<Vec<u8>>),
+    Closed,
+}
+
+impl DiskSink {
+    fn push(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        match self {
+            Self::Buffering { bytes: buf, .. } => {
+                let remaining = MAX_PRE_ATTACH_DISK_BUFFER_BYTES.saturating_sub(buf.len());
+                if remaining > 0 {
+                    buf.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+                }
+            }
+            Self::Forwarding(tx) => {
+                let _ = tx.send(bytes.to_vec());
+            }
+            Self::Closed => {}
+        }
+    }
+
+    fn close(&mut self) {
+        match self {
+            Self::Buffering { closed, .. } => {
+                // Keep buffered early bytes intact until `attach_disk_sink` drains them.
+                *closed = true;
+            }
+            Self::Forwarding(_) | Self::Closed => {
+                *self = Self::Closed;
+            }
+        }
+    }
+}
 pub(crate) trait SpawnLifecycle: std::fmt::Debug + Send + Sync {
     /// Returns file descriptors that must stay open across the child `exec()`.
     ///
@@ -70,10 +113,14 @@ pub(crate) struct OutputHandles<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_MAX
 struct OutputTaskGuard {
     output_closed: Arc<AtomicBool>,
     output_closed_notify: Arc<Notify>,
+    disk_sink: Arc<StdMutex<DiskSink>>,
 }
 
 impl Drop for OutputTaskGuard {
     fn drop(&mut self) {
+        if let Ok(mut sink) = self.disk_sink.lock() {
+            sink.close();
+        }
         self.output_closed.store(true, Ordering::Release);
         self.output_closed_notify.notify_waiters();
     }
@@ -92,12 +139,16 @@ pub(crate) struct UnifiedExecProcess {
     output_tx: broadcast::Sender<Vec<u8>>,
     output: OutputHandles,
     output_drained: Arc<Notify>,
+    disk_sink: Arc<StdMutex<DiskSink>>,
+    disk_drained: Arc<AtomicBool>,
+    disk_drained_notify: Arc<Notify>,
     interaction_lock: Arc<Mutex<()>>,
     state_tx: watch::Sender<ProcessState>,
     state_rx: watch::Receiver<ProcessState>,
     output_task: Option<JoinHandle<()>>,
     sandbox_type: SandboxType,
     timed_out: AtomicBool,
+    killed_for_size: AtomicBool,
     _spawn_lifecycle: Option<SpawnLifecycleHandle>,
 }
 
@@ -125,6 +176,12 @@ impl UnifiedExecProcess {
             cancellation_token: CancellationToken::new(),
         };
         let output_drained = Arc::new(Notify::new());
+        let disk_sink = Arc::new(StdMutex::new(DiskSink::Buffering {
+            bytes: Vec::new(),
+            closed: false,
+        }));
+        let disk_drained = Arc::new(AtomicBool::new(true));
+        let disk_drained_notify = Arc::new(Notify::new());
         let (output_tx, _) = broadcast::channel(64);
         let (state_tx, state_rx) = watch::channel(ProcessState::default());
 
@@ -133,12 +190,16 @@ impl UnifiedExecProcess {
             output_tx,
             output,
             output_drained,
+            disk_sink,
+            disk_drained,
+            disk_drained_notify,
             interaction_lock: Arc::new(Mutex::new(())),
             state_tx,
             state_rx,
             output_task: None,
             sandbox_type,
             timed_out: AtomicBool::new(false),
+            killed_for_size: AtomicBool::new(false),
             _spawn_lifecycle: spawn_lifecycle,
         }
     }
@@ -182,6 +243,57 @@ impl UnifiedExecProcess {
 
     pub(super) fn output_drained_notify(&self) -> Arc<Notify> {
         Arc::clone(&self.output_drained)
+    }
+
+    pub(super) fn disk_drained_signal(&self) -> (Arc<AtomicBool>, Arc<Notify>) {
+        self.disk_drained.store(false, Ordering::Release);
+        (
+            Arc::clone(&self.disk_drained),
+            Arc::clone(&self.disk_drained_notify),
+        )
+    }
+
+    pub(super) async fn wait_for_disk_drained(&self) {
+        loop {
+            let notified = self.disk_drained_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.disk_drained.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Attaches a lossless disk writer, flushing any bytes buffered before
+    /// subscription so byte 0 is never lost even for fast/background commands.
+    pub(super) fn attach_disk_sink(&self, tx: mpsc::UnboundedSender<Vec<u8>>) {
+        let Ok(mut sink) = self.disk_sink.lock() else {
+            return;
+        };
+        let previous = std::mem::replace(&mut *sink, DiskSink::Closed);
+        match previous {
+            DiskSink::Buffering { bytes, closed } => {
+                if !bytes.is_empty() {
+                    let _ = tx.send(bytes);
+                }
+                if !closed && !self.output.output_closed.load(Ordering::Acquire) {
+                    *sink = DiskSink::Forwarding(tx);
+                }
+            }
+            DiskSink::Forwarding(existing) => {
+                *sink = DiskSink::Forwarding(existing);
+            }
+            DiskSink::Closed => {}
+        }
+    }
+
+    pub(super) fn mark_killed_for_size(&self) {
+        self.killed_for_size.store(true, Ordering::Release);
+    }
+
+    pub(super) fn killed_for_size(&self) -> bool {
+        self.killed_for_size.load(Ordering::Acquire)
     }
 
     pub(super) fn interaction_lock(&self) -> Arc<Mutex<()>> {
@@ -357,6 +469,7 @@ impl UnifiedExecProcess {
             output_rx,
             managed.output_handles().clone(),
             managed.output_tx.clone(),
+            Arc::clone(&managed.disk_sink),
         ));
 
         match exit_rx.try_recv() {
@@ -407,6 +520,7 @@ impl UnifiedExecProcess {
             output_handles,
             managed.output_tx.clone(),
             managed.state_tx.clone(),
+            Arc::clone(&managed.disk_sink),
         ));
 
         let mut state_rx = managed.state_rx.clone();
@@ -435,6 +549,7 @@ impl UnifiedExecProcess {
         output_handles: OutputHandles,
         output_tx: broadcast::Sender<Vec<u8>>,
         state_tx: watch::Sender<ProcessState>,
+        disk_sink: Arc<StdMutex<DiskSink>>,
     ) -> JoinHandle<()> {
         let OutputHandles {
             output_buffer,
@@ -449,6 +564,7 @@ impl UnifiedExecProcess {
             let _output_task_guard = OutputTaskGuard {
                 output_closed: Arc::clone(&output_closed),
                 output_closed_notify: Arc::clone(&output_closed_notify),
+                disk_sink: Arc::clone(&disk_sink),
             };
             let mut last_seq: u64 = 0;
             loop {
@@ -513,6 +629,9 @@ impl UnifiedExecProcess {
                     } = response;
                     for chunk in chunks.into_iter().filter(|chunk| chunk.seq > last_seq) {
                         let bytes = chunk.chunk.into_inner();
+                        if let Ok(mut sink) = disk_sink.lock() {
+                            sink.push(&bytes);
+                        }
                         let mut guard = output_buffer.lock().await;
                         guard.push_chunk(&bytes);
                         drop(guard);
@@ -556,6 +675,9 @@ impl UnifiedExecProcess {
                         }
                         last_seq = chunk.seq;
                         let bytes = chunk.chunk.into_inner();
+                        if let Ok(mut sink) = disk_sink.lock() {
+                            sink.push(&bytes);
+                        }
                         let mut guard = output_buffer.lock().await;
                         guard.push_chunk(&bytes);
                         drop(guard);
@@ -601,6 +723,7 @@ impl UnifiedExecProcess {
         mut receiver: tokio::sync::broadcast::Receiver<Vec<u8>>,
         output_handles: OutputHandles,
         output_tx: broadcast::Sender<Vec<u8>>,
+        disk_sink: Arc<StdMutex<DiskSink>>,
     ) -> JoinHandle<()> {
         let OutputHandles {
             output_buffer,
@@ -613,10 +736,14 @@ impl UnifiedExecProcess {
             let _output_task_guard = OutputTaskGuard {
                 output_closed: Arc::clone(&output_closed),
                 output_closed_notify: Arc::clone(&output_closed_notify),
+                disk_sink: Arc::clone(&disk_sink),
             };
             loop {
                 match receiver.recv().await {
                     Ok(chunk) => {
+                        if let Ok(mut sink) = disk_sink.lock() {
+                            sink.push(&chunk);
+                        }
                         let mut guard = output_buffer.lock().await;
                         guard.push_chunk(&chunk);
                         drop(guard);

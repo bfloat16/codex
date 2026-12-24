@@ -289,3 +289,81 @@ async fn input_queue_tracks_pending_trigger_turn_mail() {
         .await;
     assert!(input_queue.has_trigger_turn_mailbox_items().await);
 }
+
+#[tokio::test]
+async fn input_queue_drains_background_notifications_by_priority_and_wakes_activity() {
+    use crate::context::BackgroundTaskNotificationStatus;
+
+    let input_queue = InputQueue::new();
+    let (mut activity_rx, pending_activity) =
+        input_queue.subscribe_activity(/*turn_state*/ None).await;
+    assert_eq!(pending_activity, None);
+
+    let later = BackgroundTaskNotification::terminal(
+        /*process_id*/ 1001,
+        "call-later".to_string(),
+        "echo later",
+        /*output_file*/ None,
+        BackgroundTaskNotificationStatus::Completed,
+        Some(0),
+    );
+    let next = BackgroundTaskNotification::terminal(
+        /*process_id*/ 1002,
+        "call-next".to_string(),
+        "echo next",
+        /*output_file*/ None,
+        BackgroundTaskNotificationStatus::Completed,
+        Some(0),
+    );
+
+    input_queue
+        .enqueue_background_notification(later.clone(), NotificationPriority::Later)
+        .await;
+    assert!(
+        !input_queue
+            .has_pending_background_notifications(NotificationPriority::Next)
+            .await
+    );
+    assert!(
+        input_queue
+            .has_trigger_turn_background_notifications()
+            .await
+    );
+
+    input_queue
+        .enqueue_background_notification(next.clone(), NotificationPriority::Next)
+        .await;
+    activity_rx.changed().await.expect("background activity");
+    assert_eq!(
+        *activity_rx.borrow_and_update(),
+        InputQueueActivity::BackgroundTask
+    );
+
+    let mid_turn_drained = input_queue
+        .drain_background_notifications(NotificationPriority::Next)
+        .await;
+    assert_eq!(mid_turn_drained.len(), 1);
+    assert_eq!(
+        mid_turn_drained[0],
+        TurnInput::ResponseItem(ResponseItemEnvelope::new(ContextualUserFragment::into(
+            next
+        )))
+    );
+
+    // `Later` notification remained queued for idle / between-turn drain.
+    let idle_drained = input_queue
+        .drain_background_notifications(NotificationPriority::Later)
+        .await;
+    assert_eq!(idle_drained.len(), 1);
+    assert_eq!(
+        idle_drained[0],
+        TurnInput::ResponseItem(ResponseItemEnvelope::new(ContextualUserFragment::into(
+            later
+        )))
+    );
+    assert!(
+        !input_queue
+            .has_trigger_turn_background_notifications()
+            .await
+    );
+}

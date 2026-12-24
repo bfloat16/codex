@@ -1,3 +1,6 @@
+use crate::unified_exec::default_exec_timeout_ms;
+use crate::unified_exec::is_background_tasks_disabled;
+use crate::unified_exec::max_exec_timeout_ms;
 use codex_tools::JsonSchema;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolSpec;
@@ -38,10 +41,27 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
     include_shell_parameter: bool,
     windows_shell_guidance: Option<WindowsShellGuidance>,
 ) -> ToolSpec {
-    let yield_time_ms_description = if cfg!(windows) {
-        "Wait before returning a session ID for a still-running command. Ordinary commands default to 120000 ms; commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms. Omit for ordinary commands; use a shorter wait only when ongoing interaction is required."
+    let background_disabled = is_background_tasks_disabled();
+    let default_timeout_ms = default_exec_timeout_ms();
+    let max_timeout_ms = max_exec_timeout_ms();
+    let yield_time_ms_description = if background_disabled {
+        if cfg!(windows) {
+            format!(
+                "Maximum command runtime in milliseconds before terminating the process. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms). Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms."
+            )
+        } else {
+            format!(
+                "Maximum command runtime in milliseconds before terminating the process. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms). Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms."
+            )
+        }
+    } else if cfg!(windows) {
+        format!(
+            "Wait before auto-backgrounding a still-running command and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms); commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms. Backgrounded commands automatically send a <task-notification> when they complete—do not poll in a sleep loop."
+        )
     } else {
-        "Wait before returning a session ID for a still-running command. Ordinary commands default to 120000 ms; commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms. Omit for ordinary commands; use a shorter wait only when ongoing interaction is required."
+        format!(
+            "Wait before auto-backgrounding a still-running command and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms); commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms. Backgrounded commands automatically send a <task-notification> when they complete—do not poll in a sleep loop."
+        )
     };
     let mut properties = BTreeMap::from([
         (
@@ -51,8 +71,7 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
         (
             "workdir".to_string(),
             JsonSchema::string(Some(
-                "Working directory for the command. Defaults to the turn cwd."
-                    .to_string(),
+                "Working directory for the command. Defaults to the turn cwd.".to_string(),
             )),
         ),
         (
@@ -64,7 +83,7 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
         ),
         (
             "yield_time_ms".to_string(),
-            JsonSchema::number(Some(yield_time_ms_description.to_string())),
+            JsonSchema::number(Some(yield_time_ms_description)),
         ),
         (
             "max_output_tokens".to_string(),
@@ -73,6 +92,15 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
             )),
         ),
     ]);
+    if !background_disabled {
+        properties.insert(
+            "run_in_background".to_string(),
+            JsonSchema::boolean(Some(
+                "Set to true to start the command in the background immediately and receive its session ID and output file path. You will receive a <task-notification> automatically when it completes."
+                    .to_string(),
+            )),
+        );
+    }
     if include_shell_parameter {
         properties.insert(
             "shell".to_string(),
@@ -121,7 +149,9 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
             Some(vec!["cmd".to_string()]),
             Some(false.into()),
         ),
-        output_schema: Some(unified_exec_output_schema()),
+        output_schema: Some(unified_exec_output_schema_for_background(
+            !background_disabled,
+        )),
     })
 }
 
@@ -142,7 +172,7 @@ pub fn create_write_stdin_tool() -> ToolSpec {
         (
             "yield_time_ms".to_string(),
             JsonSchema::number(Some(
-                "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait up to 120000 ms, returning early when the process exits.".to_string(),
+                "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls default to 120000 ms and wait up to the configured background terminal timeout, returning early when the process exits.".to_string(),
             )),
         ),
         (
@@ -207,7 +237,11 @@ pub fn request_permissions_tool_description() -> String {
 }
 
 fn unified_exec_output_schema() -> Value {
-    json!({
+    unified_exec_output_schema_for_background(/*include_background_fields*/ true)
+}
+
+fn unified_exec_output_schema_for_background(include_background_fields: bool) -> Value {
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "chunk_id": {
@@ -226,6 +260,10 @@ fn unified_exec_output_schema() -> Value {
                 "type": "number",
                 "description": "Session identifier to pass to write_stdin when the process is still running."
             },
+            "output_file": {
+                "type": "string",
+                "description": "Path to the on-disk output file when the command is running in the background or output spilled."
+            },
             "original_token_count": {
                 "type": "number",
                 "description": "Approximate token count before output truncation."
@@ -237,7 +275,14 @@ fn unified_exec_output_schema() -> Value {
         },
         "required": ["wall_time_seconds", "output"],
         "additionalProperties": false
-    })
+    });
+    if !include_background_fields
+        && let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
+    {
+        properties.remove("session_id");
+        properties.remove("output_file");
+    }
+    schema
 }
 
 fn create_approval_parameters(

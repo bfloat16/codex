@@ -164,6 +164,17 @@ impl ChatWidget {
             return;
         }
 
+        if is_ctrl_b_key(key_event)
+            && self.can_background_foreground_command()
+            && self.bottom_pane.no_modal_or_popup_active()
+            && !self.bottom_pane.composer_is_vim_normal_mode()
+        {
+            if self.submit_op(AppCommand::background_foreground_commands()) {
+                self.request_redraw();
+            }
+            return;
+        }
+
         if self.chat_keymap.interrupt_turn.is_pressed(key_event)
             && !self.bottom_pane.is_task_running()
             && self.has_running_terminals()
@@ -691,4 +702,10 @@ impl ChatWidget {
             status: AppThreadGoalStatus::Paused,
         });
     }
+}
+
+fn is_ctrl_b_key(key_event: KeyEvent) -> bool {
+    matches!(key_event.code, KeyCode::Char('b' | 'B'))
+        && key_event.modifiers == KeyModifiers::CONTROL
+        && key_event.kind == KeyEventKind::Press
 }

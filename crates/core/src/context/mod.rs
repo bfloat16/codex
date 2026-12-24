@@ -3,6 +3,7 @@
 mod approved_command_prefix_saved;
 mod apps_instructions;
 mod available_plugins_instructions;
+mod background_task_notification;
 mod base_instructions;
 mod compaction_summary;
 mod contextual_user_message;
@@ -51,6 +52,9 @@ pub(crate) use approved_command_prefix_saved::APPROVED_COMMAND_PREFIX_SAVED_MESS
 pub(crate) use approved_command_prefix_saved::ApprovedCommandPrefixSaved;
 pub(crate) use apps_instructions::AppsInstructions;
 pub(crate) use available_plugins_instructions::AvailablePluginsInstructions;
+pub(crate) use background_task_notification::BackgroundTaskNotification;
+pub(crate) use background_task_notification::BackgroundTaskNotificationStatus;
+pub(crate) use background_task_notification::MAX_TAIL_PREVIEW_CHARS;
 pub(crate) use base_instructions::BaseInstructionsFragment;
 pub(crate) use codex_context_fragments::AdditionalContextDeveloperFragment;
 pub(crate) use codex_context_fragments::AdditionalContextUserFragment;

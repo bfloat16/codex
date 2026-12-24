@@ -29,10 +29,16 @@ fn exec_command_tool_matches_expected_spec() {
         "Runs a command in a PTY, returning output or a session ID for ongoing interaction."
             .to_string()
     };
+    let default_timeout_ms = crate::unified_exec::default_exec_timeout_ms();
+    let max_timeout_ms = crate::unified_exec::max_exec_timeout_ms();
     let yield_time_ms_description = if cfg!(windows) {
-        "Wait before returning a session ID for a still-running command. Ordinary commands default to 120000 ms; commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms. Omit for ordinary commands; use a shorter wait only when ongoing interaction is required."
+        format!(
+            "Wait before auto-backgrounding a still-running command and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms); commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms. Backgrounded commands automatically send a <task-notification> when they complete—do not poll in a sleep loop."
+        )
     } else {
-        "Wait before returning a session ID for a still-running command. Ordinary commands default to 120000 ms; commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms. Omit for ordinary commands; use a shorter wait only when ongoing interaction is required."
+        format!(
+            "Wait before auto-backgrounding a still-running command and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms); commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms. Backgrounded commands automatically send a <task-notification> when they complete—do not poll in a sleep loop."
+        )
     };
 
     let mut properties = BTreeMap::from([
@@ -62,7 +68,14 @@ fn exec_command_tool_matches_expected_spec() {
         ),
         (
             "yield_time_ms".to_string(),
-            JsonSchema::number(Some(yield_time_ms_description.to_string())),
+            JsonSchema::number(Some(yield_time_ms_description)),
+        ),
+        (
+            "run_in_background".to_string(),
+            JsonSchema::boolean(Some(
+                "Set to true to start the command in the background immediately and receive its session ID and output file path. You will receive a <task-notification> automatically when it completes."
+                    .to_string(),
+            )),
         ),
         (
             "max_output_tokens".to_string(),
@@ -164,7 +177,7 @@ fn write_stdin_tool_matches_expected_spec() {
         (
             "yield_time_ms".to_string(),
             JsonSchema::number(Some(
-                "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait up to 120000 ms, returning early when the process exits.".to_string(),
+                "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls default to 120000 ms and wait up to the configured background terminal timeout, returning early when the process exits.".to_string(),
             )),
         ),
         (

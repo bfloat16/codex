@@ -37,31 +37,6 @@ fn unified_exec_env_overrides_existing_values() {
     assert_eq!(env.get("PATH"), Some(&"/usr/bin".to_string()));
 }
 
-#[test]
-fn background_terminal_poll_timeout_is_fixed_at_two_minutes() {
-    assert_eq!(
-        background_poll_yield_time_ms(
-            /*consecutive_polls*/ 1,
-            DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
-        ),
-        120_000
-    );
-    assert_eq!(
-        background_poll_yield_time_ms(
-            /*consecutive_polls*/ 2,
-            DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
-        ),
-        120_000
-    );
-    assert_eq!(
-        background_poll_yield_time_ms(
-            /*consecutive_polls*/ 20,
-            DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
-        ),
-        120_000
-    );
-}
-
 #[tokio::test]
 async fn deterministic_process_ids_are_not_reused_after_release() {
     let manager = UnifiedExecProcessManager::default();
@@ -464,6 +439,8 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         hook_command: "echo before".to_string(),
         process_id: 123,
         yield_time_ms: 1000,
+        run_in_background: false,
+        timeout_action: TimeoutAction::AutoBackground,
         max_output_tokens: None,
         #[allow(deprecated)]
         cwd: turn.cwd.clone().into(),
@@ -628,11 +605,17 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                 } else {
                     Arc::clone(&live_process)
                 },
-                plugin_metrics_sidecar: None,
                 call_id: format!("call-{process_id}"),
                 process_id,
                 cwd: cwd.clone(),
+                can_background: true,
                 initial_exec_command_active: Arc::new(AtomicBool::new(false)),
+                user_background_requested: Arc::new(AtomicBool::new(false)),
+                user_background_notify: Arc::new(Notify::new()),
+                backgrounded: Arc::new(AtomicBool::new(false)),
+                notified: Arc::new(AtomicBool::new(false)),
+                backgrounded_notify: Arc::new(Notify::new()),
+                output_file: None,
                 hook_command: format!("command-{process_id}"),
                 tty: false,
                 environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
@@ -661,4 +644,47 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         (pruned.map(|entry| entry.process_id), store.processes.len()),
         (None, MAX_UNIFIED_EXEC_PROCESSES)
     );
+}
+
+#[tokio::test]
+async fn collect_output_wakes_immediately_on_background_signal() {
+    let output_buffer = Arc::new(tokio::sync::Mutex::new(HeadTailBuffer::<64>::default()));
+    let output_notify = Arc::new(Notify::new());
+    let output_closed = Arc::new(AtomicBool::new(false));
+    let output_closed_notify = Arc::new(Notify::new());
+    let cancellation_token = CancellationToken::new();
+    let output = OutputHandles {
+        output_buffer: Arc::clone(&output_buffer),
+        output_notify: Arc::clone(&output_notify),
+        output_closed,
+        output_closed_notify,
+        cancellation_token,
+    };
+    let backgrounded = Arc::new(AtomicBool::new(false));
+    let backgrounded_notify = Arc::new(Notify::new());
+
+    output_buffer.lock().await.push_chunk(b"partial output");
+
+    let bg_flag = Arc::clone(&backgrounded);
+    let bg_notify = Arc::clone(&backgrounded_notify);
+    let trigger = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        bg_flag.store(true, Ordering::Release);
+        bg_notify.notify_waiters();
+    });
+
+    let collected = tokio::time::timeout(
+        Duration::from_secs(2),
+        UnifiedExecProcessManager::collect_output_until_deadline_or_background(
+            &output,
+            /*pause_state*/ None,
+            Instant::now() + Duration::from_secs(60),
+            Some((backgrounded.as_ref(), backgrounded_notify.as_ref())),
+        ),
+    )
+    .await
+    .expect("background signal should wake output collection immediately");
+    trigger.await.expect("trigger task should finish");
+
+    assert_eq!(collected.to_bytes(), b"partial output");
 }

@@ -27,10 +27,13 @@ use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
 use crate::unified_exec::ExecCommandRequest;
+use crate::unified_exec::TimeoutAction;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::generate_chunk_id;
+use crate::unified_exec::is_background_tasks_disabled;
+use crate::unified_exec::resolve_exec_yield_time_ms;
 use codex_features::Feature;
 use codex_otel::SessionTelemetry;
 use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
@@ -288,19 +291,25 @@ impl ExecCommandHandler {
             }
         }
         let process_id = manager.allocate_process_id().await;
-        let resolved_command = get_command(
+        let resolved_command = match get_command(
             &args,
             shell,
             &shell_mode,
             turn_environment.config().allow_login_shell,
-        )
-        .map_err(FunctionCallError::RespondToModel)?;
+        ) {
+            Ok(resolved) => resolved,
+            Err(err) => {
+                manager.release_process_id(process_id).await;
+                return Err(FunctionCallError::RespondToModel(err));
+            }
+        };
         let command = resolved_command.command;
         let shell_type = resolved_command.shell_type;
         let ExecCommandArgs {
             mut tty,
             yield_time_ms,
             timeout_ms,
+            run_in_background,
             max_output_tokens,
             sandbox_permissions: _,
             additional_permissions,
@@ -308,6 +317,7 @@ impl ExecCommandHandler {
             prefix_rule,
             ..
         } = args;
+        let background_disabled = is_background_tasks_disabled();
         let completion_timeout = match self.lifetime {
             ExecCommandLifetime::Interactive => None,
             ExecCommandLifetime::OneShot => {
@@ -317,6 +327,13 @@ impl ExecCommandHandler {
                 ))
             }
         };
+        let timeout_action = match self.lifetime {
+            ExecCommandLifetime::OneShot => TimeoutAction::Kill,
+            ExecCommandLifetime::Interactive if background_disabled => TimeoutAction::Kill,
+            ExecCommandLifetime::Interactive => TimeoutAction::AutoBackground,
+        };
+        let effective_run_in_background =
+            run_in_background && timeout_action == TimeoutAction::AutoBackground;
 
         let exec_permission_approvals_enabled =
             session.features().enabled(Feature::ExecPermissionApprovals);
@@ -411,6 +428,7 @@ impl ExecCommandHandler {
                 truncation_policy: turn.model_info().truncation_policy.into(),
                 max_output_tokens,
                 process_id: None,
+                output_file: None,
                 exit_code: None,
                 original_token_count: None,
                 output_omitted_bytes: None,
@@ -419,17 +437,15 @@ impl ExecCommandHandler {
         }
 
         emit_unified_exec_tty_metric(&turn.session_telemetry, tty);
-        let yield_time_ms = yield_time_ms.unwrap_or(if tty {
-            10_000
-        } else {
-            crate::unified_exec::BACKGROUND_TERMINAL_WAIT_TIME_MS
-        });
+        let yield_time_ms = resolve_exec_yield_time_ms(yield_time_ms.or(timeout_ms), tty);
         let request = ExecCommandRequest {
             command,
             shell_type,
             hook_command: hook_command.clone(),
             process_id,
             yield_time_ms,
+            run_in_background: effective_run_in_background,
+            timeout_action,
             max_output_tokens,
             cwd,
             sandbox_cwd: native_environment_cwd,
@@ -472,6 +488,7 @@ impl ExecCommandHandler {
                     // Sandbox denial is terminal, so there is no live
                     // process for write_stdin to resume.
                     process_id: None,
+                    output_file: None,
                     exit_code: Some(output.exit_code),
                     original_token_count: Some(original_token_count),
                     output_omitted_bytes,
@@ -501,6 +518,7 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
     let properties = spec.parameters.properties.get_or_insert_default();
     properties.remove("tty");
     properties.remove("yield_time_ms");
+    properties.remove("run_in_background");
     properties.insert(
         "timeout_ms".to_string(),
         JsonSchema::number(Some(
@@ -514,6 +532,7 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
         .and_then(serde_json::Value::as_object_mut)
     {
         output_properties.remove("session_id");
+        output_properties.remove("output_file");
     }
     ToolSpec::Function(spec)
 }

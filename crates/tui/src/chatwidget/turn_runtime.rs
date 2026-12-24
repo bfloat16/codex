@@ -199,6 +199,8 @@ impl ChatWidget {
         self.running_commands.clear();
         self.suppressed_exec_calls.clear();
         self.unified_exec_wait_streak = None;
+        self.clear_foreground_unified_exec_calls();
+        self.sync_background_tasks_footer_state();
         if !from_replay {
             let _body = Notification::agent_turn_preview(&notification_response);
         }
@@ -222,10 +224,10 @@ impl ChatWidget {
             .as_ref()
             .is_some_and(GoalStatusState::is_active);
         // Emit a notification when the agent is truly waiting for the user.
-        // Queued follow-up input and active goal continuation both start the
-        // next turn immediately, so notifying at that boundary would feel like
-        // a false "needs attention".
-        if !follow_up_started && !active_goal_continuing {
+        // Queued follow-up input, active goal continuation, and live background
+        // terminals all mean work is still in flight, so notifying here would
+        // feel like a false "needs attention".
+        if !follow_up_started && !active_goal_continuing && !self.has_running_terminals() {
             self.notify(Notification::AgentTurnComplete {
                 response: notification_response,
             });
@@ -345,6 +347,8 @@ impl ChatWidget {
         self.running_commands.clear();
         self.suppressed_exec_calls.clear();
         self.unified_exec_wait_streak = None;
+        self.clear_foreground_unified_exec_calls();
+        self.sync_background_tasks_footer_state();
         self.adaptive_chunking.reset();
         self.stream_controller = None;
         self.plan_stream_controller = None;

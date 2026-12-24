@@ -708,6 +708,10 @@ impl CodexThread {
         self.session.terminate_background_terminal(process_id).await
     }
 
+    pub async fn background_foreground_terminals(&self) -> usize {
+        self.session.background_foreground_terminals().await
+    }
+
     pub(crate) fn subscribe_status(&self) -> watch::Receiver<AgentStatus> {
         self.io.agent_status.clone()
     }

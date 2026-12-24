@@ -26,6 +26,7 @@ use serde_json::Value;
 pub(crate) enum AppCommand {
     Interrupt,
     CleanBackgroundTerminals,
+    BackgroundForegroundCommands,
     RunUserShellCommand {
         command: String,
     },
@@ -108,6 +109,10 @@ impl AppCommand {
 
     pub(crate) fn clean_background_terminals() -> Self {
         Self::CleanBackgroundTerminals
+    }
+
+    pub(crate) fn background_foreground_commands() -> Self {
+        Self::BackgroundForegroundCommands
     }
 
     pub(crate) fn run_user_shell_command(command: String) -> Self {

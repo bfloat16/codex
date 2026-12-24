@@ -367,6 +367,17 @@ impl EventProcessorWithJsonOutput {
         turn_items
             .iter()
             .filter_map(|item| {
+                // Still-running background commands will emit their real
+                // ItemCompleted event when they finish in a later turn.
+                if matches!(
+                    item,
+                    ThreadItem::CommandExecution {
+                        status: codex_app_server_protocol::CommandExecutionStatus::InProgress,
+                        ..
+                    }
+                ) {
+                    return None;
+                }
                 let raw_id = item.id().to_string();
                 if !self.raw_to_exec_item_id.contains_key(&raw_id) {
                     return None;

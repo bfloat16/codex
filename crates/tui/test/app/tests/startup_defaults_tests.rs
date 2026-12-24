@@ -273,10 +273,11 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
                 let tilde = format!("~{}{}", std::path::MAIN_SEPARATOR, rel.display());
                 rendered = rendered.replace(&tilde, "<PROJECT>");
             }
-            insta::assert_snapshot!(rendered, @r"
+            insta::assert_snapshot!(rendered, @"
             › Ask Codex to do anything
 
-              Read Only        · gpt-6.3-astra high · <PROJECT>
+              gpt-6.3-astra high · <PROJECT>
+              Read Only
             ");
         }
         let expected_cwd = if override_cwd {

@@ -73,6 +73,7 @@ impl ChatWidget {
             ServerNotification::ModelRequestProgress(notification) => {
                 let phase = match notification.phase {
                     codex_app_server_protocol::ModelRequestProgressPhase::Sending => {
+                        self.clear_foreground_unified_exec_calls();
                         crate::status_indicator_widget::ModelTransferPhase::Sending
                     }
                     codex_app_server_protocol::ModelRequestProgressPhase::Receiving => {
@@ -96,9 +97,13 @@ impl ChatWidget {
                 self.handle_item_completed_notification(notification, replay_kind);
             }
             ServerNotification::AgentMessageDelta(notification) => {
+                self.clear_foreground_unified_exec_calls();
                 self.on_agent_message_delta(notification.delta);
             }
-            ServerNotification::PlanDelta(notification) => self.on_plan_delta(notification.delta),
+            ServerNotification::PlanDelta(notification) => {
+                self.clear_foreground_unified_exec_calls();
+                self.on_plan_delta(notification.delta);
+            }
             ServerNotification::ReasoningSummaryTextDelta(notification) => {
                 self.on_agent_reasoning_delta(notification.delta);
             }

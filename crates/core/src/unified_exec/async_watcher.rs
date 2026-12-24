@@ -1,5 +1,7 @@
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use tokio::sync::Mutex;
@@ -8,9 +10,14 @@ use tokio::time::Instant;
 use tokio::time::Sleep;
 
 use super::UnifiedExecContext;
+use super::disk_output::ensure_task_output_file;
 use super::process::OutputHandles;
 use super::process::UnifiedExecProcess;
+use crate::context::BackgroundTaskNotification;
+use crate::context::BackgroundTaskNotificationStatus;
+use crate::context::MAX_TAIL_PREVIEW_CHARS;
 use crate::exec::MAX_EXEC_OUTPUT_DELTAS_PER_CALL;
+use crate::session::NotificationPriority;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::tools::events::ToolEmitter;
@@ -24,7 +31,9 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ExecOutputStream;
+use codex_protocol::protocol::WarningEvent;
 use codex_utils_path_uri::PathUri;
+use codex_utils_string::truncate_middle_chars;
 
 pub(crate) const TRAILING_OUTPUT_GRACE: Duration = Duration::from_millis(100);
 
@@ -35,6 +44,24 @@ pub(crate) const TRAILING_OUTPUT_GRACE: Duration = Duration::from_millis(100);
 /// downstream event consumers (especially app-server JSON-RPC) don't have to
 /// process arbitrarily large delta payloads.
 const UNIFIED_EXEC_OUTPUT_DELTA_MAX_BYTES: usize = 8192;
+
+/// Parameters for `spawn_exit_watcher`.
+pub(crate) struct ExitWatcherParams {
+    pub(crate) process: Arc<UnifiedExecProcess>,
+    pub(crate) session_ref: Arc<Session>,
+    pub(crate) turn_ref: Arc<TurnContext>,
+    pub(crate) call_id: String,
+    pub(crate) command: Vec<String>,
+    pub(crate) hook_command: String,
+    pub(crate) cwd: PathUri,
+    pub(crate) process_id: i32,
+    pub(crate) transcript: Arc<Mutex<HeadTailBuffer>>,
+    pub(crate) started_at: Instant,
+    pub(crate) network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) backgrounded: Arc<AtomicBool>,
+    pub(crate) notified: Arc<AtomicBool>,
+    pub(crate) output_file: Option<PathBuf>,
+}
 
 struct Emitter {
     remaining_deltas: usize,
@@ -49,8 +76,8 @@ struct Buffer<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_DELTA_MAX_BYTES> {
     emitter: Emitter,
 }
 
-/// Spawn a background task that continuously reads from the PTY, appends to the
-/// shared transcript, and emits ExecCommandOutputDelta events on UTF‑8
+/// Spawn a background task that continuously reads from the process, appends to
+/// the shared transcript, and emits `ExecCommandOutputDelta` events on UTF-8
 /// boundaries.
 pub(crate) fn start_streaming_output(
     process: &UnifiedExecProcess,
@@ -155,21 +182,28 @@ pub(crate) fn start_streaming_output(
     });
 }
 
-/// Spawn a background watcher that waits for the PTY to exit and then emits a
-/// single ExecCommandEnd event with the aggregated transcript.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_exit_watcher(
-    process: Arc<UnifiedExecProcess>,
-    session_ref: Arc<Session>,
-    turn_ref: Arc<TurnContext>,
-    call_id: String,
-    command: Vec<String>,
-    cwd: PathUri,
-    process_id: i32,
-    transcript: Arc<Mutex<HeadTailBuffer>>,
-    started_at: Instant,
-    network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
-) {
+/// Spawn a background watcher that waits for the process to exit, emits a
+/// single `ExecCommandEnd` event, and—when the process was backgrounded and not
+/// yet observed—delivers a `<task-notification>` to the session and wakes an
+/// idle session automatically.
+pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
+    let ExitWatcherParams {
+        process,
+        session_ref,
+        turn_ref,
+        call_id,
+        command,
+        hook_command,
+        cwd,
+        process_id,
+        transcript,
+        started_at,
+        network_denial_monitor,
+        backgrounded,
+        notified,
+        output_file,
+    } = params;
+
     let exit_token = process.cancellation_token();
     let output_drained = process.output_drained_notify();
     let interaction_lock = process.interaction_lock();
@@ -177,6 +211,7 @@ pub(crate) fn spawn_exit_watcher(
     tokio::spawn(async move {
         exit_token.cancelled().await;
         output_drained.notified().await;
+        process.wait_for_disk_drained().await;
         // Deferred network denial deliberately remains observable for a short
         // window after process exit. Do not classify the terminal event until
         // that monitor has settled, even when output closes immediately.
@@ -186,11 +221,15 @@ pub(crate) fn spawn_exit_watcher(
         let _interaction_guard = interaction_lock.lock_owned().await;
 
         let duration = Instant::now().saturating_duration_since(started_at);
-        if let Some(message) = process.failure_message() {
+        let failure_message = process.failure_message();
+        let exit_code = process.exit_code().unwrap_or(-1);
+        let timed_out = process.timed_out();
+
+        if let Some(message) = failure_message.clone() {
             emit_failed_exec_end_for_unified_exec(
-                session_ref,
-                turn_ref,
-                call_id,
+                Arc::clone(&session_ref),
+                Arc::clone(&turn_ref),
+                call_id.clone(),
                 command,
                 cwd,
                 Some(process_id.to_string()),
@@ -201,12 +240,10 @@ pub(crate) fn spawn_exit_watcher(
             )
             .await;
         } else {
-            let exit_code = process.exit_code().unwrap_or(-1);
-            let timed_out = process.timed_out();
             emit_exec_end_for_unified_exec(
-                session_ref,
-                turn_ref,
-                call_id,
+                Arc::clone(&session_ref),
+                Arc::clone(&turn_ref),
+                call_id.clone(),
                 command,
                 cwd,
                 Some(process_id.to_string()),
@@ -217,6 +254,68 @@ pub(crate) fn spawn_exit_watcher(
                 timed_out,
             )
             .await;
+        }
+
+        let was_backgrounded = backgrounded.load(Ordering::Acquire);
+        if was_backgrounded {
+            if !notified.swap(true, Ordering::AcqRel) {
+                if let Some(path) = output_file.as_deref() {
+                    ensure_task_output_file(path).await;
+                }
+                let status = if process.killed_for_size() {
+                    session_ref
+                        .send_event(
+                            turn_ref.as_ref(),
+                            EventMsg::Warning(WarningEvent {
+                                message: format!(
+                                    "Background command (session {process_id}) exceeded the 5 GiB output limit and was terminated."
+                                ),
+                            }),
+                        )
+                        .await;
+                    BackgroundTaskNotificationStatus::Killed
+                } else if failure_message.is_some() {
+                    BackgroundTaskNotificationStatus::Failed
+                } else if exit_code == 0 {
+                    BackgroundTaskNotificationStatus::Completed
+                } else {
+                    BackgroundTaskNotificationStatus::Failed
+                };
+                let mut notification = BackgroundTaskNotification::terminal(
+                    process_id,
+                    call_id,
+                    &hook_command,
+                    output_file.map(|path| path.display().to_string()),
+                    status,
+                    failure_message.is_none().then_some(exit_code),
+                );
+                if let Some(message) = failure_message {
+                    notification.tail_preview =
+                        Some(truncate_middle_chars(&message, MAX_TAIL_PREVIEW_CHARS));
+                }
+                session_ref
+                    .input_queue
+                    .enqueue_background_notification(notification, NotificationPriority::Next)
+                    .await;
+                if !session_ref.is_interrupted() {
+                    session_ref.maybe_start_turn_for_pending_work().await;
+                }
+            }
+            // Only remove once any queued notification has been drained into a
+            // started turn; if a turn is currently finishing, `start_task` /
+            // `purge_exited_background_processes` removes it after auto-wake so
+            // headless callers never see a gap between TurnComplete and TurnStarted.
+            if !session_ref
+                .input_queue
+                .has_trigger_turn_background_notifications()
+                .await
+            {
+                session_ref
+                    .services
+                    .unified_exec_manager
+                    .remove_exited_process(process_id, &process)
+                    .await;
+            }
         }
     });
 }

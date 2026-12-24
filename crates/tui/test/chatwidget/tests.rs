@@ -113,6 +113,8 @@ macro_rules! assert_chatwidget_snapshot {
     }};
 }
 
+#[path = "tests/background_commands.rs"]
+mod background_commands;
 #[path = "tests/helpers.rs"]
 pub(crate) mod helpers;
 #[path = "tests/provider_popup.rs"]

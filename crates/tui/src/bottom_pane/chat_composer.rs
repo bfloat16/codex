@@ -272,6 +272,13 @@ use super::footer::single_line_footer_layout;
 use super::footer::status_line_right_indicator_line;
 use super::footer::toggle_shortcut_mode;
 use super::footer::uses_passive_footer_status_layout;
+use super::footer_two_line::ActionRowLayoutParams;
+use super::footer_two_line::BackgroundTasksFooterState;
+use super::footer_two_line::PermissionModeBadge;
+use super::footer_two_line::is_background_tasks_disabled;
+use super::footer_two_line::layout_action_row_with_right;
+use super::footer_two_line::status_line_row;
+use super::footer_two_line::uses_two_line_footer;
 use super::mentions_v2::MentionV2Popup;
 use super::mentions_v2::MentionV2Selection;
 use super::paste_burst::CharDecision;
@@ -651,6 +658,8 @@ impl ChatComposer {
                 status_line_enabled: false,
                 side_conversation_context_label: None,
                 active_agent_label: None,
+                permission_mode_badge: None,
+                background_tasks: BackgroundTasksFooterState::default(),
                 external_editor_key: default_keymap
                     .primary_hint(KeymapContext::Global, "open_external_editor"),
                 show_transcript_key: default_keymap
@@ -1396,6 +1405,10 @@ impl ChatComposer {
         self.draft.textarea.is_vim_enabled()
     }
 
+    pub(crate) fn is_vim_normal_mode(&self) -> bool {
+        self.draft.textarea.is_vim_normal_mode()
+    }
+
     /// Return whether Escape should be routed to the textarea before popups.
     ///
     /// Vim insert mode owns Escape as a transition back to normal mode. The app
@@ -1432,6 +1445,25 @@ impl ChatComposer {
         } else {
             Some(Line::from(spans))
         }
+    }
+
+    fn two_line_right_indicator_line(&self) -> Option<Line<'static>> {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        if let Some(vim_mode) = self.vim_mode_indicator_span() {
+            spans.push(vim_mode);
+        }
+        if let Some(indicators) = status_line_right_indicator_line(
+            /*collaboration_mode_indicator*/ None,
+            self.footer.goal_status_indicator.as_ref(),
+            self.footer.ide_context_active,
+            /*show_cycle_hint*/ false,
+        ) {
+            if !spans.is_empty() {
+                spans.push(" | ".dim());
+            }
+            spans.extend(indicators.spans);
+        }
+        (!spans.is_empty()).then(|| Line::from(spans))
     }
 
     fn right_footer_line_with_context(&self) -> Line<'static> {
@@ -3847,6 +3879,9 @@ impl ChatComposer {
                 reasoning_up: self.footer.reasoning_up_key,
             },
             active_agent_label: self.footer.active_agent_label.clone(),
+            permission_mode_badge: self.footer.permission_mode_badge.clone(),
+            background_tasks: self.footer.background_tasks,
+            background_tasks_disabled: is_background_tasks_disabled(),
         }
     }
 
@@ -3885,13 +3920,22 @@ impl ChatComposer {
     }
 
     fn custom_footer_height(&self) -> Option<u16> {
-        if self.draft.textarea.vim_query().is_some() || self.footer.flash_visible() {
+        if self.draft.textarea.vim_query().is_some() {
             return Some(1);
         }
-        self.footer
-            .hint_override
-            .as_ref()
-            .map(|items| if items.is_empty() { 0 } else { 1 })
+        let two_line = uses_two_line_footer(&self.footer_props());
+        if self.footer.flash_visible() {
+            return Some(if two_line { 2 } else { 1 });
+        }
+        self.footer.hint_override.as_ref().map(|items| {
+            if items.is_empty() {
+                0
+            } else if two_line {
+                2
+            } else {
+                1
+            }
+        })
     }
 
     pub(crate) fn sync_popups(&mut self) {
@@ -4316,6 +4360,25 @@ impl ChatComposer {
         self.footer.active_agent_label = active_agent_label;
         true
     }
+
+    pub(crate) fn set_permission_mode_badge(&mut self, badge: Option<PermissionModeBadge>) -> bool {
+        if self.footer.permission_mode_badge == badge {
+            return false;
+        }
+        self.footer.permission_mode_badge = badge;
+        true
+    }
+
+    pub(crate) fn set_background_tasks_footer_state(
+        &mut self,
+        state: BackgroundTasksFooterState,
+    ) -> bool {
+        if self.footer.background_tasks == state {
+            return false;
+        }
+        self.footer.background_tasks = state;
+        true
+    }
 }
 
 fn footer_insert_newline_key(
@@ -4560,10 +4623,104 @@ impl ChatComposer {
                     input.render(inset_footer_hint_area(hint_rect), buf);
                 } else if let Some(line) = self.history_search_footer_line() {
                     render_footer_line(hint_rect, buf, line);
+                } else if uses_two_line_footer(&footer_props) {
+                    let available_width =
+                        hint_rect.width.saturating_sub(FOOTER_INDENT_COLS as u16) as usize;
+                    let (row1_rect, row2_rect) = if hint_rect.height >= 2 {
+                        let [r1, r2] =
+                            Layout::vertical([Constraint::Length(1), Constraint::Length(1)])
+                                .areas(hint_rect);
+                        (Some(r1), r2)
+                    } else {
+                        (None, hint_rect)
+                    };
+                    let combined_status_line = status_line_row(&footer_props);
+                    let transition_visible = row1_rect.is_some();
+                    let combined_status_line = if transition_visible
+                        && let Some(transition) = &self.effort_status_line_transition
+                        && !transition.is_finished()
+                    {
+                        transition.render_line(
+                            combined_status_line.as_ref(),
+                            hint_rect.width.saturating_sub(FOOTER_INDENT_COLS as u16),
+                        )
+                    } else {
+                        combined_status_line
+                    };
+                    if let Some(row1_rect) = row1_rect
+                        && let Some(line) = combined_status_line
+                    {
+                        let truncated =
+                            truncate_line_with_ellipsis_if_overflow(line, available_width);
+                        render_footer_line(row1_rect, buf, truncated);
+                        if let Some(url) = self.footer.status_line_hyperlink_url.as_deref() {
+                            mark_underlined_hyperlink(buf, row1_rect, url);
+                        }
+                    }
+
+                    let active_footer_hint_override = self.footer.hint_override.as_ref();
+                    let right_line =
+                        if let Some(label) = self.footer.side_conversation_context_label.as_ref() {
+                            Some(side_conversation_context_line(label))
+                        } else if let Some(line) = self.shell_mode_footer_line() {
+                            Some(line)
+                        } else {
+                            self.two_line_right_indicator_line()
+                        };
+                    let right_width = right_line.as_ref().map(|l| l.width() as u16).unwrap_or(0);
+                    let show_right = if self.footer.flash_visible() {
+                        let left_width = if let Some(flash) = self.footer.flash.as_ref() {
+                            Widget::render(&flash.line, inset_footer_hint_area(row2_rect), buf);
+                            flash.line.width() as u16
+                        } else {
+                            0
+                        };
+                        can_show_left_with_context(row2_rect, left_width, right_width)
+                    } else if let Some(items) = active_footer_hint_override {
+                        render_footer_hint_items(row2_rect, buf, items);
+                        can_show_left_with_context(
+                            row2_rect,
+                            footer_hint_items_width(items),
+                            right_width,
+                        )
+                    } else {
+                        let max_left_for_right = right_line.as_ref().and_then(|_| {
+                            max_left_width_for_right(row2_rect, right_width)
+                                .map(usize::from)
+                                .filter(|width| *width > 0)
+                        });
+                        let layout = layout_action_row_with_right(
+                            &footer_props,
+                            ActionRowLayoutParams {
+                                collaboration_mode_indicator: self
+                                    .footer
+                                    .collaboration_mode_indicator,
+                                show_cycle_hint,
+                                show_shortcuts_hint,
+                                show_queue_hint,
+                                two_line_active: true,
+                            },
+                            available_width,
+                            max_left_for_right,
+                        );
+                        render_footer_line(row2_rect, buf, layout.left);
+                        layout.show_right
+                    };
+                    if show_right && let Some(line) = &right_line {
+                        render_context_right(row2_rect, buf, line);
+                    }
+                    if transition_visible
+                        && let Some(transition) = &self.effort_status_line_transition
+                        && !transition.is_finished()
+                        && let Some(frame_requester) = &self.frame_requester
+                    {
+                        frame_requester.schedule_frame_in(EFFORT_STATUS_LINE_FRAME_TICK);
+                    }
                 } else {
                     let available_width =
                         hint_rect.width.saturating_sub(FOOTER_INDENT_COLS as u16) as usize;
-                    let status_line_active = uses_passive_footer_status_layout(&footer_props);
+                    let status_line_active = uses_passive_footer_status_layout(&footer_props)
+                        && passive_footer_status_line(&footer_props).is_some();
                     let combined_status_line = if status_line_active {
                         passive_footer_status_line(&footer_props)
                     } else {
@@ -4659,6 +4816,30 @@ impl ChatComposer {
                         self.footer.flash_visible() || active_footer_hint_override.is_some();
                     let single_line_layout = if has_override || status_line_active {
                         None
+                    } else if !footer_props.background_tasks.is_empty()
+                        && matches!(
+                            footer_props.mode,
+                            FooterMode::ComposerEmpty | FooterMode::ComposerHasDraft
+                        )
+                    {
+                        let max_left_for_right = right_line.as_ref().and_then(|_| {
+                            max_left_width_for_right(hint_rect, right_width)
+                                .map(usize::from)
+                                .filter(|width| *width > 0)
+                        });
+                        let layout = layout_action_row_with_right(
+                            &footer_props,
+                            ActionRowLayoutParams {
+                                collaboration_mode_indicator: left_mode_indicator,
+                                show_cycle_hint,
+                                show_shortcuts_hint,
+                                show_queue_hint,
+                                two_line_active: false,
+                            },
+                            available_width,
+                            max_left_for_right,
+                        );
+                        Some((SummaryLeft::Custom(layout.left), layout.show_right))
                     } else {
                         match footer_props.mode {
                             FooterMode::ComposerEmpty | FooterMode::ComposerHasDraft => {

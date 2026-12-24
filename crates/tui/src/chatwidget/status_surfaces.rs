@@ -205,8 +205,14 @@ impl ChatWidget {
     }
 
     fn refresh_status_line_from_selections(&mut self, selections: &StatusSurfaceSelections) {
-        let enabled = true;
-        self.bottom_pane.set_status_line_enabled(enabled);
+        let permission_label = if self.active_mode_kind() == ModeKind::Plan {
+            "Plan Mode".to_string()
+        } else {
+            permissions_display(&self.config)
+        };
+        self.bottom_pane.set_permission_mode_badge(Some(
+            crate::bottom_pane::PermissionModeBadge::from_label(&permission_label),
+        ));
 
         let show_context_window = selections
             .status_line_items
@@ -214,11 +220,7 @@ impl ChatWidget {
             && selections
                 .status_line_items
                 .contains(&StatusLineItem::ContextWindowSize);
-        let mut segments = vec![(
-            StatusLineItem::Permissions,
-            self.status_line_value_for_item(StatusLineItem::Permissions)
-                .unwrap_or_default(),
-        )];
+        let mut segments = Vec::new();
         for item in &selections.status_line_items {
             if *item == StatusLineItem::Permissions
                 || (show_context_window && *item == StatusLineItem::ContextWindowSize)
@@ -235,6 +237,8 @@ impl ChatWidget {
             }
         }
 
+        let enabled = !segments.is_empty();
+        self.bottom_pane.set_status_line_enabled(enabled);
         self.set_status_line(status_line_from_segments(
             segments,
             self.local_settings.tui.status_line_use_colors,

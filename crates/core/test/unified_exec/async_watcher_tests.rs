@@ -2,15 +2,21 @@ use std::sync::Arc;
 
 use super::Buffer;
 use super::Emitter;
+use super::ExitWatcherParams;
 use super::TRAILING_OUTPUT_GRACE;
 use super::spawn_exit_watcher;
 use super::start_streaming_output;
 use super::utf8_boundary;
+use crate::session::NotificationPriority;
 use crate::session::tests::make_session_and_context_with_rx;
 use crate::unified_exec::UnifiedExecContext;
+use crate::unified_exec::disk_output::DiskOutputStats;
+use crate::unified_exec::disk_output::DiskOutputWriter;
 use crate::unified_exec::head_tail_buffer::HeadTailBuffer;
 use crate::unified_exec::process::NoopSpawnLifecycle;
 use crate::unified_exec::process::UnifiedExecProcess;
+use crate::unified_exec::stall_watchdog::StallWatchdogConfig;
+use crate::unified_exec::stall_watchdog::spawn_stall_watchdog;
 use codex_protocol::items::CommandExecutionStatus;
 use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::Event;
@@ -18,6 +24,8 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
 use codex_protocol::protocol::ExecOutputStream;
 use codex_sandboxing::SandboxType;
+use std::sync::atomic::AtomicBool;
+use tokio::sync::Notify;
 
 use pretty_assertions::assert_eq;
 use tokio::time::Duration;
@@ -226,18 +234,22 @@ async fn exit_watcher_waits_for_late_network_denial_before_classifying_end() -> 
 
     #[allow(deprecated)]
     let cwd = context.step_context.turn.cwd.clone().into();
-    spawn_exit_watcher(
-        Arc::clone(&process),
-        Arc::clone(&context.session),
-        Arc::clone(&context.step_context.turn),
-        context.call_id,
-        vec!["proof".to_string()],
+    spawn_exit_watcher(ExitWatcherParams {
+        process: Arc::clone(&process),
+        session_ref: Arc::clone(&context.session),
+        turn_ref: Arc::clone(&context.step_context.turn),
+        call_id: context.call_id,
+        command: vec!["proof".to_string()],
+        hook_command: "proof".to_string(),
         cwd,
-        /*process_id*/ 123,
+        process_id: 123,
         transcript,
-        Instant::now(),
-        Some(network_denial_monitor),
-    );
+        started_at: Instant::now(),
+        network_denial_monitor: Some(network_denial_monitor),
+        backgrounded: Arc::new(AtomicBool::new(false)),
+        notified: Arc::new(AtomicBool::new(false)),
+        output_file: None,
+    });
 
     let exited_at = Instant::now();
     exit_tx.send(0).expect("send exit");
@@ -339,4 +351,88 @@ async fn streaming_output_bounds_invalid_bytes_and_keeps_the_full_transcript() {
         transcript.lock().await.to_bytes_with_omission_marker(),
         expected_transcript
     );
+}
+
+#[tokio::test]
+async fn stall_watchdog_enqueues_statusless_notification_on_interactive_prompt()
+-> anyhow::Result<()> {
+    let StreamingOutputHarness {
+        process,
+        exit_tx,
+        context,
+        ..
+    } = streaming_output_harness().await?;
+
+    let dir = tempfile::tempdir()?;
+    let output_path = dir.path().join("proc-77.output");
+    let stats = Arc::new(DiskOutputStats::new());
+    let mut writer = DiskOutputWriter::new(
+        output_path.clone(),
+        Arc::clone(&stats),
+        /*max_bytes*/ 1024,
+    );
+    writer.append(b"Ready to apply changes? (y/n) ").await;
+    writer.flush().await;
+
+    let backgrounded = Arc::new(AtomicBool::new(true));
+    let notified = Arc::new(AtomicBool::new(false));
+    let backgrounded_notify = Arc::new(Notify::new());
+
+    // Prevent maybe_start_turn_for_pending_work from actually calling a real model in unit tests.
+    context.session.mark_interrupted();
+
+    spawn_stall_watchdog(StallWatchdogConfig {
+        process: Arc::clone(&process),
+        session_ref: Arc::clone(&context.session),
+        turn_ref: Arc::clone(&context.step_context.turn),
+        call_id: "call-stall".to_string(),
+        hook_command: "deploy.sh".to_string(),
+        process_id: 77,
+        tty: false,
+        output_file: output_path,
+        stats,
+        backgrounded,
+        notified,
+        backgrounded_notify,
+        check_interval: Duration::from_millis(10),
+        stall_threshold: Duration::from_millis(20),
+    });
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if context
+                .session
+                .input_queue
+                .has_pending_background_notifications(NotificationPriority::Next)
+                .await
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+
+    let drained = context
+        .session
+        .input_queue
+        .drain_background_notifications(NotificationPriority::Next)
+        .await;
+    assert_eq!(drained.len(), 1);
+    let crate::session::TurnInput::ResponseItem(envelope) = &drained[0] else {
+        panic!("expected ResponseItem");
+    };
+    let codex_protocol::models::ResponseItem::Message { content, .. } = &envelope.item else {
+        panic!("expected Message");
+    };
+    let codex_protocol::models::ContentItem::InputText { text } = &content[0] else {
+        panic!("expected InputText");
+    };
+    assert!(text.contains("<task-notification>"));
+    assert!(text.contains("<task-id>77</task-id>"));
+    assert!(!text.contains("<status>"));
+    assert!(text.contains("Ready to apply changes? (y/n)"));
+
+    let _ = exit_tx.send(0);
+    Ok(())
 }

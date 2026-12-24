@@ -591,6 +591,9 @@ pub(crate) struct ChatWidget {
     turn_lifecycle: TurnLifecycleState,
     task_complete_pending: bool,
     unified_exec_processes: Vec<UnifiedExecProcessSummary>,
+    /// Unified exec `call_id`s still blocking their initial foreground tool call
+    /// (eligible to be moved to the background via `Ctrl+B`).
+    foreground_unified_exec_calls: HashSet<String>,
     /// Tracks per-server MCP startup state while startup is in progress.
     ///
     /// The map is `Some(_)` from the first startup status update until the
@@ -1421,7 +1424,9 @@ impl ChatWidget {
     fn clean_background_terminals(&mut self) {
         self.submit_op(AppCommand::clean_background_terminals());
         self.unified_exec_processes.clear();
+        self.foreground_unified_exec_calls.clear();
         self.interrupted_unified_exec_calls.clear();
+        self.sync_background_tasks_footer_state();
         self.add_info_message(
             "Stopping all running terminals.".to_string(),
             /*hint*/ None,

@@ -336,6 +336,8 @@ pub struct ExecCommandToolOutput {
     pub truncation_policy: TruncationPolicy,
     pub max_output_tokens: Option<usize>,
     pub process_id: Option<i32>,
+    /// Persistent on-disk output path when a command is backgrounded or spilled.
+    pub output_file: Option<String>,
     pub exit_code: Option<i32>,
     pub original_token_count: Option<usize>,
     /// Bytes omitted by the output collection cap before model-facing truncation.
@@ -451,6 +453,10 @@ impl ExecCommandToolOutput {
 
         if let Some(process_id) = &self.process_id {
             sections.push(format!("Process running with session ID {process_id}"));
+        }
+
+        if let Some(output_file) = &self.output_file {
+            sections.push(format!("Output file: {output_file}"));
         }
 
         if let Some(original_token_count) = self.original_token_count {

@@ -44,6 +44,7 @@ mod apply_patch_serialization;
 #[cfg(not(target_os = "windows"))]
 mod approvals;
 mod audio_truncation;
+mod background_command_notifications;
 mod catalog_permission_messages;
 mod cli_stream;
 mod client;

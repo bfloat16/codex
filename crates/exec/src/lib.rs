@@ -34,6 +34,10 @@ use codex_app_server_protocol::ReviewTarget as ApiReviewTarget;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::Thread as AppServerThread;
+use codex_app_server_protocol::ThreadBackgroundTerminalsCleanParams;
+use codex_app_server_protocol::ThreadBackgroundTerminalsCleanResponse;
+use codex_app_server_protocol::ThreadBackgroundTerminalsListParams;
+use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
@@ -49,6 +53,7 @@ use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadSourceKind;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
 use codex_app_server_protocol::TurnInterruptParams;
@@ -1012,13 +1017,15 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 
     let (interrupt_tx, mut interrupt_rx) = mpsc::unbounded_channel::<()>();
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
+        while tokio::signal::ctrl_c().await.is_ok() {
             tracing::debug!("Keyboard interrupt");
-            let _ = interrupt_tx.send(());
+            if interrupt_tx.send(()).is_err() {
+                break;
+            }
         }
     });
 
-    let task_id = match initial_operation {
+    let mut task_id = match initial_operation {
         InitialOperation::ForkOnly => {
             request_shutdown(&client, &mut request_ids, &primary_thread_id_for_span)
                 .await
@@ -1101,12 +1108,15 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     };
     exec_span.record("turn.id", task_id.as_str());
 
-    // Run the loop until the task is complete.
+    // Run the loop until the task is complete (and any background commands have
+    // finished their automatic follow-up turns).
     // Track whether a fatal error was reported by the server so we can
     // exit with a non-zero status for automation-friendly signaling.
     let mut error_seen = false;
+    let mut user_interrupted = false;
     let mut interrupt_channel_open = true;
     let primary_thread_id_for_requests = primary_thread_id.to_string();
+    let mut owned_turn_ids = std::collections::HashSet::from([task_id.clone()]);
     loop {
         let server_event = tokio::select! {
             maybe_interrupt = interrupt_rx.recv(), if interrupt_channel_open => {
@@ -1114,7 +1124,10 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     interrupt_channel_open = false;
                     continue;
                 }
-                if let Err(err) = send_request_with_response::<TurnInterruptResponse>(
+                let already_interrupted = user_interrupted;
+                user_interrupted = true;
+                error_seen = true;
+                let interrupt_failed = send_request_with_response::<TurnInterruptResponse>(
                     &client,
                     ClientRequest::TurnInterrupt {
                         request_id: request_ids.next(),
@@ -1126,8 +1139,31 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     "turn/interrupt",
                 )
                 .await
-                {
-                    warn!("turn/interrupt failed: {err}");
+                .is_err();
+                // When idle between turns (waiting on background commands) or on a
+                // second Ctrl+C, clean up running background terminals and exit.
+                if interrupt_failed || already_interrupted {
+                    let _ = send_request_with_response::<ThreadBackgroundTerminalsCleanResponse>(
+                        &client,
+                        ClientRequest::ThreadBackgroundTerminalsClean {
+                            request_id: request_ids.next(),
+                            params: ThreadBackgroundTerminalsCleanParams {
+                                thread_id: primary_thread_id_for_requests.clone(),
+                            },
+                        },
+                        "thread/backgroundTerminals/clean",
+                    )
+                    .await;
+                    if let Err(err) = request_shutdown(
+                        &client,
+                        &mut request_ids,
+                        &primary_thread_id_for_requests,
+                    )
+                    .await
+                    {
+                        warn!("thread/unsubscribe failed during interrupt shutdown: {err}");
+                    }
+                    break;
                 }
                 continue;
             }
@@ -1144,6 +1180,16 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             }
             InProcessServerEvent::ServerNotification(notification) => {
                 let mut notification = *notification;
+                if let ServerNotification::TurnStarted(payload) = &notification
+                    && payload.thread_id == primary_thread_id_for_requests
+                    && payload.turn.id != task_id
+                {
+                    // Follow-up turn automatically started (e.g., when a
+                    // background command completed after the previous turn).
+                    task_id = payload.turn.id.clone();
+                    owned_turn_ids.insert(task_id.clone());
+                    exec_span.record("turn.id", task_id.as_str());
+                }
                 if let ServerNotification::Error(payload) = &notification {
                     if payload.thread_id == primary_thread_id_for_requests
                         && payload.turn_id == task_id
@@ -1167,6 +1213,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     &notification,
                     &primary_thread_id_for_requests,
                     &task_id,
+                    &owned_turn_ids,
                 ) {
                     maybe_backfill_turn_completed_items(
                         config.ephemeral,
@@ -1179,6 +1226,17 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     match event_processor.process_server_notification(notification) {
                         CodexStatus::Running => {}
                         CodexStatus::InitiateShutdown => {
+                            if !error_seen
+                                && !user_interrupted
+                                && has_pending_background_work(
+                                    &client,
+                                    &mut request_ids,
+                                    &primary_thread_id_for_requests,
+                                )
+                                .await
+                            {
+                                continue;
+                            }
                             if let Err(err) = request_shutdown(
                                 &client,
                                 &mut request_ids,
@@ -1478,6 +1536,7 @@ fn should_process_notification(
     notification: &ServerNotification,
     thread_id: &str,
     turn_id: &str,
+    owned_turn_ids: &std::collections::HashSet<String>,
 ) -> bool {
     match notification {
         ServerNotification::ConfigWarning(_) | ServerNotification::DeprecationNotice(_) => true,
@@ -1508,7 +1567,9 @@ fn should_process_notification(
                     .is_none_or(|candidate| candidate == turn_id)
         }
         ServerNotification::ItemCompleted(notification) => {
-            notification.thread_id == thread_id && notification.turn_id == turn_id
+            notification.thread_id == thread_id
+                && (notification.turn_id == turn_id
+                    || owned_turn_ids.contains(&notification.turn_id))
         }
         ServerNotification::ItemStarted(notification) => {
             notification.thread_id == thread_id && notification.turn_id == turn_id
@@ -1536,6 +1597,50 @@ fn should_process_notification(
         }
         _ => false,
     }
+}
+
+/// Returns `true` when the thread still has running background terminals or an
+/// automatically started follow-up turn already active.
+async fn has_pending_background_work(
+    client: &InProcessAppServerClient,
+    request_ids: &mut RequestIdSequencer,
+    thread_id: &str,
+) -> bool {
+    let terminals = send_request_with_response::<ThreadBackgroundTerminalsListResponse>(
+        client,
+        ClientRequest::ThreadBackgroundTerminalsList {
+            request_id: request_ids.next(),
+            params: ThreadBackgroundTerminalsListParams {
+                thread_id: thread_id.to_string(),
+                cursor: None,
+                limit: Some(1),
+            },
+        },
+        "thread/backgroundTerminals/list",
+    )
+    .await;
+    if let Ok(response) = terminals
+        && !response.data.is_empty()
+    {
+        return true;
+    }
+
+    let thread = send_request_with_response::<ThreadReadResponse>(
+        client,
+        ClientRequest::ThreadRead {
+            request_id: request_ids.next(),
+            params: ThreadReadParams {
+                thread_id: thread_id.to_string(),
+                include_turns: false,
+            },
+        },
+        "thread/read",
+    )
+    .await;
+    matches!(
+        thread,
+        Ok(response) if matches!(response.thread.status, ThreadStatus::Active { .. })
+    )
 }
 
 async fn maybe_backfill_turn_completed_items(

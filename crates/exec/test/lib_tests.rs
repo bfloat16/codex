@@ -267,6 +267,7 @@ fn lagged_event_warning_message_is_explicit() {
 fn runtime_warnings_are_filtered_to_the_primary_thread() {
     let primary_thread_id = "thread-1";
     let turn_id = "turn-1";
+    let owned_turn_ids = std::collections::HashSet::from([turn_id.to_string()]);
     let outcomes = [
         codex_app_server_protocol::WarningNotification {
             thread_id: None,
@@ -286,6 +287,7 @@ fn runtime_warnings_are_filtered_to_the_primary_thread() {
             &ServerNotification::Warning(warning),
             primary_thread_id,
             turn_id,
+            &owned_turn_ids,
         )
     });
 
@@ -309,7 +311,9 @@ fn runtime_warnings_are_filtered_to_the_primary_thread() {
             ..recovery
         }),
     ]
-    .map(|notification| should_process_notification(&notification, primary_thread_id, turn_id));
+    .map(|notification| {
+        should_process_notification(&notification, primary_thread_id, turn_id, &owned_turn_ids)
+    });
 
     assert_eq!(outcomes, [true, true, false, false]);
 }

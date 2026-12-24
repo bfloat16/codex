@@ -25,8 +25,10 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
 
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -36,6 +38,7 @@ use codex_utils_path_uri::PathUri;
 use rand::Rng;
 use rand::rng;
 use tokio::sync::Mutex;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::sandboxing::SandboxPermissions;
@@ -47,6 +50,7 @@ use crate::shell::ShellType;
 use crate::tools::network_approval::DeferredNetworkApproval;
 
 mod async_watcher;
+mod disk_output;
 mod errors;
 mod head_tail_buffer;
 mod oneshot;
@@ -54,7 +58,9 @@ mod process;
 mod process_manager;
 mod process_state;
 mod shell_snapshot;
+mod stall_watchdog;
 mod stdin_approval;
+mod timeout;
 
 pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
     process_manager::set_deterministic_process_ids_for_tests(enabled);
@@ -68,14 +74,23 @@ pub(crate) use process::SpawnLifecycleHandle;
 pub(crate) use process::UnifiedExecProcess;
 pub(crate) use stdin_approval::TerminalPermissions;
 pub(crate) use stdin_approval::TerminalSandboxSource;
+pub(crate) use timeout::DEFAULT_EXEC_TIMEOUT_MS as BACKGROUND_TERMINAL_WAIT_TIME_MS;
+pub(crate) use timeout::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
+#[cfg(test)]
+pub(crate) use timeout::MAX_YIELD_TIME_MS;
+pub(crate) use timeout::MIN_EMPTY_YIELD_TIME_MS;
+#[cfg(all(test, not(windows)))]
+pub(crate) use timeout::MIN_YIELD_TIME_MS;
+pub(crate) use timeout::TimeoutAction;
+#[cfg(test)]
+pub(crate) use timeout::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS;
+pub(crate) use timeout::default_exec_timeout_ms;
+pub(crate) use timeout::format_timeout_duration;
+pub(crate) use timeout::is_background_tasks_disabled;
+pub(crate) use timeout::max_exec_timeout_ms;
+pub(crate) use timeout::resolve_exec_yield_time_ms;
+pub(crate) use timeout::resolve_write_stdin_yield_time_ms;
 
-pub(crate) const MIN_YIELD_TIME_MS: u64 = 250;
-pub(crate) const WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS: u64 = 10_000;
-// Minimum yield time for an empty `write_stdin`.
-pub(crate) const MIN_EMPTY_YIELD_TIME_MS: u64 = 5_000;
-pub(crate) const BACKGROUND_TERMINAL_WAIT_TIME_MS: u64 = 120_000;
-pub(crate) const MAX_YIELD_TIME_MS: u64 = 30_000;
-pub(crate) const DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS: u64 = 300_000;
 pub(crate) const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 pub(crate) const UNIFIED_EXEC_OUTPUT_MAX_BYTES: usize = 1024 * 1024; // 1 MiB
 pub(crate) const UNIFIED_EXEC_OUTPUT_MAX_TOKENS: usize = UNIFIED_EXEC_OUTPUT_MAX_BYTES / 4;
@@ -111,6 +126,8 @@ pub(crate) struct ExecCommandRequest {
     pub hook_command: String,
     pub process_id: i32,
     pub yield_time_ms: u64,
+    pub run_in_background: bool,
+    pub timeout_action: TimeoutAction,
     pub max_output_tokens: Option<usize>,
     pub cwd: PathUri,
     pub sandbox_cwd: PathUri,
@@ -161,7 +178,6 @@ impl ProcessStore {
 
 pub(crate) struct UnifiedExecProcessManager {
     process_store: Mutex<ProcessStore>,
-    background_poll_counts: Mutex<HashMap<i32, u32>>,
     max_write_stdin_yield_time_ms: u64,
 }
 
@@ -169,7 +185,6 @@ impl UnifiedExecProcessManager {
     pub(crate) fn new(max_write_stdin_yield_time_ms: u64) -> Self {
         Self {
             process_store: Mutex::new(ProcessStore::default()),
-            background_poll_counts: Mutex::new(HashMap::new()),
             max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
                 .max(MIN_EMPTY_YIELD_TIME_MS),
         }
@@ -187,7 +202,14 @@ struct ProcessEntry {
     call_id: String,
     process_id: i32,
     cwd: PathUri,
-    initial_exec_command_active: Arc<std::sync::atomic::AtomicBool>,
+    can_background: bool,
+    initial_exec_command_active: Arc<AtomicBool>,
+    user_background_requested: Arc<AtomicBool>,
+    user_background_notify: Arc<Notify>,
+    backgrounded: Arc<AtomicBool>,
+    notified: Arc<AtomicBool>,
+    backgrounded_notify: Arc<Notify>,
+    output_file: Option<PathBuf>,
     hook_command: String,
     tty: bool,
     environment_id: String,
@@ -197,17 +219,9 @@ struct ProcessEntry {
     last_used: tokio::time::Instant,
 }
 
+#[cfg(test)]
 pub(crate) fn clamp_yield_time(yield_time_ms: u64) -> u64 {
-    let yield_time_ms = if cfg!(windows) {
-        yield_time_ms.max(WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS)
-    } else {
-        yield_time_ms
-    };
-    yield_time_ms.clamp(MIN_YIELD_TIME_MS, MAX_YIELD_TIME_MS)
-}
-
-fn background_poll_yield_time_ms(_consecutive_polls: u32, max_yield_time_ms: u64) -> u64 {
-    BACKGROUND_TERMINAL_WAIT_TIME_MS.min(max_yield_time_ms)
+    resolve_exec_yield_time_ms(Some(yield_time_ms), /*tty*/ true)
 }
 
 pub(crate) fn resolve_max_tokens(max_tokens: Option<usize>) -> usize {

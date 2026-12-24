@@ -257,6 +257,8 @@ impl ChatWidget {
         if reason == TurnAbortReason::Interrupted {
             self.unified_exec_processes.clear();
         }
+        self.foreground_unified_exec_calls.clear();
+        self.sync_background_tasks_footer_state();
         let send_pending_steers_immediately =
             self.input_queue.submit_pending_steers_after_interrupt;
         self.input_queue.submit_pending_steers_after_interrupt = false;

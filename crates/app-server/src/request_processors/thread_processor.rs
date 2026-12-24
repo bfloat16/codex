@@ -802,6 +802,15 @@ impl ThreadRequestProcessor {
             .map(|response| Some(response.into()))
     }
 
+    pub(crate) async fn thread_background_terminals_background(
+        &self,
+        params: ThreadBackgroundTerminalsBackgroundParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.thread_background_terminals_background_inner(params)
+            .await
+            .map(|response| Some(response.into()))
+    }
+
     pub(crate) async fn thread_rollback(
         &self,
         request_id: &ConnectionRequestId,
@@ -2471,6 +2480,17 @@ impl ThreadRequestProcessor {
         let (_, thread) = self.load_thread(&thread_id).await?;
         let terminated = thread.terminate_background_terminal(process_id).await;
         Ok(ThreadBackgroundTerminalsTerminateResponse { terminated })
+    }
+
+    async fn thread_background_terminals_background_inner(
+        &self,
+        params: ThreadBackgroundTerminalsBackgroundParams,
+    ) -> Result<ThreadBackgroundTerminalsBackgroundResponse, JSONRPCErrorError> {
+        let ThreadBackgroundTerminalsBackgroundParams { thread_id } = params;
+        let (_, thread) = self.load_thread(&thread_id).await?;
+        let backgrounded =
+            u32::try_from(thread.background_foreground_terminals().await).unwrap_or(u32::MAX);
+        Ok(ThreadBackgroundTerminalsBackgroundResponse { backgrounded })
     }
 
     async fn thread_shell_command_inner(

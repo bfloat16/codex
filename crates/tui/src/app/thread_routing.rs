@@ -892,6 +892,14 @@ impl App {
                     .await?;
                 Ok(true)
             }
+            AppCommand::BackgroundForegroundCommands => {
+                let backgrounded = app_server
+                    .thread_background_terminals_background(thread_id)
+                    .await?;
+                self.chat_widget
+                    .on_foreground_commands_backgrounded(backgrounded);
+                Ok(true)
+            }
             AppCommand::RunUserShellCommand { command } => {
                 app_server
                     .thread_shell_command(thread_id, command.to_string())

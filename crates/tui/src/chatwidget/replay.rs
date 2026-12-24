@@ -144,6 +144,7 @@ impl ChatWidget {
                 questions,
                 ..
             } => {
+                self.clear_foreground_unified_exec_calls();
                 self.on_agent_message_item_completed(
                     AgentMessageItem {
                         id,

@@ -38,6 +38,8 @@ pub(crate) struct ExecCommandArgs {
     #[serde(default)]
     timeout_ms: Option<u64>,
     #[serde(default)]
+    run_in_background: bool,
+    #[serde(default)]
     max_output_tokens: Option<usize>,
     #[serde(default)]
     sandbox_permissions: Option<SandboxPermissions>,
@@ -57,10 +59,6 @@ struct ExecCommandEnvironmentArgs {
     // resolved against the selected environment cwd, not the process cwd.
     #[serde(default)]
     workdir: Option<String>,
-}
-
-fn default_write_stdin_yield_time_ms() -> u64 {
-    250
 }
 
 fn default_tty() -> bool {

@@ -96,6 +96,8 @@ struct ParsedUnifiedExecOutput {
     chunk_id: Option<String>,
     wall_time_seconds: f64,
     process_id: Option<String>,
+    #[allow(dead_code)]
+    output_file: Option<String>,
     exit_code: Option<i32>,
     original_token_count: Option<usize>,
     output: String,
@@ -110,6 +112,7 @@ fn parse_unified_exec_output(raw: &str) -> Result<ParsedUnifiedExecOutput> {
             r#"Wall time: (?P<wall_time>-?\d+(?:\.\d+)?) seconds\n"#,
             r#"(?:Process exited with code (?P<exit_code>-?\d+)\n)?"#,
             r#"(?:Process running with session ID (?P<process_id>-?\d+)\n)?"#,
+            r#"(?:Output file: (?P<output_file>[^\n]+)\n)?"#,
             r#"(?:Original token count: (?P<original_token_count>\d+)\n)?"#,
             r#"Output:\n?(?P<output>.*)$"#,
         ))
@@ -146,6 +149,10 @@ fn parse_unified_exec_output(raw: &str) -> Result<ParsedUnifiedExecOutput> {
         .name("process_id")
         .map(|value| value.as_str().to_string());
 
+    let output_file = captures
+        .name("output_file")
+        .map(|value| value.as_str().to_string());
+
     let original_token_count = captures
         .name("original_token_count")
         .map(|value| {
@@ -166,6 +173,7 @@ fn parse_unified_exec_output(raw: &str) -> Result<ParsedUnifiedExecOutput> {
         chunk_id,
         wall_time_seconds,
         process_id,
+        output_file,
         exit_code,
         original_token_count,
         output,

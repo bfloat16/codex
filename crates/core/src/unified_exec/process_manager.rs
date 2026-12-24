@@ -3,9 +3,12 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+use tokio::sync::Notify;
+use tokio::sync::mpsc;
 use tokio::sync::watch;
 use tokio::time::Duration;
 use tokio::time::Instant;
@@ -43,31 +46,38 @@ use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::BACKGROUND_TERMINAL_WAIT_TIME_MS;
-use crate::unified_exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 use crate::unified_exec::ExecCommandRequest;
 use crate::unified_exec::MAX_UNIFIED_EXEC_PROCESSES;
-use crate::unified_exec::MAX_YIELD_TIME_MS;
-use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
-use crate::unified_exec::MIN_YIELD_TIME_MS;
 use crate::unified_exec::ProcessEntry;
 use crate::unified_exec::ProcessStore;
+use crate::unified_exec::TimeoutAction;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::WriteStdinInteractionEvent;
 use crate::unified_exec::WriteStdinRequest;
+use crate::unified_exec::async_watcher::ExitWatcherParams;
 use crate::unified_exec::async_watcher::emit_exec_end_for_unified_exec;
 use crate::unified_exec::async_watcher::emit_failed_exec_end_for_unified_exec;
 use crate::unified_exec::async_watcher::spawn_exit_watcher;
 use crate::unified_exec::async_watcher::start_streaming_output;
-use crate::unified_exec::background_poll_yield_time_ms;
-use crate::unified_exec::clamp_yield_time;
+use crate::unified_exec::disk_output::DiskOutputStats;
+use crate::unified_exec::disk_output::DiskOutputWriter;
+use crate::unified_exec::disk_output::MAX_TASK_OUTPUT_BYTES;
+use crate::unified_exec::disk_output::ensure_task_output_file;
+use crate::unified_exec::disk_output::remove_task_output_file;
+use crate::unified_exec::disk_output::spawn_disk_output_task;
+use crate::unified_exec::disk_output::task_output_path;
+use crate::unified_exec::format_timeout_duration;
 use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::head_tail_buffer::HeadTailBuffer;
 use crate::unified_exec::process::OutputHandles;
 use crate::unified_exec::process::SpawnLifecycleHandle;
 use crate::unified_exec::process::UnifiedExecProcess;
+use crate::unified_exec::resolve_write_stdin_yield_time_ms;
 use crate::unified_exec::shell_snapshot::shell_snapshot_request;
+use crate::unified_exec::stall_watchdog::StallWatchdogConfig;
+use crate::unified_exec::stall_watchdog::spawn_stall_watchdog;
 use codex_network_proxy::NetworkPolicyDecider;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
@@ -458,10 +468,94 @@ impl UnifiedExecProcessManager {
             }
             entry
         };
-        self.background_poll_counts.lock().await.remove(&process_id);
         if let Some(entry) = removed {
+            entry.notified.store(true, Ordering::Release);
             unregister_network_approval_for_entry(&entry).await;
         }
+    }
+
+    /// Removes a process entry that exited in the background once its exit
+    /// watcher has taken ownership of notification delivery.
+    pub(crate) async fn remove_exited_process(
+        &self,
+        process_id: i32,
+        expected: &Arc<UnifiedExecProcess>,
+    ) {
+        let removed = {
+            let mut store = self.process_store.lock().await;
+            let matches = store
+                .processes
+                .get(&process_id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.process, expected));
+            if matches {
+                store.remove(process_id)
+            } else {
+                None
+            }
+        };
+        if let Some(entry) = removed {
+            // `spawn_exit_watcher` already awaited `network_denial_monitor`, so
+            // finish without sleeping a second late-denial grace window.
+            let session = entry.session.upgrade();
+            let _ = finish_deferred_network_approval_for_session(
+                session.as_ref(),
+                entry.network_approval.clone(),
+            )
+            .await;
+        }
+    }
+
+    /// Removes any exited backgrounded entries whose notifications have already
+    /// been drained into a follow-up turn.
+    pub(crate) async fn purge_exited_notified_processes(&self) {
+        let removed: Vec<ProcessEntry> = {
+            let mut store = self.process_store.lock().await;
+            let to_remove: Vec<i32> = store
+                .processes
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.process.has_exited() && entry.notified.load(Ordering::Acquire)
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            let mut removed = Vec::with_capacity(to_remove.len());
+            for id in to_remove {
+                if let Some(entry) = store.remove(id) {
+                    removed.push(entry);
+                }
+            }
+            removed
+        };
+        for entry in removed {
+            let session = entry.session.upgrade();
+            let _ = finish_deferred_network_approval_for_session(
+                session.as_ref(),
+                entry.network_approval.clone(),
+            )
+            .await;
+        }
+    }
+
+    /// Moves any actively waiting foreground `exec_command` calls into the
+    /// background without terminating their child processes, returning how many
+    /// commands were newly backgrounded.
+    pub(crate) async fn background_foreground_processes(&self) -> usize {
+        if crate::unified_exec::is_background_tasks_disabled() {
+            return 0;
+        }
+        let store = self.process_store.lock().await;
+        let mut backgrounded_count = 0;
+        for entry in store.processes.values() {
+            if entry.can_background
+                && entry.initial_exec_command_active.load(Ordering::Acquire)
+                && !entry.process.has_exited()
+                && !entry.user_background_requested.swap(true, Ordering::AcqRel)
+            {
+                entry.user_background_notify.notify_waiters();
+                backgrounded_count += 1;
+            }
+        }
+        backgrounded_count
     }
 
     pub(crate) async fn exec_command(
@@ -508,6 +602,40 @@ impl UnifiedExecProcessManager {
         });
 
         let transcript = Arc::new(tokio::sync::Mutex::new(HeadTailBuffer::default()));
+        let output_file_path = task_output_path(
+            context.step_context.turn.config.codex_home.as_path(),
+            &context.session.session_id().to_string(),
+            request.process_id,
+            &context.call_id,
+        );
+        let disk_stats = Arc::new(DiskOutputStats::new());
+        let backgrounded = Arc::new(AtomicBool::new(
+            request.run_in_background
+                && completion.is_none()
+                && request.timeout_action == TimeoutAction::AutoBackground,
+        ));
+        let notified = Arc::new(AtomicBool::new(false));
+        let backgrounded_notify = Arc::new(Notify::new());
+
+        // Attach the lossless disk writer before anything else so early output
+        // produced during spawn's grace window is preserved from byte 0.
+        let (disk_tx, disk_rx) = mpsc::unbounded_channel();
+        let (disk_drained, disk_drained_notify) = process.disk_drained_signal();
+        spawn_disk_output_task(
+            disk_rx,
+            DiskOutputWriter::new(
+                output_file_path.clone(),
+                Arc::clone(&disk_stats),
+                MAX_TASK_OUTPUT_BYTES,
+            ),
+            Arc::clone(&backgrounded),
+            Arc::clone(&backgrounded_notify),
+            Arc::clone(&process),
+            disk_drained,
+            disk_drained_notify,
+        );
+        process.attach_disk_sink(disk_tx);
+
         let event_ctx = ToolEventCtx::new(
             context.session.as_ref(),
             context.step_context.turn.as_ref(),
@@ -524,26 +652,38 @@ impl UnifiedExecProcessManager {
 
         start_streaming_output(&process, context, Arc::clone(&transcript));
         let start = Instant::now();
+        let can_background =
+            completion.is_none() && request.timeout_action == TimeoutAction::AutoBackground;
+        let user_background_requested = Arc::new(AtomicBool::new(false));
+        let user_background_notify = Arc::new(Notify::new());
         // Register before waiting so turn interruption can terminate every live process.
         let process_started_alive = !process.has_exited() && process.exit_code().is_none();
         let _initial_exec_command_guard = if process_started_alive {
             let initial_exec_command_active = Arc::new(AtomicBool::new(true));
-            self.store_process(
-                Arc::clone(&process),
+            self.store_process(StoreProcessParams {
+                process: Arc::clone(&process),
                 context,
-                &request.command,
-                request.hook_command.clone(),
-                cwd.clone(),
-                request.turn_environment.selection.environment_id.clone(),
+                command: &request.command,
+                hook_command: request.hook_command.clone(),
+                cwd: cwd.clone(),
+                environment_id: request.turn_environment.selection.environment_id.clone(),
                 permissions,
-                start,
-                request.process_id,
-                request.tty,
-                deferred_network_approval.clone(),
+                started_at: start,
+                process_id: request.process_id,
+                tty: request.tty,
+                network_approval: deferred_network_approval.clone(),
                 network_denial_monitor,
-                Arc::clone(&transcript),
-                Arc::clone(&initial_exec_command_active),
-            )
+                transcript: Arc::clone(&transcript),
+                can_background,
+                initial_exec_command_active: Arc::clone(&initial_exec_command_active),
+                user_background_requested: Arc::clone(&user_background_requested),
+                user_background_notify: Arc::clone(&user_background_notify),
+                backgrounded: Arc::clone(&backgrounded),
+                notified: Arc::clone(&notified),
+                backgrounded_notify: Arc::clone(&backgrounded_notify),
+                output_file: Some(output_file_path.clone()),
+                disk_stats: Arc::clone(&disk_stats),
+            })
             .await;
             InitialExecCommandGuard {
                 active: Some(initial_exec_command_active),
@@ -554,24 +694,47 @@ impl UnifiedExecProcessManager {
 
         if context.cancellation_token.is_cancelled() {
             // Cancellation can race process registration and the session-wide cleanup sweep.
+            notified.store(true, Ordering::Release);
             process.terminate_confirmed().await?;
+            process.wait_for_disk_drained().await;
+            remove_task_output_file(&output_file_path).await;
             self.release_process_id(request.process_id).await;
             return Err(UnifiedExecError::process_failed(
                 "Command interrupted".into(),
             ));
         }
-        let yield_time_ms = if request.tty {
-            clamp_yield_time(request.yield_time_ms)
-        } else {
-            request.yield_time_ms.clamp(
-                if cfg!(windows) {
-                    super::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-                } else {
-                    MIN_YIELD_TIME_MS
-                },
-                BACKGROUND_TERMINAL_WAIT_TIME_MS,
-            )
-        };
+
+        // Explicit `run_in_background`: return immediately with task metadata while
+        // the exit watcher and stall watchdog manage the running command.
+        if request.run_in_background
+            && completion.is_none()
+            && request.timeout_action == TimeoutAction::AutoBackground
+            && process_started_alive
+        {
+            ensure_task_output_file(&output_file_path).await;
+            backgrounded_notify.notify_waiters();
+            return Ok(ExecCommandToolOutput {
+                event_call_id: context.call_id.clone(),
+                chunk_id: generate_chunk_id(),
+                wall_time: Instant::now().saturating_duration_since(start),
+                raw_output: Vec::new(),
+                truncation_policy: context
+                    .step_context
+                    .turn
+                    .model_info()
+                    .truncation_policy
+                    .into(),
+                max_output_tokens: request.max_output_tokens,
+                process_id: Some(request.process_id),
+                output_file: Some(output_file_path.display().to_string()),
+                exit_code: None,
+                original_token_count: Some(0),
+                output_omitted_bytes: None,
+                hook_command: Some(request.hook_command.clone()),
+            });
+        }
+
+        let yield_time_ms = request.yield_time_ms;
         // For the initial exec_command call, we both stream output to events
         // (via start_streaming_output above) and collect a snapshot here for
         // the tool response body.
@@ -585,7 +748,7 @@ impl UnifiedExecProcessManager {
         if completion.is_none()
             && !request.tty
             && process_started_alive
-            && yield_time_ms == BACKGROUND_TERMINAL_WAIT_TIME_MS
+            && yield_time_ms >= BACKGROUND_TERMINAL_WAIT_TIME_MS
         {
             context
                 .session
@@ -599,16 +762,25 @@ impl UnifiedExecProcessManager {
                 )
                 .await;
         }
-        let collected_output = Self::collect_output_until_deadline(
+        let background_signal = can_background.then_some((
+            user_background_requested.as_ref(),
+            user_background_notify.as_ref(),
+        ));
+        let collected_output = Self::collect_output_until_deadline_or_background(
             process.output_handles(),
             Some(context.session.subscribe_elicitation_pause_state()),
             deadline,
+            background_signal,
         )
         .await;
-        if let Some(completion) = completion.as_mut()
-            && !process.has_exited()
-        {
-            completion.timed_out = true;
+        let kill_on_timeout = completion.is_some() || request.timeout_action == TimeoutAction::Kill;
+        let mut killed_for_timeout = false;
+        if kill_on_timeout && !process.has_exited() {
+            killed_for_timeout = true;
+            notified.store(true, Ordering::Release);
+            if let Some(completion) = completion.as_mut() {
+                completion.timed_out = true;
+            }
             process.mark_timed_out();
             if let Err(err) = process.terminate_confirmed().await {
                 process.fail_and_terminate(err.to_string());
@@ -621,13 +793,23 @@ impl UnifiedExecProcessManager {
         ))
         .unwrap_or(usize::MAX);
         let output_omitted_bytes = NonZeroUsize::new(collected_output.omitted_bytes());
-        let collected = collected_output.to_bytes_with_omission_marker();
+        let mut collected = collected_output.to_bytes_with_omission_marker();
+        if killed_for_timeout && completion.is_none() {
+            let notice = format!(
+                "Command timed out after {}\n",
+                format_timeout_duration(wait)
+            );
+            let mut prefixed = notice.into_bytes();
+            prefixed.extend_from_slice(&collected);
+            collected = prefixed;
+        }
         let text = String::from_utf8_lossy(&collected).to_string();
         let chunk_id = generate_chunk_id();
         if deferred_network_approval
             .as_ref()
             .is_some_and(DeferredNetworkApproval::is_cancelled)
         {
+            notified.store(true, Ordering::Release);
             let message = network_denial_message_for_session(
                 Some(&context.session),
                 deferred_network_approval.take(),
@@ -648,6 +830,7 @@ impl UnifiedExecProcessManager {
             return Err(fail_process_with_message(process.as_ref(), message));
         }
         if let Some(message) = process.failure_message() {
+            notified.store(true, Ordering::Release);
             let finish_result = finish_deferred_network_approval_for_session(
                 Some(&context.session),
                 deferred_network_approval.take(),
@@ -671,13 +854,39 @@ impl UnifiedExecProcessManager {
             return Err(UnifiedExecError::process_failed(message));
         }
         let process_id = request.process_id;
-        let (response_process_id, exit_code) = if process_started_alive {
-            match self.refresh_process_state(process_id).await {
+        let auto_background_if_alive =
+            completion.is_none() && request.timeout_action == TimeoutAction::AutoBackground;
+        let (response_process_id, exit_code, response_output_file) = if process_started_alive {
+            // Serialize with `spawn_exit_watcher` via `interaction_lock` so the
+            // transition to backgrounded vs foreground-completed is race-free.
+            let _interaction_guard = process.interaction_lock().lock_owned().await;
+            match self
+                .refresh_process_state(process_id, auto_background_if_alive)
+                .await
+            {
                 ProcessStatus::Alive {
                     exit_code,
                     process_id,
+                    output_file,
                     ..
-                } => (Some(process_id), exit_code),
+                } => {
+                    if let Some(path) = output_file.as_deref() {
+                        ensure_task_output_file(path).await;
+                    }
+                    if can_background
+                        && !request.run_in_background
+                        && user_background_requested.load(Ordering::Acquire)
+                    {
+                        let mut prefixed = b"Command was moved to background by user.\n".to_vec();
+                        prefixed.extend_from_slice(&collected);
+                        collected = prefixed;
+                    }
+                    (
+                        Some(process_id),
+                        exit_code,
+                        output_file.map(|path| path.display().to_string()),
+                    )
+                }
                 ProcessStatus::Exited { exit_code, entry } => {
                     if let Err(message) =
                         finish_deferred_network_approval_after_process_exit_for_session(
@@ -688,10 +897,7 @@ impl UnifiedExecProcessManager {
                     {
                         return Err(fail_process_with_message(entry.process.as_ref(), message));
                     }
-                    if !completion
-                        .as_ref()
-                        .is_some_and(|completion| completion.timed_out)
-                    {
+                    if !killed_for_timeout {
                         process
                             .check_for_sandbox_denial_with_text(&text)
                             .await
@@ -702,7 +908,16 @@ impl UnifiedExecProcessManager {
                                 )
                             })?;
                     }
-                    (None, exit_code)
+                    let kept_output_file = if completion.is_none() && output_omitted_bytes.is_some()
+                    {
+                        process.wait_for_disk_drained().await;
+                        entry.output_file.map(|path| path.display().to_string())
+                    } else {
+                        process.wait_for_disk_drained().await;
+                        remove_task_output_file(&output_file_path).await;
+                        None
+                    };
+                    (None, exit_code, kept_output_file)
                 }
                 ProcessStatus::Unknown => {
                     return Err(UnifiedExecError::UnknownProcessId { process_id });
@@ -711,6 +926,11 @@ impl UnifiedExecProcessManager {
         } else {
             // Short-lived command: emit the completed command item immediately
             // using the same helper as the background watcher.
+            notified.store(true, Ordering::Release);
+            process.wait_for_disk_drained().await;
+            if completion.is_some() || output_omitted_bytes.is_none() {
+                remove_task_output_file(&output_file_path).await;
+            }
             let finish_result = finish_deferred_network_approval_after_process_exit_for_session(
                 Some(&context.session),
                 deferred_network_approval.take(),
@@ -755,7 +975,9 @@ impl UnifiedExecProcessManager {
                 .map_err(|err| {
                     err.with_output_collection_metadata(original_token_count, output_omitted_bytes)
                 })?;
-            (None, exit_code)
+            let kept_output_file = (completion.is_none() && output_omitted_bytes.is_some())
+                .then(|| output_file_path.display().to_string());
+            (None, exit_code, kept_output_file)
         };
 
         let response = ExecCommandToolOutput {
@@ -771,6 +993,7 @@ impl UnifiedExecProcessManager {
                 .into(),
             max_output_tokens: request.max_output_tokens,
             process_id: response_process_id,
+            output_file: response_output_file,
             exit_code,
             original_token_count: Some(original_token_count),
             output_omitted_bytes,
@@ -923,7 +1146,11 @@ impl UnifiedExecProcessManager {
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                     Err(err) => {
-                        let status = self.refresh_process_state(process_id).await;
+                        let status = self
+                            .refresh_process_state(
+                                process_id, /*mark_backgrounded_if_alive*/ false,
+                            )
+                            .await;
                         if matches!(status, ProcessStatus::Exited { .. }) {
                             status_after_write = Some(status);
                         } else if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
@@ -938,16 +1165,11 @@ impl UnifiedExecProcessManager {
             }
         }
 
-        let yield_time_ms = {
-            // Empty polls use configurable background timeout bounds. Non-empty
-            // writes keep a fixed max cap so interactive stdin remains responsive.
-            let time_ms = request.yield_time_ms.max(MIN_YIELD_TIME_MS);
-            if request.input.is_empty() {
-                time_ms.clamp(MIN_EMPTY_YIELD_TIME_MS, self.max_write_stdin_yield_time_ms)
-            } else {
-                time_ms.min(MAX_YIELD_TIME_MS)
-            }
-        };
+        let yield_time_ms = resolve_write_stdin_yield_time_ms(
+            Some(request.yield_time_ms),
+            request.input.is_empty(),
+            self.max_write_stdin_yield_time_ms,
+        );
         let start = Instant::now();
         let deadline = start + Duration::from_millis(yield_time_ms);
         let collected_output =
@@ -984,33 +1206,41 @@ impl UnifiedExecProcessManager {
             return Err(UnifiedExecError::process_failed(message));
         }
 
-        // After polling, refresh_process_state tells us whether the PTY is
+        // After polling, refresh_process_state tells us whether the process is
         // still alive or has exited and been removed from the store; we thread
         // that through so the handler can tag or suppress TerminalInteraction
         // with an appropriate process_id and exit_code.
         let status = if let Some(status) = status_after_write {
             status
         } else {
-            self.refresh_process_state(process_id).await
+            self.refresh_process_state(process_id, /*mark_backgrounded_if_alive*/ false)
+                .await
         };
-        let (process_id, exit_code, event_call_id) = match status {
+        let (process_id, exit_code, event_call_id, output_file) = match status {
             ProcessStatus::Alive {
                 exit_code,
                 call_id,
                 process_id,
-            } => (Some(process_id), exit_code, call_id),
+                output_file,
+            } => (
+                Some(process_id),
+                exit_code,
+                call_id,
+                output_file.map(|path| path.display().to_string()),
+            ),
             ProcessStatus::Exited { exit_code, entry } => {
                 let call_id = entry.call_id.clone();
+                let output_file = entry.output_file.as_ref().map(|p| p.display().to_string());
                 if let Err(message) =
                     finish_network_approval_after_process_exit_for_entry(&entry).await
                 {
                     return Err(fail_process_with_message(entry.process.as_ref(), message));
                 }
-                (None, exit_code, call_id)
+                (None, exit_code, call_id, output_file)
             }
             ProcessStatus::Unknown => {
                 if process.has_exited() {
-                    (None, process.exit_code(), call_id)
+                    (None, process.exit_code(), call_id, None)
                 } else {
                     return Err(UnifiedExecError::UnknownProcessId {
                         process_id: request.process_id,
@@ -1027,6 +1257,7 @@ impl UnifiedExecProcessManager {
             truncation_policy: request.truncation_policy,
             max_output_tokens: request.max_output_tokens,
             process_id,
+            output_file,
             exit_code,
             original_token_count: Some(original_token_count),
             output_omitted_bytes,
@@ -1058,7 +1289,7 @@ impl UnifiedExecProcessManager {
         &self,
         process_id: i32,
         input: &str,
-        requested_yield_time_ms: u64,
+        requested_yield_time_ms: Option<u64>,
     ) -> Result<u64, UnifiedExecError> {
         let process_exists = self
             .process_store
@@ -1070,26 +1301,18 @@ impl UnifiedExecProcessManager {
             return Err(UnifiedExecError::UnknownProcessId { process_id });
         }
 
-        let mut counts = self.background_poll_counts.lock().await;
-        if !input.is_empty() {
-            counts.remove(&process_id);
-            return Ok(requested_yield_time_ms);
-        }
-
-        let count = counts
-            .entry(process_id)
-            .and_modify(|count| *count = count.saturating_add(1))
-            .or_insert(1);
-        Ok(background_poll_yield_time_ms(
-            *count,
-            self.max_write_stdin_yield_time_ms.clamp(
-                BACKGROUND_TERMINAL_WAIT_TIME_MS,
-                DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
-            ),
+        Ok(resolve_write_stdin_yield_time_ms(
+            requested_yield_time_ms,
+            input.is_empty(),
+            self.max_write_stdin_yield_time_ms,
         ))
     }
 
-    async fn refresh_process_state(&self, process_id: i32) -> ProcessStatus {
+    async fn refresh_process_state(
+        &self,
+        process_id: i32,
+        mark_backgrounded_if_alive: bool,
+    ) -> ProcessStatus {
         let mut store = self.process_store.lock().await;
         let Some(entry) = store.processes.get_mut(&process_id) else {
             return ProcessStatus::Unknown;
@@ -1099,6 +1322,9 @@ impl UnifiedExecProcessManager {
         let process_id = entry.process_id;
 
         if entry.process.has_exited() {
+            // Suppress redundant background completion notification since the
+            // caller is observing the exit directly in its tool response.
+            entry.notified.store(true, Ordering::Release);
             let Some(entry) = store.remove(process_id) else {
                 return ProcessStatus::Unknown;
             };
@@ -1107,10 +1333,14 @@ impl UnifiedExecProcessManager {
                 entry: Box::new(entry),
             }
         } else {
+            if mark_backgrounded_if_alive && !entry.backgrounded.swap(true, Ordering::AcqRel) {
+                entry.backgrounded_notify.notify_waiters();
+            }
             ProcessStatus::Alive {
                 exit_code,
                 call_id: entry.call_id.clone(),
                 process_id,
+                output_file: entry.output_file.clone(),
             }
         }
     }
@@ -1149,31 +1379,45 @@ impl UnifiedExecProcessManager {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn store_process(
-        &self,
-        process: Arc<UnifiedExecProcess>,
-        context: &UnifiedExecContext,
-        command: &[String],
-        hook_command: String,
-        cwd: PathUri,
-        environment_id: String,
-        permissions: super::TerminalPermissions,
-        started_at: Instant,
-        process_id: i32,
-        tty: bool,
-        network_approval: Option<DeferredNetworkApproval>,
-        network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
-        transcript: Arc<tokio::sync::Mutex<HeadTailBuffer>>,
-        initial_exec_command_active: Arc<AtomicBool>,
-    ) {
+    async fn store_process(&self, params: StoreProcessParams<'_>) {
+        let StoreProcessParams {
+            process,
+            context,
+            command,
+            hook_command,
+            cwd,
+            environment_id,
+            permissions,
+            started_at,
+            process_id,
+            tty,
+            network_approval,
+            network_denial_monitor,
+            transcript,
+            can_background,
+            initial_exec_command_active,
+            user_background_requested,
+            user_background_notify,
+            backgrounded,
+            notified,
+            backgrounded_notify,
+            output_file,
+            disk_stats,
+        } = params;
         let entry = ProcessEntry {
             process: Arc::clone(&process),
             call_id: context.call_id.clone(),
             process_id,
             cwd: cwd.clone(),
+            can_background,
             initial_exec_command_active,
-            hook_command,
+            user_background_requested,
+            user_background_notify,
+            backgrounded: Arc::clone(&backgrounded),
+            notified: Arc::clone(&notified),
+            backgrounded_notify: Arc::clone(&backgrounded_notify),
+            output_file: output_file.clone(),
+            hook_command: hook_command.clone(),
             tty,
             environment_id,
             permissions,
@@ -1190,22 +1434,49 @@ impl UnifiedExecProcessManager {
         // prune_processes_if_needed runs while holding process_store; do async
         // network-approval cleanup only after dropping that lock.
         if let Some(pruned_entry) = pruned_entry {
+            pruned_entry.notified.store(true, Ordering::Release);
             unregister_network_approval_for_entry(&pruned_entry).await;
             pruned_entry.process.terminate();
         }
 
-        spawn_exit_watcher(
-            Arc::clone(&process),
-            Arc::clone(&context.session),
-            Arc::clone(&context.step_context.turn),
-            context.call_id.clone(),
-            command.to_vec(),
+        if let Some(path) = output_file.clone() {
+            spawn_stall_watchdog(
+                StallWatchdogConfig {
+                    process: Arc::clone(&process),
+                    session_ref: Arc::clone(&context.session),
+                    turn_ref: Arc::clone(&context.step_context.turn),
+                    call_id: context.call_id.clone(),
+                    hook_command: hook_command.clone(),
+                    process_id,
+                    tty,
+                    output_file: path,
+                    stats: disk_stats,
+                    backgrounded: Arc::clone(&backgrounded),
+                    notified: Arc::clone(&notified),
+                    backgrounded_notify,
+                    check_interval: Duration::ZERO,
+                    stall_threshold: Duration::ZERO,
+                }
+                .with_default_timings(),
+            );
+        }
+
+        spawn_exit_watcher(ExitWatcherParams {
+            process: Arc::clone(&process),
+            session_ref: Arc::clone(&context.session),
+            turn_ref: Arc::clone(&context.step_context.turn),
+            call_id: context.call_id.clone(),
+            command: command.to_vec(),
+            hook_command,
             cwd,
             process_id,
             transcript,
             started_at,
             network_denial_monitor,
-        );
+            backgrounded,
+            notified,
+            output_file,
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1495,8 +1766,23 @@ impl UnifiedExecProcessManager {
 
     pub(super) async fn collect_output_until_deadline<const MAX_BYTES: usize>(
         output: &OutputHandles<MAX_BYTES>,
+        pause_state: Option<watch::Receiver<bool>>,
+        deadline: Instant,
+    ) -> HeadTailBuffer<MAX_BYTES> {
+        Self::collect_output_until_deadline_or_background(
+            output,
+            pause_state,
+            deadline,
+            /*background_signal*/ None,
+        )
+        .await
+    }
+
+    async fn collect_output_until_deadline_or_background<const MAX_BYTES: usize>(
+        output: &OutputHandles<MAX_BYTES>,
         mut pause_state: Option<watch::Receiver<bool>>,
         mut deadline: Instant,
+        background_signal: Option<(&AtomicBool, &Notify)>,
     ) -> HeadTailBuffer<MAX_BYTES> {
         const POST_EXIT_CLOSE_WAIT_CAP: Duration = Duration::from_millis(50);
 
@@ -1536,6 +1822,11 @@ impl UnifiedExecProcessManager {
                 {
                     break;
                 }
+                if !exit_signal_received
+                    && background_signal.is_some_and(|(flag, _)| flag.load(Ordering::Acquire))
+                {
+                    break;
+                }
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining == Duration::ZERO {
                     break;
@@ -1566,9 +1857,33 @@ impl UnifiedExecProcessManager {
                 tokio::pin!(notified);
                 let exit_notified = cancellation_token.cancelled();
                 tokio::pin!(exit_notified);
+                let wait_background = async {
+                    match background_signal {
+                        Some((flag, notify)) => {
+                            let bg = notify.notified();
+                            tokio::pin!(bg);
+                            bg.as_mut().enable();
+                            if flag.load(Ordering::Acquire) {
+                                return;
+                            }
+                            bg.await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                };
                 tokio::select! {
                     _ = &mut notified => {}
                     _ = &mut exit_notified => exit_signal_received = true,
+                    _ = wait_background => {
+                        let final_drained = {
+                            let mut guard = output_buffer.lock().await;
+                            std::mem::take(&mut *guard)
+                        };
+                        if final_drained.retained_bytes() > 0 || final_drained.omitted_bytes() > 0 {
+                            collected.push_buffer(final_drained);
+                        }
+                        break;
+                    }
                     _ = tokio::time::sleep(remaining) => break,
                     _ = Self::wait_for_pause_change(pause_state.as_ref()) => {}
                 }
@@ -1578,7 +1893,10 @@ impl UnifiedExecProcessManager {
             collected.push_buffer(drained_output);
 
             exit_signal_received |= cancellation_token.is_cancelled();
-            if Instant::now() >= deadline {
+            if (!exit_signal_received
+                && background_signal.is_some_and(|(flag, _)| flag.load(Ordering::Acquire)))
+                || Instant::now() >= deadline
+            {
                 break;
             }
         }
@@ -1701,13 +2019,15 @@ impl UnifiedExecProcessManager {
             let entries: Vec<ProcessEntry> = processes
                 .processes
                 .drain()
-                .map(|(_, entry)| entry)
+                .map(|(_, entry)| {
+                    entry.notified.store(true, Ordering::Release);
+                    entry
+                })
                 .collect();
             processes.reserved_process_ids.clear();
             entries
         };
 
-        self.background_poll_counts.lock().await.clear();
         futures::future::join_all(entries.into_iter().map(|entry| async move {
             unregister_network_approval_for_entry(&entry).await;
             if !entry.process.has_exited()
@@ -1725,7 +2045,11 @@ impl UnifiedExecProcessManager {
         let mut entries = store
             .processes
             .values()
-            .filter(|entry| !entry.process.has_exited())
+            .filter(|entry| {
+                !entry.process.has_exited()
+                    || (entry.backgrounded.load(Ordering::Acquire)
+                        && !entry.notified.load(Ordering::Acquire))
+            })
             .collect::<Vec<_>>();
         entries.sort_by_key(|entry| entry.process_id);
         entries
@@ -1745,6 +2069,7 @@ impl UnifiedExecProcessManager {
             let Some(entry) = store.processes.get(&process_id) else {
                 return false;
             };
+            entry.notified.store(true, Ordering::Release);
             (Arc::clone(&entry.process), entry.process.has_exited())
         };
 
@@ -1774,11 +2099,37 @@ impl UnifiedExecProcessManager {
     }
 }
 
+struct StoreProcessParams<'a> {
+    process: Arc<UnifiedExecProcess>,
+    context: &'a UnifiedExecContext,
+    command: &'a [String],
+    hook_command: String,
+    cwd: PathUri,
+    environment_id: String,
+    permissions: super::TerminalPermissions,
+    started_at: Instant,
+    process_id: i32,
+    tty: bool,
+    network_approval: Option<DeferredNetworkApproval>,
+    network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
+    transcript: Arc<tokio::sync::Mutex<HeadTailBuffer>>,
+    can_background: bool,
+    initial_exec_command_active: Arc<AtomicBool>,
+    user_background_requested: Arc<AtomicBool>,
+    user_background_notify: Arc<Notify>,
+    backgrounded: Arc<AtomicBool>,
+    notified: Arc<AtomicBool>,
+    backgrounded_notify: Arc<Notify>,
+    output_file: Option<PathBuf>,
+    disk_stats: Arc<DiskOutputStats>,
+}
+
 enum ProcessStatus {
     Alive {
         exit_code: Option<i32>,
         call_id: String,
         process_id: i32,
+        output_file: Option<PathBuf>,
     },
     Exited {
         exit_code: Option<i32>,

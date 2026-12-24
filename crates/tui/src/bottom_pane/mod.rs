@@ -98,6 +98,10 @@ pub(crate) use rewind_view::RewindViewParams;
 pub(crate) use status_line_style::status_line_from_segments;
 mod bottom_pane_view;
 mod effort_ignition;
+mod footer_two_line;
+pub(crate) use footer_two_line::BackgroundTasksFooterState;
+pub(crate) use footer_two_line::PermissionModeBadge;
+pub(crate) use footer_two_line::is_background_tasks_disabled;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LocalImageAttachment {
@@ -1472,6 +1476,10 @@ impl BottomPane {
         self.composer.is_vim_enabled()
     }
 
+    pub(crate) fn composer_is_vim_normal_mode(&self) -> bool {
+        self.composer.is_vim_normal_mode()
+    }
+
     pub(crate) fn composer_should_handle_vim_insert_escape(&self, key_event: KeyEvent) -> bool {
         self.composer.should_handle_vim_insert_escape(key_event)
     }
@@ -2000,6 +2008,24 @@ impl BottomPane {
         if self.composer.set_side_conversation_context_label(label) {
             self.request_redraw();
         }
+    }
+
+    pub(crate) fn set_permission_mode_badge(&mut self, badge: Option<PermissionModeBadge>) {
+        if self.composer.set_permission_mode_badge(badge) {
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn set_background_tasks_footer_state(&mut self, state: BackgroundTasksFooterState) {
+        if self.composer.set_background_tasks_footer_state(state) {
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn show_footer_flash(&mut self, line: Line<'static>, duration: Duration) {
+        self.composer.show_footer_flash(line, duration);
+        self.request_redraw();
+        self.schedule_active_view_frame();
     }
 }
 

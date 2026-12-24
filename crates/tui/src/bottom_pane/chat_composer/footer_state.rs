@@ -8,6 +8,8 @@ use ratatui::text::Line;
 use crate::bottom_pane::footer::CollaborationModeIndicator;
 use crate::bottom_pane::footer::FooterMode;
 use crate::bottom_pane::footer::GoalStatusIndicator;
+use crate::bottom_pane::footer_two_line::BackgroundTasksFooterState;
+use crate::bottom_pane::footer_two_line::PermissionModeBadge;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::ShortcutHint;
 use std::time::Duration;
@@ -44,6 +46,8 @@ pub(super) struct FooterState {
     pub(super) status_line_enabled: bool,
     pub(super) side_conversation_context_label: Option<String>,
     pub(super) active_agent_label: Option<String>,
+    pub(super) permission_mode_badge: Option<PermissionModeBadge>,
+    pub(super) background_tasks: BackgroundTasksFooterState,
     pub(super) external_editor_key: Option<ShortcutHint>,
     pub(super) show_transcript_key: Option<ShortcutHint>,
     pub(super) insert_newline_key: Option<ShortcutHint>,

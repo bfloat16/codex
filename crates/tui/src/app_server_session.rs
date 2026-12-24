@@ -65,6 +65,8 @@ use codex_app_server_protocol::ThreadApproveGuardianDeniedActionParams;
 use codex_app_server_protocol::ThreadApproveGuardianDeniedActionResponse;
 use codex_app_server_protocol::ThreadArchiveParams;
 use codex_app_server_protocol::ThreadArchiveResponse;
+use codex_app_server_protocol::ThreadBackgroundTerminalsBackgroundParams;
+use codex_app_server_protocol::ThreadBackgroundTerminalsBackgroundResponse;
 use codex_app_server_protocol::ThreadBackgroundTerminalsCleanParams;
 use codex_app_server_protocol::ThreadBackgroundTerminalsCleanResponse;
 use codex_app_server_protocol::ThreadCompactStartParams;
@@ -1557,6 +1559,24 @@ impl AppServerSession {
             .await
             .wrap_err("thread/backgroundTerminals/clean failed in TUI")?;
         Ok(())
+    }
+
+    pub(crate) async fn thread_background_terminals_background(
+        &mut self,
+        thread_id: ThreadId,
+    ) -> Result<u32> {
+        let request_id = self.next_request_id();
+        let response: ThreadBackgroundTerminalsBackgroundResponse = self
+            .client
+            .request_typed(ClientRequest::ThreadBackgroundTerminalsBackground {
+                request_id,
+                params: ThreadBackgroundTerminalsBackgroundParams {
+                    thread_id: thread_id.to_string(),
+                },
+            })
+            .await
+            .wrap_err("thread/backgroundTerminals/background failed in TUI")?;
+        Ok(response.backgrounded)
     }
 
     pub(crate) async fn truncate_thread_before_turn(

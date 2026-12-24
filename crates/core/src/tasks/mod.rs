@@ -28,6 +28,7 @@ use crate::codex_thread::BackgroundTerminalInfo;
 use crate::config::Config;
 use crate::context::ContextualUserFragment;
 use crate::hook_runtime::run_turn_interrupt_hooks;
+use crate::session::NotificationPriority;
 use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn::run_hooks_and_record_inputs;
@@ -315,7 +316,22 @@ impl Session {
             .await
             .clear_turn(&turn_context.sub_id);
 
-        let (pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
+        let (mut pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
+        pending_items.extend(
+            self.input_queue
+                .drain_background_notifications(NotificationPriority::Later)
+                .await,
+        );
+        self.services
+            .unified_exec_manager
+            .purge_exited_notified_processes()
+            .await;
+        if !input.is_empty() {
+            // An explicit user turn supersedes any inherited background output schema.
+            self.input_queue
+                .set_background_followup_output_schema(/*schema*/ None)
+                .await;
+        }
         let turn_state = {
             let mut active = self.active_turn.lock().await;
             let turn = active.get_or_insert_with(ActiveTurn::default);
@@ -439,21 +455,27 @@ impl Session {
     /// Starts a regular turn with the provided sub-id when pending work should wake an idle
     /// session.
     ///
-    /// The turn is created only when the session is idle and mailbox mail either requests a turn
-    /// or can wake an outstanding durable sleep.
+    /// The turn is created only when the session is idle and either mailbox mail requests a
+    /// turn (or can wake an outstanding durable sleep) or a background command notification
+    /// arrived for a non-interrupted session.
     pub(crate) async fn maybe_start_turn_for_pending_work_with_sub_id(
         self: &Arc<Self>,
         sub_id: String,
     ) {
-        if !self.input_queue.has_pending_mailbox_items().await
-            || self
+        let has_mailbox_trigger = self.input_queue.has_pending_mailbox_items().await
+            && !self
                 .services
                 .agent_control
                 .has_pending_v2_children(self.thread_id)
                 .await
-            || (!self.input_queue.has_trigger_turn_mailbox_items().await
-                && !self.has_outstanding_durable_sleep())
-        {
+            && (self.input_queue.has_trigger_turn_mailbox_items().await
+                || self.has_outstanding_durable_sleep());
+        let has_bg_trigger = !self.is_interrupted()
+            && self
+                .input_queue
+                .has_trigger_turn_background_notifications()
+                .await;
+        if !has_mailbox_trigger && !has_bg_trigger {
             return;
         }
 
@@ -466,12 +488,42 @@ impl Session {
             Arc::clone(&active_turn.turn_state)
         };
 
-        let (input, mut start_options) =
-            self.input_queue.get_pending_input(&self.active_turn).await;
+        let (input, mut start_options) = if has_mailbox_trigger {
+            self.input_queue.get_pending_input(&self.active_turn).await
+        } else {
+            let options = codex_protocol::turn_input::TurnStartOptions {
+                final_output_json_schema: self
+                    .input_queue
+                    .take_background_followup_output_schema()
+                    .await,
+                ..Default::default()
+            };
+            (
+                self.input_queue
+                    .drain_background_notifications(NotificationPriority::Later)
+                    .await,
+                options,
+            )
+        };
+        if input.is_empty() {
+            let mut active = self.active_turn.lock().await;
+            if active
+                .as_ref()
+                .is_some_and(|t| t.task.is_none() && Arc::ptr_eq(&t.turn_state, &turn_state))
+            {
+                *active = None;
+            }
+            return;
+        }
+        self.services
+            .unified_exec_manager
+            .purge_exited_notified_processes()
+            .await;
         if !input.iter().any(
             |item| matches!(item, TurnInput::InterAgentCommunication(mail) if mail.trigger_turn),
         ) {
-            // Queue-only mail wakes durable sleep without selecting a new task's settings.
+            // Queue-only mail or background notifications wake the session without
+            // overriding the thread's cyber_access_program.
             start_options.cyber_access_program = self
                 .reference_context_item()
                 .await
@@ -532,7 +584,11 @@ impl Session {
         }
 
         if reason == TurnAbortReason::Interrupted && !aborted_turn {
+            // Mark interrupted and terminate processes BEFORE clearing notifications
+            // so racing exit/stall watchers cannot enqueue or auto-wake during teardown.
+            self.mark_interrupted();
             self.close_unified_exec_processes().await;
+            self.input_queue.clear_background_notifications().await;
         }
         if let Some(turn_context) = turn_context.as_deref() {
             self.emit_turn_abort_lifecycle(reason.clone(), turn_context.extension_data.as_ref())
@@ -844,6 +900,17 @@ impl Session {
                 time_to_first_token_ms,
             })
         };
+        let has_pending_bg = matches!(event, EventMsg::TurnComplete(_))
+            && (!self.list_background_terminals().await.is_empty()
+                || self
+                    .input_queue
+                    .has_trigger_turn_background_notifications()
+                    .await);
+        if has_pending_bg && let Some(schema) = &turn_context.final_output_json_schema {
+            self.input_queue
+                .set_background_followup_output_schema(Some(schema.clone()))
+                .await;
+        }
         self.send_event(turn_context.as_ref(), event.clone()).await;
         self.services
             .guardian_rejection_circuit_breaker
@@ -910,6 +977,13 @@ impl Session {
             .await
     }
 
+    pub(crate) async fn background_foreground_terminals(&self) -> usize {
+        self.services
+            .unified_exec_manager
+            .background_foreground_processes()
+            .await
+    }
+
     async fn handle_task_abort(
         self: &Arc<Self>,
         task: RunningTask,
@@ -942,10 +1016,12 @@ impl Session {
             .abort(Arc::clone(self), Arc::clone(&task.turn_context))
             .await;
 
-        // Stop both foreground and detached shells before publishing TurnAborted or admitting
-        // queued work. Their tool calls may already have returned session ids in earlier turns.
+        // Stop both foreground and detached shells BEFORE clearing queued
+        // background notifications so racing exit watchers cannot leave stale
+        // notifications behind for the next user turn.
         if reason == TurnAbortReason::Interrupted {
             self.close_unified_exec_processes().await;
+            self.input_queue.clear_background_notifications().await;
         }
 
         if reason == TurnAbortReason::Interrupted

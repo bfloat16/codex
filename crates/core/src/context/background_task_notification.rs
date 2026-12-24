@@ -1,0 +1,194 @@
+//! Model-visible `<task-notification>` fragment for background command events.
+//!
+//! All fields are bounded so injected notifications stay small (well under 1 KiB)
+//! and never bloat conversation history; full logs stay in `<output-file>`.
+
+use codex_protocol::models::ContentItemKind;
+use codex_utils_string::truncate_middle_chars;
+use serde::Deserialize;
+use serde::Serialize;
+
+use super::ContextualUserFragment;
+
+const MAX_COMMAND_CHARS: usize = 200;
+const MAX_SUMMARY_CHARS: usize = 300;
+pub(crate) const MAX_TAIL_PREVIEW_CHARS: usize = 512;
+
+/// Terminal status for a background command notification.
+///
+/// Omitted (`None`) for non-terminal warnings such as interactive-prompt stalls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BackgroundTaskNotificationStatus {
+    Completed,
+    Failed,
+    Killed,
+}
+
+impl BackgroundTaskNotificationStatus {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Killed => "killed",
+        }
+    }
+}
+
+/// Compact XML notification injected into model context when a background
+/// command finishes or stalls on an interactive prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct BackgroundTaskNotification {
+    pub(crate) task_id: String,
+    pub(crate) call_id: String,
+    pub(crate) command: String,
+    pub(crate) output_file: Option<String>,
+    pub(crate) status: Option<BackgroundTaskNotificationStatus>,
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) summary: String,
+    pub(crate) tail_preview: Option<String>,
+    pub(crate) action_hint: Option<String>,
+}
+
+impl BackgroundTaskNotification {
+    pub(crate) fn terminal(
+        process_id: i32,
+        call_id: String,
+        command: &str,
+        output_file: Option<String>,
+        status: BackgroundTaskNotificationStatus,
+        exit_code: Option<i32>,
+    ) -> Self {
+        let bounded_command = truncate_middle_chars(command.trim(), MAX_COMMAND_CHARS);
+        let summary = match status {
+            BackgroundTaskNotificationStatus::Completed => match exit_code {
+                Some(code) => {
+                    format!("Background command \"{bounded_command}\" completed (exit code {code})")
+                }
+                None => format!("Background command \"{bounded_command}\" completed"),
+            },
+            BackgroundTaskNotificationStatus::Failed => match exit_code {
+                Some(code) => {
+                    format!("Background command \"{bounded_command}\" failed with exit code {code}")
+                }
+                None => format!("Background command \"{bounded_command}\" failed"),
+            },
+            BackgroundTaskNotificationStatus::Killed => {
+                format!("Background command \"{bounded_command}\" was stopped")
+            }
+        };
+        Self {
+            task_id: process_id.to_string(),
+            call_id,
+            command: bounded_command,
+            output_file,
+            status: Some(status),
+            exit_code,
+            summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            tail_preview: None,
+            action_hint: None,
+        }
+    }
+
+    pub(crate) fn stalled_on_prompt(
+        process_id: i32,
+        call_id: String,
+        command: &str,
+        output_file: Option<String>,
+        tail: &str,
+        tty: bool,
+    ) -> Self {
+        let bounded_command = truncate_middle_chars(command.trim(), MAX_COMMAND_CHARS);
+        let summary = format!(
+            "Background command \"{bounded_command}\" appears to be waiting for interactive input"
+        );
+        let action_hint = if tty {
+            "The command is likely blocked on an interactive prompt. Respond using `write_stdin` with the session ID, or interrupt it and re-run non-interactively."
+        } else {
+            "The command is likely blocked on an interactive prompt without a TTY. Interrupt it via `write_stdin` with Ctrl+C (\\u0003) and re-run with piped input or a non-interactive flag."
+        };
+        Self {
+            task_id: process_id.to_string(),
+            call_id,
+            command: bounded_command,
+            output_file,
+            status: None,
+            exit_code: None,
+            summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            tail_preview: Some(truncate_middle_chars(
+                tail.trim_end(),
+                MAX_TAIL_PREVIEW_CHARS,
+            )),
+            action_hint: Some(action_hint.to_string()),
+        }
+    }
+}
+
+impl ContextualUserFragment for BackgroundTaskNotification {
+    fn content_kind(&self) -> ContentItemKind {
+        ContentItemKind("exec.background_task_notification".to_string())
+    }
+
+    fn role(&self) -> &'static str {
+        "user"
+    }
+
+    fn markers(&self) -> (&'static str, &'static str) {
+        Self::type_markers()
+    }
+
+    fn type_markers() -> (&'static str, &'static str) {
+        ("<task-notification>", "</task-notification>")
+    }
+
+    fn body(&self) -> String {
+        let mut lines = vec![
+            "[SYSTEM NOTIFICATION - NOT USER INPUT]".to_string(),
+            format!("<task-id>{}</task-id>", escape_xml(&self.task_id)),
+            format!("<tool-use-id>{}</tool-use-id>", escape_xml(&self.call_id)),
+        ];
+        if let Some(output_file) = &self.output_file {
+            lines.push(format!(
+                "<output-file>{}</output-file>",
+                escape_xml(output_file)
+            ));
+        }
+        if let Some(status) = self.status {
+            lines.push(format!("<status>{}</status>", status.as_str()));
+        }
+        if let Some(exit_code) = self.exit_code {
+            lines.push(format!("<exit-code>{exit_code}</exit-code>"));
+        }
+        lines.push(format!("<summary>{}</summary>", escape_xml(&self.summary)));
+        if let Some(tail) = &self.tail_preview
+            && !tail.is_empty()
+        {
+            lines.push(format!(
+                "<last-output>\n{}\n</last-output>",
+                escape_xml(tail)
+            ));
+        }
+        if let Some(hint) = &self.action_hint {
+            lines.push(format!("<hint>{}</hint>", escape_xml(hint)));
+        }
+        format!("\n{}\n", lines.join("\n"))
+    }
+}
+
+fn escape_xml(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+#[cfg(test)]
+#[path = "../../test/context/background_task_notification_tests.rs"]
+mod tests;
