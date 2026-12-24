@@ -1,0 +1,814 @@
+use std::collections::HashMap;
+use std::string::String;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::anyhow;
+use anyhow::bail;
+use codex_exec_server::HttpClient;
+use rmcp::transport::AuthorizationManager;
+use rmcp::transport::AuthorizationSession;
+use rmcp::transport::auth::AuthorizationMetadata;
+use rmcp::transport::auth::OAuthClientConfig;
+use rmcp::transport::auth::OAuthHttpClient;
+use rmcp::transport::auth::OAuthState;
+use tiny_http::Response;
+use tiny_http::Server;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+use url::Url;
+use urlencoding::decode;
+
+use crate::StoredOAuthTokens;
+use crate::WrappedOAuthTokenResponse;
+use crate::http_client_adapter::StreamableHttpRedirectMode;
+use crate::oauth::compute_expires_at_millis;
+use crate::oauth::validate_authorization_server_endpoints;
+use crate::oauth_callback::McpOAuthCallbackMode;
+use crate::oauth_callback::append_callback_id_to_redirect_uri;
+use crate::oauth_callback::callback_id_from_server_url;
+use crate::oauth_callback::callback_mode;
+use crate::oauth_callback::validate_callback_redirect;
+use crate::oauth_client_registration::McpOAuthClientRegistration;
+use crate::oauth_client_registration::PreparedOAuthLogin;
+use crate::oauth_client_registration::start_authorization as start_client_registration;
+use crate::oauth_http_client::OAuthHttpClientAdapter;
+use crate::save_oauth_tokens;
+use crate::utils::build_default_headers;
+use codex_config::types::AuthKeyringBackendKind;
+use codex_config::types::OAuthCredentialsStoreMode;
+
+struct OAuthHttpContext {
+    http_headers: Option<HashMap<String, String>>,
+    env_http_headers: Option<HashMap<String, String>>,
+    http_client: Arc<dyn HttpClient>,
+    redirect_mode: StreamableHttpRedirectMode,
+}
+
+struct CallbackServerGuard {
+    server: Arc<Server>,
+}
+
+impl Drop for CallbackServerGuard {
+    fn drop(&mut self) {
+        self.server.unblock();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthProviderError {
+    error: Option<String>,
+    error_description: Option<String>,
+}
+
+impl OAuthProviderError {
+    pub fn new(error: Option<String>, error_description: Option<String>) -> Self {
+        Self {
+            error,
+            error_description,
+        }
+    }
+}
+
+impl std::fmt::Display for OAuthProviderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.error.as_deref(), self.error_description.as_deref()) {
+            (Some(error), Some(error_description)) => {
+                write!(f, "OAuth provider returned `{error}`: {error_description}")
+            }
+            (Some(error), None) => write!(f, "OAuth provider returned `{error}`"),
+            (None, Some(error_description)) => write!(f, "OAuth error: {error_description}"),
+            (None, None) => write!(f, "OAuth provider returned an error"),
+        }
+    }
+}
+
+impl std::error::Error for OAuthProviderError {}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn perform_oauth_login(
+    server_name: &str,
+    server_url: &str,
+    store_mode: OAuthCredentialsStoreMode,
+    keyring_backend_kind: AuthKeyringBackendKind,
+    http_headers: Option<HashMap<String, String>>,
+    env_http_headers: Option<HashMap<String, String>>,
+    scopes: &[String],
+    oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
+    oauth_resource: Option<&str>,
+    callback_port: Option<u16>,
+    callback_url: Option<&str>,
+    global_callback_url: Option<&str>,
+    http_client: Arc<dyn HttpClient>,
+) -> Result<()> {
+    perform_oauth_login_with_browser_output(
+        server_name,
+        server_url,
+        store_mode,
+        keyring_backend_kind,
+        http_headers,
+        env_http_headers,
+        scopes,
+        oauth_client_id,
+        client_registration,
+        oauth_resource,
+        callback_port,
+        callback_url,
+        global_callback_url,
+        http_client,
+        /*emit_browser_url*/ true,
+        StreamableHttpRedirectMode::Legacy,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn perform_oauth_login_silent(
+    server_name: &str,
+    server_url: &str,
+    store_mode: OAuthCredentialsStoreMode,
+    keyring_backend_kind: AuthKeyringBackendKind,
+    http_headers: Option<HashMap<String, String>>,
+    env_http_headers: Option<HashMap<String, String>>,
+    scopes: &[String],
+    oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
+    oauth_resource: Option<&str>,
+    callback_port: Option<u16>,
+    callback_url: Option<&str>,
+    global_callback_url: Option<&str>,
+    http_client: Arc<dyn HttpClient>,
+    redirect_mode: StreamableHttpRedirectMode,
+) -> Result<()> {
+    perform_oauth_login_with_browser_output(
+        server_name,
+        server_url,
+        store_mode,
+        keyring_backend_kind,
+        http_headers,
+        env_http_headers,
+        scopes,
+        oauth_client_id,
+        client_registration,
+        oauth_resource,
+        callback_port,
+        callback_url,
+        global_callback_url,
+        http_client,
+        /*emit_browser_url*/ false,
+        redirect_mode,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn perform_oauth_login_with_browser_output(
+    server_name: &str,
+    server_url: &str,
+    store_mode: OAuthCredentialsStoreMode,
+    keyring_backend_kind: AuthKeyringBackendKind,
+    http_headers: Option<HashMap<String, String>>,
+    env_http_headers: Option<HashMap<String, String>>,
+    scopes: &[String],
+    oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
+    oauth_resource: Option<&str>,
+    callback_port: Option<u16>,
+    callback_url: Option<&str>,
+    global_callback_url: Option<&str>,
+    http_client: Arc<dyn HttpClient>,
+    emit_browser_url: bool,
+    redirect_mode: StreamableHttpRedirectMode,
+) -> Result<()> {
+    let http_context = OAuthHttpContext {
+        http_headers,
+        env_http_headers,
+        http_client,
+        redirect_mode,
+    };
+    OauthLoginFlow::new(
+        server_name,
+        server_url,
+        store_mode,
+        keyring_backend_kind,
+        http_context,
+        scopes,
+        oauth_client_id,
+        client_registration,
+        oauth_resource,
+        /*launch_browser*/ true,
+        callback_port,
+        callback_url,
+        global_callback_url,
+        /*timeout_secs*/ None,
+    )
+    .await?
+    .finish(emit_browser_url)
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn perform_oauth_login_return_url(
+    server_name: &str,
+    server_url: &str,
+    store_mode: OAuthCredentialsStoreMode,
+    keyring_backend_kind: AuthKeyringBackendKind,
+    http_headers: Option<HashMap<String, String>>,
+    env_http_headers: Option<HashMap<String, String>>,
+    scopes: &[String],
+    oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
+    oauth_resource: Option<&str>,
+    timeout_secs: Option<i64>,
+    callback_port: Option<u16>,
+    callback_url: Option<&str>,
+    global_callback_url: Option<&str>,
+    http_client: Arc<dyn HttpClient>,
+    redirect_mode: StreamableHttpRedirectMode,
+) -> Result<OauthLoginHandle> {
+    let http_context = OAuthHttpContext {
+        http_headers,
+        env_http_headers,
+        http_client,
+        redirect_mode,
+    };
+    let flow = OauthLoginFlow::new(
+        server_name,
+        server_url,
+        store_mode,
+        keyring_backend_kind,
+        http_context,
+        scopes,
+        oauth_client_id,
+        client_registration,
+        oauth_resource,
+        /*launch_browser*/ false,
+        callback_port,
+        callback_url,
+        global_callback_url,
+        timeout_secs,
+    )
+    .await?;
+
+    let authorization_url = flow.authorization_url();
+    let completion = flow.spawn();
+
+    Ok(OauthLoginHandle::new(authorization_url, completion))
+}
+
+fn spawn_callback_server(
+    server: Arc<Server>,
+    tx: oneshot::Sender<CallbackResult>,
+    expected_callback_path: String,
+) {
+    tokio::task::spawn_blocking(move || {
+        while let Ok(request) = server.recv() {
+            let path = request.url().to_string();
+            match parse_oauth_callback(&path, &expected_callback_path) {
+                CallbackOutcome::Success(OauthCallbackResult {
+                    code,
+                    state,
+                    issuer,
+                }) => {
+                    let response = Response::from_string(
+                        "Authentication complete. You may close this window.",
+                    );
+                    if let Err(err) = request.respond(response) {
+                        eprintln!("Failed to respond to OAuth callback: {err}");
+                    }
+                    if let Err(err) = tx.send(CallbackResult::Success(OauthCallbackResult {
+                        code,
+                        state,
+                        issuer,
+                    })) {
+                        eprintln!("Failed to send OAuth callback: {err:?}");
+                    }
+                    break;
+                }
+                CallbackOutcome::Error(error) => {
+                    let response = Response::from_string(error.to_string()).with_status_code(400);
+                    if let Err(err) = request.respond(response) {
+                        eprintln!("Failed to respond to OAuth callback: {err}");
+                    }
+                    if let Err(err) = tx.send(CallbackResult::Error(error)) {
+                        eprintln!("Failed to send OAuth callback error: {err:?}");
+                    }
+                    break;
+                }
+                CallbackOutcome::Invalid => {
+                    let response =
+                        Response::from_string("Invalid OAuth callback").with_status_code(400);
+                    if let Err(err) = request.respond(response) {
+                        eprintln!("Failed to respond to OAuth callback: {err}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OauthCallbackResult {
+    code: String,
+    state: String,
+    issuer: Option<String>,
+}
+
+#[derive(Debug)]
+enum CallbackResult {
+    Success(OauthCallbackResult),
+    Error(OAuthProviderError),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CallbackOutcome {
+    Success(OauthCallbackResult),
+    Error(OAuthProviderError),
+    Invalid,
+}
+
+fn parse_oauth_callback(path: &str, expected_callback_path: &str) -> CallbackOutcome {
+    let Some((route, query)) = path.split_once('?') else {
+        return CallbackOutcome::Invalid;
+    };
+    if route != expected_callback_path {
+        return CallbackOutcome::Invalid;
+    }
+
+    let mut code = None;
+    let mut state = None;
+    let mut error = None;
+    let mut error_description = None;
+    let mut issuer = None;
+
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let Ok(decoded) = decode(value) else {
+            continue;
+        };
+        let decoded = decoded.into_owned();
+        match key {
+            "code" => code = Some(decoded),
+            "state" => state = Some(decoded),
+            "error" => error = Some(decoded),
+            "error_description" => error_description = Some(decoded),
+            "iss" => issuer = Some(decoded),
+            _ => {}
+        }
+    }
+
+    if let (Some(code), Some(state)) = (code, state) {
+        return CallbackOutcome::Success(OauthCallbackResult {
+            code,
+            state,
+            issuer,
+        });
+    }
+
+    if error.is_some() || error_description.is_some() {
+        return CallbackOutcome::Error(OAuthProviderError::new(error, error_description));
+    }
+
+    CallbackOutcome::Invalid
+}
+
+pub struct OauthLoginHandle {
+    authorization_url: String,
+    completion: oneshot::Receiver<Result<()>>,
+}
+
+impl OauthLoginHandle {
+    fn new(authorization_url: String, completion: oneshot::Receiver<Result<()>>) -> Self {
+        Self {
+            authorization_url,
+            completion,
+        }
+    }
+
+    pub fn authorization_url(&self) -> &str {
+        &self.authorization_url
+    }
+
+    pub fn into_parts(self) -> (String, oneshot::Receiver<Result<()>>) {
+        (self.authorization_url, self.completion)
+    }
+
+    pub async fn wait(self) -> Result<()> {
+        self.completion
+            .await
+            .map_err(|err| anyhow!("OAuth login task was cancelled: {err}"))?
+    }
+}
+
+struct OauthLoginFlow {
+    auth_url: String,
+    oauth_state: OAuthState,
+    authorization_server_issuer: Option<String>,
+    rx: oneshot::Receiver<CallbackResult>,
+    guard: CallbackServerGuard,
+    server_name: String,
+    server_url: String,
+    store_mode: OAuthCredentialsStoreMode,
+    keyring_backend_kind: AuthKeyringBackendKind,
+    launch_browser: bool,
+    timeout: Duration,
+}
+
+fn resolve_callback_port(callback_port: Option<u16>) -> Result<Option<u16>> {
+    if let Some(config_port) = callback_port {
+        if config_port == 0 {
+            bail!(
+                "invalid MCP OAuth callback port `{config_port}`: port must be between 1 and 65535"
+            );
+        }
+        return Ok(Some(config_port));
+    }
+
+    Ok(None)
+}
+
+fn local_redirect_uri(server: &Server) -> Result<String> {
+    match server.server_addr() {
+        tiny_http::ListenAddr::IP(std::net::SocketAddr::V4(addr)) => {
+            let ip = addr.ip();
+            let port = addr.port();
+            Ok(format!("http://{ip}:{port}/callback"))
+        }
+        tiny_http::ListenAddr::IP(std::net::SocketAddr::V6(addr)) => {
+            let ip = addr.ip();
+            let port = addr.port();
+            Ok(format!("http://[{ip}]:{port}/callback"))
+        }
+        #[cfg(not(target_os = "windows"))]
+        _ => Err(anyhow!("unable to determine callback address")),
+    }
+}
+
+fn resolve_redirect_uri(server: &Server, callback_url: Option<&str>) -> Result<String> {
+    let Some(callback_url) = callback_url else {
+        return local_redirect_uri(server);
+    };
+    let mut parsed = Url::parse(callback_url)
+        .with_context(|| format!("invalid MCP OAuth callback URL `{callback_url}`"))?;
+
+    // Registered loopback callbacks omit the temporary listener port because
+    // the OS can assign a different port on every login. Add the active port
+    // only to this authorization request; RFC 8252 requires authorization
+    // servers to accept any request-time port for loopback IP redirects.
+    // https://www.rfc-editor.org/rfc/rfc8252#section-7.3
+    if parsed.scheme() == "http"
+        && parsed.host_str() == Some("127.0.0.1")
+        && parsed.port().is_none()
+    {
+        let listener_port = server
+            .server_addr()
+            .to_ip()
+            .ok_or_else(|| anyhow!("unable to determine OAuth callback listener port"))?
+            .port();
+        parsed
+            .set_port(Some(listener_port))
+            .map_err(|()| anyhow!("unable to set OAuth callback listener port"))?;
+        return Ok(parsed.to_string());
+    }
+
+    Ok(callback_url.to_string())
+}
+
+fn callback_path_from_redirect_uri(redirect_uri: &str) -> Result<String> {
+    let parsed = Url::parse(redirect_uri)
+        .with_context(|| format!("invalid redirect URI `{redirect_uri}`"))?;
+    Ok(parsed.path().to_string())
+}
+
+fn callback_bind_host(callback_url: Option<&str>) -> &'static str {
+    let Some(callback_url) = callback_url else {
+        return "127.0.0.1";
+    };
+
+    let Ok(parsed) = Url::parse(callback_url) else {
+        return "127.0.0.1";
+    };
+
+    match parsed.host_str() {
+        Some("localhost" | "127.0.0.1" | "::1") | None => "127.0.0.1",
+        Some(_) => "0.0.0.0",
+    }
+}
+
+impl OauthLoginFlow {
+    #[allow(clippy::too_many_arguments)]
+    async fn new(
+        server_name: &str,
+        server_url: &str,
+        store_mode: OAuthCredentialsStoreMode,
+        keyring_backend_kind: AuthKeyringBackendKind,
+        http_context: OAuthHttpContext,
+        scopes: &[String],
+        oauth_client_id: Option<&str>,
+        client_registration: McpOAuthClientRegistration,
+        oauth_resource: Option<&str>,
+        launch_browser: bool,
+        callback_port: Option<u16>,
+        callback_url: Option<&str>,
+        global_callback_url: Option<&str>,
+        timeout_secs: Option<i64>,
+    ) -> Result<Self> {
+        const DEFAULT_OAUTH_TIMEOUT_SECS: i64 = 300;
+
+        let callback_port = resolve_callback_port(callback_port)?;
+        let callback_id = callback_id_from_server_url(server_url)?;
+        let oauth_client_id = oauth_client_id.filter(|client_id| !client_id.trim().is_empty());
+        let configured_callback = if oauth_client_id.is_some() {
+            callback_url
+                .map(|callback_url| {
+                    Url::parse(callback_url)
+                        .with_context(|| format!("invalid MCP OAuth callback URL `{callback_url}`"))
+                })
+                .transpose()?
+        } else {
+            None
+        };
+
+        let OAuthHttpContext {
+            http_headers,
+            env_http_headers,
+            http_client,
+            redirect_mode,
+        } = http_context;
+        let has_configured_headers = http_headers
+            .as_ref()
+            .is_some_and(|headers| !headers.is_empty())
+            || env_http_headers
+                .as_ref()
+                .is_some_and(|headers| !headers.is_empty());
+        let default_headers = build_default_headers(http_headers, env_http_headers)?;
+        let oauth_http_client: Arc<dyn OAuthHttpClient> =
+            Arc::new(OAuthHttpClientAdapter::new_with_redirect_mode(
+                http_client,
+                default_headers,
+                server_url,
+                has_configured_headers,
+                redirect_mode,
+            )?);
+        let registered_authorization = if oauth_client_id.is_some() {
+            Some(resolve_authorization_manager(server_url, Arc::clone(&oauth_http_client)).await?)
+        } else {
+            None
+        };
+        let registered_callback_mode = registered_authorization
+            .as_ref()
+            .map(|(_, metadata)| callback_mode(metadata))
+            .transpose()?;
+        let use_legacy_fallback = registered_callback_mode
+            == Some(McpOAuthCallbackMode::CallbackSpecific)
+            && configured_callback.as_ref().is_some_and(|callback_url| {
+                callback_url
+                    .path_segments()
+                    .and_then(|mut segments| segments.next_back())
+                    != Some(callback_id.as_str())
+            });
+        let callback_url = if use_legacy_fallback {
+            // Any preregistered client's callback can lack its required ID when
+            // the authorization server does not support issuer binding. This
+            // especially affects plugins, whose callbacks are configured before
+            // metadata discovery. Preserve compatibility and avoid making every
+            // login fail by using the global/default callback instead; its
+            // required server-specific callback ID is appended below.
+            global_callback_url
+        } else {
+            callback_url
+        };
+
+        let bind_host = callback_bind_host(callback_url);
+        // Port zero asks the OS for a free ephemeral port; the resolved
+        // redirect receives that port after the listener has been bound.
+        let bind_addr = match callback_port {
+            Some(port) => format!("{bind_host}:{port}"),
+            None => format!("{bind_host}:0"),
+        };
+        let server = Arc::new(Server::http(&bind_addr).map_err(|err| anyhow!(err))?);
+        let guard = CallbackServerGuard {
+            server: Arc::clone(&server),
+        };
+        let redirect_uri = resolve_redirect_uri(&server, callback_url)?;
+
+        let scope_refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        let PreparedOAuthLogin {
+            oauth_state,
+            authorization_server_issuer,
+            redirect_uri,
+        } = if let Some((oauth_client_id, (auth_manager, metadata))) =
+            oauth_client_id.zip(registered_authorization)
+        {
+            let redirect_uri = if callback_url.is_some() && !use_legacy_fallback {
+                redirect_uri
+            } else {
+                append_callback_id_to_redirect_uri(&redirect_uri, &callback_id)?
+            };
+            start_authorization(
+                auth_manager,
+                metadata,
+                &scope_refs,
+                &redirect_uri,
+                &callback_id,
+                oauth_client_id,
+            )
+            .await?
+        } else {
+            start_client_registration(
+                server_url,
+                oauth_http_client,
+                &scope_refs,
+                &redirect_uri,
+                &callback_id,
+                client_registration,
+            )
+            .await?
+        };
+        let callback_path = callback_path_from_redirect_uri(&redirect_uri)?;
+        let (tx, rx) = oneshot::channel();
+        spawn_callback_server(server, tx, callback_path);
+        let auth_url = append_query_param(
+            &oauth_state.get_authorization_url().await?,
+            "resource",
+            oauth_resource,
+        );
+        let timeout_secs = timeout_secs.unwrap_or(DEFAULT_OAUTH_TIMEOUT_SECS).max(1);
+        let timeout = Duration::from_secs(timeout_secs as u64);
+
+        Ok(Self {
+            auth_url,
+            oauth_state,
+            authorization_server_issuer,
+            rx,
+            guard,
+            server_name: server_name.to_string(),
+            server_url: server_url.to_string(),
+            store_mode,
+            keyring_backend_kind,
+            launch_browser,
+            timeout,
+        })
+    }
+
+    fn authorization_url(&self) -> String {
+        self.auth_url.clone()
+    }
+
+    async fn finish(mut self, emit_browser_url: bool) -> Result<()> {
+        if self.launch_browser {
+            let server_name = &self.server_name;
+            let auth_url = &self.auth_url;
+            if emit_browser_url {
+                println!(
+                    "Authorize `{server_name}` by opening this URL in your browser:\n{auth_url}\n"
+                );
+            }
+
+            if webbrowser::open(auth_url).is_err() {
+                if !emit_browser_url {
+                    eprintln!(
+                        "Authorize `{server_name}` by opening this URL in your browser:\n{auth_url}\n"
+                    );
+                }
+                eprintln!("(Browser launch failed; please copy the URL above manually.)");
+            }
+        }
+
+        let result = async {
+            let callback = timeout(self.timeout, &mut self.rx)
+                .await
+                .context("timed out waiting for OAuth callback")?
+                .context("OAuth callback was cancelled")?;
+            let OauthCallbackResult {
+                code,
+                state: csrf_state,
+                issuer,
+            } = match callback {
+                CallbackResult::Success(callback) => callback,
+                CallbackResult::Error(error) => return Err(anyhow!(error)),
+            };
+
+            self.oauth_state
+                .handle_callback_with_issuer(&code, &csrf_state, issuer.as_deref())
+                .await
+                .context("failed to handle OAuth callback")?;
+
+            let (client_id, credentials_opt) = self
+                .oauth_state
+                .get_credentials()
+                .await
+                .context("failed to retrieve OAuth credentials")?;
+            let credentials = credentials_opt
+                .ok_or_else(|| anyhow!("OAuth provider did not return credentials"))?;
+
+            let expires_at = compute_expires_at_millis(&credentials);
+            let stored = StoredOAuthTokens {
+                server_name: self.server_name.clone(),
+                url: self.server_url.clone(),
+                issuer: self.authorization_server_issuer.clone(),
+                client_id,
+                token_response: WrappedOAuthTokenResponse(credentials),
+                expires_at,
+            };
+            save_oauth_tokens(
+                &self.server_name,
+                &stored,
+                self.store_mode,
+                self.keyring_backend_kind,
+            )
+            .await?;
+
+            Ok(())
+        }
+        .await;
+
+        drop(self.guard);
+        result
+    }
+
+    fn spawn(self) -> oneshot::Receiver<Result<()>> {
+        let server_name_for_logging = self.server_name.clone();
+        let (tx, rx) = oneshot::channel();
+
+        tokio::spawn(async move {
+            let result = self.finish(/*emit_browser_url*/ false).await;
+
+            if let Err(err) = &result {
+                eprintln!(
+                    "Failed to complete OAuth login for '{server_name_for_logging}': {err:#}"
+                );
+            }
+
+            let _ = tx.send(result);
+        });
+
+        rx
+    }
+}
+
+async fn resolve_authorization_manager(
+    server_url: &str,
+    http_client: Arc<dyn OAuthHttpClient>,
+) -> Result<(AuthorizationManager, AuthorizationMetadata)> {
+    let mut auth_manager =
+        AuthorizationManager::new_with_oauth_http_client(server_url, http_client).await?;
+    auth_manager.set_allow_missing_issuer(true);
+    let metadata = auth_manager.resolve_metadata().await?.metadata;
+    validate_authorization_server_endpoints(&metadata)?;
+    Ok((auth_manager, metadata))
+}
+
+async fn start_authorization(
+    mut auth_manager: AuthorizationManager,
+    metadata: AuthorizationMetadata,
+    scopes: &[&str],
+    redirect_uri: &str,
+    callback_id: &str,
+    oauth_client_id: &str,
+) -> Result<PreparedOAuthLogin> {
+    let authorization_server_issuer = metadata.issuer.clone();
+    validate_callback_redirect(redirect_uri, callback_id, callback_mode(&metadata)?)?;
+    auth_manager.set_metadata(metadata);
+    auth_manager.configure_client(
+        OAuthClientConfig::new(oauth_client_id, redirect_uri)
+            .with_scopes(scopes.iter().map(|scope| (*scope).to_string()).collect()),
+    )?;
+    let auth_url = auth_manager.get_authorization_url(scopes).await?;
+
+    Ok(PreparedOAuthLogin {
+        oauth_state: OAuthState::Session(AuthorizationSession::for_scope_upgrade(
+            auth_manager,
+            auth_url,
+            redirect_uri,
+        )),
+        authorization_server_issuer,
+        redirect_uri: redirect_uri.to_string(),
+    })
+}
+
+fn append_query_param(url: &str, key: &str, value: Option<&str>) -> String {
+    let Some(value) = value else {
+        return url.to_string();
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return url.to_string();
+    }
+    if let Ok(mut parsed) = Url::parse(url) {
+        parsed.query_pairs_mut().append_pair(key, value);
+        return parsed.to_string();
+    }
+    let encoded = urlencoding::encode(value);
+    let separator = if url.contains('?') { "&" } else { "?" };
+    format!("{url}{separator}{key}={encoded}")
+}
+
+#[cfg(test)]
+#[path = "../test/perform_oauth_login_tests.rs"]
+mod tests;

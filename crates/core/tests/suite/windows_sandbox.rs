@@ -1,0 +1,253 @@
+use anyhow::Context;
+use codex_core::exec::ExecCapturePolicy;
+use codex_core::exec::ExecParams;
+use codex_core::exec::process_exec_tool_call;
+use codex_core::sandboxing::SandboxPermissions;
+use codex_protocol::config_types::WindowsSandboxLevel;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::permissions::FileSystemAccessMode;
+use codex_protocol::permissions::FileSystemPath;
+use codex_protocol::permissions::FileSystemSandboxEntry;
+use codex_protocol::permissions::FileSystemSandboxPolicy;
+use codex_protocol::permissions::FileSystemSpecialPath;
+use codex_protocol::permissions::NetworkSandboxPolicy;
+use core_test_support::PathExt;
+use pretty_assertions::assert_eq;
+use serial_test::serial;
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::Path;
+use std::path::PathBuf;
+use tempfile::TempDir;
+
+struct EnvVarGuard {
+    key: &'static str,
+    original: Option<OsString>,
+}
+
+impl EnvVarGuard {
+    fn set(key: &'static str, value: &std::ffi::OsStr) -> Self {
+        let original = std::env::var_os(key);
+        unsafe {
+            std::env::set_var(key, value);
+        }
+        Self { key, original }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.original {
+                Some(value) => std::env::set_var(self.key, value),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+}
+
+enum TestCodexHome {
+    Persistent(PathBuf),
+    Temporary(TempDir),
+}
+
+impl TestCodexHome {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Persistent(path) => path.as_path(),
+            Self::Temporary(temp_dir) => temp_dir.path(),
+        }
+    }
+}
+
+fn codex_home_for_windows_sandbox_test(name: &str) -> anyhow::Result<TestCodexHome> {
+    if let Some(test_tmpdir) = std::env::var_os("TEST_TMPDIR") {
+        // The elevated backend provisions machine-local sandbox users. Bazel
+        // retries run in the same Windows VM, so keep CODEX_HOME stable within
+        // the test temp root and let setup reconcile its persisted ACL state.
+        let codex_home = PathBuf::from(test_tmpdir).join(name);
+        std::fs::create_dir_all(&codex_home)
+            .with_context(|| format!("create stable test CODEX_HOME {}", codex_home.display()))?;
+        return Ok(TestCodexHome::Persistent(codex_home));
+    }
+
+    Ok(TestCodexHome::Temporary(TempDir::new()?))
+}
+
+fn stage_windows_sandbox_helpers() -> anyhow::Result<()> {
+    let test_exe = std::env::current_exe().context("resolve current Windows test executable")?;
+    let test_exe_dir = test_exe
+        .parent()
+        .context("Windows test executable should have a parent directory")?;
+    let resources_dir = test_exe_dir.join("codex-resources");
+    match std::fs::create_dir_all(&resources_dir) {
+        Ok(()) => {}
+        Err(err)
+            if err.kind() == std::io::ErrorKind::PermissionDenied && resources_dir.is_dir() => {}
+        Err(err) => {
+            return Err(err)
+                .with_context(|| format!("create resources dir {}", resources_dir.display()));
+        }
+    }
+    for helper_name in ["codex-windows-sandbox-setup", "codex-command-runner"] {
+        let helper = codex_utils_cargo_bin::cargo_bin(helper_name)?;
+        let file_name = Path::new(helper_name).with_extension("exe");
+        let destination = resources_dir.join(file_name);
+        if let Err(err) = std::fs::copy(&helper, &destination) {
+            // A sandbox helper can briefly remain alive after the sandboxed
+            // command exits. Bazel may retry the test while that process still
+            // has the staged executable open, so keep the already-staged copy.
+            if (err.kind() == std::io::ErrorKind::PermissionDenied
+                || err.raw_os_error() == Some(32))
+                && destination.exists()
+            {
+                continue;
+            }
+            return Err(err).with_context(|| {
+                format!(
+                    "stage Windows sandbox helper {} at {}",
+                    helper.display(),
+                    destination.display()
+                )
+            });
+        }
+    }
+    Ok(())
+}
+
+fn escape_toml_path(path: &Path) -> String {
+    path.display().to_string().replace('\\', "\\\\")
+}
+
+fn stage_windows_sandbox_cli(fixture_bin: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
+    std::fs::create_dir_all(fixture_bin)?;
+    let resources_dir = fixture_bin.join("codex-resources");
+    std::fs::create_dir_all(&resources_dir)?;
+
+    let codex_source = codex_utils_cargo_bin::cargo_bin("codex")?;
+    let codex = fixture_bin.join("codex.exe");
+    std::fs::copy(&codex_source, &codex)
+        .with_context(|| format!("copy {} to {}", codex_source.display(), codex.display()))?;
+    for helper_name in ["codex-windows-sandbox-setup", "codex-command-runner"] {
+        let helper = codex_utils_cargo_bin::cargo_bin(helper_name)?;
+        let destination = resources_dir.join(Path::new(helper_name).with_extension("exe"));
+        std::fs::copy(&helper, &destination)
+            .with_context(|| format!("copy {} to {}", helper.display(), destination.display()))?;
+    }
+
+    let probe_source = codex_utils_cargo_bin::cargo_bin("codex-windows-managed-deny-probe")?;
+    let probe = fixture_bin.join("managed-deny-probe.exe");
+    std::fs::copy(&probe_source, &probe)
+        .with_context(|| format!("copy {} to {}", probe_source.display(), probe.display()))?;
+    Ok((codex, probe))
+}
+
+fn assert_managed_deny_probe(output: &std::process::Output, launch: usize) -> anyhow::Result<()> {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "managed deny probe launch {launch} failed: status={:?}; stdout={stdout}; stderr={stderr}",
+        output.status.code()
+    );
+    assert!(
+        stdout.contains("allowed-read:OK") && stdout.contains("allowed-import:OK"),
+        "managed deny probe launch {launch} lost allowed access: {stdout}"
+    );
+    assert!(
+        stdout.contains("denied-read:DENIED") && stdout.contains("denied-import:DENIED"),
+        "managed deny probe launch {launch} did not enforce denied access: {stdout}"
+    );
+    assert!(
+        !stdout.contains("UNEXPECTED_SUCCESS"),
+        "managed deny probe launch {launch} leaked denied content: {stdout}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[serial(codex_home)]
+async fn windows_restricted_token_rejects_exact_and_glob_deny_read_policy() -> anyhow::Result<()> {
+    let codex_home =
+        codex_home_for_windows_sandbox_test("windows-restricted-token-deny-read-codex-home")?;
+    let _codex_home_guard = EnvVarGuard::set("CODEX_HOME", codex_home.path().as_os_str());
+    let workspace = TempDir::new()?;
+    let cwd = dunce::canonicalize(workspace.path())?.abs();
+    let secret = cwd.join("secret.env");
+    let future_secret = cwd.join("future.env");
+    let public = cwd.join("public.txt");
+    std::fs::write(&secret, "glob secret\n")?;
+    std::fs::write(&public, "public ok\n")?;
+
+    let file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(vec![
+        FileSystemSandboxEntry {
+            path: FileSystemPath::Special {
+                value: FileSystemSpecialPath::Root,
+            },
+            access: FileSystemAccessMode::Read,
+            missing_path_behavior: None,
+        },
+        FileSystemSandboxEntry {
+            path: FileSystemPath::Special {
+                value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
+            },
+            access: FileSystemAccessMode::Write,
+            missing_path_behavior: None,
+        },
+        FileSystemSandboxEntry {
+            path: FileSystemPath::GlobPattern {
+                pattern: "**/*.env".to_string(),
+            },
+            access: FileSystemAccessMode::Deny,
+            missing_path_behavior: None,
+        },
+        FileSystemSandboxEntry {
+            path: FileSystemPath::Path {
+                path: future_secret.into(),
+            },
+            access: FileSystemAccessMode::Deny,
+            missing_path_behavior: None,
+        },
+    ]);
+    let permission_profile = PermissionProfile::from_runtime_permissions(
+        &file_system_sandbox_policy,
+        NetworkSandboxPolicy::Restricted,
+    );
+
+    let err = process_exec_tool_call(
+        ExecParams {
+            command: vec![
+                "cmd.exe".to_string(),
+                "/D".to_string(),
+                "/C".to_string(),
+                "type secret.env >NUL 2>NUL & echo exact secret 1>future.env 2>NUL & type future.env 2>NUL & type public.txt & exit /B 0"
+                    .to_string(),
+            ],
+            cwd: cwd.clone(),
+            expiration: 10_000.into(),
+            capture_policy: ExecCapturePolicy::ShellTool,
+            env: HashMap::new(),
+            network: None,
+            network_environment_id: None,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
+            windows_sandbox_private_desktop: false,
+            justification: None,
+            arg0: None,
+        },
+        &permission_profile,
+        &cwd,
+        std::slice::from_ref(&cwd),
+        &None,
+        /*use_legacy_landlock*/ false,
+        /*stdout_stream*/ None,
+    )
+    .await
+    .expect_err("restricted-token sandbox should reject deny-read restrictions");
+
+    assert_eq!(
+        err.to_string(),
+        "unsupported operation: windows unelevated restricted-token sandbox cannot enforce deny-read restrictions directly; refusing to run unsandboxed"
+    );
+    Ok(())
+}

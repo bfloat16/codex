@@ -1,0 +1,22 @@
+* text=auto eol=lf
+*.zst binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.flac binary
+*.zip binary
+*.tar binary
+*.gz binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+crates/app-server-protocol/schema/** linguist-generated
+crates/hooks/schema/generated/** linguist-generated

@@ -1,0 +1,55 @@
+# Rust / Cargo
+/target/
+/target-*/
+
+# build
+dist/
+build/
+out/
+
+# editor
+.vscode/
+.idea/
+.history/
+.zed/
+*.swp
+*~
+
+# cli tools
+CLAUDE.md
+.claude/
+AGENTS.override.md
+
+# caches
+.cache/
+.ruff_cache/
+
+# logs
+*.log
+
+# env
+.env*
+!.env.example
+.venv/
+
+# package
+*.tgz
+
+# patches
+apply_patch/
+
+# coverage
+coverage/
+
+# personal files
+personal/
+
+# os
+.DS_Store
+Thumbs.db
+Icon?
+.Spotlight-V100/
+
+# Python bytecode files
+__pycache__/
+*.pyc

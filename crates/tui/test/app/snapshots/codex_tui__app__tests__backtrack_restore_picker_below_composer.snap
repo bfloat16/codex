@@ -1,0 +1,22 @@
+---
+source: tui/src/app/tests.rs
+expression: terminal.backend()
+---
+"                                                                                "
+"                                                                                "
+"  Rewind                                                                        "
+"  Confirm you want to restore to the point before you sent this message:        "
+"  │ most recent request                                                         "
+"                                                                                "
+"  The selected message and everything after it will be removed.                 "
+"  The code in 1 tracked file will be restored.                                  "
+"                                                                                "
+"  ❯ 1. Restore code and conversation                                            "
+"    2. Restore conversation                                                     "
+"    3. Restore code                                                             "
+"    4. Never mind                                                               "
+"                                                                                "
+"  ⚠ Tracked files are restored from disk checkpoints. 1 unavailable tracked     "
+"  file must be resolved before restoring the conversation.                      "
+"                                                                                "
+"  Press enter to continue or esc to go back                                     "

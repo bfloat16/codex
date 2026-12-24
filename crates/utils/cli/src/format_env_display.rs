@@ -1,0 +1,28 @@
+use std::collections::HashMap;
+
+pub fn format_env_display<S: AsRef<str>>(
+    env: Option<&HashMap<String, String>>,
+    env_vars: &[S],
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+
+    if let Some(map) = env {
+        let mut pairs: Vec<_> = map.iter().collect();
+        pairs.sort_by_key(|(key, _)| *key);
+        parts.extend(pairs.into_iter().map(|(key, _)| format!("{key}=*****")));
+    }
+
+    if !env_vars.is_empty() {
+        parts.extend(env_vars.iter().map(|var| format!("{}=*****", var.as_ref())));
+    }
+
+    if parts.is_empty() {
+        "-".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+#[cfg(test)]
+#[path = "../test/format_env_display_tests.rs"]
+mod tests;

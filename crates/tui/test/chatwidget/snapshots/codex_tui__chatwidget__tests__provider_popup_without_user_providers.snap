@@ -1,0 +1,10 @@
+---
+source: tui/src/chatwidget/tests/provider_popup.rs
+expression: popup
+---
+  Select Provider
+  Choose a model provider for this session.
+
+› 1. openai (current)  OpenAI
+
+  Press enter to confirm or esc to go back

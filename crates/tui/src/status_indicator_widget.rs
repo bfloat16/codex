@@ -1,0 +1,407 @@
+//! A live task status row rendered above the composer while the agent is busy.
+//!
+//! The row renders a separately owned clock and short inline
+//! context (for example, the unified-exec background-process summary). Keeping
+//! these pieces on one line avoids vertical layout churn in the bottom pane.
+//! Hook activity uses the remaining space or its own line on overflow, so it
+//! never displaces background-process status.
+
+use std::time::Duration;
+use std::time::Instant;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Color;
+use ratatui::style::Stylize;
+use ratatui::text::Line;
+use ratatui::text::Span;
+use ratatui::text::Text;
+use ratatui::widgets::Paragraph;
+use ratatui::widgets::Widget;
+use unicode_width::UnicodeWidthStr;
+
+use crate::app_event_sender::AppEventSender;
+use crate::line_truncation::line_width;
+use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::motion::MotionMode;
+use crate::motion::ReducedMotionIndicator;
+use crate::motion::activity_indicator;
+use crate::motion::shimmer_text;
+use crate::render::renderable::Renderable;
+use crate::text_formatting::capitalize_first;
+use crate::tui::FrameRequester;
+use crate::width::display_width;
+use crate::wrapping::RtOptions;
+use crate::wrapping::word_wrap_lines;
+
+mod timer;
+pub(crate) use timer::StatusTimer;
+
+pub(crate) const STATUS_DETAILS_DEFAULT_MAX_LINES: usize = 3;
+const DETAILS_PREFIX: &str = "  └ ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusDetailsCapitalization {
+    CapitalizeFirst,
+    Preserve,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelTransferPhase {
+    Sending,
+    Receiving,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModelTransferStatus {
+    pub(crate) phase: ModelTransferPhase,
+    pub(crate) sent_bytes: u64,
+    pub(crate) received_bytes: u64,
+}
+
+/// Displays a single-line in-progress status with optional wrapped details.
+pub(crate) struct StatusIndicatorWidget {
+    /// Animated header text (defaults to "Working").
+    header: String,
+    details: Option<String>,
+    details_max_lines: usize,
+    model_transfer: Option<ModelTransferStatus>,
+    /// Hook activity may move below the status row when it cannot fit in full.
+    hook_status_message: Option<String>,
+    app_event_tx: AppEventSender,
+    frame_requester: FrameRequester,
+    animations_enabled: bool,
+    waiting_animation_started_at: Option<Instant>,
+    waiting_animation_duration: Duration,
+    api_error: bool,
+}
+
+// Format elapsed seconds into a compact human-friendly form used by the status line.
+// Examples: 0s, 59s, 1m 00s, 59m 59s, 1h 00m 00s, 2h 03m 09s
+pub fn fmt_elapsed_compact(elapsed_secs: u64) -> String {
+    if elapsed_secs < 60 {
+        return format!("{elapsed_secs}s");
+    }
+    if elapsed_secs < 3600 {
+        let minutes = elapsed_secs / 60;
+        let seconds = elapsed_secs % 60;
+        return format!("{minutes}m {seconds:02}s");
+    }
+    let hours = elapsed_secs / 3600;
+    let minutes = (elapsed_secs % 3600) / 60;
+    let seconds = elapsed_secs % 60;
+    format!("{hours}h {minutes:02}m {seconds:02}s")
+}
+
+impl StatusIndicatorWidget {
+    pub(crate) fn new(
+        app_event_tx: AppEventSender,
+        frame_requester: FrameRequester,
+        animations_enabled: bool,
+    ) -> Self {
+        Self {
+            header: String::from("Working"),
+            details: None,
+            details_max_lines: STATUS_DETAILS_DEFAULT_MAX_LINES,
+            model_transfer: None,
+            hook_status_message: None,
+            app_event_tx,
+            frame_requester,
+            animations_enabled,
+            waiting_animation_started_at: None,
+            waiting_animation_duration: Duration::from_secs(30),
+            api_error: false,
+        }
+    }
+
+    pub(crate) fn interrupt(&self) {
+        self.app_event_tx.interrupt();
+    }
+
+    /// Update the animated header label (left of the brackets).
+    pub(crate) fn update_header(&mut self, header: String) {
+        self.api_error = false;
+        if header != "Waiting" && !header.starts_with("Waiting ") {
+            self.waiting_animation_started_at = None;
+        }
+        self.header = header;
+    }
+
+    pub(crate) fn reset_waiting_animation(&mut self, duration: Duration) {
+        self.waiting_animation_duration = duration;
+        self.waiting_animation_started_at = Some(Instant::now());
+        self.frame_requester.schedule_frame();
+    }
+
+    pub(crate) fn reset_api_error_animation(&mut self, duration: Duration) {
+        self.api_error = true;
+        self.waiting_animation_duration = duration;
+        self.waiting_animation_started_at = Some(Instant::now());
+        self.frame_requester.schedule_frame();
+    }
+
+    /// Update the details text shown below the header.
+    pub(crate) fn update_details(
+        &mut self,
+        details: Option<String>,
+        capitalization: StatusDetailsCapitalization,
+        max_lines: usize,
+    ) {
+        self.details_max_lines = max_lines.max(1);
+        self.details = details
+            .filter(|details| !details.is_empty())
+            .map(|details| {
+                let trimmed = details.trim_start();
+                match capitalization {
+                    StatusDetailsCapitalization::CapitalizeFirst => capitalize_first(trimmed),
+                    StatusDetailsCapitalization::Preserve => trimmed.to_string(),
+                }
+            });
+    }
+
+    pub(crate) fn update_model_transfer(&mut self, status: Option<ModelTransferStatus>) {
+        self.model_transfer = status;
+        self.frame_requester.schedule_frame();
+    }
+
+    pub(crate) fn update_hook_status_message(&mut self, message: Option<String>) {
+        self.hook_status_message = message;
+    }
+
+    pub(crate) fn header(&self) -> &str {
+        &self.header
+    }
+
+    #[cfg(test)]
+    pub(crate) fn details(&self) -> Option<&str> {
+        self.details.as_deref()
+    }
+
+    pub(crate) fn with_timer<'a>(&'a self, timer: &'a StatusTimer) -> impl Renderable + 'a {
+        StatusIndicator { row: self, timer }
+    }
+
+    /// Wrap the details text into a fixed width and return the lines, truncating if necessary.
+    fn wrapped_details_lines(&self, width: u16) -> Vec<Line<'static>> {
+        let Some(details) = self.details.as_deref() else {
+            return Vec::new();
+        };
+        if width == 0 {
+            return Vec::new();
+        }
+
+        let prefix_width = UnicodeWidthStr::width(DETAILS_PREFIX);
+        let opts = RtOptions::new(usize::from(width))
+            .initial_indent(Line::from(DETAILS_PREFIX.dim()))
+            .subsequent_indent(Line::from(Span::from(" ".repeat(prefix_width)).dim()))
+            .break_words(/*break_words*/ true);
+
+        let mut out = word_wrap_lines(details.lines().map(|line| vec![line.dim()]), opts);
+
+        if out.len() > self.details_max_lines {
+            out.truncate(self.details_max_lines);
+            let content_width = usize::from(width).saturating_sub(prefix_width).max(1);
+            let max_base_len = content_width.saturating_sub(1);
+            if let Some(last) = out.last_mut()
+                && let Some(span) = last.spans.last_mut()
+            {
+                let trimmed: String = span.content.as_ref().chars().take(max_base_len).collect();
+                *span = format!("{trimmed}…").dim();
+            }
+        }
+
+        out
+    }
+}
+
+struct StatusIndicator<'a> {
+    row: &'a StatusIndicatorWidget,
+    timer: &'a StatusTimer,
+}
+
+#[cfg(test)]
+#[path = "../test/status_indicator_wait_tests.rs"]
+mod terminal_wait_tests;
+
+impl StatusIndicator<'_> {
+    // Share width decisions between height measurement and rendering, including
+    // wide Unicode characters and elapsed-time text.
+    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        let row = self.row;
+        let now = Instant::now();
+        let elapsed_duration = self.timer.display_started_at.map_or_else(
+            || self.timer.elapsed_at(now),
+            |started_at| now.saturating_duration_since(started_at),
+        );
+        let pretty_elapsed = if row.header == "Waiting for terminal"
+            && let Some(started_at) = row.waiting_animation_started_at
+            && now.saturating_duration_since(started_at) < row.waiting_animation_duration
+        {
+            format!(
+                "{} / {}",
+                fmt_elapsed_compact(now.saturating_duration_since(started_at).as_secs()),
+                fmt_elapsed_compact(row.waiting_animation_duration.as_secs())
+            )
+        } else {
+            fmt_elapsed_compact(elapsed_duration.as_secs())
+        };
+        let motion_mode = MotionMode::from_animations_enabled(row.animations_enabled);
+        let waiting = row.header == "Waiting" || row.header.starts_with("Waiting ");
+        let attention_animation_active = (waiting || row.api_error)
+            && row.waiting_animation_started_at.is_none_or(|started_at| {
+                now.saturating_duration_since(started_at) < row.waiting_animation_duration
+            });
+        let attention_color = if row.api_error {
+            Color::LightRed
+        } else {
+            Color::Yellow
+        };
+
+        let mut spans = Vec::with_capacity(9);
+        if let Some(indicator) = activity_indicator(
+            Some(self.timer.last_resume_at),
+            motion_mode,
+            ReducedMotionIndicator::Hidden,
+        ) {
+            let indicator = Span::styled("●", indicator.style);
+            spans.push(if attention_animation_active || row.api_error {
+                attention_span(indicator, attention_color)
+            } else {
+                indicator
+            });
+            spans.push(" ".into());
+        }
+        let header_spans = if attention_animation_active {
+            attention_header_spans(
+                &row.header,
+                row.waiting_animation_started_at,
+                row.waiting_animation_duration,
+                now,
+                attention_color,
+            )
+        } else if row.api_error {
+            vec![row.header.clone().light_red()]
+        } else {
+            shimmer_text(&row.header, motion_mode)
+        };
+        spans.extend(header_spans);
+        if !spans.is_empty() {
+            spans.push(" ".into());
+        }
+        spans.push(format!("({pretty_elapsed}").dim());
+        if let Some(status) = row.model_transfer {
+            let sent = fmt_bytes(status.sent_bytes);
+            let received = fmt_bytes(status.received_bytes);
+            spans.push(" • ".dim());
+            let sent_transfer = format!("↑ {sent}");
+            spans.push(match status.phase {
+                ModelTransferPhase::Sending => sent_transfer.bold(),
+                ModelTransferPhase::Receiving => sent_transfer.dim(),
+            });
+            spans.push(" ".dim());
+            let received_transfer = format!("↓ {received}");
+            spans.push(match status.phase {
+                ModelTransferPhase::Sending => received_transfer.dim(),
+                ModelTransferPhase::Receiving => received_transfer.bold(),
+            });
+            spans.push(")".dim());
+        } else {
+            spans.push(")".dim());
+        }
+        let mut header = Line::from(spans);
+        let mut hook_overflow = None;
+        if let Some(message) = &row.hook_status_message {
+            if line_width(&header) + display_width(" · ") + display_width(message)
+                <= usize::from(width)
+            {
+                header.spans.extend([" · ".dim(), message.clone().dim()]);
+            } else {
+                hook_overflow = Some(truncate_line_with_ellipsis_if_overflow(
+                    Line::from(vec![DETAILS_PREFIX.dim(), message.clone().dim()]),
+                    usize::from(width),
+                ));
+            }
+        }
+        let mut lines = Vec::new();
+        lines.push(truncate_line_with_ellipsis_if_overflow(
+            header,
+            usize::from(width),
+        ));
+        lines.extend(hook_overflow);
+        lines.extend(row.wrapped_details_lines(width));
+        lines
+    }
+}
+
+fn attention_span(mut span: Span<'static>, color: Color) -> Span<'static> {
+    span.style = span.style.fg(color);
+    span
+}
+
+fn attention_header_spans(
+    header: &str,
+    started_at: Option<Instant>,
+    duration: Duration,
+    now: Instant,
+    color: Color,
+) -> Vec<Span<'static>> {
+    let chars = header.chars().collect::<Vec<_>>();
+    let highlighted = started_at.map_or(0, |started_at| {
+        let elapsed = now.saturating_duration_since(started_at);
+        let progress = (elapsed.as_secs_f64() / duration.as_secs_f64().max(1.0)).min(1.0);
+        (progress * chars.len() as f64).ceil() as usize
+    });
+    chars
+        .into_iter()
+        .enumerate()
+        .map(|(index, character)| {
+            let mut span = Span::from(character.to_string()).fg(color);
+            if index >= highlighted {
+                span = span.dim();
+            }
+            span
+        })
+        .collect()
+}
+
+impl Renderable for StatusIndicator<'_> {
+    fn desired_height(&self, width: u16) -> u16 {
+        self.lines(width).len() as u16
+    }
+
+    fn render(&self, area: Rect, buf: &mut Buffer) {
+        if area.is_empty() {
+            return;
+        }
+        if self.row.animations_enabled || self.timer.display_started_at.is_some() {
+            let interval_ms = if self.row.animations_enabled {
+                32
+            } else {
+                1_000
+            };
+            self.row
+                .frame_requester
+                .schedule_frame_in(Duration::from_millis(interval_ms));
+        }
+        Paragraph::new(Text::from(self.lines(area.width))).render(area, buf);
+    }
+}
+
+fn fmt_bytes(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = KIB * 1024;
+    let (divisor, unit) = if bytes >= MIB {
+        (MIB, "MiB")
+    } else if bytes >= KIB {
+        (KIB, "KiB")
+    } else {
+        return format!("{bytes} B");
+    };
+    let whole = bytes / divisor;
+    let hundredths = bytes % divisor * 100 / divisor;
+    format!("{whole}.{hundredths:03} {unit}")
+}
+
+#[cfg(test)]
+#[path = "../test/status_indicator_widget_tests.rs"]
+mod tests;
