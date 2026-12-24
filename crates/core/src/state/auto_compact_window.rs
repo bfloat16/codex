@@ -31,7 +31,7 @@ enum AutoCompactWindowPrefill {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AutoCompactWindow {
+pub(crate) struct AutoCompactWindow {
     window_number: u64,
     ids: AutoCompactWindowIds,
     new_context_window_requested: bool,
@@ -46,7 +46,7 @@ pub(super) struct AutoCompactWindow {
 }
 
 impl AutoCompactWindow {
-    pub(super) fn new_with_ids(ids: AutoCompactWindowIds) -> Self {
+    pub(crate) fn new_with_ids(ids: AutoCompactWindowIds) -> Self {
         Self {
             window_number: 0,
             ids,
@@ -61,20 +61,20 @@ impl AutoCompactWindow {
         self.prefill_input_tokens = None;
     }
 
-    pub(super) fn window_number(&self) -> u64 {
+    pub(crate) fn window_number(&self) -> u64 {
         self.window_number
     }
 
-    pub(super) fn ids(&self) -> AutoCompactWindowIds {
+    pub(crate) fn ids(&self) -> AutoCompactWindowIds {
         self.ids
     }
 
-    pub(super) fn restore(&mut self, window_number: u64, ids: AutoCompactWindowIds) {
+    pub(crate) fn restore(&mut self, window_number: u64, ids: AutoCompactWindowIds) {
         self.window_number = window_number;
         self.ids = ids;
     }
 
-    pub(super) fn advance(&mut self) -> (u64, AutoCompactWindowIds) {
+    pub(crate) fn advance(&mut self) -> (u64, AutoCompactWindowIds) {
         self.window_number = self.window_number.saturating_add(1);
         self.ids.previous_window_id = Some(self.ids.window_id);
         self.ids.window_id = Uuid::now_v7();

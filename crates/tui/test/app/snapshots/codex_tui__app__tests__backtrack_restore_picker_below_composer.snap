@@ -1,5 +1,5 @@
 ---
-source: tui/src/app/tests.rs
+source: crates/tui/src/../test/app/tests.rs
 expression: terminal.backend()
 ---
 "                                                                                "
@@ -9,14 +9,16 @@ expression: terminal.backend()
 "  │ most recent request                                                         "
 "                                                                                "
 "  The selected message and everything after it will be removed.                 "
-"  The code in 1 tracked file will be restored.                                  "
+"  The code will be restored +12 -4 in app.rs.                                   "
 "                                                                                "
 "  ❯ 1. Restore code and conversation                                            "
 "    2. Restore conversation                                                     "
 "    3. Restore code                                                             "
-"    4. Never mind                                                               "
+"    4. Summarize from here                                                      "
+"    5. Never mind                                                               "
 "                                                                                "
-"  ⚠ Tracked files are restored from disk checkpoints. 1 unavailable tracked     "
-"  file must be resolved before restoring the conversation.                      "
+"  ⚠ Rewinding does not affect files edited manually or via shell.               "
 "                                                                                "
 "  Press enter to continue or esc to go back                                     "
+"                                                                                "
+"                                                                                "

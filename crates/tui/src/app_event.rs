@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::app_backtrack::BacktrackRollbackTarget;
 use crate::inline_visualization::InlineVisualizationContext;
 use codex_app_server_protocol::AddCreditsNudgeCreditType;
 use codex_app_server_protocol::AddCreditsNudgeEmailStatus;
@@ -450,21 +449,25 @@ pub(crate) enum AppEvent {
         name: Option<String>,
     },
 
-    /// Roll back the current thread before a selected prompt and keep it in the composer.
-    RollbackSessionForPromptEdit {
+    /// Open the interactive `/rewind` prompt picker (also triggered by double-Esc).
+    OpenRewindPicker,
+
+    /// Request a rewind preview for the selected prompt before showing the restore confirmation.
+    SelectRewindPrompt {
         thread_id: ThreadId,
         nth_user_message: usize,
-        newer_user_messages: usize,
-        transcript_prompts: Arc<[UserMessage]>,
+        before_turn_id: String,
         prompt: UserMessage,
     },
 
+    /// Execute the confirmed rewind operation (code, conversation, both, or summarize from here).
     ApplyBacktrackRestore {
         thread_id: ThreadId,
         nth_user_message: usize,
-        target: BacktrackRollbackTarget,
+        before_turn_id: String,
         prompt: UserMessage,
         mode: BacktrackRestoreMode,
+        feedback: Option<String>,
     },
 
     BacktrackRestoreBack,
@@ -1182,6 +1185,7 @@ pub(crate) enum BacktrackRestoreMode {
     CodeAndConversation,
     Conversation,
     Code,
+    SummarizeFromHere,
 }
 
 /// Named profile selection to apply after any required UI guardrails complete.

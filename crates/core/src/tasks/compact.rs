@@ -38,6 +38,10 @@ impl SessionTask for CompactTask {
         _cancellation_token: CancellationToken,
     ) -> SessionTaskResult {
         let _profile_guard = ctx.turn_timing_state.begin_compaction();
+        session
+            .capture_turn_checkpoint(&ctx.sub_id, /*is_user_turn*/ false)
+            .await;
+        session.make_file_history_snapshot(&ctx.sub_id).await;
         let start_event = EventMsg::TurnStarted(TurnStartedEvent {
             turn_id: ctx.sub_id.clone(),
             trace_id: ctx.trace_id.clone(),

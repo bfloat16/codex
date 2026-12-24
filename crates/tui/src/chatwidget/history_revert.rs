@@ -35,6 +35,8 @@ impl ChatWidget {
         self.output_free_interrupt_turn_id = None;
         self.finalize_turn();
         self.suppressed_exec_calls.extend(discarded_calls);
+        self.review.is_review_mode = false;
+        self.restore_pre_review_token_info();
         self.turn_lifecycle.reset_thread();
         self.transcript.reset_copy_history();
         self.transcript.reset_turn_flags();

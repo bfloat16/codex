@@ -3157,6 +3157,7 @@ fn changed_rollout_item_reports_new_item_snapshot() {
                 duration_ms: None,
             }],
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 }
@@ -3200,6 +3201,7 @@ fn changed_rollout_item_reports_updated_existing_item_snapshot() {
             }],
             changed_turns: Vec::new(),
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 }
@@ -3233,6 +3235,7 @@ fn changed_rollout_item_reports_streaming_item_mutation() {
             }],
             changed_turns: Vec::new(),
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 }
@@ -3263,6 +3266,7 @@ fn changed_rollout_item_reports_turn_completion_metadata() {
                 duration_ms: None,
             }],
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 
@@ -3301,6 +3305,7 @@ fn changed_rollout_item_reports_turn_completion_metadata() {
                 duration_ms: Some(123),
             }],
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 }
@@ -3348,6 +3353,7 @@ fn changed_rollout_items_dedupe_updated_item_snapshots() {
                 duration_ms: None,
             }],
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 }
@@ -3387,6 +3393,7 @@ fn changed_rollout_items_dedupe_turn_metadata_snapshots() {
                 duration_ms: Some(123),
             }],
             removed_turn_ids: Vec::new(),
+            rewind_before_turn_id: None,
         }
     );
 }
@@ -3421,6 +3428,7 @@ fn changed_rollout_items_drop_prior_changes_for_removed_turns() {
             changed_items: Vec::new(),
             changed_turns: Vec::new(),
             removed_turn_ids: vec!["turn-a".into()],
+            rewind_before_turn_id: None,
         }
     );
 }

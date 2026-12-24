@@ -220,6 +220,24 @@ impl InputQueue {
         *self.background_followup_output_schema.lock().await = None;
     }
 
+    /// Discards all pending steers, mailbox items, and background task notifications so
+    /// post-rewind turns never inherit queued inputs from reverted turns.
+    pub(crate) async fn clear_all_pending_for_rewind(
+        &self,
+        active_turn: &Mutex<Option<ActiveTurn>>,
+    ) {
+        self.clear_background_notifications().await;
+        let _ = self.drain_mailbox_input_items().await;
+        let turn_state = active_turn
+            .lock()
+            .await
+            .as_ref()
+            .map(|active| Arc::clone(&active.turn_state));
+        if let Some(turn_state) = turn_state {
+            turn_state.lock().await.pending_input.items.clear();
+        }
+    }
+
     pub(crate) async fn enqueue_mailbox_communication(
         &self,
         communication: InterAgentCommunication,

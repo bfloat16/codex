@@ -1,482 +1,323 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use codex_exec_server::ExecutorFileSystem;
 use codex_exec_server::LOCAL_FS;
-use codex_file_system::WriteFileOptions;
 use codex_protocol::ThreadId;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::FileAfterImage;
-use super::FileCheckpointStore;
-use super::FileImage;
-use super::FileRestoreChangeKind;
-use super::FileRestoreDisposition;
-use super::FileSystemsByEnvironment;
+use super::*;
 
-const ENVIRONMENT_ID: &str = "local";
-
-fn absolute(path: &std::path::Path) -> AbsolutePathBuf {
-    AbsolutePathBuf::from_absolute_path_checked(path).expect("absolute path")
+fn env_fs() -> FileSystemsByEnvironment {
+    let mut map: FileSystemsByEnvironment = HashMap::new();
+    map.insert("local".to_string(), Arc::clone(&LOCAL_FS));
+    map
 }
 
 fn path_uri(path: &std::path::Path) -> PathUri {
-    PathUri::from_host_native_path(path).expect("path URI")
-}
-
-fn file_systems() -> FileSystemsByEnvironment {
-    HashMap::from([(
-        ENVIRONMENT_ID.to_string(),
-        Arc::clone(&LOCAL_FS) as Arc<dyn ExecutorFileSystem>,
-    )])
-}
-
-async fn write(path: &PathUri, contents: &str) {
-    LOCAL_FS
-        .write_file(
-            path,
-            contents.as_bytes().to_vec(),
-            WriteFileOptions {
-                follow_symlinks: false,
-            },
-            /*sandbox*/ None,
-        )
-        .await
-        .expect("write file");
+    PathUri::from_host_native_path(path).expect("local path uri")
 }
 
 #[tokio::test]
-async fn restores_file_to_state_before_selected_turn() {
-    let home = TempDir::new().expect("temp dir");
-    let workspace = TempDir::new().expect("temp dir");
-    let path = path_uri(&workspace.path().join("sample.txt"));
-    write(&path, "original\n").await;
-    let store = FileCheckpointStore::open(&absolute(home.path()), ThreadId::new())
-        .await
-        .expect("open checkpoint store");
-
-    store.begin_turn("turn-1").await.expect("begin turn");
-    store
-        .capture_before_write(
-            "turn-1",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            std::slice::from_ref(&path),
-        )
-        .await
-        .expect("capture turn one");
-    write(&path, "one\n").await;
-    store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[FileAfterImage {
-                path: path.clone(),
-                image: FileImage::Contents(b"one\n".to_vec()),
-            }],
-        )
-        .await
-        .expect("record turn one");
-
-    store.begin_turn("turn-2").await.expect("begin turn");
-    store
-        .capture_before_write(
-            "turn-2",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            std::slice::from_ref(&path),
-        )
-        .await
-        .expect("capture turn two");
-    write(&path, "two\n").await;
-    store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[FileAfterImage {
-                path: path.clone(),
-                image: FileImage::Contents(b"two\n".to_vec()),
-            }],
-        )
-        .await
-        .expect("record turn two");
-
-    let preview = store
-        .preview("turn-1", &file_systems())
-        .await
-        .expect("preview restore");
-    assert_eq!(preview.files.len(), 1);
-    assert_eq!(preview.files[0].change_kind, FileRestoreChangeKind::Update);
-    assert_eq!(
-        preview.files[0].disposition,
-        FileRestoreDisposition::Restorable
-    );
-
-    let outcome = store
-        .restore("turn-1", &file_systems())
-        .await
-        .expect("restore files");
-    assert_eq!(outcome.restored, preview.files);
-    assert_eq!(
-        std::fs::read_to_string(path.to_path_buf()).unwrap(),
-        "original\n"
-    );
-}
-
-#[tokio::test]
-async fn restores_created_file_by_deleting_it() {
-    let home = TempDir::new().expect("temp dir");
-    let workspace = TempDir::new().expect("temp dir");
-    let path = path_uri(&workspace.path().join("created.txt"));
-    let store = FileCheckpointStore::open(&absolute(home.path()), ThreadId::new())
-        .await
-        .expect("open checkpoint store");
-    store.begin_turn("turn-1").await.expect("begin turn");
-    store
-        .capture_before_write(
-            "turn-1",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            std::slice::from_ref(&path),
-        )
-        .await
-        .expect("capture absent file");
-    write(&path, "created\n").await;
-    store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[FileAfterImage {
-                path: path.clone(),
-                image: FileImage::Contents(b"created\n".to_vec()),
-            }],
-        )
-        .await
-        .expect("record created file");
-
-    let outcome = store
-        .restore("turn-1", &file_systems())
-        .await
-        .expect("restore files");
-    assert_eq!(outcome.restored.len(), 1);
-    assert_eq!(
-        outcome.restored[0].change_kind,
-        FileRestoreChangeKind::Delete
-    );
-    assert!(!path.to_path_buf().exists());
-}
-
-#[tokio::test]
-async fn restores_disk_checkpoint_over_subsequent_edits() {
-    let home = TempDir::new().expect("temp dir");
-    let workspace = TempDir::new().expect("temp dir");
-    let path = path_uri(&workspace.path().join("sample.txt"));
-    write(&path, "original\n").await;
+async fn track_edit_and_rewind_restores_modified_created_and_deleted_files() {
+    let home = TempDir::new().expect("home");
+    let workspace = TempDir::new().expect("workspace");
+    let codex_home = AbsolutePathBuf::from_absolute_path(home.path()).expect("abs");
     let thread_id = ThreadId::new();
-    let store = FileCheckpointStore::open(&absolute(home.path()), thread_id)
+    let store = FileCheckpointStore::open(&codex_home, thread_id)
         .await
-        .expect("open checkpoint store");
-    store.begin_turn("turn-1").await.expect("begin turn");
-    store
-        .capture_before_write(
-            "turn-1",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            std::slice::from_ref(&path),
-        )
-        .await
-        .expect("capture file");
-    write(&path, "managed\n").await;
-    store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[FileAfterImage {
-                path: path.clone(),
-                image: FileImage::Contents(b"managed\n".to_vec()),
-            }],
-        )
-        .await
-        .expect("record managed file");
-    write(&path, "manual\n").await;
+        .expect("open store");
+    let file_systems = env_fs();
 
-    drop(store);
-    let store = FileCheckpointStore::open(&absolute(home.path()), thread_id)
-        .await
-        .expect("reopen durable checkpoint");
-    let blob = store.blobs_dir.join(super::model::sha256(b"original\n"));
-    std::fs::write(&blob, "corrupted checkpoint").expect("corrupt blob");
-    let failed = store
-        .restore("turn-1", &file_systems())
-        .await
-        .expect("restore outcome");
-    assert_eq!(
-        (
-            failed.restored.len(),
-            failed.skipped.len(),
-            failed.failed.len()
-        ),
-        (0, 0, 1)
-    );
-    assert_eq!(
-        std::fs::read_to_string(path.to_path_buf()).unwrap(),
-        "manual\n"
-    );
-    std::fs::write(blob, "original\n").expect("repair blob for retry");
-    let preview = store
-        .preview("turn-1", &file_systems())
-        .await
-        .expect("preview");
-    let outcome = store
-        .restore("turn-1", &file_systems())
-        .await
-        .expect("restore files");
-    assert_eq!(
-        outcome,
-        super::FileRestoreOutcome {
-            restored: preview.files,
-            skipped: Vec::new(),
-            failed: Vec::new(),
-        }
-    );
-    assert_eq!(
-        std::fs::read_to_string(path.to_path_buf()).unwrap(),
-        "original
-"
-    );
-}
+    let existing = workspace.path().join("existing.txt");
+    let created = workspace.path().join("created.txt");
+    std::fs::write(&existing, "line1\nline2\n").expect("write existing");
 
-#[tokio::test]
-async fn ignores_captured_file_that_managed_tools_did_not_change() {
-    let home = TempDir::new().expect("temp dir");
-    let workspace = TempDir::new().expect("temp dir");
-    let changed_path = path_uri(&workspace.path().join("changed.txt"));
-    let unchanged_path = path_uri(&workspace.path().join("unchanged.txt"));
-    write(&changed_path, "original changed\n").await;
-    write(&unchanged_path, "original unchanged\n").await;
-    let store = FileCheckpointStore::open(&absolute(home.path()), ThreadId::new())
-        .await
-        .expect("open checkpoint store");
-
-    store.begin_turn("turn-1").await.expect("begin turn");
+    // Turn 1: edits existing.txt
     store
-        .capture_before_write(
-            "turn-1",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            &[changed_path.clone(), unchanged_path.clone()],
-        )
+        .make_snapshot("turn-1", &file_systems)
         .await
-        .expect("capture candidate files");
-    write(&changed_path, "managed\n").await;
+        .expect("snap 1");
     store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[FileAfterImage {
-                path: changed_path.clone(),
-                image: FileImage::Contents(b"managed\n".to_vec()),
-            }],
-        )
+        .track_edit("turn-1", "local", LOCAL_FS.as_ref(), &[path_uri(&existing)])
         .await
-        .expect("record changed file");
-    write(&unchanged_path, "manual\n").await;
+        .expect("track existing");
+    std::fs::write(&existing, "line1\nline2\nline3\n").expect("edit existing");
 
-    let preview = store
-        .preview("turn-1", &file_systems())
-        .await
-        .expect("preview restore");
-    assert_eq!(
-        preview.files,
-        vec![super::FileRestorePreviewEntry {
-            environment_id: ENVIRONMENT_ID.to_string(),
-            path: super::model::persisted_path(&changed_path).expect("persisted path"),
-            change_kind: FileRestoreChangeKind::Update,
-            disposition: FileRestoreDisposition::Restorable,
-            detail: None,
-        }]
-    );
-}
-
-#[tokio::test]
-async fn restores_create_update_and_delete_changes_across_rewound_turns() {
-    let home = TempDir::new().expect("temp dir");
-    let workspace = TempDir::new().expect("temp dir");
-    let created = path_uri(&workspace.path().join("created.txt"));
-    let deleted = path_uri(&workspace.path().join("deleted.txt"));
-    let updated = path_uri(&workspace.path().join("updated.txt"));
-    write(&deleted, "original deleted\n").await;
-    write(&updated, "original updated\n").await;
-    let store = FileCheckpointStore::open(&absolute(home.path()), ThreadId::new())
-        .await
-        .expect("open checkpoint store");
-
-    store.begin_turn("turn-1").await.expect("begin turn one");
+    // Turn 2: creates created.txt and edits existing.txt again
     store
-        .capture_before_write(
-            "turn-1",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            &[created.clone(), updated.clone()],
-        )
+        .make_snapshot("turn-2", &file_systems)
         .await
-        .expect("capture turn one files");
-    write(&created, "created one\n").await;
-    write(&updated, "updated one\n").await;
+        .expect("snap 2");
     store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[
-                FileAfterImage {
-                    path: created.clone(),
-                    image: FileImage::Contents(b"created one\n".to_vec()),
-                },
-                FileAfterImage {
-                    path: updated.clone(),
-                    image: FileImage::Contents(b"updated one\n".to_vec()),
-                },
-            ],
-        )
-        .await
-        .expect("record turn one files");
-
-    store.begin_turn("turn-2").await.expect("begin turn two");
-    store
-        .capture_before_write(
+        .track_edit(
             "turn-2",
-            ENVIRONMENT_ID,
+            "local",
             LOCAL_FS.as_ref(),
-            &[deleted.clone(), updated.clone()],
+            &[path_uri(&created), path_uri(&existing)],
         )
         .await
-        .expect("capture turn two files");
-    tokio::fs::remove_file(deleted.to_path_buf())
-        .await
-        .expect("delete managed file");
-    write(&updated, "updated two\n").await;
-    store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[
-                FileAfterImage {
-                    path: deleted.clone(),
-                    image: FileImage::Absent,
-                },
-                FileAfterImage {
-                    path: updated.clone(),
-                    image: FileImage::Contents(b"updated two\n".to_vec()),
-                },
-            ],
-        )
-        .await
-        .expect("record turn two files");
+        .expect("track turn 2");
+    std::fs::write(&created, "brand new\n").expect("write created");
+    std::fs::write(&existing, "line1\nchanged\nline3\nline4\n").expect("edit existing 2");
 
-    let preview = store
-        .preview("turn-1", &file_systems())
+    // Check per-turn summaries
+    let summaries = store
+        .checkpoint_summaries(&["turn-1".to_string(), "turn-2".to_string()], &file_systems)
         .await
-        .expect("preview restore");
+        .expect("summaries");
+    assert_eq!(summaries.len(), 2);
+    assert!(summaries[0].can_restore);
+    assert_eq!(summaries[0].files_changed.len(), 1);
+    assert_eq!(summaries[0].insertions, 1);
+    assert_eq!(summaries[0].deletions, 0);
+    assert!(summaries[1].can_restore);
+    assert_eq!(summaries[1].files_changed.len(), 2);
+
+    // Rewind to turn-2 (code-only): deletes created.txt, restores existing.txt to turn-1 result
+    let outcome_t2 = store
+        .rewind("turn-2", &file_systems)
+        .await
+        .expect("rewind turn-2");
+    assert_eq!(outcome_t2.failed, Vec::new());
+    assert_eq!(outcome_t2.restored.len(), 2);
+    assert!(!created.exists());
     assert_eq!(
-        preview
-            .files
-            .iter()
-            .map(|entry| {
-                (
-                    entry.path.as_str().to_string(),
-                    entry.change_kind,
-                    entry.disposition,
-                )
-            })
-            .collect::<Vec<_>>(),
-        vec![
-            (
-                created.to_path_buf().to_string_lossy().into_owned(),
-                FileRestoreChangeKind::Delete,
-                FileRestoreDisposition::Restorable,
-            ),
-            (
-                deleted.to_path_buf().to_string_lossy().into_owned(),
-                FileRestoreChangeKind::Create,
-                FileRestoreDisposition::Restorable,
-            ),
-            (
-                updated.to_path_buf().to_string_lossy().into_owned(),
-                FileRestoreChangeKind::Update,
-                FileRestoreDisposition::Restorable,
-            ),
-        ]
+        std::fs::read_to_string(&existing).expect("read existing"),
+        "line1\nline2\nline3\n"
     );
 
-    let outcome = store
-        .restore("turn-1", &file_systems())
+    // Rewind to turn-1: snapshots were NOT destroyed by code-only rewind!
+    let outcome_t1 = store
+        .rewind("turn-1", &file_systems)
         .await
-        .expect("restore files");
-    assert_eq!(outcome.restored, preview.files);
-    assert_eq!(outcome.skipped, Vec::new());
+        .expect("rewind turn-1");
+    assert_eq!(outcome_t1.failed, Vec::new());
+    assert_eq!(outcome_t1.restored.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&existing).expect("read existing"),
+        "line1\nline2\n"
+    );
+
+    // Re-open from disk and rewind forward to turn-2 again (idempotent & durable!)
+    let reopened = FileCheckpointStore::open(&codex_home, thread_id)
+        .await
+        .expect("reopen");
+    let outcome_forward = reopened
+        .rewind("turn-2", &file_systems)
+        .await
+        .expect("rewind forward to turn-2");
+    assert_eq!(outcome_forward.failed, Vec::new());
+    assert_eq!(
+        std::fs::read_to_string(&existing).expect("read existing"),
+        "line1\nline2\nline3\n"
+    );
+}
+
+#[tokio::test]
+async fn track_edit_does_not_overwrite_v1_or_abort_other_paths_on_directory() {
+    let home = TempDir::new().expect("home");
+    let workspace = TempDir::new().expect("workspace");
+    let codex_home = AbsolutePathBuf::from_absolute_path(home.path()).expect("abs");
+    let store = FileCheckpointStore::open(&codex_home, ThreadId::new())
+        .await
+        .expect("open");
+    let file_systems = env_fs();
+
+    let dir_path = workspace.path().join("subdir");
+    std::fs::create_dir(&dir_path).expect("mkdir");
+    let good_file = workspace.path().join("good.txt");
+    std::fs::write(&good_file, "v0\n").expect("write good");
+
+    store
+        .make_snapshot("turn-1", &file_systems)
+        .await
+        .expect("snap");
+    // Passing a directory before good_file must NOT prevent good_file from being backed up!
+    store
+        .track_edit(
+            "turn-1",
+            "local",
+            LOCAL_FS.as_ref(),
+            &[path_uri(&dir_path), path_uri(&good_file)],
+        )
+        .await
+        .expect("track edit");
+    std::fs::write(&good_file, "v1\n").expect("modify good");
+
+    // Calling track_edit again in the same turn must NOT overwrite v1 backup with "v1\n"!
+    store
+        .track_edit(
+            "turn-1",
+            "local",
+            LOCAL_FS.as_ref(),
+            &[path_uri(&good_file)],
+        )
+        .await
+        .expect("repeat track edit");
+    std::fs::write(&good_file, "v2\n").expect("modify good again");
+
+    let outcome = store.rewind("turn-1", &file_systems).await.expect("rewind");
     assert_eq!(outcome.failed, Vec::new());
-    assert!(!created.to_path_buf().exists());
     assert_eq!(
-        std::fs::read_to_string(deleted.to_path_buf()).expect("read restored deleted file"),
-        "original deleted\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(updated.to_path_buf()).expect("read restored updated file"),
-        "original updated\n"
+        std::fs::read_to_string(&good_file).expect("read good"),
+        "v0\n"
     );
 }
 
 #[tokio::test]
-async fn reloads_journal_and_discards_rewound_turns() {
-    let home = TempDir::new().expect("temp dir");
-    let workspace = TempDir::new().expect("temp dir");
-    let thread_id = ThreadId::new();
-    let path = path_uri(&workspace.path().join("sample.txt"));
-    write(&path, "original\n").await;
-    let store = FileCheckpointStore::open(&absolute(home.path()), thread_id)
-        .await
-        .expect("open checkpoint store");
-    store.begin_turn("turn-1").await.expect("begin turn");
-    store
-        .capture_before_write(
-            "turn-1",
-            ENVIRONMENT_ID,
-            LOCAL_FS.as_ref(),
-            std::slice::from_ref(&path),
-        )
-        .await
-        .expect("capture file");
-    write(&path, "managed\n").await;
-    store
-        .record_after_images(
-            ENVIRONMENT_ID,
-            &[FileAfterImage {
-                path: path.clone(),
-                image: FileImage::Contents(b"managed\n".to_vec()),
-            }],
-        )
-        .await
-        .expect("record file");
-    drop(store);
+async fn copy_for_fork_preserves_file_history_independently() {
+    let home = TempDir::new().expect("home");
+    let workspace = TempDir::new().expect("workspace");
+    let codex_home = AbsolutePathBuf::from_absolute_path(home.path()).expect("abs");
+    let source_id = ThreadId::new();
+    let dest_id = ThreadId::new();
+    let file_systems = env_fs();
 
-    let store = FileCheckpointStore::open(&absolute(home.path()), thread_id)
+    let file = workspace.path().join("a.rs");
+    std::fs::write(&file, "fn main() {}\n").expect("write");
+
+    let source = FileCheckpointStore::open(&codex_home, source_id)
         .await
-        .expect("reopen checkpoint store");
+        .expect("open source");
+    source
+        .make_snapshot("t1", &file_systems)
+        .await
+        .expect("snap");
+    source
+        .track_edit("t1", "local", LOCAL_FS.as_ref(), &[path_uri(&file)])
+        .await
+        .expect("track");
+    std::fs::write(&file, "fn main() { println!(\"hi\"); }\n").expect("edit");
+
+    FileCheckpointStore::copy_for_fork(
+        &codex_home,
+        source_id,
+        dest_id,
+        /*surviving_turn_ids*/ None,
+    )
+    .await
+    .expect("copy for fork");
+
+    let forked = FileCheckpointStore::open(&codex_home, dest_id)
+        .await
+        .expect("open forked");
+    assert!(forked.can_restore("t1"));
+    let diff = forked
+        .diff_stats("t1", &file_systems)
+        .await
+        .expect("diff stats");
+    assert_eq!(diff.files.len(), 1);
+    assert_eq!(diff.insertions, 1);
+    assert_eq!(diff.deletions, 1);
+
+    let outcome = forked.rewind("t1", &file_systems).await.expect("rewind");
+    assert_eq!(outcome.failed, Vec::new());
     assert_eq!(
-        store
-            .preview("turn-1", &file_systems())
-            .await
-            .expect("preview restored journal")
-            .files
-            .len(),
-        1
+        std::fs::read_to_string(&file).expect("read"),
+        "fn main() {}\n"
     );
+}
+
+#[test]
+fn windows_path_canonicalization_collapses_case_prefix_and_slashes() {
+    let a = api::canonical_key_for_test("local", r"D:\Project\Foo\Bar.rs");
+    let b = api::canonical_key_for_test("local", r"\\?\d:/project/./foo/sub/../bar.rs");
+    assert_eq!(a, b);
+
+    let unc_a = api::canonical_key_for_test("local", r"\\Server\Share\Dir\File.txt");
+    let unc_b = api::canonical_key_for_test("local", r"\\?\unc\server\share\dir\.\file.txt");
+    assert_eq!(unc_a, unc_b);
+}
+
+#[tokio::test]
+async fn copy_for_fork_filters_surviving_turns_and_never_overwrites_existing_child() {
+    let home = TempDir::new().expect("home");
+    let workspace = TempDir::new().expect("workspace");
+    let codex_home = AbsolutePathBuf::from_absolute_path(home.path()).expect("abs");
+    let parent_id = ThreadId::new();
+    let child_id = ThreadId::new();
+    let file_systems = env_fs();
+
+    let file = workspace.path().join("f.txt");
+    std::fs::write(&file, "v0\n").expect("write v0");
+    let parent = FileCheckpointStore::open(&codex_home, parent_id)
+        .await
+        .expect("open parent");
+    parent.make_snapshot("t1", &file_systems).await.expect("s1");
+    parent
+        .track_edit("t1", "local", LOCAL_FS.as_ref(), &[path_uri(&file)])
+        .await
+        .expect("track t1");
+    std::fs::write(&file, "v1\n").expect("write v1");
+    parent.make_snapshot("t2", &file_systems).await.expect("s2");
+    std::fs::write(&file, "v2\n").expect("write v2");
+
+    // Fork at t1 only: t2 must NOT be copied to child.
+    let surviving = std::collections::HashSet::from(["t1".to_string()]);
+    FileCheckpointStore::copy_for_fork(&codex_home, parent_id, child_id, Some(&surviving))
+        .await
+        .expect("copy for fork");
+
+    let child = FileCheckpointStore::open(&codex_home, child_id)
+        .await
+        .expect("open child");
+    assert!(child.can_restore("t1"));
+    assert!(!child.can_restore("t2"));
+
+    // Child adds its own t3 snapshot; calling copy_for_fork again (e.g. on resume) must be a no-op!
+    child.make_snapshot("t3", &file_systems).await.expect("s3");
+    FileCheckpointStore::copy_for_fork(
+        &codex_home,
+        parent_id,
+        child_id,
+        /*surviving_turn_ids*/ None,
+    )
+    .await
+    .expect("second copy_for_fork is no-op");
+    let reopened = FileCheckpointStore::open(&codex_home, child_id)
+        .await
+        .expect("reopen child");
+    assert!(reopened.can_restore("t3"));
+    assert!(!reopened.can_restore("t2"));
+}
+
+#[tokio::test]
+async fn checkpoint_summaries_skip_intermediate_turns_without_snapshots() {
+    let home = TempDir::new().expect("home");
+    let workspace = TempDir::new().expect("workspace");
+    let codex_home = AbsolutePathBuf::from_absolute_path(home.path()).expect("abs");
+    let store = FileCheckpointStore::open(&codex_home, ThreadId::new())
+        .await
+        .expect("open");
+    let file_systems = env_fs();
+
+    let file = workspace.path().join("a.txt");
+    std::fs::write(&file, "v0\n").expect("v0");
+    store.make_snapshot("t1", &file_systems).await.expect("s1");
     store
-        .discard_from_turn("turn-1")
+        .track_edit("t1", "local", LOCAL_FS.as_ref(), &[path_uri(&file)])
         .await
-        .expect("discard turn");
-    assert_eq!(
-        store
-            .preview("turn-1", &file_systems())
-            .await
-            .expect("preview discarded turn")
-            .files,
-        Vec::new()
-    );
+        .expect("track t1");
+    std::fs::write(&file, "v1\n").expect("v1");
+
+    // t2 has no snapshot; t3 snapshots v1 and writes v2 + v3.
+    store.make_snapshot("t3", &file_systems).await.expect("s3");
+    std::fs::write(&file, "v2\nline2\nline3\n").expect("v2");
+
+    let summaries = store
+        .checkpoint_summaries(
+            &["t1".to_string(), "t2".to_string(), "t3".to_string()],
+            &file_systems,
+        )
+        .await
+        .expect("summaries");
+    // t1 only changed "v0\n" -> "v1\n" (+1 -1), NOT all the way to "v2\nline2\nline3\n"!
+    assert_eq!(summaries[0].insertions, 1);
+    assert_eq!(summaries[0].deletions, 1);
+    assert!(!summaries[1].can_restore);
+    assert_eq!(summaries[2].insertions, 3);
+    assert_eq!(summaries[2].deletions, 1);
 }

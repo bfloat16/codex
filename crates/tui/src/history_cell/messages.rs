@@ -15,6 +15,8 @@ pub(crate) struct UserHistoryCell {
     #[allow(dead_code)]
     pub local_image_paths: Vec<PathBuf>,
     pub remote_image_urls: Vec<String>,
+    /// Canonical turn ID from Core when known; used by `/rewind` for exact checkpoint lookup.
+    pub turn_id: Option<String>,
 }
 
 /// Remove CSI sequences and control characters, preserving tabs and newlines.
@@ -607,17 +609,20 @@ impl HistoryCell for StreamingAgentTailCell {
         !self.is_first_line
     }
 }
-pub(crate) fn new_user_prompt(
+
+pub(crate) fn new_user_prompt_with_turn_id(
     message: String,
     text_elements: Vec<TextElement>,
     local_image_paths: Vec<PathBuf>,
     remote_image_urls: Vec<String>,
+    turn_id: Option<String>,
 ) -> UserHistoryCell {
     UserHistoryCell {
         message,
         text_elements,
         local_image_paths,
         remote_image_urls,
+        turn_id,
     }
 }
 /// Create the reasoning history cell emitted at the end of a reasoning block.

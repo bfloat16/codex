@@ -16,7 +16,6 @@ use crate::app_server_session::turn_permissions_overrides;
 use crate::config_update::format_config_error;
 use crate::pager_overlay::TranscriptHistoryState;
 use crate::session_resume::cwds_differ;
-use codex_app_server_protocol::ThreadHistoryMode;
 #[cfg(target_os = "windows")]
 use codex_config::types::WindowsSandboxModeToml;
 
@@ -49,29 +48,30 @@ impl App {
                 if self.chat_widget.thread_id() == Some(thread_id) {
                     let user_total = crate::app_backtrack::user_count(&self.transcript_cells);
                     match app_server
-                        .truncate_thread_before_turn(
+                        .thread_rewind(
                             thread_id,
                             turn_id.clone(),
-                            /*legacy_num_turns*/ 1,
+                            codex_app_server_protocol::ThreadRewindMode::Conversation,
+                            /*feedback*/ None,
                         )
                         .await
                     {
-                        Ok(history_mode) => {
+                        Ok(_) => {
                             if let Some(channel) = self.thread_event_channels.get(&thread_id) {
                                 let mut store = channel.store.lock().await;
-                                let boundary_loaded = store.truncate_before_turn(&turn_id);
-                                if history_mode == ThreadHistoryMode::Paginated && boundary_loaded {
-                                    app_server.mark_thread_history_complete(thread_id);
-                                }
+                                store.truncate_before_turn(&turn_id);
                             }
-                            self.scrollback_has_older_history =
-                                app_server.has_older_history(thread_id);
-                            self.discard_reverted_thread_events(thread_id, history_mode);
+                            app_server.clear_thread_history_pagination(thread_id);
+                            self.agent_navigation.mark_stopped(thread_id);
+                            self.discard_reverted_thread_events(thread_id);
                             // An automatic Esc restore removes this turn only. A rewind picker
                             // opened in the meantime must not override its transcript boundary.
                             self.backtrack.pending_rollback = None;
                             if let Some(nth_user_message) = user_total.checked_sub(1) {
-                                self.handle_backtrack_rollback_succeeded(nth_user_message);
+                                self.handle_backtrack_rollback_succeeded(
+                                    nth_user_message,
+                                    Some(&turn_id),
+                                );
                             }
                         }
                         Err(err) => self.chat_widget.add_error_message(format!(
@@ -447,33 +447,36 @@ impl App {
                 self.chat_widget.maybe_send_next_queued_input();
                 tui.frame_requester().schedule_frame();
             }
-            AppEvent::RollbackSessionForPromptEdit {
+            AppEvent::OpenRewindPicker => {
+                Box::pin(self.handle_open_rewind_picker(tui, app_server)).await?;
+            }
+            AppEvent::SelectRewindPrompt {
                 thread_id,
                 nth_user_message,
-                newer_user_messages,
-                transcript_prompts,
+                before_turn_id,
                 prompt,
             } => {
                 let selection = crate::app_backtrack::BacktrackSelection {
                     thread_id,
                     nth_user_message,
-                    newer_user_messages,
+                    turn_id: Some(before_turn_id.clone()),
                     prompt,
                 };
-                Box::pin(self.handle_backtrack_rollback_request(
+                Box::pin(self.handle_select_rewind_prompt(
                     tui,
                     app_server,
                     selection,
-                    transcript_prompts,
+                    before_turn_id,
                 ))
                 .await?;
             }
             AppEvent::ApplyBacktrackRestore {
                 thread_id,
                 nth_user_message,
-                target,
+                before_turn_id,
                 prompt,
                 mode,
+                feedback,
             } => {
                 Box::pin(self.handle_apply_backtrack_restore(
                     tui,
@@ -481,9 +484,10 @@ impl App {
                     super::backtrack_events::BacktrackRestoreRequest {
                         thread_id,
                         nth_user_message,
-                        target,
+                        before_turn_id,
                         prompt,
                         mode,
+                        feedback,
                     },
                 ))
                 .await?;

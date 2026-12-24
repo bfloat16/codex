@@ -37,6 +37,8 @@ pub enum SlashCommand {
     Fork,
     Worktree,
     Init,
+    #[strum(to_string = "rewind", serialize = "undo", serialize = "checkpoint")]
+    Rewind,
     Compact,
     Recap,
     Plan,
@@ -86,6 +88,7 @@ impl SlashCommand {
             SlashCommand::Feedback => "send logs to maintainers",
             SlashCommand::New => "start a new chat during a conversation",
             SlashCommand::Init => "create an AGENTS.md file with instructions for Codex",
+            SlashCommand::Rewind => "restore code and/or conversation to a previous point",
             SlashCommand::Compact => {
                 "summarize conversation; optionally choose local, remotev1, or remotev2"
             }
@@ -224,6 +227,7 @@ impl SlashCommand {
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate => false,
             SlashCommand::Diff
+            | SlashCommand::Rewind
             | SlashCommand::Resume
             | SlashCommand::Model
             | SlashCommand::Provider

@@ -1,7 +1,10 @@
+mod checkpoints;
 mod history;
 mod normalize;
 pub(crate) mod updates;
 
+pub(crate) use checkpoints::ContextCheckpoint;
+pub(crate) use checkpoints::ContextCheckpointStore;
 pub(crate) use history::ContextManager;
 pub(crate) use history::HistoryReplacement;
 pub(crate) use history::estimate_image_bytes;

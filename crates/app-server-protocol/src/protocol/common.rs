@@ -690,30 +690,15 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadBackgroundTerminalsBackgroundResponse,
     },
-    ThreadRollback => "thread/rollback" {
-        params: v2::ThreadRollbackParams,
+    ThreadRewind => "thread/rewind" {
+        params: v2::ThreadRewindParams,
         serialization: thread_id(params.thread_id),
-        response: v2::ThreadRollbackResponse,
+        response: v2::ThreadRewindResponse,
     },
-    ThreadRevert => "thread/revert" {
-        params: v2::ThreadRevertParams,
+    ThreadRewindPreview => "thread/rewind/preview" {
+        params: v2::ThreadRewindPreviewParams,
         serialization: thread_id(params.thread_id),
-        response: v2::ThreadRevertResponse,
-    },
-    ThreadFileChangeRead => "thread/fileChange/read" {
-        params: v2::ThreadFileChangeReadParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadFileChangeReadResponse,
-    },
-    ThreadFileChangeRestore => "thread/fileChange/restore" {
-        params: v2::ThreadFileChangeRestoreParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadFileChangeRestoreResponse,
-    },
-    ThreadFileChangeDiscard => "thread/fileChange/discard" {
-        params: v2::ThreadFileChangeDiscardParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadFileChangeDiscardResponse,
+        response: v2::ThreadRewindPreviewResponse,
     },
     ThreadList => "thread/list" {
         params: v2::ThreadListParams,
@@ -1845,7 +1830,7 @@ server_notification_definitions! {
     ThreadDeleted => "thread/deleted" (v2::ThreadDeletedNotification),
     ThreadUnarchived => "thread/unarchived" (v2::ThreadUnarchivedNotification),
     ThreadClosed => "thread/closed" (v2::ThreadClosedNotification),
-    ThreadReverted => "thread/reverted" (v2::ThreadRevertedNotification),
+    ThreadRewound => "thread/rewound" (v2::ThreadRewoundNotification),
     SkillsChanged => "skills/changed" (v2::SkillsChangedNotification),
     ThreadNameUpdated => "thread/name/updated" (v2::ThreadNameUpdatedNotification),
     ThreadGoalUpdated => "thread/goal/updated" (v2::ThreadGoalUpdatedNotification),

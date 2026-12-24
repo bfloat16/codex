@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "LegacyAppPathString": {
+      "type": "string"
+    },
+    "ThreadRewindCheckpointSummary": {
+      "properties": {
+        "canRestore": {
+          "type": "boolean"
+        },
+        "checkpointId": {
+          "type": "string"
+        },
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "filesChanged": {
+          "items": {
+            "$ref": "#/definitions/LegacyAppPathString"
+          },
+          "type": "array"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "canRestore",
+        "checkpointId",
+        "deletions",
+        "filesChanged",
+        "insertions"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindDiffStats": {
+      "properties": {
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/ThreadRewindFileDiff"
+          },
+          "type": "array"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "deletions",
+        "files",
+        "insertions"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindFileChangeKind": {
+      "enum": [
+        "create",
+        "update",
+        "delete"
+      ],
+      "type": "string"
+    },
+    "ThreadRewindFileDiff": {
+      "properties": {
+        "changeKind": {
+          "$ref": "#/definitions/ThreadRewindFileChangeKind"
+        },
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/definitions/LegacyAppPathString"
+        }
+      },
+      "required": [
+        "changeKind",
+        "deletions",
+        "environmentId",
+        "insertions",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "canRestoreCode": {
+      "type": "boolean"
+    },
+    "checkpoints": {
+      "items": {
+        "$ref": "#/definitions/ThreadRewindCheckpointSummary"
+      },
+      "type": "array"
+    },
+    "diffStats": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ThreadRewindDiffStats"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "canRestoreCode",
+    "checkpoints"
+  ],
+  "title": "ThreadRewindPreviewResponse",
+  "type": "object"
+}

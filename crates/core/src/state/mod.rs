@@ -6,6 +6,7 @@ mod turn;
 
 pub(crate) use crate::tools::ExecutedToolCallRecorder;
 pub(crate) use additional_context::AdditionalContextStore;
+pub(crate) use auto_compact_window::AutoCompactWindow;
 pub(crate) use auto_compact_window::AutoCompactWindowIds;
 pub(crate) use auto_compact_window::AutoCompactWindowSnapshot;
 pub(crate) use service::SessionServices;

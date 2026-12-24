@@ -54,6 +54,17 @@ pub(crate) fn user_message_positions_in_rollout(items: &[RolloutItem]) -> Vec<us
                 let new_len = user_positions.len().saturating_sub(num_turns);
                 user_positions.truncate(new_len);
             }
+            RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
+                if let Some(cut_idx) = items[..idx].iter().rposition(|prior| {
+                    matches!(
+                        prior,
+                        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+                            if event.turn_id == rewound.before_turn_id
+                    )
+                }) {
+                    user_positions.retain(|position| *position < cut_idx);
+                }
+            }
             _ => {}
         }
     }
@@ -119,6 +130,18 @@ pub(crate) fn fork_turn_positions_in_rollout(items: &[RolloutItem]) -> Vec<usize
                 let new_rollback_len = rollback_turn_positions.len().saturating_sub(num_turns);
                 rollback_turn_positions.truncate(new_rollback_len);
                 fork_turn_positions.retain(|position| *position < rollback_start_idx);
+            }
+            RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
+                if let Some(cut_idx) = items[..idx].iter().rposition(|prior| {
+                    matches!(
+                        prior,
+                        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+                            if event.turn_id == rewound.before_turn_id
+                    )
+                }) {
+                    rollback_turn_positions.retain(|position| *position < cut_idx);
+                    fork_turn_positions.retain(|position| *position < cut_idx);
+                }
             }
             _ => {}
         }
@@ -237,13 +260,15 @@ pub fn truncate_rollout_before_turn_id(
         )));
     };
 
-    // A persisted turn boundary proves the turn exists unless a later rollback removes it.
-    if items[cut_index + 1..]
+    // A persisted turn boundary proves the turn exists unless a later rollback/rewind removes it.
+    if items[cut_index + 1..].iter().any(|item| {
+        matches!(
+            item,
+            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_) | EventMsg::ThreadRewound(_))
+        )
+    }) && !build_turns_from_rollout_items(&items)
         .iter()
-        .any(|item| matches!(item, RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))))
-        && !build_turns_from_rollout_items(&items)
-            .iter()
-            .any(|turn| turn.id == before_turn_id)
+        .any(|turn| turn.id == before_turn_id)
     {
         return Err(CodexErr::InvalidRequest(format!(
             "beforeTurnId '{before_turn_id}' was not found in the source thread"

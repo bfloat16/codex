@@ -8,9 +8,6 @@ use super::*;
 use crate::error_code::method_not_found;
 use codex_app_server_protocol::SelectedCapabilityRoot;
 use codex_app_server_protocol::ThreadHistoryMode as ApiThreadHistoryMode;
-use codex_app_server_protocol::ThreadRevertParams;
-use codex_app_server_protocol::ThreadRevertResponse;
-use codex_app_server_protocol::ThreadRevertedNotification;
 use codex_app_server_protocol::ThreadSection;
 use codex_app_server_protocol::ThreadSectionAppearance;
 use codex_app_server_protocol::ThreadSectionMoveParams;
@@ -26,13 +23,10 @@ use codex_thread_store::LocalThreadStore;
 use codex_thread_store::PersistContext;
 use std::ops::ControlFlow;
 
-mod file_change;
+mod rewind;
 
 pub(super) const THREAD_LIST_DEFAULT_LIMIT: usize = 25;
 pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;
-const CODEX_TUI_CLIENT_NAME: &str = "codex-tui";
-const THREAD_ROLLBACK_DEPRECATION_SUMMARY: &str =
-    "thread/rollback is deprecated and will be removed soon";
 const PAGINATED_FULL_HISTORY_DEPRECATION_SUMMARY: &str = "Full-history hydration is deprecated for paginated threads; use `excludeTurns: true`, then page with `thread/turns/list` and `thread/items/list`.";
 const PAGINATED_THREAD_READ_DEPRECATION_SUMMARY: &str = "Full-history hydration is deprecated for paginated threads; omit `includeTurns` or set it to `false`, then page with `thread/turns/list` and `thread/items/list`.";
 
@@ -94,12 +88,6 @@ struct ResumeConfigState {
 struct PreparedResumeConfig {
     state: ResumeConfigState,
     config: Config,
-}
-
-struct ThreadRevertRuntimeSnapshot {
-    config: Config,
-    settings: CodexThreadSettingsOverrides,
-    client_mcp_extensions: ClientMcpExtensions,
 }
 
 fn collect_resume_override_mismatches(
@@ -589,30 +577,6 @@ impl ThreadRequestProcessor {
         .map(|()| None)
     }
 
-    pub(crate) async fn thread_revert(
-        &self,
-        request_id: ConnectionRequestId,
-        params: ThreadRevertParams,
-        app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let (response, thread_id) = self
-            .thread_revert_response(
-                &request_id,
-                params,
-                app_server_client_name,
-                app_server_client_version,
-            )
-            .await?;
-        self.outgoing.send_response(request_id, response).await;
-        self.outgoing
-            .send_server_notification(ServerNotification::ThreadReverted(
-                ThreadRevertedNotification { thread_id },
-            ))
-            .await;
-        Ok(None)
-    }
-
     pub(crate) async fn thread_archive(
         &self,
         request_id: ConnectionRequestId,
@@ -809,24 +773,6 @@ impl ThreadRequestProcessor {
         self.thread_background_terminals_background_inner(params)
             .await
             .map(|response| Some(response.into()))
-    }
-
-    pub(crate) async fn thread_rollback(
-        &self,
-        request_id: &ConnectionRequestId,
-        params: ThreadRollbackParams,
-        app_server_client_name: Option<&str>,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        if app_server_client_name != Some(CODEX_TUI_CLIENT_NAME) {
-            self.send_deprecation_notice(
-                request_id.connection_id,
-                THREAD_ROLLBACK_DEPRECATION_SUMMARY,
-            )
-            .await;
-        }
-        self.thread_rollback_inner(request_id, params)
-            .await
-            .map(|()| None)
     }
 
     async fn send_deprecation_notice(&self, connection_id: ConnectionId, summary: &str) {
@@ -1093,8 +1039,6 @@ impl ThreadRequestProcessor {
             outgoing: Arc::clone(&self.outgoing),
             pending_thread_unloads: Arc::clone(&self.pending_thread_unloads),
             thread_watch_manager: self.thread_watch_manager.clone(),
-            thread_list_state_permit: self.thread_list_state_permit.clone(),
-            fallback_model_provider: self.config.model_provider_id.clone(),
             codex_home: self.config.codex_home.to_path_buf(),
             thread_unload_delay: self.config.thread_unload_delay,
             skills_watcher: Arc::clone(&self.skills_watcher),
@@ -1225,8 +1169,6 @@ impl ThreadRequestProcessor {
             outgoing: Arc::clone(&self.outgoing),
             pending_thread_unloads: Arc::clone(&self.pending_thread_unloads),
             thread_watch_manager: self.thread_watch_manager.clone(),
-            thread_list_state_permit: self.thread_list_state_permit.clone(),
-            fallback_model_provider: self.config.model_provider_id.clone(),
             codex_home: self.config.codex_home.to_path_buf(),
             thread_unload_delay: self.config.thread_unload_delay,
             skills_watcher: Arc::clone(&self.skills_watcher),
@@ -2101,305 +2043,6 @@ impl ThreadRequestProcessor {
         self.attach_thread_name(thread_id, &mut thread).await;
         let thread_id = thread.id.clone();
         Ok((ThreadUnarchiveResponse { thread }, thread_id))
-    }
-
-    async fn thread_rollback_inner(
-        &self,
-        request_id: &ConnectionRequestId,
-        params: ThreadRollbackParams,
-    ) -> Result<(), JSONRPCErrorError> {
-        self.thread_rollback_start(request_id, params).await
-    }
-
-    async fn thread_revert_response(
-        &self,
-        request_id: &ConnectionRequestId,
-        params: ThreadRevertParams,
-        app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
-    ) -> Result<(ThreadRevertResponse, String), JSONRPCErrorError> {
-        let _thread_list_state_permit = self.acquire_thread_list_state_permit().await?;
-        let ThreadRevertParams {
-            thread_id,
-            before_turn_id,
-        } = params;
-        let (thread_id, thread) = self.load_thread(&thread_id).await?;
-        ensure_direct_input_allowed(thread.as_ref()).await?;
-        let config_snapshot = thread.config_snapshot().await;
-        if !matches!(config_snapshot.history_mode, ThreadHistoryMode::Paginated) {
-            return Err(invalid_request(
-                "thread/revert only supports paginated threads",
-            ));
-        }
-        // Startup validates the model family before mutable settings can be restored.
-        // The original config can still name the model selected before the first prompt.
-        let mut config = thread.config().await.as_ref().clone();
-        config.model = Some(config_snapshot.model.clone());
-        config.model_reasoning_effort = config_snapshot.reasoning_effort;
-        let runtime_snapshot = ThreadRevertRuntimeSnapshot {
-            config,
-            settings: thread.restorable_thread_settings().await,
-            client_mcp_extensions: thread.client_mcp_extensions(),
-        };
-
-        // Subscribe before shutdown so a pending idle unload either rejects this request or can
-        // no longer race the replacement runtime. The same listener then drains Core's shutdown
-        // events before we replace it.
-        if matches!(
-            self.ensure_conversation_listener(
-                thread_id,
-                request_id.connection_id,
-                /*raw_events_enabled*/ false,
-            )
-            .await?,
-            EnsureConversationListenerResult::ConnectionClosed
-        ) {
-            return Err(internal_error(format!(
-                "connection closed before thread {thread_id} could be reverted"
-            )));
-        }
-        let thread_state = self.thread_state_manager.thread_state(thread_id).await;
-        let shutdown_drain_rx = thread_state.lock().await.register_shutdown_drain_waiter();
-
-        match wait_for_thread_shutdown(&thread).await {
-            ThreadShutdownResult::Complete => {}
-            ThreadShutdownResult::SubmitFailed => {
-                thread_state.lock().await.take_shutdown_drain_waiter();
-                return Err(internal_error(format!(
-                    "failed to shut down thread {thread_id} before revert"
-                )));
-            }
-            ThreadShutdownResult::TimedOut => {
-                thread_state.lock().await.take_shutdown_drain_waiter();
-                return Err(internal_error(format!(
-                    "timed out shutting down thread {thread_id} before revert"
-                )));
-            }
-        }
-        let drain_result = tokio::time::timeout(Duration::from_secs(10), shutdown_drain_rx)
-            .await
-            .map_err(|_| {
-                internal_error(format!(
-                    "timed out waiting for thread {thread_id} listener to drain shutdown events"
-                ))
-            })
-            .and_then(|result| {
-                result.map_err(|_| {
-                    internal_error(format!(
-                        "thread {thread_id} listener stopped before draining shutdown events"
-                    ))
-                })
-            });
-        if let Err(err) = drain_result {
-            thread_state.lock().await.take_shutdown_drain_waiter();
-            return Err(err);
-        }
-        if self
-            .thread_manager
-            .remove_thread(&thread_id)
-            .await
-            .is_none()
-        {
-            return Err(internal_error(format!(
-                "thread {thread_id} disappeared before revert"
-            )));
-        }
-        // Keep thread state and subscriptions across the internal reload. Full teardown would
-        // force clients to call thread/resume after a successful revert.
-        self.outgoing
-            .cancel_requests_for_thread(thread_id, /*error*/ None)
-            .await;
-
-        let revert_result = self
-            .thread_store
-            .revert_thread(codex_thread_store::RevertThreadParams {
-                thread_id,
-                before_turn_id: before_turn_id.clone(),
-                multi_agent_version: thread.multi_agent_version(),
-            })
-            .await
-            .map_err(|err| thread_store_mutation_error("revert", err));
-        let response = self
-            .reload_paginated_thread(
-                request_id,
-                thread_id,
-                runtime_snapshot,
-                app_server_client_name,
-                app_server_client_version,
-            )
-            .await?;
-        revert_result?;
-        if let Ok(thread) = self.thread_manager.get_thread(thread_id).await
-            && let Err(err) = thread
-                .discard_file_checkpoints_from_turn(&before_turn_id)
-                .await
-        {
-            warn!("failed to discard file checkpoints after reverting {thread_id}: {err}");
-        }
-        Ok((response, thread_id.to_string()))
-    }
-
-    async fn reload_paginated_thread(
-        &self,
-        request_id: &ConnectionRequestId,
-        thread_id: ThreadId,
-        runtime_snapshot: ThreadRevertRuntimeSnapshot,
-        app_server_client_name: Option<String>,
-        app_server_client_version: Option<String>,
-    ) -> Result<ThreadRevertResponse, JSONRPCErrorError> {
-        let ThreadRevertRuntimeSnapshot {
-            config,
-            settings,
-            client_mcp_extensions,
-        } = runtime_snapshot;
-        let thread_id_string = thread_id.to_string();
-        let stored_thread = self
-            .read_stored_thread_for_resume(
-                thread_id_string.as_str(),
-                /*path*/ None,
-                /*include_history*/ false,
-            )
-            .await?;
-        let (thread_history, resume_source_thread) = self
-            .load_resume_initial_history_from_stored_thread(stored_thread)
-            .await?;
-        let response_history = thread_history.clone();
-        let NewThread {
-            thread_id: resumed_thread_id,
-            thread: codex_thread,
-            session_configured,
-            ..
-        } = self
-            .thread_manager
-            .reload_thread_with_history(
-                config,
-                thread_history,
-                self.auth_manager.clone(),
-                self.request_trace_context(request_id).await,
-                client_mcp_extensions,
-            )
-            .await
-            .map_err(|err| internal_error(format!("error reloading thread after revert: {err}")))?;
-        if resumed_thread_id != thread_id {
-            return Err(internal_error(format!(
-                "thread {thread_id} reloaded as {resumed_thread_id} after revert"
-            )));
-        }
-        codex_thread
-            .restore_thread_settings(settings)
-            .await
-            .map_err(|err| {
-                internal_error(format!(
-                    "failed to restore thread settings after revert: {err}"
-                ))
-            })?;
-        Self::set_app_server_client_info(
-            codex_thread.as_ref(),
-            app_server_client_name,
-            app_server_client_version,
-        )
-        .await?;
-        let SessionConfiguredEvent { rollout_path, .. } = session_configured;
-        let rollout_path = rollout_path.ok_or_else(|| {
-            internal_error(format!(
-                "rollout path missing after reloading thread {thread_id}"
-            ))
-        })?;
-        // Revert keeps the existing thread state and subscriptions across the internal reload.
-        // Start the reloaded listener from that state instead of depending on the requesting
-        // connection still being open.
-        let thread_state = self.thread_state_manager.thread_state(thread_id).await;
-        self.ensure_listener_task_running(thread_id, Arc::clone(&codex_thread), thread_state)
-            .await?;
-        let mut thread = self
-            .load_thread_from_resume_source_or_send_internal(
-                thread_id,
-                codex_thread.as_ref(),
-                &response_history,
-                rollout_path.as_path(),
-                Some(resume_source_thread),
-                /*include_turns*/ false,
-            )
-            .await
-            .map_err(internal_error)?;
-        self.thread_watch_manager.upsert_thread(&thread.id).await;
-        let thread_status = self
-            .thread_watch_manager
-            .loaded_status_for_thread(&thread.id)
-            .await;
-        set_thread_status_and_interrupt_stale_turns(
-            &mut thread,
-            thread_status,
-            /*has_live_in_progress_turn*/ false,
-        );
-        let (turns_backwards_cursor, items_backwards_cursor) =
-            Self::paginated_resume_backwards_cursors(self.thread_store.as_ref(), thread_id).await?;
-        Ok(ThreadRevertResponse {
-            thread,
-            turns_backwards_cursor,
-            items_backwards_cursor,
-        })
-    }
-
-    async fn thread_rollback_start(
-        &self,
-        request_id: &ConnectionRequestId,
-        params: ThreadRollbackParams,
-    ) -> Result<(), JSONRPCErrorError> {
-        let ThreadRollbackParams {
-            thread_id,
-            num_turns,
-        } = params;
-
-        if num_turns == 0 {
-            return Err(invalid_request("numTurns must be >= 1"));
-        }
-
-        let (thread_id, thread) = self.load_thread(&thread_id).await?;
-        ensure_direct_input_allowed(thread.as_ref()).await?;
-        if matches!(
-            thread.config_snapshot().await.history_mode,
-            ThreadHistoryMode::Paginated
-        ) {
-            return Err(invalid_request(
-                "paginated threads do not support thread/rollback",
-            ));
-        }
-
-        let request = request_id.clone();
-
-        let rollback_already_in_progress = {
-            let thread_state = self.thread_state_manager.thread_state(thread_id).await;
-            let mut thread_state = thread_state.lock().await;
-            if thread_state.pending_rollbacks.is_some() {
-                true
-            } else {
-                thread_state.pending_rollbacks = Some(request.clone());
-                false
-            }
-        };
-        if rollback_already_in_progress {
-            return Err(invalid_request(
-                "rollback already in progress for this thread",
-            ));
-        }
-
-        if let Err(err) = self
-            .submit_core_op(
-                request_id,
-                thread.as_ref(),
-                Op::ThreadRollback { num_turns },
-            )
-            .await
-        {
-            // No ThreadRollback event will arrive if an error occurs.
-            // Clean up and reply immediately.
-            let thread_state = self.thread_state_manager.thread_state(thread_id).await;
-            thread_state.lock().await.pending_rollbacks = None;
-
-            return Err(internal_error(format!("failed to start rollback: {err}")));
-        }
-        Ok(())
     }
 
     async fn thread_compact_start_inner(

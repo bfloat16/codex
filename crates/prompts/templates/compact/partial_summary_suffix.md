@@ -1,0 +1,1 @@
+Earlier messages above are preserved verbatim. The summary above covers the recent portion of the conversation starting from the selected message onward. Use the preserved context and this summary to continue completing the task.

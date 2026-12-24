@@ -1426,6 +1426,24 @@ impl Session {
                 .enabled(Feature::ExecutedToolCallMetadata)
                 .then(|| Arc::new(crate::state::ExecutedToolCallRecorder::default()));
             let file_checkpoints = if rollout_path.is_some() {
+                // Only migrate parent file history when creating a brand-new fork. Never call
+                // `copy_for_fork` on `InitialHistory::Resumed`, or resuming a forked thread would
+                // clobber the child thread's own snapshots!
+                if let InitialHistory::Forked(forked_items) = &initial_history
+                    && let Some(source_id) = forked_from_id
+                {
+                    let surviving_turn_ids = collect_surviving_turn_ids(forked_items);
+                    if let Err(err) = FileCheckpointStore::copy_for_fork(
+                        &config.codex_home,
+                        source_id,
+                        thread_id,
+                        Some(&surviving_turn_ids),
+                    )
+                    .await
+                    {
+                        warn!("failed to copy file history for forked thread: {err}");
+                    }
+                }
                 match FileCheckpointStore::open(&config.codex_home, thread_id).await {
                     Ok(store) => Some(Arc::new(store)),
                     Err(err) => {
@@ -1667,4 +1685,26 @@ impl Session {
             }
         }
     }
+}
+
+fn collect_surviving_turn_ids(items: &[RolloutItem]) -> HashSet<String> {
+    let mut turns: Vec<String> = Vec::new();
+    for item in items {
+        match item {
+            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+                turns.push(event.turn_id.clone());
+            }
+            RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
+                if let Some(index) = turns.iter().rposition(|id| id == &rewound.before_turn_id) {
+                    turns.truncate(index);
+                }
+            }
+            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
+                let keep = turns.len().saturating_sub(rollback.num_turns as usize);
+                turns.truncate(keep);
+            }
+            _ => {}
+        }
+    }
+    turns.into_iter().collect()
 }

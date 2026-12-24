@@ -103,7 +103,8 @@ use codex_app_server_protocol::ThreadRealtimeListVoicesParams;
 use codex_app_server_protocol::ThreadRealtimeStartParams;
 use codex_app_server_protocol::ThreadRealtimeStopParams;
 use codex_app_server_protocol::ThreadResumeParams;
-use codex_app_server_protocol::ThreadRollbackParams;
+use codex_app_server_protocol::ThreadRewindParams;
+use codex_app_server_protocol::ThreadRewindPreviewParams;
 use codex_app_server_protocol::ThreadSearchOccurrencesParams;
 use codex_app_server_protocol::ThreadSearchParams;
 use codex_app_server_protocol::ThreadSectionMoveParams;
@@ -627,13 +628,22 @@ impl TestAppServer {
         self.send_request("thread/shellCommand", params).await
     }
 
-    /// Send a `thread/rollback` JSON-RPC request.
-    pub async fn send_thread_rollback_request(
+    /// Send a `thread/rewind` JSON-RPC request.
+    pub async fn send_thread_rewind_request(
         &mut self,
-        params: ThreadRollbackParams,
+        params: ThreadRewindParams,
     ) -> anyhow::Result<i64> {
         let params = Some(serde_json::to_value(params)?);
-        self.send_request("thread/rollback", params).await
+        self.send_request("thread/rewind", params).await
+    }
+
+    /// Send a `thread/rewind/preview` JSON-RPC request.
+    pub async fn send_thread_rewind_preview_request(
+        &mut self,
+        params: ThreadRewindPreviewParams,
+    ) -> anyhow::Result<i64> {
+        let params = Some(serde_json::to_value(params)?);
+        self.send_request("thread/rewind/preview", params).await
     }
 
     /// Send a `thread/list` JSON-RPC request.

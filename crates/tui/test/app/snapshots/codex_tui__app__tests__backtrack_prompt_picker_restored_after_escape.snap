@@ -1,5 +1,5 @@
 ---
-source: tui/src/app/tests.rs
+source: crates/tui/src/../test/app/tests.rs
 expression: terminal.backend()
 ---
 "                                                                                "
@@ -12,7 +12,7 @@ expression: terminal.backend()
 "    No code changes                                                             "
 "                                                                                "
 "  ❯ most recent request                                                         "
-"    No code changes                                                             "
+"    app.rs +12 -4                                                               "
 "                                                                                "
 "    (current)                                                                   "
 "                                                                                "
@@ -20,3 +20,5 @@ expression: terminal.backend()
 "                                                                                "
 "                                                                                "
 "  Press enter to continue or esc to cancel                                      "
+"                                                                                "
+"                                                                                "

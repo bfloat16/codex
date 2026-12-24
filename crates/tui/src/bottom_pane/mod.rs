@@ -93,6 +93,7 @@ pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
 pub(crate) use request_user_input::RequestUserInputOverlay;
 pub(crate) use rewind_view::RewindPromptItem;
+pub(crate) use rewind_view::RewindRestoreAction;
 pub(crate) use rewind_view::RewindRestoreOption;
 pub(crate) use rewind_view::RewindViewParams;
 pub(crate) use status_line_style::status_line_from_segments;

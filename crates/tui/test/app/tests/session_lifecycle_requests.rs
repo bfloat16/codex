@@ -2093,6 +2093,10 @@ async fn owned_screen_resume_loads_every_older_history_page() -> Result<()> {
     app.close_transcript_overlay(&mut tui);
     app.handle_backtrack_esc_key(&mut tui);
     app.handle_backtrack_esc_key(&mut tui);
+    let open_event = std::iter::from_fn(|| app_event_rx.try_recv().ok())
+        .find(|event| matches!(event, AppEvent::OpenRewindPicker))
+        .expect("double Esc should schedule opening rewind picker");
+    Box::pin(app.handle_event(&mut tui, &mut app_server, open_event)).await?;
     assert!(!app.chat_widget.no_modal_or_popup_active());
     app_server.shutdown().await?;
     proxy.await??;

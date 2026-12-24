@@ -6,6 +6,9 @@ use crate::elicitation::ElicitationRegistration;
 use crate::session::SessionIo;
 use crate::session::SessionSettingsUpdate;
 use crate::session::new_submission_id;
+use crate::session::rewind::ThreadRewindOutcome;
+use crate::session::rewind::ThreadRewindPreview;
+use crate::session::rewind::ThreadRewindRequest;
 use crate::session::session::Session;
 use crate::session::step_settings::StepSettingsUpdate;
 use codex_diagnostics::Gauge;
@@ -14,10 +17,6 @@ use codex_exec_server::SelectedCapabilityRootsStatus;
 use codex_extension_api::ConversationHistorySnapshot;
 use codex_extension_api::ThreadIdleCause;
 use codex_features::Feature;
-use codex_file_checkpoint::FileCheckpointError;
-use codex_file_checkpoint::FileRestoreOutcome;
-use codex_file_checkpoint::FileRestorePreview;
-use codex_file_checkpoint::FileSystemsByEnvironment;
 use codex_history::RolloutItem;
 use codex_otel::SessionTelemetry;
 use codex_otel::current_span_w3c_trace_context;
@@ -475,110 +474,22 @@ impl CodexThread {
         self.session.set_thread_memory_mode(mode).await
     }
 
-    pub async fn preview_file_restore(
+    pub async fn preview_rewind(
         &self,
-        before_turn_id: &str,
-    ) -> Result<FileRestorePreview, FileCheckpointError> {
-        let store = self
-            .session
-            .services
-            .file_checkpoints
-            .as_ref()
-            .ok_or_else(|| {
-                FileCheckpointError::InvalidData(
-                    "file checkpoint storage is unavailable".to_string(),
-                )
-            })?;
-        let file_systems = self.file_checkpoint_file_systems().await;
-        let _access_permit = self.file_checkpoint_access_permit().await?;
-        self.ensure_file_checkpoint_idle().await?;
-        store.preview(before_turn_id, &file_systems).await
-    }
-
-    pub async fn restore_files_before_turn(
-        &self,
-        before_turn_id: &str,
-    ) -> Result<FileRestoreOutcome, FileCheckpointError> {
-        let store = self
-            .session
-            .services
-            .file_checkpoints
-            .as_ref()
-            .ok_or_else(|| {
-                FileCheckpointError::InvalidData(
-                    "file checkpoint storage is unavailable".to_string(),
-                )
-            })?;
-        let file_systems = self.file_checkpoint_file_systems().await;
-        let _access_permit = self.file_checkpoint_access_permit().await?;
-        self.ensure_file_checkpoint_idle().await?;
-        // Esc leaves background terminals alive. Stop them before replacing workspace files so
-        // a command from the discarded work cannot immediately overwrite a restored checkpoint.
-        for terminal in self.list_background_terminals().await {
-            let process_id = terminal.process_id.parse().map_err(|err| {
-                FileCheckpointError::InvalidData(format!("invalid background process id: {err}"))
-            })?;
-            if !self.terminate_background_terminal(process_id).await
-                && self
-                    .list_background_terminals()
-                    .await
-                    .iter()
-                    .any(|running| running.process_id == terminal.process_id)
-            {
-                return Err(FileCheckpointError::InvalidData(format!(
-                    "could not stop background terminal {} before file restore",
-                    terminal.process_id
-                )));
-            }
-        }
-        store.restore(before_turn_id, &file_systems).await
-    }
-
-    pub async fn discard_file_checkpoints_from_turn(
-        &self,
-        before_turn_id: &str,
-    ) -> Result<(), FileCheckpointError> {
-        let Some(store) = &self.session.services.file_checkpoints else {
-            return Ok(());
-        };
-        let _access_permit = self.file_checkpoint_access_permit().await?;
-        self.ensure_file_checkpoint_idle().await?;
-        store.discard_from_turn(before_turn_id).await
-    }
-
-    async fn file_checkpoint_access_permit(
-        &self,
-    ) -> Result<tokio::sync::SemaphorePermit<'_>, FileCheckpointError> {
+        before_turn_id: Option<&str>,
+        checkpoint_ids: &[String],
+    ) -> CodexResult<ThreadRewindPreview> {
         self.session
-            .file_checkpoint_access
-            .acquire()
+            .preview_rewind(before_turn_id, checkpoint_ids)
             .await
-            .map_err(|_| FileCheckpointError::OperationLockClosed)
     }
 
-    async fn ensure_file_checkpoint_idle(&self) -> Result<(), FileCheckpointError> {
-        if self.session.active_turn.lock().await.is_some() {
-            return Err(FileCheckpointError::InvalidData(
-                "cannot access file checkpoints while a turn is in progress".to_string(),
-            ));
-        }
-        Ok(())
+    pub async fn validate_rewind(&self, request: &ThreadRewindRequest) -> CodexResult<()> {
+        self.session.validate_rewind(request).await
     }
 
-    async fn file_checkpoint_file_systems(&self) -> FileSystemsByEnvironment {
-        self.session
-            .services
-            .turn_environments
-            .snapshot()
-            .await
-            .turn_environments()
-            .map(|environment| {
-                (
-                    environment.selection.environment_id.clone(),
-                    environment.environment.get_filesystem(),
-                )
-            })
-            .collect()
+    pub async fn rewind(&self, request: ThreadRewindRequest) -> CodexResult<ThreadRewindOutcome> {
+        self.session.rewind(request).await
     }
 
     /// Injects model-visible items into the currently active turn.

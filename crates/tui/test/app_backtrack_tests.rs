@@ -58,40 +58,34 @@ fn backtrack_target_requires_user_message() {
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        turn_id: Some("turn-1".to_string()),
     }) as Arc<dyn HistoryCell>);
 
     assert!(has_backtrack_target(&cells));
 }
 
 #[test]
-fn backtrack_code_summary_aggregates_multiple_file_changes() {
-    let cwd = std::path::Path::new("/tmp/project");
-    let cells = crate::history_cell::new_patch_events(
-        std::collections::HashMap::from([
-            (
-                std::path::PathBuf::from("src/new.rs"),
-                crate::diff_model::FileChange::Add {
-                    content: "one\ntwo\n".to_string(),
-                },
+fn format_checkpoint_summary_aggregates_multiple_file_changes() {
+    let summary = format_checkpoint_summary(&ThreadRewindCheckpointSummary {
+        checkpoint_id: "turn-1".to_string(),
+        can_restore: true,
+        files_changed: vec![
+            codex_utils_path_uri::LegacyAppPathString::from(
+                codex_utils_path_uri::PathUri::parse("file:///tmp/project/src/new.rs")
+                    .expect("path uri"),
             ),
-            (
-                std::path::PathBuf::from("src/old.rs"),
-                crate::diff_model::FileChange::Delete {
-                    content: "old\n".to_string(),
-                },
+            codex_utils_path_uri::LegacyAppPathString::from(
+                codex_utils_path_uri::PathUri::parse("file:///tmp/project/src/old.rs")
+                    .expect("path uri"),
             ),
-        ]),
-        cwd,
-    )
-    .into_iter()
-    .map(|cell| Arc::new(cell) as Arc<dyn HistoryCell>)
-    .collect::<Vec<_>>();
-
-    let summary = backtrack_code_summary(&cells);
+        ],
+        insertions: 2,
+        deletions: 1,
+    });
 
     assert_eq!(
         render_lines(std::slice::from_ref(&summary)),
-        vec!["2 files changed (+2 -1)"]
+        vec!["2 files changed +2 -1"]
     );
     assert_eq!(summary.spans[1].style.fg, Some(Color::Green));
     assert_eq!(summary.spans[3].style.fg, Some(Color::Red));
@@ -106,4 +100,19 @@ fn backtrack_unavailable_info_message_snapshot() {
     let rendered = render_lines(&cell.display_lines(/*width*/ 80)).join("\n");
 
     insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn rewind_slash_command_and_aliases_are_available_during_task() {
+    use crate::slash_command::SlashCommand;
+    use std::str::FromStr;
+
+    assert!(SlashCommand::Rewind.available_during_task());
+    for name in ["rewind", "undo", "checkpoint"] {
+        assert_eq!(
+            SlashCommand::from_str(name),
+            Ok(SlashCommand::Rewind),
+            "expected /{name} to resolve to SlashCommand::Rewind"
+        );
+    }
 }

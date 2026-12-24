@@ -1274,6 +1274,7 @@ impl ChatWidget {
         &mut self,
         items: &[UserInput],
         client_id: Option<&str>,
+        turn_id: Option<String>,
         from_replay: bool,
     ) {
         let display = Self::user_message_display_from_inputs(items);
@@ -1290,7 +1291,7 @@ impl ChatWidget {
                     mention_bindings: mention_bindings_from_user_inputs(items, &display.message),
                     pending_pastes: Vec::new(),
                 });
-            self.on_user_message_display(display);
+            self.on_user_message_display(display, turn_id);
             return;
         }
 
@@ -1308,21 +1309,21 @@ impl ChatWidget {
                 self.refresh_pending_input_preview();
                 let pending_display =
                     user_message_display_for_history(pending.user_message, &pending.history_record);
-                self.on_user_message_display(pending_display);
+                self.on_user_message_display(pending_display, turn_id);
             } else if self.last_rendered_user_message_display.as_ref() != Some(&display) {
                 tracing::warn!(
                     "pending steer matched receipt but queue was empty when rendering committed user message"
                 );
-                self.on_user_message_display(display);
+                self.on_user_message_display(display, turn_id);
             }
         } else if !self.review.is_review_mode
             && self.last_rendered_user_message_display.as_ref() != Some(&display)
         {
-            self.on_user_message_display(display);
+            self.on_user_message_display(display, turn_id);
         }
     }
 
-    fn on_user_message_display(&mut self, display: UserMessageDisplay) {
+    fn on_user_message_display(&mut self, display: UserMessageDisplay, turn_id: Option<String>) {
         self.transcript.last_status_copy_targets = None;
         self.last_rendered_user_message_display = Some(display.clone());
         if !display.message.trim().is_empty()
@@ -1330,11 +1331,12 @@ impl ChatWidget {
             || !display.local_images.is_empty()
             || !display.remote_image_urls.is_empty()
         {
-            self.add_to_history(history_cell::new_user_prompt(
+            self.add_to_history(history_cell::new_user_prompt_with_turn_id(
                 display.message,
                 display.text_elements,
                 display.local_images,
                 display.remote_image_urls,
+                turn_id,
             ));
         }
 
@@ -1361,6 +1363,15 @@ impl ChatWidget {
 
     pub(crate) fn show_shutdown_in_progress(&mut self) {
         self.bottom_pane.show_shutdown_in_progress();
+    }
+
+    pub(crate) fn blocks_direct_input(&self) -> bool {
+        self.blocks_direct_input
+    }
+
+    pub(crate) fn dismiss_backtrack_restore_view(&mut self) {
+        self.bottom_pane
+            .dismiss_view_by_id(crate::app_backtrack::BACKTRACK_RESTORE_VIEW_ID);
     }
 
     fn request_redraw(&mut self) {

@@ -462,7 +462,6 @@ impl MessageProcessor {
             pending_thread_unloads,
             thread_state_manager,
             thread_watch_manager,
-            thread_list_state_permit,
             Arc::clone(&skills_watcher),
             turn_cost_worker.as_ref().map(TurnCostWorker::handle),
         );
@@ -1225,33 +1224,13 @@ impl MessageProcessor {
                     .thread_background_terminals_background(params)
                     .await
             }
-            ClientRequest::ThreadRollback { params, .. } => {
+            ClientRequest::ThreadRewind { params, .. } => {
                 self.thread_processor
-                    .thread_rollback(&request_id, params, app_server_client_name.as_deref())
+                    .thread_rewind(request_id.clone(), params)
                     .await
             }
-            ClientRequest::ThreadRevert { params, .. } => {
-                self.thread_processor
-                    .thread_revert(
-                        request_id.clone(),
-                        params,
-                        app_server_client_name.clone(),
-                        client_version.clone(),
-                    )
-                    .await
-            }
-            ClientRequest::ThreadFileChangeRead { params, .. } => {
-                self.thread_processor.thread_file_change_read(params).await
-            }
-            ClientRequest::ThreadFileChangeRestore { params, .. } => {
-                self.thread_processor
-                    .thread_file_change_restore(params)
-                    .await
-            }
-            ClientRequest::ThreadFileChangeDiscard { params, .. } => {
-                self.thread_processor
-                    .thread_file_change_discard(params)
-                    .await
+            ClientRequest::ThreadRewindPreview { params, .. } => {
+                self.thread_processor.thread_rewind_preview(params).await
             }
             ClientRequest::ThreadList { params, .. } => {
                 self.thread_processor.thread_list(params).await

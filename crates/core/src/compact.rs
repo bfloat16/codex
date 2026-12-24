@@ -61,6 +61,9 @@ use codex_utils_output_truncation::truncate_text;
 use futures::prelude::*;
 use tracing::error;
 
+pub use codex_prompts::PARTIAL_SUMMARIZATION_PROMPT;
+pub use codex_prompts::PARTIAL_SUMMARIZATION_TRAILER;
+pub use codex_prompts::PARTIAL_SUMMARY_SUFFIX;
 pub use codex_prompts::SUMMARIZATION_PROMPT;
 pub use codex_prompts::SUMMARY_PREFIX;
 pub use codex_prompts::SUMMARY_SUFFIX;
@@ -615,16 +618,21 @@ pub(crate) fn is_summary_message(message: &str) -> bool {
     let message = message.trim_end();
     let legacy_prefix = SUMMARY_PREFIX.trim_end();
     let summary_suffix = SUMMARY_SUFFIX.trim();
+    let partial_summary_suffix = PARTIAL_SUMMARY_SUFFIX.trim();
     let has_legacy_prefix = message
         .strip_prefix(legacy_prefix)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'));
-    let has_summary_suffix = message
-        .strip_suffix(summary_suffix)
-        .is_some_and(|rest| rest.is_empty() || rest.ends_with('\n'));
+    let has_summary_suffix = [summary_suffix, partial_summary_suffix]
+        .into_iter()
+        .any(|suffix| {
+            message
+                .strip_suffix(suffix)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('\n'))
+        });
     has_legacy_prefix || has_summary_suffix
 }
 
-fn normalize_compaction_summary(mut summary: String) -> String {
+pub(crate) fn normalize_compaction_summary(mut summary: String) -> String {
     if let Some(start) = summary.find("<analysis>")
         && let Some(relative_end) = summary[start..].find("</analysis>")
     {

@@ -171,7 +171,9 @@ fn scan_legacy_transcript_preview(
             continue;
         };
         match line.item {
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)) => return Ok(None),
+            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_) | EventMsg::ThreadRewound(_)) => {
+                return Ok(None);
+            }
             RolloutItem::EventMsg(EventMsg::UserMessage(message)) => {
                 append_transcript_preview_text(
                     &mut lines,

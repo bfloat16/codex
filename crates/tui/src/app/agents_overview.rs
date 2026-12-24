@@ -166,10 +166,10 @@ impl App {
             std::mem::take(&mut self.agents_overview.refresh_notifications).into_values()
         {
             for notification in notifications {
-                if let ServerNotification::ThreadReverted(reverted) = &notification
-                    && let Ok(thread_id) = ThreadId::from_string(&reverted.thread_id)
+                if let ServerNotification::ThreadRewound(rewound) = &notification
+                    && let Ok(thread_id) = ThreadId::from_string(&rewound.thread_id)
                 {
-                    // Discard stale read results without clearing activity received after the revert.
+                    // Discard stale read results without clearing activity received after the rewind.
                     self.agents_overview.last_messages.remove(&thread_id);
                     continue;
                 }

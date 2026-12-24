@@ -58,8 +58,11 @@ impl RewindView {
         Line::from("Rewind")
             .style(accent_style())
             .render(title_area, buf);
-        Line::from("Restore the code and/or conversation to the point before…")
-            .render(subtitle_area, buf);
+        truncate_line_with_ellipsis_if_overflow(
+            Line::from("Restore the code and/or conversation to the point before…"),
+            usize::from(subtitle_area.width),
+        )
+        .render(subtitle_area, buf);
 
         if list_area.height == 0 {
             return;
@@ -110,7 +113,7 @@ impl RewindView {
                     },
                     prompt,
                 ]),
-                usize::from(rows_area.width.saturating_sub(2)),
+                usize::from(rows_area.width),
             );
             prompt_line.render(Rect::new(rows_area.x, y, rows_area.width, 1), buf);
 
@@ -183,7 +186,7 @@ impl RewindView {
 
         for (index, option) in options.iter().enumerate() {
             let selected = self.selected_idx == Some(index);
-            lines.push(Line::from(vec![
+            let mut spans = vec![
                 if selected {
                     Span::from("❯ ").style(accent_style())
                 } else {
@@ -195,7 +198,22 @@ impl RewindView {
                 } else {
                     option.label.clone().into()
                 },
-            ]));
+            ];
+            if let Some(placeholder) = option.input_placeholder {
+                if !option.input_value.is_empty() {
+                    spans.push(": ".dim());
+                    spans.push(option.input_value.clone().into());
+                } else if selected {
+                    spans.push(": ".dim());
+                    spans.push(placeholder.dim().italic());
+                }
+            }
+            let option_line = Line::from(spans);
+            lines.extend(
+                wrap_styled_line(&option_line, width)
+                    .into_iter()
+                    .map(|line| line_to_static(&line)),
+            );
         }
         lines.push(Line::from(""));
 

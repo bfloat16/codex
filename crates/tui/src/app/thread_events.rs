@@ -7,7 +7,6 @@
 
 use super::*;
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub(super) struct ThreadEventSnapshot {
@@ -140,30 +139,27 @@ impl ThreadEventStore {
     }
 
     pub(super) fn truncate_before_turn(&mut self, before_turn_id: &str) -> bool {
-        let index = self.turns.iter().position(|turn| turn.id == before_turn_id);
-        if let Some(index) = index {
+        if let Some(index) = self.turns.iter().position(|turn| turn.id == before_turn_id) {
             self.turns.truncate(index);
+            self.reset_after_history_truncation();
+            return true;
         }
-        // A live turn may exist only in the bounded event buffer, not the hydrated history.
-        // Its lifecycle and events must be cleared even when the boundary is not loaded.
-        self.reset_after_history_truncation();
-        index.is_some()
-    }
-
-    pub(super) fn remove_reverted_turns(
-        &mut self,
-        before_turn_id: &str,
-        removed_turn_ids: &[String],
-    ) -> bool {
-        let boundary_loaded = self.turns.iter().any(|turn| turn.id == before_turn_id);
-        let removed_turn_ids = removed_turn_ids
+        // On fresh threads (or turns appended after initial hydration), earlier turns live in
+        // `self.buffer` rather than `self.turns`. Truncate `self.buffer` at the first buffered
+        // event belonging to `before_turn_id` so earlier turns survive thread switching.
+        if let Some(pos) = self
+            .buffer
             .iter()
-            .map(String::as_str)
-            .collect::<HashSet<_>>();
-        self.turns
-            .retain(|turn| !removed_turn_ids.contains(turn.id.as_str()));
+            .position(|event| buffered_event_turn_id(event) == Some(before_turn_id))
+        {
+            self.buffer.truncate(pos);
+            self.recompute_state_from_retained_buffer();
+            return true;
+        }
+        // Boundary was not found in hydrated turns or retained buffer; reset transient buffer
+        // state so stale in-flight events cannot leak after rewind.
         self.reset_after_history_truncation();
-        boundary_loaded
+        false
     }
 
     fn reset_after_history_truncation(&mut self) {
@@ -173,6 +169,61 @@ impl ThreadEventStore {
         self.active_turn_id = None;
         self.latest_turn_id = self.turns.last().map(|turn| turn.id.clone());
         self.pending_interrupt_turn_id = None;
+    }
+
+    fn recompute_state_from_retained_buffer(&mut self) {
+        self.buffered_agent_message_delta_bytes = self
+            .buffer
+            .iter()
+            .map(|event| match event {
+                ThreadBufferedEvent::Notification(notification) => {
+                    if let ServerNotification::AgentMessageDelta(delta) = notification.as_ref() {
+                        delta.delta.len()
+                    } else {
+                        0
+                    }
+                }
+                _ => 0,
+            })
+            .sum();
+        self.pending_interactive_replay = PendingInteractiveReplayState::default();
+        self.active_turn_id = self
+            .turns
+            .iter()
+            .rev()
+            .find(|turn| matches!(turn.status, TurnStatus::InProgress))
+            .map(|turn| turn.id.clone());
+        self.latest_turn_id = self.turns.last().map(|turn| turn.id.clone());
+        self.pending_interrupt_turn_id = None;
+        for event in &self.buffer {
+            match event {
+                ThreadBufferedEvent::Notification(notification) => {
+                    self.pending_interactive_replay
+                        .note_server_notification(notification.as_ref());
+                    match notification.as_ref() {
+                        ServerNotification::TurnStarted(turn) => {
+                            self.latest_turn_id = Some(turn.turn.id.clone());
+                            self.active_turn_id = Some(turn.turn.id.clone());
+                        }
+                        ServerNotification::TurnCompleted(turn) => {
+                            self.latest_turn_id = Some(turn.turn.id.clone());
+                            if self.active_turn_id.as_deref() == Some(turn.turn.id.as_str()) {
+                                self.active_turn_id = None;
+                            }
+                        }
+                        ServerNotification::ThreadClosed(_) => {
+                            self.active_turn_id = None;
+                        }
+                        _ => {}
+                    }
+                }
+                ThreadBufferedEvent::Request(request) => {
+                    self.pending_interactive_replay
+                        .note_server_request(request.as_ref());
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn push_notification(&mut self, notification: ServerNotification) {
@@ -215,6 +266,10 @@ impl ThreadEventStore {
             ServerNotification::ThreadClosed(_) => {
                 self.active_turn_id = None;
                 self.pending_interrupt_turn_id = None;
+            }
+            ServerNotification::ThreadRewound(rewound) => {
+                self.truncate_before_turn(&rewound.before_turn_id);
+                return;
             }
             _ => {}
         }
@@ -406,7 +461,7 @@ pub(super) struct ThreadEventChannel {
     pub(super) sender: mpsc::Sender<ThreadBufferedEvent>,
     pub(super) receiver: Option<mpsc::Receiver<ThreadBufferedEvent>>,
     pub(super) store: Arc<Mutex<ThreadEventStore>>,
-    /// Successful paginated rewinds whose ordered `thread/reverted` notification is still
+    /// Successful paginated rewinds whose ordered `thread/rewound` notification is still
     /// queued in the app-server client. Turn events preceding those boundaries are obsolete.
     pub(super) pending_revert_notifications: u32,
     attachment: ThreadEventAttachment,
@@ -452,6 +507,30 @@ impl ThreadEventChannel {
             pending_revert_notifications: 0,
             attachment: ThreadEventAttachment::Live,
         }
+    }
+}
+
+fn buffered_event_turn_id(event: &ThreadBufferedEvent) -> Option<&str> {
+    let ThreadBufferedEvent::Notification(notification) = event else {
+        return None;
+    };
+    match notification.as_ref() {
+        ServerNotification::TurnStarted(n) => Some(n.turn.id.as_str()),
+        ServerNotification::TurnCompleted(n) => Some(n.turn.id.as_str()),
+        ServerNotification::ItemStarted(n) => Some(n.turn_id.as_str()),
+        ServerNotification::ItemCompleted(n) => Some(n.turn_id.as_str()),
+        ServerNotification::AgentMessageDelta(n) => Some(n.turn_id.as_str()),
+        ServerNotification::PlanDelta(n) => Some(n.turn_id.as_str()),
+        ServerNotification::ReasoningSummaryTextDelta(n) => Some(n.turn_id.as_str()),
+        ServerNotification::ReasoningTextDelta(n) => Some(n.turn_id.as_str()),
+        ServerNotification::ReasoningSummaryPartAdded(n) => Some(n.turn_id.as_str()),
+        ServerNotification::CommandExecutionOutputDelta(n) => Some(n.turn_id.as_str()),
+        ServerNotification::FileChangeOutputDelta(n) => Some(n.turn_id.as_str()),
+        ServerNotification::TurnDiffUpdated(n) => Some(n.turn_id.as_str()),
+        ServerNotification::TurnPlanUpdated(n) => Some(n.turn_id.as_str()),
+        ServerNotification::ModelRequestProgress(n) => Some(n.turn_id.as_str()),
+        ServerNotification::Error(n) => Some(n.turn_id.as_str()),
+        _ => None,
     }
 }
 

@@ -604,6 +604,62 @@ impl Session {
         }
     }
 
+    /// Aborts any running turn for live rewind WITHOUT auto-spawning pending background/mailbox
+    /// turns, and waits for any in-flight `on_task_finished` finalizer to clear `active_turn`
+    /// before returning so no post-rewind writes can race with checkpoint restoration.
+    pub(crate) async fn abort_all_tasks_for_rewind(self: &Arc<Self>) {
+        // Clear pending inputs first so neither a finishing turn nor an abort handler can
+        // consume or auto-spawn pre-rewind work.
+        self.input_queue
+            .clear_all_pending_for_rewind(&self.active_turn)
+            .await;
+
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(GRACEFULL_INTERRUPTION_TIMEOUT_MS);
+        loop {
+            let finishing_without_task = {
+                let active = self.active_turn.lock().await;
+                active.as_ref().is_some_and(|turn| turn.task.is_none())
+            };
+            if !finishing_without_task || tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let mut aborted_turn = false;
+        let mut active_turn_to_clear = None;
+        let mut turn_context = None;
+        if let Some(mut active_turn) = self.take_active_turn(&TurnAbortReason::Interrupted).await {
+            let task = active_turn.task.take();
+            aborted_turn = task.is_some();
+            turn_context = task.as_ref().map(|task| Arc::clone(&task.turn_context));
+            if let Some(task) = task {
+                self.handle_task_abort(task, TurnAbortReason::Interrupted, &active_turn.turn_state)
+                    .await;
+            }
+            if aborted_turn {
+                active_turn_to_clear = Some(active_turn);
+            }
+        }
+
+        if !aborted_turn {
+            self.mark_interrupted();
+            self.close_unified_exec_processes().await;
+            self.input_queue.clear_background_notifications().await;
+        }
+        if let Some(turn_context) = turn_context.as_deref() {
+            self.emit_turn_abort_lifecycle(
+                TurnAbortReason::Interrupted,
+                turn_context.extension_data.as_ref(),
+            )
+            .await;
+        }
+        if let Some(active_turn) = active_turn_to_clear {
+            self.input_queue.clear_pending(&active_turn).await;
+        }
+    }
+
     pub(crate) async fn abort_turn_if_active(
         self: &Arc<Self>,
         turn_id: &str,
@@ -992,6 +1048,13 @@ impl Session {
     ) {
         let sub_id = task.turn_context.sub_id.clone();
         if task.cancellation_token.is_cancelled() {
+            select! {
+                _ = task.done.notified() => {},
+                _ = tokio::time::sleep(Duration::from_millis(GRACEFULL_INTERRUPTION_TIMEOUT_MS)) => {
+                    warn!("already-cancelled task {sub_id} didn't unwind after {}ms", GRACEFULL_INTERRUPTION_TIMEOUT_MS);
+                }
+            }
+            task.handle.abort();
             return;
         }
 

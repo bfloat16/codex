@@ -184,7 +184,7 @@ impl App {
                 }
             }
         }
-        items.retain(|item| !hidden_item_ids.contains(item.id()));
+        items.retain(|(_, item)| !hidden_item_ids.contains(item.id()));
         {
             let mut store = store.lock().await;
             turns.retain_mut(|turn| {
@@ -201,7 +201,7 @@ impl App {
             });
             store.turns.splice(0..0, turns);
         }
-        let cells = thread_items_to_transcript_cells(
+        let cells = crate::thread_transcript::thread_turn_items_to_transcript_cells(
             Some(thread_id),
             &cwd,
             items,

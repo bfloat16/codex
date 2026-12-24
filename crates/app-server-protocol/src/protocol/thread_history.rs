@@ -49,6 +49,7 @@ use codex_protocol::protocol::McpToolCallBeginEvent;
 use codex_protocol::protocol::McpToolCallEndEvent;
 use codex_protocol::protocol::PatchApplyBeginEvent;
 use codex_protocol::protocol::PatchApplyEndEvent;
+use codex_protocol::protocol::ThreadRewoundEvent;
 use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
@@ -117,6 +118,7 @@ pub struct ThreadHistoryChangeSet {
     pub changed_items: Vec<ThreadHistoryItemChange>,
     pub changed_turns: Vec<ThreadHistoryTurnChange>,
     pub removed_turn_ids: Vec<String>,
+    pub rewind_before_turn_id: Option<String>,
 }
 
 impl ThreadHistoryChangeSet {
@@ -124,6 +126,7 @@ impl ThreadHistoryChangeSet {
         self.changed_items.is_empty()
             && self.changed_turns.is_empty()
             && self.removed_turn_ids.is_empty()
+            && self.rewind_before_turn_id.is_none()
     }
 }
 
@@ -171,6 +174,7 @@ impl ThreadHistoryChangeAccumulator {
             changed_items: self.changed_items.into_iter().flatten().collect(),
             changed_turns: self.changed_turns.into_iter().flatten().collect(),
             removed_turn_ids: self.removed_turn_ids,
+            rewind_before_turn_id: None,
         }
     }
 
@@ -379,6 +383,7 @@ impl ThreadHistoryBuilder {
             EventMsg::Error(payload) => self.handle_error(payload),
             EventMsg::TokenCount(_) => {}
             EventMsg::ThreadRolledBack(payload) => self.handle_thread_rollback(payload),
+            EventMsg::ThreadRewound(payload) => self.handle_thread_rewound(payload),
             EventMsg::TurnAborted(payload) => self.handle_turn_aborted(payload),
             EventMsg::TurnStarted(payload) => self.handle_turn_started(payload),
             EventMsg::TurnComplete(payload) => self.handle_turn_complete(payload),
@@ -1336,6 +1341,28 @@ impl ThreadHistoryBuilder {
         } else {
             self.turns.truncate(self.turns.len().saturating_sub(n));
         }
+
+        let item_count: usize = self.turns.iter().map(|t| t.items.len()).sum();
+        self.next_item_index = i64::try_from(item_count.saturating_add(1)).unwrap_or(i64::MAX);
+    }
+
+    fn handle_thread_rewound(&mut self, payload: &ThreadRewoundEvent) {
+        self.finish_current_turn();
+
+        let Some(cut_idx) = self
+            .turns
+            .iter()
+            .rposition(|turn| turn.id == payload.before_turn_id)
+        else {
+            return;
+        };
+
+        let removed_turn_ids = self.turns[cut_idx..]
+            .iter()
+            .map(|turn| turn.id.clone())
+            .collect();
+        self.record_removed_turn_ids(removed_turn_ids);
+        self.turns.truncate(cut_idx);
 
         let item_count: usize = self.turns.iter().map(|t| t.items.len()).sum();
         self.next_item_index = i64::try_from(item_count.saturating_add(1)).unwrap_or(i64::MAX);

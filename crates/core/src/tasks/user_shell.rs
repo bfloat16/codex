@@ -123,6 +123,12 @@ pub(crate) async fn execute_user_shell_command(
         // standalone lifecycle tasks (for example /shell, and review once it emits TurnStarted).
         // `/compact` is an intentional exception because compaction requests should not include
         // freshly reinjected context before the summary/replacement history is applied.
+        session
+            .capture_turn_checkpoint(&turn_context.sub_id, /*is_user_turn*/ false)
+            .await;
+        session
+            .make_file_history_snapshot(&turn_context.sub_id)
+            .await;
         let event = EventMsg::TurnStarted(TurnStartedEvent {
             turn_id: turn_context.sub_id.clone(),
             trace_id: turn_context.trace_id.clone(),

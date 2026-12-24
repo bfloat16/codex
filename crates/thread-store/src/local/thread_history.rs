@@ -3,9 +3,11 @@ use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::TurnStatus;
 use codex_protocol::ThreadId;
 use codex_protocol::models::MessagePhase;
+use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::realtime::RealtimeItem;
 
 use super::LocalThreadStore;
+use super::rollout_lineage::RolloutLineage;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
@@ -288,10 +290,123 @@ pub(super) async fn reset_projection(
         .execute(&mut *transaction)
         .await
         .map_err(thread_history_delete_error)?;
+    sqlx::query("DELETE FROM thread_rewind_cutoff WHERE thread_id = ?")
+        .bind(rollout_id.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(thread_history_delete_error)?;
     transaction
         .commit()
         .await
         .map_err(thread_history_delete_error)
+}
+
+/// Resolves a paginated thread's rollout lineage and clamps any ancestor segments hidden by a
+/// per-thread rewind cutoff recorded in `thread_rewind_cutoff`.
+///
+/// Ancestor SQLite rows are never mutated (they remain shared with the parent thread); instead,
+/// readers clamp the ancestor segment end boundary at the rewound turn's ordinal while keeping
+/// the leaf child segment visible for post-rewind turns.
+pub(super) async fn resolve_visible_rollout_lineage(
+    store: &LocalThreadStore,
+    requested_thread_id: ThreadId,
+) -> ThreadStoreResult<RolloutLineage> {
+    let mut lineage = store.resolve_rollout_lineage(requested_thread_id).await?;
+    if lineage.segments.len() <= 1 || store.state_db.is_none() {
+        return Ok(lineage);
+    }
+    let db_path = store.config.sqlite.thread_history_db_path();
+    if !tokio::fs::try_exists(db_path.as_path())
+        .await
+        .map_err(thread_history_error)?
+    {
+        return Ok(lineage);
+    }
+    let pool = store.thread_history_db().await?;
+    let Some(before_turn_id) = sqlx::query_scalar::<_, String>(
+        "SELECT before_turn_id FROM thread_rewind_cutoff WHERE thread_id = ?",
+    )
+    .bind(requested_thread_id.to_string())
+    .fetch_optional(pool)
+    .await
+    .map_err(thread_history_error)?
+    else {
+        return Ok(lineage);
+    };
+
+    let ancestor_count = lineage.segments.len() - 1;
+    for ancestor_index in (0..ancestor_count).rev() {
+        let segment = &lineage.segments[ancestor_index];
+        let start_ordinal = sqlite_integer(segment.start_ordinal(), "start rollout ordinal")?;
+        let end_ordinal = segment
+            .end_ordinal()
+            .map(|end| sqlite_integer(end, "end rollout ordinal"))
+            .transpose()?;
+        let found = if let Some(end_ordinal) = end_ordinal {
+            sqlx::query_as::<_, (i64, i64)>(
+                r#"
+SELECT rollout_ordinal, rollout_byte_offset
+FROM thread_turns
+WHERE thread_id = ?
+  AND turn_id = ?
+  AND rollout_ordinal >= ?
+  AND rollout_ordinal < ?
+ORDER BY rollout_ordinal DESC
+LIMIT 1
+                "#,
+            )
+            .bind(segment.rollout_id().to_string())
+            .bind(before_turn_id.as_str())
+            .bind(start_ordinal)
+            .bind(end_ordinal)
+            .fetch_optional(pool)
+            .await
+            .map_err(thread_history_error)?
+        } else {
+            sqlx::query_as::<_, (i64, i64)>(
+                r#"
+SELECT rollout_ordinal, rollout_byte_offset
+FROM thread_turns
+WHERE thread_id = ?
+  AND turn_id = ?
+  AND rollout_ordinal >= ?
+ORDER BY rollout_ordinal DESC
+LIMIT 1
+                "#,
+            )
+            .bind(segment.rollout_id().to_string())
+            .bind(before_turn_id.as_str())
+            .bind(start_ordinal)
+            .fetch_optional(pool)
+            .await
+            .map_err(thread_history_error)?
+        };
+        if let Some((target_ordinal, target_byte_offset)) = found {
+            let end_ordinal_exclusive =
+                u64::try_from(target_ordinal).map_err(|_| ThreadStoreError::Internal {
+                    message: format!("negative rewind cutoff ordinal {target_ordinal}"),
+                })?;
+            let end_byte_offset =
+                u64::try_from(target_byte_offset).map_err(|_| ThreadStoreError::Internal {
+                    message: format!("negative rewind cutoff byte offset {target_byte_offset}"),
+                })?;
+            let leaf = lineage.segments.pop();
+            lineage.segments.truncate(ancestor_index + 1);
+            if let Some(clamped) = lineage.segments.last_mut() {
+                clamped.end = Some(HistoryPosition {
+                    thread_id: clamped.rollout_id,
+                    end_ordinal_exclusive,
+                    end_byte_offset,
+                });
+            }
+            if let Some(leaf) = leaf {
+                lineage.segments.push(leaf);
+            }
+            break;
+        }
+    }
+
+    Ok(lineage)
 }
 
 /// Drops the suffix of an already materialized rollout without reparsing its retained prefix.
@@ -406,6 +521,74 @@ async fn apply_change_set(
     fallback_created_at_ms: Option<i64>,
     changes: ThreadHistoryChangeSet,
 ) -> ThreadStoreResult<()> {
+    if let Some(before_turn_id) = changes.rewind_before_turn_id.as_deref() {
+        let target_ordinal = sqlx::query_scalar::<_, i64>(
+            r#"
+SELECT rollout_ordinal
+FROM thread_turns
+WHERE thread_id = ?
+  AND turn_id = ?
+ORDER BY rollout_ordinal DESC
+LIMIT 1
+            "#,
+        )
+        .bind(thread_id)
+        .bind(before_turn_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?;
+
+        if let Some(target_ordinal) = target_ordinal {
+            sqlx::query(
+                "DELETE FROM thread_realtime_items WHERE thread_id = ? AND rollout_ordinal >= ?",
+            )
+            .bind(thread_id)
+            .bind(target_ordinal)
+            .execute(&mut **transaction)
+            .await
+            .map_err(thread_history_error)?;
+            sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND rollout_ordinal >= ?")
+                .bind(thread_id)
+                .bind(target_ordinal)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
+            sqlx::query("DELETE FROM thread_turns WHERE thread_id = ? AND rollout_ordinal >= ?")
+                .bind(thread_id)
+                .bind(target_ordinal)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
+        } else {
+            // `before_turn_id` was not in this thread's own rows (e.g. a forked thread rewinding
+            // to an inherited ancestor turn). Drop all child-owned rows and record the ancestor
+            // cutoff without mutating shared parent rows.
+            sqlx::query("DELETE FROM thread_realtime_items WHERE thread_id = ?")
+                .bind(thread_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
+            sqlx::query("DELETE FROM thread_items WHERE thread_id = ?")
+                .bind(thread_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
+            sqlx::query("DELETE FROM thread_turns WHERE thread_id = ?")
+                .bind(thread_id)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
+            sqlx::query(
+                "INSERT OR REPLACE INTO thread_rewind_cutoff (thread_id, before_turn_id) VALUES (?, ?)",
+            )
+            .bind(thread_id)
+            .bind(before_turn_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(thread_history_error)?;
+        }
+    }
+
     for turn in changes.changed_turns {
         let turn_id = turn.turn_id;
         let error_json = turn

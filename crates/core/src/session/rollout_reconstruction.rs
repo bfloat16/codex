@@ -1,13 +1,26 @@
+//! Single-pass chronological rollout reconstruction with turn-anchored [`ContextCheckpoint`]s.
+//!
+//! Replaying a rollout captures a [`ContextCheckpoint`] at every `EventMsg::TurnStarted`, using
+//! the exact same fields as live turn execution. When `EventMsg::ThreadRewound` is encountered,
+//! replay restores that exact checkpoint—guaranteeing that warm in-memory rewind and cold resume
+//! always produce identical model-visible context, baselines, compaction windows, and token state.
+
 use super::*;
 use crate::context::GuardianContextMode;
 use crate::context::world_state::WorldStateSnapshot;
+use crate::context_manager::ContextCheckpoint;
+use crate::context_manager::ContextCheckpointStore;
 use crate::context_manager::is_user_turn_boundary;
+use crate::state::AutoCompactWindow;
+use crate::state::AutoCompactWindowIds;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::protocol::SessionContextWindow;
+use codex_protocol::protocol::TokenUsageInfo;
+use codex_protocol::protocol::TokenUsageRecord;
 use uuid::Uuid;
 
 // Return value of `Session::reconstruct_history_from_rollout`, bundling the rebuilt history with
-// the resume/fork hydration metadata derived from the same replay.
+// the resume/fork hydration metadata and surviving turn checkpoints derived from the same replay.
 #[derive(Debug)]
 pub(super) struct RolloutReconstruction {
     pub(super) history: Vec<ResponseItemEnvelope>,
@@ -20,113 +33,46 @@ pub(super) struct RolloutReconstruction {
     pub(super) first_window_id: Option<Uuid>,
     pub(super) previous_window_id: Option<Uuid>,
     pub(super) window_id: Option<Uuid>,
+    pub(super) checkpoints: Vec<ContextCheckpoint>,
+    pub(super) token_info: Option<TokenUsageInfo>,
+    pub(super) latest_token_usage_record: Option<TokenUsageRecord>,
+    pub(super) next_turn_is_first: bool,
+    pub(super) collaboration_mode: Option<codex_protocol::config_types::ModeKind>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ReconstructedWindow {
-    number: u64,
-    first_id: Option<Uuid>,
-    previous_id: Option<Uuid>,
-    id: Option<Uuid>,
+#[derive(Default)]
+struct SegmentContextGate {
+    pending_turn_context: Option<TurnContextItem>,
+    has_user_turn: bool,
+    has_full_world_state_since_compaction: bool,
 }
 
-#[derive(Debug, Default)]
-enum TurnReferenceContextItem {
-    /// No `TurnContextItem` has been seen for this replay span yet.
-    ///
-    /// This differs from `Cleared`: `NeverSet` means there is no evidence this turn ever
-    /// established a baseline, while `Cleared` means a baseline existed and a later compaction
-    /// invalidated it. Only the latter must emit an explicit clearing segment for resume/fork
-    /// hydration.
-    #[default]
-    NeverSet,
-    /// A previously established baseline was invalidated by later compaction.
-    Cleared,
-    /// The latest baseline established by this replay span.
-    Latest(Box<TurnContextItem>),
-}
+impl SegmentContextGate {
+    fn reset_for_new_turn(&mut self) {
+        self.pending_turn_context = None;
+        self.has_user_turn = false;
+        self.has_full_world_state_since_compaction = false;
+    }
 
-#[derive(Debug, Clone, Copy)]
-// The selected checkpoint and its replay tail must belong to the same surviving segment.
-struct ReplayCheckpoint<'a> {
-    compacted: &'a CompactedItem,
-    suffix: &'a [RolloutItem],
-}
+    fn has_baseline(&self) -> bool {
+        self.has_user_turn || self.has_full_world_state_since_compaction
+    }
 
-#[derive(Debug, Default)]
-struct ActiveReplaySegment<'a> {
-    turn_id: Option<String>,
-    counts_as_user_turn: bool,
-    previous_turn_settings: Option<PreviousTurnSettings>,
-    reference_context_item: TurnReferenceContextItem,
-    world_state_replay: Vec<&'a RolloutItem>,
-    base_compaction: Option<ReplayCheckpoint<'a>>,
-    window: Option<ReconstructedWindow>,
-}
-
-fn turn_ids_are_compatible(active_turn_id: Option<&str>, item_turn_id: Option<&str>) -> bool {
-    active_turn_id
-        .is_none_or(|turn_id| item_turn_id.is_none_or(|item_turn_id| item_turn_id == turn_id))
-}
-
-fn finalize_active_segment<'a>(
-    active_segment: ActiveReplaySegment<'a>,
-    base_compaction: &mut Option<ReplayCheckpoint<'a>>,
-    previous_turn_settings: &mut Option<PreviousTurnSettings>,
-    reference_context_item: &mut TurnReferenceContextItem,
-    world_state_replay: &mut Vec<&'a RolloutItem>,
-    window: &mut Option<ReconstructedWindow>,
-    pending_rollback_turns: &mut usize,
-) {
-    // Thread rollback drops the newest surviving real user-message boundaries. In replay, that
-    // means skipping the next finalized segments that contain a non-contextual
-    // `EventMsg::UserMessage`.
-    if *pending_rollback_turns > 0 {
-        if active_segment.counts_as_user_turn {
-            *pending_rollback_turns -= 1;
+    fn try_commit(
+        &mut self,
+        history: &mut ContextManager,
+        previous_turn_settings: &mut Option<PreviousTurnSettings>,
+    ) {
+        if self.has_baseline()
+            && let Some(ctx) = self.pending_turn_context.take()
+        {
+            *previous_turn_settings = Some(PreviousTurnSettings {
+                model: ctx.model.clone(),
+                comp_hash: ctx.comp_hash.clone(),
+                realtime_active: ctx.realtime_active,
+            });
+            history.set_reference_context_item(Some(ctx));
         }
-        return;
-    }
-
-    // Full world-state snapshots are persisted after installing initial context. They still
-    // establish a baseline when a child fork removes the parent turn's agent message. Do not
-    // count these context-only segments as user turns for rollback, or use a snapshot from
-    // before the segment's latest compaction.
-    let has_context_baseline = active_segment.counts_as_user_turn
-        || active_segment
-            .world_state_replay
-            .iter()
-            .take_while(|item| !matches!(item, RolloutItem::Compacted(_)))
-            .any(|item| matches!(item, RolloutItem::WorldState(state) if state.full));
-    world_state_replay.extend(active_segment.world_state_replay);
-
-    // A surviving replacement-history checkpoint is a complete history base. Once we
-    // know the newest surviving one, older rollout items do not affect rebuilt history.
-    if base_compaction.is_none()
-        && let Some(segment_base_compaction) = active_segment.base_compaction
-    {
-        *base_compaction = Some(segment_base_compaction);
-    }
-
-    if window.is_none() {
-        *window = active_segment.window;
-    }
-
-    // Restore settings from the newest surviving context baseline.
-    if previous_turn_settings.is_none() && has_context_baseline {
-        *previous_turn_settings = active_segment.previous_turn_settings;
-    }
-
-    // `reference_context_item` comes from the newest surviving context baseline, or
-    // from a surviving compaction that explicitly cleared that baseline.
-    if matches!(reference_context_item, TurnReferenceContextItem::NeverSet)
-        && (has_context_baseline
-            || matches!(
-                active_segment.reference_context_item,
-                TurnReferenceContextItem::Cleared
-            ))
-    {
-        *reference_context_item = active_segment.reference_context_item;
     }
 }
 
@@ -136,16 +82,17 @@ impl Session {
         turn_context: &TurnContext,
         rollout_items: &[RolloutItem],
     ) -> RolloutReconstruction {
-        // Replay metadata should already match the shape of the future lazy reverse loader, even
-        // while history materialization still uses an eager bridge. Scan newest-to-oldest,
-        // stopping once a surviving replacement-history checkpoint and the required resume metadata
-        // are both known; then replay only the buffered surviving tail forward to preserve exact
-        // history semantics.
+        let mut history = ContextManager::with_guardian_context_mode(
+            self.guardian_context_mode,
+            &turn_context.session_source,
+        );
+        let truncation_policy = turn_context.model_info().truncation_policy.into();
+
         let has_legacy_compaction_without_window_number =
             rollout_items.iter().any(|item| {
                 matches!(item, RolloutItem::Compacted(compacted) if compacted.window_number.is_none())
             });
-        let initial_window = if has_legacy_compaction_without_window_number {
+        let initial_window_ids = if has_legacy_compaction_without_window_number {
             None
         } else {
             rollout_items.iter().find_map(|item| match item {
@@ -153,243 +100,211 @@ impl Session {
                     .meta
                     .context_window
                     .as_ref()
-                    .and_then(reconstructed_window_from_session_context_window),
+                    .and_then(window_ids_from_session_context_window),
                 _ => None,
             })
         };
-        let mut base_compaction = None;
-        let mut previous_turn_settings = None;
-        let mut reference_context_item = TurnReferenceContextItem::NeverSet;
-        let mut world_state_replay = Vec::new();
-        let mut window = None;
-        // Rollback is "drop the newest N user turns". While scanning in reverse, that becomes
-        // "skip the next N user-turn segments we finalize".
-        let mut pending_rollback_turns = 0usize;
-        // Reverse replay accumulates rollout items into the newest in-progress turn segment until
-        // we hit its matching `TurnStarted`, at which point the segment can be finalized.
-        let mut active_segment: Option<ActiveReplaySegment<'_>> = None;
 
-        for (index, item) in rollout_items.iter().enumerate().rev() {
-            match item {
-                RolloutItem::Compacted(compacted) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    active_segment.world_state_replay.push(item);
-                    if active_segment.window.is_none()
-                        && let Some(window_number) = compacted.window_number
-                    {
-                        active_segment.window = Some(ReconstructedWindow {
-                            number: window_number,
-                            first_id: compacted.first_window_id.as_deref().and_then(parse_uuid_v7),
-                            previous_id: compacted
-                                .previous_window_id
-                                .as_deref()
-                                .and_then(parse_uuid_v7),
-                            id: compacted.window_id.as_deref().and_then(parse_uuid_v7),
-                        });
-                    }
-                    // Looking backward, compaction clears any older baseline unless a newer
-                    // `TurnContextItem` in this same segment has already re-established it.
-                    if matches!(
-                        active_segment.reference_context_item,
-                        TurnReferenceContextItem::NeverSet
-                    ) {
-                        active_segment.reference_context_item = TurnReferenceContextItem::Cleared;
-                    }
-                    if active_segment.base_compaction.is_none()
-                        && compacted.replacement_history.is_some()
-                    {
-                        active_segment.base_compaction = Some(ReplayCheckpoint {
-                            compacted,
-                            suffix: &rollout_items[index + 1..],
-                        });
-                    }
-                }
-                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
-                    pending_rollback_turns = pending_rollback_turns
-                        .saturating_add(usize::try_from(rollback.num_turns).unwrap_or(usize::MAX));
-                }
-                RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    // Reverse replay often sees `TurnComplete` before any turn-scoped metadata.
-                    // Capture the turn id early so later `TurnContext` / abort items can match it.
-                    if active_segment.turn_id.is_none() {
-                        active_segment.turn_id = Some(event.turn_id.clone());
-                    }
-                }
-                RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
-                    if let Some(active_segment) = active_segment.as_mut() {
-                        if active_segment.turn_id.is_none()
-                            && let Some(turn_id) = &event.turn_id
-                        {
-                            active_segment.turn_id = Some(turn_id.clone());
-                        }
-                    } else if let Some(turn_id) = &event.turn_id {
-                        active_segment = Some(ActiveReplaySegment {
-                            turn_id: Some(turn_id.clone()),
-                            ..Default::default()
-                        });
-                    }
-                }
-                RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    active_segment.counts_as_user_turn = true;
-                }
-                RolloutItem::TurnContext(ctx) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    // `TurnContextItem` can attach metadata to an existing segment, but only a
-                    // real `UserMessage` event should make the segment count as a user turn.
-                    if active_segment.turn_id.is_none() {
-                        active_segment.turn_id = ctx.turn_id.clone();
-                    }
-                    if turn_ids_are_compatible(
-                        active_segment.turn_id.as_deref(),
-                        ctx.turn_id.as_deref(),
-                    ) {
-                        active_segment.previous_turn_settings = Some(PreviousTurnSettings {
-                            model: ctx.model.clone(),
-                            comp_hash: ctx.comp_hash.clone(),
-                            realtime_active: ctx.realtime_active,
-                        });
-                        if matches!(
-                            active_segment.reference_context_item,
-                            TurnReferenceContextItem::NeverSet
-                        ) {
-                            active_segment.reference_context_item =
-                                TurnReferenceContextItem::Latest(Box::new(ctx.clone()));
-                        }
-                    }
-                }
-                RolloutItem::WorldState(_) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    active_segment.world_state_replay.push(item);
-                }
-                RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
-                    // `TurnStarted` is the oldest boundary of the active reverse segment.
-                    if active_segment.as_ref().is_some_and(|active_segment| {
-                        turn_ids_are_compatible(
-                            active_segment.turn_id.as_deref(),
-                            Some(event.turn_id.as_str()),
-                        )
-                    }) && let Some(active_segment) = active_segment.take()
-                    {
-                        finalize_active_segment(
-                            active_segment,
-                            &mut base_compaction,
-                            &mut previous_turn_settings,
-                            &mut reference_context_item,
-                            &mut world_state_replay,
-                            &mut window,
-                            &mut pending_rollback_turns,
-                        );
-                    }
-                }
-                RolloutItem::ResponseItem(response_item) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    active_segment.counts_as_user_turn |=
-                        is_user_turn_boundary(&response_item.item);
-                }
-                RolloutItem::InterAgentCommunication(_) => {
-                    let active_segment =
-                        active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                    active_segment.counts_as_user_turn = true;
-                }
-                RolloutItem::EventMsg(_)
-                | RolloutItem::SessionMeta(_)
-                | RolloutItem::RealtimeItem(_)
-                | RolloutItem::RetainedContext(_)
-                | RolloutItem::SecurityRiskScore(_)
-                | RolloutItem::TokenUsageRecord(_)
-                | RolloutItem::InterAgentCommunicationMetadata { .. } => {}
-            }
-
-            if base_compaction.is_some()
-                && previous_turn_settings.is_some()
-                && !matches!(reference_context_item, TurnReferenceContextItem::NeverSet)
-            {
-                // At this point we have both eager resume metadata values and the replacement-
-                // history base for the surviving tail, so older rollout items cannot affect this
-                // result.
-                break;
-            }
-        }
-
-        if let Some(active_segment) = active_segment.take() {
-            finalize_active_segment(
-                active_segment,
-                &mut base_compaction,
-                &mut previous_turn_settings,
-                &mut reference_context_item,
-                &mut world_state_replay,
-                &mut window,
-                &mut pending_rollback_turns,
-            );
-        }
-
-        let fallback_window_number = u64::try_from(
-            rollout_items
-                .iter()
-                .filter(|item| matches!(item, RolloutItem::Compacted(_)))
-                .count(),
-        )
-        .unwrap_or(u64::MAX);
-
-        let mut history = ContextManager::with_guardian_context_mode(
-            self.guardian_context_mode,
-            &turn_context.session_source,
+        let mut auto_compact_window = AutoCompactWindow::new_with_ids(
+            initial_window_ids.unwrap_or_else(AutoCompactWindowIds::new_initial),
         );
-        let mut saw_legacy_compaction_without_replacement_history = false;
-        if let Some(checkpoint) = base_compaction
-            && let Some(items) = &checkpoint.compacted.replacement_history
-        {
-            history.replace_annotated(items.clone());
-            history.restore_review_context(
-                checkpoint.compacted.retained_context.as_ref(),
-                checkpoint.compacted.guardian_history.as_ref(),
-            );
+        let mut has_explicit_window = initial_window_ids.is_some();
+        let mut compaction_count: u64 = 0;
+        let mut previous_turn_settings: Option<PreviousTurnSettings> = None;
+        let mut latest_token_usage_record: Option<TokenUsageRecord> = None;
+        let mut next_turn_is_first = true;
+        let mut checkpoints = ContextCheckpointStore::default();
+        struct ReplayTurnMeta {
+            turn_id: String,
+            has_user: bool,
+            compaction_count: u64,
+            saw_legacy_compaction: bool,
+            previous_collaboration_mode: Option<codex_protocol::config_types::ModeKind>,
         }
-        // Materialize exact history semantics from the replay-derived suffix. The eventual lazy
-        // design should keep this same replay shape, but drive it from a resumable reverse source
-        // instead of an eagerly loaded `&[RolloutItem]`.
-        let rollout_suffix = base_compaction.map_or(rollout_items, |checkpoint| checkpoint.suffix);
-        for item in rollout_suffix {
+        let mut replay_turns: Vec<ReplayTurnMeta> = Vec::new();
+        let mut current_collaboration_mode: Option<codex_protocol::config_types::ModeKind> = None;
+        let mut saw_legacy_compaction_without_replacement_history = false;
+        let mut segment_gate = SegmentContextGate::default();
+        let mut in_explicit_turn = false;
+        let mut pending_implicit_turn_checkpoint: Option<(ContextCheckpoint, ReplayTurnMeta)> =
+            None;
+
+        for (item_index, item) in rollout_items.iter().enumerate() {
             match item {
+                RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+                    in_explicit_turn = true;
+                    pending_implicit_turn_checkpoint = None;
+                    segment_gate.reset_for_new_turn();
+                    let checkpoint = ContextCheckpoint {
+                        turn_id: event.turn_id.clone(),
+                        items: history.items_arc(),
+                        reference_context_item: history.reference_context_item(),
+                        world_state_baseline: history.world_state_baseline(),
+                        previous_turn_settings: previous_turn_settings.clone(),
+                        retained_context: history.retained_context_arc(),
+                        guardian_history: history.guardian_history_checkpoint(),
+                        auto_compact_window,
+                        token_info: history.token_info(),
+                        latest_token_usage_record: latest_token_usage_record.clone(),
+                        next_turn_is_first,
+                        collaboration_mode: current_collaboration_mode
+                            .unwrap_or(event.collaboration_mode_kind),
+                        is_user_turn: false,
+                    };
+                    checkpoints.record(checkpoint);
+                    replay_turns.push(ReplayTurnMeta {
+                        turn_id: event.turn_id.clone(),
+                        has_user: false,
+                        compaction_count,
+                        saw_legacy_compaction: saw_legacy_compaction_without_replacement_history,
+                        previous_collaboration_mode: current_collaboration_mode,
+                    });
+                    current_collaboration_mode = Some(event.collaboration_mode_kind);
+                }
+                RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)) => {
+                    in_explicit_turn = false;
+                    pending_implicit_turn_checkpoint = None;
+                }
                 RolloutItem::RetainedContext(event) => {
                     history.record_retained_context(event);
                 }
                 RolloutItem::ResponseItem(response_item) => {
+                    if is_user_turn_boundary(&response_item.item) {
+                        if !in_explicit_turn && pending_implicit_turn_checkpoint.is_none() {
+                            let synthetic_id = format!("rollout-{item_index}");
+                            pending_implicit_turn_checkpoint = Some((
+                                ContextCheckpoint {
+                                    turn_id: synthetic_id.clone(),
+                                    items: history.items_arc(),
+                                    reference_context_item: history.reference_context_item(),
+                                    world_state_baseline: history.world_state_baseline(),
+                                    previous_turn_settings: previous_turn_settings.clone(),
+                                    retained_context: history.retained_context_arc(),
+                                    guardian_history: history.guardian_history_checkpoint(),
+                                    auto_compact_window,
+                                    token_info: history.token_info(),
+                                    latest_token_usage_record: latest_token_usage_record.clone(),
+                                    next_turn_is_first,
+                                    collaboration_mode: current_collaboration_mode
+                                        .unwrap_or(codex_protocol::config_types::ModeKind::Default),
+                                    is_user_turn: true,
+                                },
+                                ReplayTurnMeta {
+                                    turn_id: synthetic_id,
+                                    has_user: true,
+                                    compaction_count,
+                                    saw_legacy_compaction:
+                                        saw_legacy_compaction_without_replacement_history,
+                                    previous_collaboration_mode: current_collaboration_mode,
+                                },
+                            ));
+                        }
+                        next_turn_is_first = false;
+                        segment_gate.has_user_turn = true;
+                        segment_gate.try_commit(&mut history, &mut previous_turn_settings);
+                        if let Some(meta) = replay_turns.last_mut() {
+                            meta.has_user = true;
+                        }
+                        checkpoints.mark_last_as_user_turn();
+                    }
                     history.record_annotated_items(
                         std::slice::from_ref(response_item),
-                        turn_context.model_info().truncation_policy.into(),
+                        truncation_policy,
                     );
                 }
                 RolloutItem::InterAgentCommunication(communication) => {
+                    next_turn_is_first = false;
+                    segment_gate.has_user_turn = true;
+                    segment_gate.try_commit(&mut history, &mut previous_turn_settings);
+                    if let Some(meta) = replay_turns.last_mut() {
+                        meta.has_user = true;
+                    }
+                    checkpoints.mark_last_as_user_turn();
                     let response_item = communication.to_model_input_item();
-                    history.record_items(
-                        std::iter::once(&response_item),
-                        turn_context.model_info().truncation_policy.into(),
-                    );
+                    history.record_items(std::iter::once(&response_item), truncation_policy);
                 }
-                RolloutItem::InterAgentCommunicationMetadata { .. } => {}
+                RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+                    if !in_explicit_turn {
+                        let synthetic_id = format!("rollout-{item_index}");
+                        let (mut checkpoint, mut meta) =
+                            pending_implicit_turn_checkpoint.take().unwrap_or_else(|| {
+                                (
+                                    ContextCheckpoint {
+                                        turn_id: synthetic_id.clone(),
+                                        items: history.items_arc(),
+                                        reference_context_item: history.reference_context_item(),
+                                        world_state_baseline: history.world_state_baseline(),
+                                        previous_turn_settings: previous_turn_settings.clone(),
+                                        retained_context: history.retained_context_arc(),
+                                        guardian_history: history.guardian_history_checkpoint(),
+                                        auto_compact_window,
+                                        token_info: history.token_info(),
+                                        latest_token_usage_record: latest_token_usage_record
+                                            .clone(),
+                                        next_turn_is_first,
+                                        collaboration_mode: current_collaboration_mode.unwrap_or(
+                                            codex_protocol::config_types::ModeKind::Default,
+                                        ),
+                                        is_user_turn: true,
+                                    },
+                                    ReplayTurnMeta {
+                                        turn_id: synthetic_id.clone(),
+                                        has_user: true,
+                                        compaction_count,
+                                        saw_legacy_compaction:
+                                            saw_legacy_compaction_without_replacement_history,
+                                        previous_collaboration_mode: current_collaboration_mode,
+                                    },
+                                )
+                            });
+                        checkpoint.turn_id = synthetic_id.clone();
+                        meta.turn_id = synthetic_id;
+                        checkpoints.record(checkpoint);
+                        replay_turns.push(meta);
+                    }
+                    next_turn_is_first = false;
+                    segment_gate.has_user_turn = true;
+                    segment_gate.try_commit(&mut history, &mut previous_turn_settings);
+                    if let Some(meta) = replay_turns.last_mut() {
+                        meta.has_user = true;
+                    }
+                    checkpoints.mark_last_as_user_turn();
+                }
+                RolloutItem::TurnContext(ctx) => {
+                    segment_gate.pending_turn_context = Some(ctx.clone());
+                    segment_gate.try_commit(&mut history, &mut previous_turn_settings);
+                }
+                RolloutItem::WorldState(world_state) => {
+                    if world_state.full {
+                        history
+                            .set_world_state_baseline(WorldStateSnapshot::from(&world_state.state));
+                        segment_gate.has_full_world_state_since_compaction = true;
+                        segment_gate.try_commit(&mut history, &mut previous_turn_settings);
+                    } else if let Some(mut baseline) = history.world_state_baseline() {
+                        baseline.apply_merge_patch(&world_state.state);
+                        history.set_world_state_baseline(baseline);
+                    } else {
+                        tracing::warn!("ignored world-state patch without a full snapshot");
+                    }
+                }
+                RolloutItem::TokenUsageRecord(record) => {
+                    latest_token_usage_record = Some(record.clone());
+                }
+                RolloutItem::EventMsg(EventMsg::TokenCount(event)) => {
+                    if let Some(info) = &event.info {
+                        history.set_token_info(Some(info.clone()));
+                    }
+                }
                 RolloutItem::Compacted(compacted) => {
-                    // Reverse replay already chose the newest surviving checkpoint. Any newer
-                    // replacement checkpoint belongs to a rolled-back turn; replay its original
-                    // items so the rollback can still find the removed user boundary.
-                    if compacted.replacement_history.is_none() {
+                    compaction_count = compaction_count.saturating_add(1);
+                    if let Some(items) = &compacted.replacement_history {
+                        history.replace_annotated(items.clone());
+                        history.restore_review_context(
+                            compacted.retained_context.as_ref(),
+                            compacted.guardian_history.as_ref(),
+                        );
+                    } else {
                         saw_legacy_compaction_without_replacement_history = true;
-                        // Legacy rollouts without `replacement_history` should rebuild the
-                        // historical TurnContext at the correct insertion point from persisted
-                        // `TurnContextItem`s. These are rare enough that we currently just clear
-                        // `reference_context_item`, reinject canonical context at the end of the
-                        // resumed conversation, and accept the temporary out-of-distribution
-                        // prompt shape.
-                        // TODO(ccunningham): if we drop support for None replacement_history compaction items,
-                        // we can get rid of this second loop entirely and just build `history` directly in the first loop.
                         let identity =
                             if self.guardian_context_mode == GuardianContextMode::ThreadOwned {
                                 compact::CompactedMessageIdentity::Preserve
@@ -409,70 +324,148 @@ impl Session {
                         history.replace_annotated(rebuilt);
                         history.restore_retained_context(Some(&retained_context));
                     }
+                    history.set_reference_context_item(/*item*/ None);
+                    history.clear_world_state_baseline();
+                    segment_gate.pending_turn_context = None;
+                    segment_gate.has_full_world_state_since_compaction = false;
+                    segment_gate.has_user_turn |= compacted
+                        .replacement_history
+                        .as_deref()
+                        .is_some_and(|items| {
+                            items
+                                .iter()
+                                .any(|envelope| is_user_turn_boundary(&envelope.item))
+                        });
+                    if let Some(record) = &compacted.latest_token_usage_record {
+                        latest_token_usage_record = Some(record.clone());
+                    }
+                    if let Some(window_number) = compacted.window_number {
+                        let current_ids = auto_compact_window.ids();
+                        let window_id = compacted
+                            .window_id
+                            .as_deref()
+                            .and_then(parse_uuid_v7)
+                            .unwrap_or(current_ids.window_id);
+                        let first_window_id = compacted
+                            .first_window_id
+                            .as_deref()
+                            .and_then(parse_uuid_v7)
+                            .unwrap_or(current_ids.first_window_id);
+                        let previous_window_id = compacted
+                            .previous_window_id
+                            .as_deref()
+                            .and_then(parse_uuid_v7);
+                        auto_compact_window.restore(
+                            window_number,
+                            AutoCompactWindowIds {
+                                first_window_id,
+                                previous_window_id,
+                                window_id,
+                            },
+                        );
+                        has_explicit_window = true;
+                    }
+                }
+                RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
+                    in_explicit_turn = false;
+                    pending_implicit_turn_checkpoint = None;
+                    segment_gate.reset_for_new_turn();
+                    if let Some(checkpoint) = checkpoints.take_and_truncate(&rewound.before_turn_id)
+                    {
+                        history.restore_from_checkpoint(&checkpoint);
+                        previous_turn_settings = checkpoint.previous_turn_settings;
+                        auto_compact_window = checkpoint.auto_compact_window;
+                        latest_token_usage_record = checkpoint.latest_token_usage_record;
+                        next_turn_is_first = checkpoint.next_turn_is_first;
+                        if let Some(cut) = replay_turns
+                            .iter()
+                            .rposition(|meta| meta.turn_id == rewound.before_turn_id)
+                        {
+                            compaction_count = replay_turns[cut].compaction_count;
+                            saw_legacy_compaction_without_replacement_history =
+                                replay_turns[cut].saw_legacy_compaction;
+                            current_collaboration_mode =
+                                replay_turns[cut].previous_collaboration_mode;
+                            replay_turns.truncate(cut);
+                        }
+                    } else {
+                        tracing::warn!(
+                            before_turn_id = rewound.before_turn_id.as_str(),
+                            "rollout replay encountered ThreadRewound for unknown turn id"
+                        );
+                    }
                 }
                 RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
-                    history.drop_last_n_user_turns(rollback.num_turns);
+                    in_explicit_turn = false;
+                    pending_implicit_turn_checkpoint = None;
+                    segment_gate.reset_for_new_turn();
+                    // Read-only backward compatibility for legacy rollouts written with
+                    // `ThreadRolledBack { num_turns }`.
+                    let mut remaining = usize::try_from(rollback.num_turns).unwrap_or(usize::MAX);
+                    let mut target_turn_id: Option<String> = None;
+                    let mut cut_idx = replay_turns.len();
+                    for (idx, meta) in replay_turns.iter().enumerate().rev() {
+                        if remaining == 0 {
+                            break;
+                        }
+                        if meta.has_user {
+                            remaining -= 1;
+                            target_turn_id = Some(meta.turn_id.clone());
+                            cut_idx = idx;
+                        }
+                    }
+                    if let Some(before_turn_id) = target_turn_id
+                        && let Some(checkpoint) = checkpoints.take_and_truncate(&before_turn_id)
+                    {
+                        history.restore_from_checkpoint(&checkpoint);
+                        previous_turn_settings = checkpoint.previous_turn_settings;
+                        auto_compact_window = checkpoint.auto_compact_window;
+                        latest_token_usage_record = checkpoint.latest_token_usage_record;
+                        next_turn_is_first = checkpoint.next_turn_is_first;
+                        compaction_count = replay_turns[cut_idx].compaction_count;
+                        saw_legacy_compaction_without_replacement_history =
+                            replay_turns[cut_idx].saw_legacy_compaction;
+                        current_collaboration_mode =
+                            replay_turns[cut_idx].previous_collaboration_mode;
+                        replay_turns.truncate(cut_idx);
+                    } else {
+                        history.drop_last_n_user_turns(rollback.num_turns);
+                    }
                 }
-                RolloutItem::EventMsg(_)
-                | RolloutItem::TurnContext(_)
+                RolloutItem::SessionMeta(_)
+                | RolloutItem::EventMsg(_)
                 | RolloutItem::RealtimeItem(_)
-                | RolloutItem::WorldState(_)
                 | RolloutItem::SecurityRiskScore(_)
-                | RolloutItem::TokenUsageRecord(_)
-                | RolloutItem::SessionMeta(_) => {}
+                | RolloutItem::InterAgentCommunicationMetadata { .. } => {}
             }
         }
 
-        let reference_context_item = match reference_context_item {
-            TurnReferenceContextItem::NeverSet | TurnReferenceContextItem::Cleared => None,
-            TurnReferenceContextItem::Latest(turn_reference_context_item) => {
-                Some(*turn_reference_context_item)
-            }
-        };
         let reference_context_item = if saw_legacy_compaction_without_replacement_history {
             None
         } else {
-            reference_context_item
+            history.reference_context_item()
+        };
+        let world_state_baseline = history.world_state_baseline();
+        let token_info = history.token_info();
+        let (window_number, first_window_id, previous_window_id, window_id) = if has_explicit_window
+        {
+            let ids = auto_compact_window.ids();
+            (
+                auto_compact_window.window_number(),
+                Some(ids.first_window_id),
+                ids.previous_window_id,
+                Some(ids.window_id),
+            )
+        } else {
+            (compaction_count, None, None, None)
         };
 
-        // Segments and their contents were collected newest-first; replay the surviving records
-        // chronologically so compaction resets and merge patches have their original meaning.
-        world_state_replay.reverse();
-        let mut world_state_baseline: Option<WorldStateSnapshot> = None;
-        for item in world_state_replay {
-            match item {
-                RolloutItem::Compacted(_) => world_state_baseline = None,
-                RolloutItem::WorldState(world_state) if world_state.full => {
-                    world_state_baseline = Some(WorldStateSnapshot::from(&world_state.state));
-                }
-                RolloutItem::WorldState(world_state) => {
-                    let Some(baseline) = world_state_baseline.as_mut() else {
-                        tracing::warn!("ignored world-state patch without a full snapshot");
-                        continue;
-                    };
-                    baseline.apply_merge_patch(&world_state.state);
-                }
-                RolloutItem::SessionMeta(_)
-                | RolloutItem::ResponseItem(_)
-                | RolloutItem::InterAgentCommunication(_)
-                | RolloutItem::InterAgentCommunicationMetadata { .. }
-                | RolloutItem::TurnContext(_)
-                | RolloutItem::RealtimeItem(_)
-                | RolloutItem::TokenUsageRecord(_)
-                | RolloutItem::RetainedContext(_)
-                | RolloutItem::SecurityRiskScore(_)
-                | RolloutItem::EventMsg(_) => {
-                    unreachable!("only world-state replay items are collected")
-                }
-            }
-        }
+        let surviving_checkpoints = checkpoints
+            .turn_ids()
+            .into_iter()
+            .filter_map(|turn_id| checkpoints.find(&turn_id).cloned())
+            .collect();
 
-        let window = window.or(initial_window).unwrap_or(ReconstructedWindow {
-            number: fallback_window_number,
-            first_id: None,
-            previous_id: None,
-            id: None,
-        });
         RolloutReconstruction {
             retained_context: history.retained_context().clone(),
             guardian_history: history.guardian_history_checkpoint(),
@@ -480,10 +473,15 @@ impl Session {
             previous_turn_settings,
             reference_context_item,
             world_state_baseline,
-            window_number: window.number,
-            first_window_id: window.first_id,
-            previous_window_id: window.previous_id,
-            window_id: window.id,
+            window_number,
+            first_window_id,
+            previous_window_id,
+            window_id,
+            checkpoints: surviving_checkpoints,
+            token_info,
+            latest_token_usage_record,
+            next_turn_is_first,
+            collaboration_mode: current_collaboration_mode,
         }
     }
 }
@@ -494,14 +492,13 @@ fn parse_uuid_v7(value: &str) -> Option<Uuid> {
         .filter(|uuid| uuid.get_version_num() == 7)
 }
 
-fn reconstructed_window_from_session_context_window(
+fn window_ids_from_session_context_window(
     context_window: &SessionContextWindow,
-) -> Option<ReconstructedWindow> {
+) -> Option<AutoCompactWindowIds> {
     let id = parse_uuid_v7(&context_window.window_id)?;
-    Some(ReconstructedWindow {
-        number: 0,
-        first_id: Some(id),
-        previous_id: None,
-        id: Some(id),
+    Some(AutoCompactWindowIds {
+        first_window_id: id,
+        previous_window_id: None,
+        window_id: id,
     })
 }

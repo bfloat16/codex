@@ -1,4 +1,6 @@
+use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
+use crossterm::event::KeyModifiers;
 use ratatui::text::Line;
 
 use crate::app_event_sender::AppEventSender;
@@ -21,6 +23,7 @@ const MAX_PROMPT_LINES: usize = 4;
 const MAX_REWIND_ROWS: usize = 3;
 
 pub(crate) type RewindAction = Box<dyn Fn(&AppEventSender) + Send + Sync>;
+pub(crate) type RewindRestoreAction = Box<dyn Fn(&AppEventSender, Option<String>) + Send + Sync>;
 
 pub(crate) struct RewindPromptItem {
     pub(crate) prompt: String,
@@ -32,7 +35,11 @@ pub(crate) struct RewindPromptItem {
 pub(crate) struct RewindRestoreOption {
     pub(crate) label: String,
     pub(crate) details: Vec<Line<'static>>,
-    pub(crate) action: RewindAction,
+    /// When `Some`, focusing this option lets the user type optional inline context
+    /// (used by "Summarize from here", matching Claude Code's `MessageSelector`).
+    pub(crate) input_placeholder: Option<&'static str>,
+    pub(crate) input_value: String,
+    pub(crate) action: RewindRestoreAction,
 }
 
 pub(crate) enum RewindViewParams {
@@ -187,26 +194,95 @@ impl RewindView {
         );
     }
 
+    fn selected_restore_option_mut(&mut self) -> Option<&mut RewindRestoreOption> {
+        let selected_idx = self.selected_idx?;
+        match &mut self.kind {
+            RewindViewKind::Restore { options, .. } => options.get_mut(selected_idx),
+            RewindViewKind::Prompts { .. } => None,
+        }
+    }
+
+    fn try_handle_inline_input(&mut self, key_event: KeyEvent) -> bool {
+        let Some(option) = self.selected_restore_option_mut() else {
+            return false;
+        };
+        if option.input_placeholder.is_none() {
+            return false;
+        }
+        match key_event.code {
+            KeyCode::Char('u') if key_event.modifiers == KeyModifiers::CONTROL => {
+                option.input_value.clear();
+                true
+            }
+            KeyCode::Char('w') if key_event.modifiers == KeyModifiers::CONTROL => {
+                let trimmed_end = option.input_value.trim_end().len();
+                option.input_value.truncate(trimmed_end);
+                while option
+                    .input_value
+                    .chars()
+                    .last()
+                    .is_some_and(|ch| !ch.is_whitespace())
+                {
+                    option.input_value.pop();
+                }
+                true
+            }
+            KeyCode::Char(ch)
+                if !ch.is_control()
+                    && !key_event
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                option.input_value.push(ch);
+                true
+            }
+            KeyCode::Backspace => {
+                option.input_value.pop();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn selected_option_accepts_inline_input(&self) -> bool {
+        let Some(selected_idx) = self.selected_idx else {
+            return false;
+        };
+        match &self.kind {
+            RewindViewKind::Restore { options, .. } => options
+                .get(selected_idx)
+                .is_some_and(|option| option.input_placeholder.is_some()),
+            RewindViewKind::Prompts { .. } => false,
+        }
+    }
+
     fn accept(&mut self) {
         let Some(selected_idx) = self.selected_idx else {
             return;
         };
-        let action = match &self.kind {
-            RewindViewKind::Prompts { items } => items
-                .get(selected_idx)
-                .map(|item| (&item.action, !item.is_current)),
-            RewindViewKind::Restore { options, .. } => options
-                .get(selected_idx)
-                .map(|option| (&option.action, false)),
-        };
-        let Some((action, waits_for_child)) = action else {
-            return;
-        };
-        action(&self.app_event_tx);
-        if waits_for_child {
-            self.dismiss_after_child_accept = true;
-        } else {
-            self.completion = Some(ViewCompletion::Accepted);
+        match &self.kind {
+            RewindViewKind::Prompts { items } => {
+                let Some(item) = items.get(selected_idx) else {
+                    return;
+                };
+                (item.action)(&self.app_event_tx);
+                if !item.is_current {
+                    self.dismiss_after_child_accept = true;
+                } else {
+                    self.completion = Some(ViewCompletion::Accepted);
+                }
+            }
+            RewindViewKind::Restore { options, .. } => {
+                let Some(option) = options.get(selected_idx) else {
+                    return;
+                };
+                let feedback = option.input_placeholder.and_then(|_| {
+                    let trimmed = option.input_value.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_string())
+                });
+                (option.action)(&self.app_event_tx, feedback);
+                self.completion = Some(ViewCompletion::Accepted);
+            }
         }
     }
 
@@ -218,6 +294,40 @@ impl RewindView {
 
 impl BottomPaneView for RewindView {
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        if matches!(key_event.code, KeyCode::Enter)
+            && !key_event
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            self.accept();
+            return;
+        }
+        if matches!(key_event.code, KeyCode::Esc) {
+            self.cancel();
+            return;
+        }
+        if matches!(key_event.code, KeyCode::Up) {
+            self.move_up();
+            return;
+        }
+        if matches!(key_event.code, KeyCode::Down) {
+            self.move_down();
+            return;
+        }
+        // When focused on an inline-input option ("Summarize from here"), give printable
+        // characters, Backspace, Ctrl+U, and Ctrl+W priority over custom list keybindings so
+        // typing never triggers cancel/accept unexpectedly.
+        if self.selected_option_accepts_inline_input() && self.try_handle_inline_input(key_event) {
+            return;
+        }
+        if self.keymap.accept.is_pressed(key_event) {
+            self.accept();
+            return;
+        }
+        if self.keymap.cancel.is_pressed(key_event) {
+            self.cancel();
+            return;
+        }
         match key_event {
             _ if self.keymap.move_up.is_pressed(key_event) => self.move_up(),
             _ if self.keymap.move_down.is_pressed(key_event) => self.move_down(),
@@ -225,10 +335,30 @@ impl BottomPaneView for RewindView {
             _ if self.keymap.page_down.is_pressed(key_event) => self.page_down(),
             _ if self.keymap.jump_top.is_pressed(key_event) => self.jump_top(),
             _ if self.keymap.jump_bottom.is_pressed(key_event) => self.jump_bottom(),
-            _ if self.keymap.accept.is_pressed(key_event) => self.accept(),
-            _ if self.keymap.cancel.is_pressed(key_event) => self.cancel(),
             _ => {}
         }
+    }
+
+    fn handle_paste(&mut self, pasted: String) -> bool {
+        let Some(option) = self.selected_restore_option_mut() else {
+            return false;
+        };
+        if option.input_placeholder.is_none() {
+            return false;
+        }
+        let cleaned = pasted
+            .chars()
+            .map(|ch| {
+                if matches!(ch, '\r' | '\n' | '\t') {
+                    ' '
+                } else {
+                    ch
+                }
+            })
+            .filter(|ch| !ch.is_control())
+            .collect::<String>();
+        option.input_value.push_str(&cleaned);
+        true
     }
 
     fn keymap_contexts(&self) -> KeymapContextSet {
@@ -268,3 +398,7 @@ impl BottomPaneView for RewindView {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "../../test/bottom_pane/rewind_view_tests.rs"]
+mod tests;

@@ -28,7 +28,22 @@ impl App {
             return;
         }
         let is_session_header = cell.as_any().is::<history_cell::SessionInfoCell>();
-        let cell: Arc<dyn HistoryCell> = cell.into();
+        let cell: Arc<dyn HistoryCell> = if let Some(user_cell) =
+            cell.as_any()
+                .downcast_ref::<history_cell::UserHistoryCell>()
+            && user_cell.turn_id.is_none()
+            && let Some(turn_id) = self.backtrack.pending_turn_id_for_user_cell.take()
+        {
+            Arc::new(history_cell::UserHistoryCell {
+                message: user_cell.message.clone(),
+                text_elements: user_cell.text_elements.clone(),
+                local_image_paths: user_cell.local_image_paths.clone(),
+                remote_image_urls: user_cell.remote_image_urls.clone(),
+                turn_id: Some(turn_id),
+            })
+        } else {
+            cell.into()
+        };
         if let Some(Overlay::Transcript(t)) = &mut self.overlay {
             t.insert_cell(cell.clone());
             tui.frame_requester().schedule_frame();

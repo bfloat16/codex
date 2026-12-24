@@ -1,5 +1,5 @@
-use std::collections::HashSet;
 use std::io;
+use std::path::Path;
 
 use codex_file_system::CreateDirectoryOptions;
 use codex_file_system::ExecutorFileSystem;
@@ -8,25 +8,37 @@ use codex_file_system::ReadFileOptions;
 use codex_file_system::RemoveOptions;
 use codex_file_system::WriteFileOptions;
 use codex_utils_path_uri::PathUri;
+use similar::ChangeTag;
+use similar::TextDiff;
 use tokio::io::AsyncWriteExt;
 
 use crate::FileCheckpointError;
 use crate::FileCheckpointStore;
-use crate::FileImage;
-use crate::model::BeforeImage;
-use crate::model::CheckpointState;
-use crate::model::ImageIdentity;
-use crate::model::JournalEntry;
-use crate::model::identity_from_image;
-use crate::model::sha256;
-use crate::model::validate_sha256;
+use crate::model::CanonicalFileKey;
+use crate::model::FileHistoryBackup;
+use crate::model::FileHistoryState;
+use crate::model::SnapshotLogRecord;
+use crate::model::backup_file_name;
+use crate::model::now_millis;
+use crate::model::validate_backup_file_name;
 
 impl FileCheckpointStore {
-    pub(super) async fn read_before_image(
+    pub(super) fn resolve_backup_path(
         &self,
+        backup_name: &str,
+    ) -> Result<std::path::PathBuf, FileCheckpointError> {
+        validate_backup_file_name(backup_name)?;
+        Ok(self.thread_dir.join(backup_name).into_path_buf())
+    }
+
+    pub(super) async fn create_backup(
+        &self,
+        environment_id: &str,
         file_system: &dyn ExecutorFileSystem,
         path: &PathUri,
-    ) -> Result<BeforeImage, FileCheckpointError> {
+        key: &CanonicalFileKey,
+        version: u32,
+    ) -> Result<FileHistoryBackup, FileCheckpointError> {
         match file_system
             .get_metadata(
                 path,
@@ -38,10 +50,10 @@ impl FileCheckpointStore {
             .await
         {
             Ok(metadata) if metadata.is_symlink => Err(FileCheckpointError::InvalidData(format!(
-                "refusing to checkpoint symbolic link {path}"
+                "refusing to snapshot symbolic link {path}"
             ))),
             Ok(metadata) if !metadata.is_file => Err(FileCheckpointError::InvalidData(format!(
-                "refusing to checkpoint non-file path {path}"
+                "refusing to snapshot non-file path {path}"
             ))),
             Ok(_) => {
                 let contents = file_system
@@ -53,28 +65,131 @@ impl FileCheckpointStore {
                         /*sandbox*/ None,
                     )
                     .await?;
-                let sha256 = sha256(&contents);
-                self.write_blob(&sha256, &contents).await?;
-                Ok(BeforeImage::Blob {
-                    sha256,
-                    size: u64::try_from(contents.len()).map_err(|_| {
-                        FileCheckpointError::InvalidData("file size exceeds u64".to_string())
-                    })?,
+                let mode = if environment_id == "local" {
+                    local_file_mode(path).await
+                } else {
+                    None
+                };
+                let name = backup_file_name(key, version);
+                self.write_backup_bytes(&name, &contents, mode).await?;
+                Ok(FileHistoryBackup {
+                    backup_file_name: Some(name),
+                    version,
+                    backup_time_ms: now_millis(),
+                    mode,
                 })
             }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(BeforeImage::Absent),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(FileHistoryBackup {
+                backup_file_name: None,
+                version,
+                backup_time_ms: now_millis(),
+                mode: None,
+            }),
             Err(err) => Err(FileCheckpointError::Io(err)),
         }
     }
 
-    pub(super) async fn restore_one(
+    pub(super) async fn read_origin_bytes(
         &self,
         file_system: &dyn ExecutorFileSystem,
         path: &PathUri,
-        target: &BeforeImage,
+    ) -> Result<Option<Vec<u8>>, FileCheckpointError> {
+        match file_system
+            .get_metadata(
+                path,
+                GetMetadataOptions {
+                    follow_symlinks: false,
+                },
+                /*sandbox*/ None,
+            )
+            .await
+        {
+            Ok(metadata) if metadata.is_symlink => Err(FileCheckpointError::InvalidData(format!(
+                "refusing to inspect symbolic link {path}"
+            ))),
+            Ok(metadata) if !metadata.is_file => Err(FileCheckpointError::InvalidData(format!(
+                "refusing to inspect non-file path {path}"
+            ))),
+            Ok(_) => file_system
+                .read_file(
+                    path,
+                    ReadFileOptions {
+                        follow_symlinks: false,
+                    },
+                    /*sandbox*/ None,
+                )
+                .await
+                .map(Some)
+                .map_err(FileCheckpointError::Io),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(FileCheckpointError::Io(err)),
+        }
+    }
+
+    pub(super) async fn read_backup_bytes(
+        &self,
+        backup_name: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, FileCheckpointError> {
+        let Some(backup_name) = backup_name else {
+            return Ok(None);
+        };
+        let backup_path = self.resolve_backup_path(backup_name)?;
+        match tokio::fs::read(&backup_path).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Err(
+                FileCheckpointError::InvalidData(format!("backup file not found: {backup_name}")),
+            ),
+            Err(err) => Err(FileCheckpointError::Io(err)),
+        }
+    }
+
+    pub(super) async fn check_origin_file_changed(
+        &self,
+        environment_id: &str,
+        file_system: &dyn ExecutorFileSystem,
+        path: &PathUri,
+        backup: &FileHistoryBackup,
+    ) -> Result<bool, FileCheckpointError> {
+        let current = self.read_origin_bytes(file_system, path).await?;
+        let expected = self
+            .read_backup_bytes(backup.backup_file_name.as_deref())
+            .await?;
+        if current != expected {
+            return Ok(true);
+        }
+        Ok(self
+            .check_origin_mode_changed(environment_id, path, backup)
+            .await)
+    }
+
+    pub(super) async fn check_origin_mode_changed(
+        &self,
+        environment_id: &str,
+        path: &PathUri,
+        backup: &FileHistoryBackup,
+    ) -> bool {
+        #[cfg(unix)]
+        if environment_id == "local"
+            && let Some(expected_mode) = backup.mode
+            && let Some(actual_mode) = local_file_mode(path).await
+            && actual_mode != expected_mode
+        {
+            return true;
+        }
+        #[cfg(not(unix))]
+        let _ = (environment_id, path, backup);
+        false
+    }
+
+    pub(super) async fn restore_backup(
+        &self,
+        environment_id: &str,
+        file_system: &dyn ExecutorFileSystem,
+        path: &PathUri,
+        backup: &FileHistoryBackup,
     ) -> Result<(), FileCheckpointError> {
-        match target {
-            BeforeImage::Absent => file_system
+        let Some(backup_name) = backup.backup_file_name.as_deref() else {
+            match file_system
                 .remove(
                     path,
                     RemoveOptions {
@@ -85,45 +200,63 @@ impl FileCheckpointStore {
                     /*sandbox*/ None,
                 )
                 .await
-                .map_err(FileCheckpointError::Io),
-            BeforeImage::Blob { sha256, size } => {
-                let contents = self.read_blob(sha256, *size).await?;
-                if let Some(parent) = path.parent() {
-                    file_system
-                        .create_directory(
-                            &parent,
-                            CreateDirectoryOptions {
-                                recursive: true,
-                                follow_symlinks: false,
-                            },
-                            /*sandbox*/ None,
-                        )
-                        .await?;
-                }
-                file_system
-                    .write_file(
-                        path,
-                        contents,
-                        WriteFileOptions {
-                            follow_symlinks: false,
-                        },
-                        /*sandbox*/ None,
-                    )
-                    .await?;
-                Ok(())
+            {
+                Ok(()) => return Ok(()),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(err) => return Err(FileCheckpointError::Io(err)),
             }
+        };
+
+        let contents = self
+            .read_backup_bytes(Some(backup_name))
+            .await?
+            .ok_or_else(|| {
+                FileCheckpointError::InvalidData(format!("backup file not found: {backup_name}"))
+            })?;
+        if let Some(parent) = path.parent() {
+            file_system
+                .create_directory(
+                    &parent,
+                    CreateDirectoryOptions {
+                        recursive: true,
+                        follow_symlinks: false,
+                    },
+                    /*sandbox*/ None,
+                )
+                .await?;
         }
+        file_system
+            .write_file(
+                path,
+                contents,
+                WriteFileOptions {
+                    follow_symlinks: false,
+                },
+                /*sandbox*/ None,
+            )
+            .await?;
+
+        #[cfg(unix)]
+        if environment_id == "local"
+            && let Some(mode) = backup.mode
+        {
+            restore_local_file_mode(path, mode).await;
+        }
+        #[cfg(not(unix))]
+        let _ = environment_id;
+        Ok(())
     }
 
-    async fn write_blob(&self, sha256: &str, contents: &[u8]) -> Result<(), FileCheckpointError> {
-        validate_sha256(sha256)?;
-        create_private_dir(self.blobs_dir.as_path()).await?;
-        let destination = self.blobs_dir.join(sha256);
-        if tokio::fs::try_exists(destination.as_path()).await? {
-            return Ok(());
-        }
+    async fn write_backup_bytes(
+        &self,
+        backup_name: &str,
+        contents: &[u8],
+        _mode: Option<u32>,
+    ) -> Result<(), FileCheckpointError> {
+        let destination = self.resolve_backup_path(backup_name)?;
+        create_private_dir(self.thread_dir.as_path()).await?;
         let temporary = self
-            .blobs_dir
+            .thread_dir
             .join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         let mut options = tokio::fs::OpenOptions::new();
         options.create_new(true).write(true);
@@ -136,36 +269,19 @@ impl FileCheckpointStore {
         file.write_all(contents).await?;
         file.sync_data().await?;
         drop(file);
-        match tokio::fs::rename(temporary.as_path(), destination.as_path()).await {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                let _ = tokio::fs::remove_file(temporary.as_path()).await;
-                Ok(())
-            }
-            Err(err) => {
-                let _ = tokio::fs::remove_file(temporary.as_path()).await;
-                Err(FileCheckpointError::Io(err))
-            }
+        if let Err(err) = tokio::fs::rename(temporary.as_path(), &destination).await {
+            let _ = tokio::fs::remove_file(temporary.as_path()).await;
+            return Err(FileCheckpointError::Io(err));
         }
+        Ok(())
     }
 
-    async fn read_blob(&self, sha256: &str, size: u64) -> Result<Vec<u8>, FileCheckpointError> {
-        validate_sha256(sha256)?;
-        let contents = tokio::fs::read(self.blobs_dir.join(sha256).as_path()).await?;
-        let actual_size = u64::try_from(contents.len()).map_err(|_| {
-            FileCheckpointError::InvalidData("checkpoint blob size exceeds u64".to_string())
-        })?;
-        if actual_size != size || crate::model::sha256(&contents) != sha256 {
-            return Err(FileCheckpointError::InvalidData(format!(
-                "checkpoint blob {sha256} failed integrity validation"
-            )));
-        }
-        Ok(contents)
-    }
-
-    pub(super) async fn append(&self, entry: &JournalEntry) -> Result<(), FileCheckpointError> {
+    pub(super) async fn append_record(
+        &self,
+        record: &SnapshotLogRecord,
+    ) -> Result<(), FileCheckpointError> {
         create_private_dir(self.thread_dir.as_path()).await?;
-        let mut encoded = serde_json::to_vec(entry)
+        let mut encoded = serde_json::to_vec(record)
             .map_err(|err| FileCheckpointError::InvalidData(err.to_string()))?;
         encoded.push(b'\n');
         let mut options = tokio::fs::OpenOptions::new();
@@ -175,106 +291,72 @@ impl FileCheckpointStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(self.journal_path.as_path()).await?;
+        let mut file = options.open(self.snapshots_log_path.as_path()).await?;
         file.write_all(&encoded).await?;
         file.sync_data().await?;
         Ok(())
     }
 
-    pub(super) async fn remove_unreferenced_blobs(&self) -> Result<(), FileCheckpointError> {
-        let referenced = self
-            .state()?
-            .turns
-            .iter()
-            .flat_map(|turn| turn.before_by_file.values())
-            .filter_map(|before| match before {
-                BeforeImage::Absent => None,
-                BeforeImage::Blob { sha256, .. } => Some(sha256.clone()),
-            })
-            .collect::<HashSet<_>>();
-        let mut entries = match tokio::fs::read_dir(self.blobs_dir.as_path()).await {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(FileCheckpointError::Io(err)),
-        };
-        while let Some(entry) = entries.next_entry().await? {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if validate_sha256(&name).is_ok() && !referenced.contains(&name) {
-                tokio::fs::remove_file(entry.path()).await?;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn state(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, CheckpointState>, FileCheckpointError> {
+    ) -> Result<std::sync::MutexGuard<'_, FileHistoryState>, FileCheckpointError> {
         self.state
             .lock()
             .map_err(|_| FileCheckpointError::LockPoisoned)
     }
 }
 
-pub(super) fn load_state(contents: &str) -> Result<CheckpointState, FileCheckpointError> {
-    let mut state = CheckpointState::default();
+pub(super) fn load_state(contents: &str) -> Result<FileHistoryState, FileCheckpointError> {
+    let mut state = FileHistoryState::default();
     let lines = contents.lines().collect::<Vec<_>>();
     for (index, line) in lines.iter().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
-        let entry = match serde_json::from_str(line) {
-            Ok(entry) => entry,
+        let record = match serde_json::from_str::<SnapshotLogRecord>(line) {
+            Ok(record) => record,
             Err(_) if index + 1 == lines.len() && !contents.ends_with('\n') => break,
             Err(err) => {
                 return Err(FileCheckpointError::InvalidData(format!(
-                    "journal line {}: {err}",
+                    "snapshots log line {}: {err}",
                     index + 1
                 )));
             }
         };
-        state.apply(entry);
+        state.apply_record(record);
     }
     Ok(state)
 }
 
-pub(super) async fn current_identity(
-    file_system: &dyn ExecutorFileSystem,
-    path: &PathUri,
-) -> Result<ImageIdentity, FileCheckpointError> {
-    match file_system
-        .get_metadata(
-            path,
-            GetMetadataOptions {
-                follow_symlinks: false,
-            },
-            /*sandbox*/ None,
-        )
-        .await
-    {
-        Ok(metadata) if metadata.is_symlink => Err(FileCheckpointError::InvalidData(format!(
-            "refusing to restore symbolic link {path}"
-        ))),
-        Ok(metadata) if !metadata.is_file => Err(FileCheckpointError::InvalidData(format!(
-            "refusing to restore non-file path {path}"
-        ))),
-        Ok(_) => {
-            let contents = file_system
-                .read_file(
-                    path,
-                    ReadFileOptions {
-                        follow_symlinks: false,
-                    },
-                    /*sandbox*/ None,
-                )
-                .await?;
-            Ok(identity_from_image(&FileImage::Contents(contents)))
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(ImageIdentity::Absent),
-        Err(err) => Err(FileCheckpointError::Io(err)),
+/// Computes line insertions and deletions needed to transform `from` into `to`.
+/// Returns `None` if `from` and `to` are byte-identical (including both `None`).
+pub(super) fn compute_byte_diff(from: Option<&[u8]>, to: Option<&[u8]>) -> Option<(usize, usize)> {
+    if from == to {
+        return None;
     }
+    let from_bytes = from.unwrap_or_default();
+    let to_bytes = to.unwrap_or_default();
+    let (Ok(from_text), Ok(to_text)) = (
+        std::str::from_utf8(from_bytes),
+        std::str::from_utf8(to_bytes),
+    ) else {
+        // Binary file changed: mark as changed with 0 line counts.
+        return Some((0, 0));
+    };
+    let diff = TextDiff::from_lines(from_text, to_text);
+    let mut insertions = 0usize;
+    let mut deletions = 0usize;
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            ChangeTag::Insert => insertions = insertions.saturating_add(1),
+            ChangeTag::Delete => deletions = deletions.saturating_add(1),
+            ChangeTag::Equal => {}
+        }
+    }
+    Some((insertions, deletions))
 }
 
-async fn create_private_dir(path: &std::path::Path) -> Result<(), FileCheckpointError> {
+pub(super) async fn create_private_dir(path: &Path) -> Result<(), FileCheckpointError> {
     tokio::fs::create_dir_all(path).await?;
     #[cfg(unix)]
     {
@@ -282,4 +364,25 @@ async fn create_private_dir(path: &std::path::Path) -> Result<(), FileCheckpoint
         tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).await?;
     }
     Ok(())
+}
+
+#[cfg(unix)]
+async fn local_file_mode(path: &PathUri) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    let local = path.as_local_path()?;
+    let metadata = tokio::fs::symlink_metadata(local).await.ok()?;
+    Some(metadata.permissions().mode() & 0o7777)
+}
+
+#[cfg(not(unix))]
+async fn local_file_mode(_path: &PathUri) -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
+async fn restore_local_file_mode(path: &PathUri, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(local) = path.as_local_path() {
+        let _ = tokio::fs::set_permissions(local, std::fs::Permissions::from_mode(mode)).await;
+    }
 }

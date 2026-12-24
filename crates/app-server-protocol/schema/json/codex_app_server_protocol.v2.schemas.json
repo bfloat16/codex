@@ -2087,13 +2087,13 @@
             },
             "method": {
               "enum": [
-                "thread/rollback"
+                "thread/rewind"
               ],
-              "title": "Thread/rollbackRequestMethod",
+              "title": "Thread/rewindRequestMethod",
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/ThreadRollbackParams"
+              "$ref": "#/definitions/ThreadRewindParams"
             }
           },
           "required": [
@@ -2101,7 +2101,7 @@
             "method",
             "params"
           ],
-          "title": "Thread/rollbackRequest",
+          "title": "Thread/rewindRequest",
           "type": "object"
         },
         {
@@ -2111,13 +2111,13 @@
             },
             "method": {
               "enum": [
-                "thread/revert"
+                "thread/rewind/preview"
               ],
-              "title": "Thread/revertRequestMethod",
+              "title": "Thread/rewind/previewRequestMethod",
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/ThreadRevertParams"
+              "$ref": "#/definitions/ThreadRewindPreviewParams"
             }
           },
           "required": [
@@ -2125,79 +2125,7 @@
             "method",
             "params"
           ],
-          "title": "Thread/revertRequest",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/RequestId"
-            },
-            "method": {
-              "enum": [
-                "thread/fileChange/read"
-              ],
-              "title": "Thread/fileChange/readRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ThreadFileChangeReadParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Thread/fileChange/readRequest",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/RequestId"
-            },
-            "method": {
-              "enum": [
-                "thread/fileChange/restore"
-              ],
-              "title": "Thread/fileChange/restoreRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ThreadFileChangeRestoreParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Thread/fileChange/restoreRequest",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/RequestId"
-            },
-            "method": {
-              "enum": [
-                "thread/fileChange/discard"
-              ],
-              "title": "Thread/fileChange/discardRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ThreadFileChangeDiscardParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Thread/fileChange/discardRequest",
+          "title": "Thread/rewind/previewRequest",
           "type": "object"
         },
         {
@@ -15691,20 +15619,20 @@
           "properties": {
             "method": {
               "enum": [
-                "thread/reverted"
+                "thread/rewound"
               ],
-              "title": "Thread/revertedNotificationMethod",
+              "title": "Thread/rewoundNotificationMethod",
               "type": "string"
             },
             "params": {
-              "$ref": "#/definitions/ThreadRevertedNotification"
+              "$ref": "#/definitions/ThreadRewoundNotification"
             }
           },
           "required": [
             "method",
             "params"
           ],
-          "title": "Thread/revertedNotification",
+          "title": "Thread/rewoundNotification",
           "type": "object"
         },
         {
@@ -18315,153 +18243,6 @@
       "description": "Extra app-server data for a thread.",
       "type": "object"
     },
-    "ThreadFileChange": {
-      "properties": {
-        "changeKind": {
-          "$ref": "#/definitions/ThreadFileChangeKind"
-        },
-        "detail": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "disposition": {
-          "$ref": "#/definitions/ThreadFileChangeDisposition"
-        },
-        "environmentId": {
-          "type": "string"
-        },
-        "path": {
-          "$ref": "#/definitions/LegacyAppPathString"
-        }
-      },
-      "required": [
-        "changeKind",
-        "disposition",
-        "environmentId",
-        "path"
-      ],
-      "type": "object"
-    },
-    "ThreadFileChangeDiscardParams": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "beforeTurnId": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "beforeTurnId",
-        "threadId"
-      ],
-      "title": "ThreadFileChangeDiscardParams",
-      "type": "object"
-    },
-    "ThreadFileChangeDiscardResponse": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "title": "ThreadFileChangeDiscardResponse",
-      "type": "object"
-    },
-    "ThreadFileChangeDisposition": {
-      "enum": [
-        "restorable",
-        "conflict",
-        "unavailable"
-      ],
-      "type": "string"
-    },
-    "ThreadFileChangeKind": {
-      "enum": [
-        "create",
-        "update",
-        "delete"
-      ],
-      "type": "string"
-    },
-    "ThreadFileChangeReadParams": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "beforeTurnId": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "beforeTurnId",
-        "threadId"
-      ],
-      "title": "ThreadFileChangeReadParams",
-      "type": "object"
-    },
-    "ThreadFileChangeReadResponse": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "data": {
-          "items": {
-            "$ref": "#/definitions/ThreadFileChange"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "data"
-      ],
-      "title": "ThreadFileChangeReadResponse",
-      "type": "object"
-    },
-    "ThreadFileChangeRestoreParams": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "beforeTurnId": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "beforeTurnId",
-        "threadId"
-      ],
-      "title": "ThreadFileChangeRestoreParams",
-      "type": "object"
-    },
-    "ThreadFileChangeRestoreResponse": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
-        "failed": {
-          "items": {
-            "$ref": "#/definitions/ThreadFileChange"
-          },
-          "type": "array"
-        },
-        "restored": {
-          "items": {
-            "$ref": "#/definitions/ThreadFileChange"
-          },
-          "type": "array"
-        },
-        "skipped": {
-          "items": {
-            "$ref": "#/definitions/ThreadFileChange"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "failed",
-        "restored",
-        "skipped"
-      ],
-      "title": "ThreadFileChangeRestoreResponse",
-      "type": "object"
-    },
     "ThreadForkParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "description": "There are two ways to fork a thread: 1. By thread_id: load the thread from disk by thread_id and fork it into a new thread. 2. By path: load the thread from disk by path and fork it into a new thread.\n\nIf using a non-empty path, the thread_id param will be ignored. Empty string path values are treated as absent.\n\nPrefer using thread_id whenever possible.",
@@ -20911,13 +20692,147 @@
       "title": "ThreadResumeResponse",
       "type": "object"
     },
-    "ThreadRevertParams": {
+    "ThreadRewindCheckpointSummary": {
+      "properties": {
+        "canRestore": {
+          "type": "boolean"
+        },
+        "checkpointId": {
+          "type": "string"
+        },
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "filesChanged": {
+          "items": {
+            "$ref": "#/definitions/LegacyAppPathString"
+          },
+          "type": "array"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "canRestore",
+        "checkpointId",
+        "deletions",
+        "filesChanged",
+        "insertions"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindDiffStats": {
+      "properties": {
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/definitions/ThreadRewindFileDiff"
+          },
+          "type": "array"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "deletions",
+        "files",
+        "insertions"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindFileChangeKind": {
+      "enum": [
+        "create",
+        "update",
+        "delete"
+      ],
+      "type": "string"
+    },
+    "ThreadRewindFileDiff": {
+      "properties": {
+        "changeKind": {
+          "$ref": "#/definitions/ThreadRewindFileChangeKind"
+        },
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/definitions/LegacyAppPathString"
+        }
+      },
+      "required": [
+        "changeKind",
+        "deletions",
+        "environmentId",
+        "insertions",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindFileFailure": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "path": {
+          "$ref": "#/definitions/LegacyAppPathString"
+        }
+      },
+      "required": [
+        "detail",
+        "environmentId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindMode": {
+      "enum": [
+        "codeAndConversation",
+        "conversation",
+        "code",
+        "summarizeFromHere"
+      ],
+      "type": "string"
+    },
+    "ThreadRewindParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "description": "Truncate a paginated thread's existing rollout with the prefix before one turn.\n\nThis only changes persisted conversation history. It does not revert local file changes.",
       "properties": {
         "beforeTurnId": {
-          "description": "Turn excluded from the replacement history, together with every later turn.",
           "type": "string"
+        },
+        "feedback": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/definitions/ThreadRewindMode"
         },
         "threadId": {
           "type": "string"
@@ -20925,46 +20840,30 @@
       },
       "required": [
         "beforeTurnId",
+        "mode",
         "threadId"
       ],
-      "title": "ThreadRevertParams",
+      "title": "ThreadRewindParams",
       "type": "object"
     },
-    "ThreadRevertResponse": {
+    "ThreadRewindPreviewParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
-        "itemsBackwardsCursor": {
-          "description": "Opaque cursor for hydrating paginated items backwards.\n\nPass this as `cursor` to `thread/items/list` with `sortDirection: \"desc\"`. The first page includes the item identified by the cursor.",
+        "beforeTurnId": {
           "type": [
             "string",
             "null"
           ]
         },
-        "thread": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Thread"
-            }
-          ],
-          "description": "Updated loaded thread metadata. `turns` is always empty; hydrate retained history through `thread/turns/list`."
-        },
-        "turnsBackwardsCursor": {
-          "description": "Opaque cursor for hydrating paginated turns backwards.\n\nPass this as `cursor` to `thread/turns/list` with `sortDirection: \"desc\"`. The first page includes the turn identified by the cursor.",
+        "checkpointIds": {
+          "items": {
+            "type": "string"
+          },
           "type": [
-            "string",
+            "array",
             "null"
           ]
-        }
-      },
-      "required": [
-        "thread"
-      ],
-      "title": "ThreadRevertResponse",
-      "type": "object"
-    },
-    "ThreadRevertedNotification": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "properties": {
+        },
         "threadId": {
           "type": "string"
         }
@@ -20972,46 +20871,103 @@
       "required": [
         "threadId"
       ],
-      "title": "ThreadRevertedNotification",
+      "title": "ThreadRewindPreviewParams",
       "type": "object"
     },
-    "ThreadRollbackParams": {
+    "ThreadRewindPreviewResponse": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "description": "DEPRECATED: `thread/rollback` will be removed soon.",
       "properties": {
-        "numTurns": {
-          "description": "The number of turns to drop from the end of the thread. Must be >= 1.\n\nThis only modifies the thread's history and does not revert local file changes that have been made by the agent. Clients are responsible for reverting these changes.",
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
+        "canRestoreCode": {
+          "type": "boolean"
+        },
+        "checkpoints": {
+          "items": {
+            "$ref": "#/definitions/ThreadRewindCheckpointSummary"
+          },
+          "type": "array"
+        },
+        "diffStats": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadRewindDiffStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "canRestoreCode",
+        "checkpoints"
+      ],
+      "title": "ThreadRewindPreviewResponse",
+      "type": "object"
+    },
+    "ThreadRewindResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "beforeTurnId": {
+          "type": "string"
+        },
+        "conversationRewound": {
+          "type": "boolean"
+        },
+        "failedFiles": {
+          "items": {
+            "$ref": "#/definitions/ThreadRewindFileFailure"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "$ref": "#/definitions/ThreadRewindMode"
+        },
+        "restoredFiles": {
+          "items": {
+            "$ref": "#/definitions/ThreadRewindFileDiff"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "threadId": {
           "type": "string"
         }
       },
       "required": [
-        "numTurns",
+        "beforeTurnId",
+        "conversationRewound",
+        "failedFiles",
+        "mode",
+        "restoredFiles",
         "threadId"
       ],
-      "title": "ThreadRollbackParams",
+      "title": "ThreadRewindResponse",
       "type": "object"
     },
-    "ThreadRollbackResponse": {
+    "ThreadRewoundNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
-        "thread": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Thread"
-            }
-          ],
-          "description": "The updated thread after applying the rollback, with `turns` populated.\n\nThe ThreadItems stored in each Turn are lossy since we explicitly do not persist all agent interactions, such as command executions. This is the same behavior as `thread/resume`."
+        "beforeTurnId": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/definitions/ThreadRewindMode"
+        },
+        "threadId": {
+          "type": "string"
         }
       },
       "required": [
-        "thread"
+        "beforeTurnId",
+        "mode",
+        "threadId"
       ],
-      "title": "ThreadRollbackResponse",
+      "title": "ThreadRewoundNotification",
       "type": "object"
     },
     "ThreadSearchResult": {

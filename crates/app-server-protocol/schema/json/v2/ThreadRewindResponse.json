@@ -1,0 +1,117 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "LegacyAppPathString": {
+      "type": "string"
+    },
+    "ThreadRewindFileChangeKind": {
+      "enum": [
+        "create",
+        "update",
+        "delete"
+      ],
+      "type": "string"
+    },
+    "ThreadRewindFileDiff": {
+      "properties": {
+        "changeKind": {
+          "$ref": "#/definitions/ThreadRewindFileChangeKind"
+        },
+        "deletions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "insertions": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "path": {
+          "$ref": "#/definitions/LegacyAppPathString"
+        }
+      },
+      "required": [
+        "changeKind",
+        "deletions",
+        "environmentId",
+        "insertions",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindFileFailure": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "path": {
+          "$ref": "#/definitions/LegacyAppPathString"
+        }
+      },
+      "required": [
+        "detail",
+        "environmentId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "ThreadRewindMode": {
+      "enum": [
+        "codeAndConversation",
+        "conversation",
+        "code",
+        "summarizeFromHere"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "beforeTurnId": {
+      "type": "string"
+    },
+    "conversationRewound": {
+      "type": "boolean"
+    },
+    "failedFiles": {
+      "items": {
+        "$ref": "#/definitions/ThreadRewindFileFailure"
+      },
+      "type": "array"
+    },
+    "mode": {
+      "$ref": "#/definitions/ThreadRewindMode"
+    },
+    "restoredFiles": {
+      "items": {
+        "$ref": "#/definitions/ThreadRewindFileDiff"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "beforeTurnId",
+    "conversationRewound",
+    "failedFiles",
+    "mode",
+    "restoredFiles",
+    "threadId"
+  ],
+  "title": "ThreadRewindResponse",
+  "type": "object"
+}

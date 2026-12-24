@@ -1,4 +1,12 @@
-//! Durable, turn-scoped before-images for workspace files changed by managed tools.
+//! Immutable, checkpoint-scoped file history snapshots for workspace files modified by tools.
+//!
+//! Aligned with Claude Code's `fileHistory` design:
+//! - Each user turn creates an immutable `FileHistorySnapshot` covering every tracked file.
+//! - Before a tool edits or creates a file not yet tracked in the latest snapshot, its pre-edit
+//!   content (or absence marker) is backed up as `v1` and retroactively attached to the latest
+//!   snapshot.
+//! - Rewinding to a checkpoint is a pure, idempotent filesystem restore that never destroys
+//!   snapshots or backup files, so code-only restores and repeated rewinds always remain valid.
 
 use std::collections::HashMap;
 use std::io;
@@ -8,7 +16,6 @@ use std::sync::Mutex;
 use codex_file_system::ExecutorFileSystem;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::LegacyAppPathString;
-use codex_utils_path_uri::PathUri;
 use serde::Serialize;
 use thiserror::Error;
 use tokio::sync::Semaphore;
@@ -19,18 +26,6 @@ mod storage;
 
 pub type FileSystemsByEnvironment = HashMap<String, Arc<dyn ExecutorFileSystem>>;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum FileImage {
-    Absent,
-    Contents(Vec<u8>),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FileAfterImage {
-    pub path: PathUri,
-    pub image: FileImage,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileRestoreChangeKind {
@@ -39,65 +34,74 @@ pub enum FileRestoreChangeKind {
     Delete,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum FileRestoreDisposition {
-    Restorable,
-    Conflict,
-    Unavailable,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FileRestorePreviewEntry {
+pub struct FileDiffEntry {
     pub environment_id: String,
     pub path: LegacyAppPathString,
     pub change_kind: FileRestoreChangeKind,
-    pub disposition: FileRestoreDisposition,
-    pub detail: Option<String>,
+    pub insertions: usize,
+    pub deletions: usize,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FileRestorePreview {
-    pub files: Vec<FileRestorePreviewEntry>,
+pub struct FileDiffStats {
+    pub files: Vec<FileDiffEntry>,
+    pub insertions: usize,
+    pub deletions: usize,
 }
 
-impl FileRestorePreview {
-    pub fn restorable_file_count(&self) -> usize {
-        self.files
-            .iter()
-            .filter(|file| file.disposition == FileRestoreDisposition::Restorable)
-            .count()
+impl FileDiffStats {
+    pub fn has_changes(&self) -> bool {
+        !self.files.is_empty()
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FileRestoreOutcome {
-    pub restored: Vec<FileRestorePreviewEntry>,
-    pub skipped: Vec<FileRestorePreviewEntry>,
-    pub failed: Vec<FileRestorePreviewEntry>,
+pub struct CheckpointDiffSummary {
+    pub checkpoint_id: String,
+    pub can_restore: bool,
+    pub files_changed: Vec<LegacyAppPathString>,
+    pub insertions: usize,
+    pub deletions: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRewindFailure {
+    pub environment_id: String,
+    pub path: LegacyAppPathString,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRewindOutcome {
+    pub restored: Vec<FileDiffEntry>,
+    pub failed: Vec<FileRewindFailure>,
 }
 
 #[derive(Debug, Error)]
 pub enum FileCheckpointError {
-    #[error("file checkpoint I/O failed: {0}")]
+    #[error("file history I/O failed: {0}")]
     Io(#[from] io::Error),
-    #[error("file checkpoint data is invalid: {0}")]
+    #[error("file history data is invalid: {0}")]
     InvalidData(String),
-    #[error("file checkpoint state lock was poisoned")]
+    #[error("file history snapshot for checkpoint `{0}` was not found")]
+    SnapshotNotFound(String),
+    #[error("file history state lock was poisoned")]
     LockPoisoned,
-    #[error("file checkpoint operation lock was closed")]
+    #[error("file history operation lock was closed")]
     OperationLockClosed,
 }
 
-/// Durable checkpoint history for one Codex thread.
+/// Durable, append-only file history store for one Codex thread.
 pub struct FileCheckpointStore {
     thread_dir: AbsolutePathBuf,
-    journal_path: AbsolutePathBuf,
-    blobs_dir: AbsolutePathBuf,
-    state: Mutex<model::CheckpointState>,
+    snapshots_log_path: AbsolutePathBuf,
+    state: Mutex<model::FileHistoryState>,
     operation_lock: Semaphore,
 }
 

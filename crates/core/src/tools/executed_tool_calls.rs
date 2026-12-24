@@ -116,6 +116,11 @@ impl ExecutedToolCallRecorderState {
 }
 
 impl ExecutedToolCallRecorder {
+    pub(crate) fn clear(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            *state = ExecutedToolCallRecorderState::default();
+        }
+    }
     pub(crate) fn record_tool_call(
         &self,
         call: &ToolCall,

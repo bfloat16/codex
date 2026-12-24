@@ -163,6 +163,7 @@ impl App {
                 | ServerNotification::ThreadArchived(_)
                 | ServerNotification::ThreadDeleted(_)
                 | ServerNotification::ThreadClosed(_)
+                | ServerNotification::ThreadRewound(_)
         ) {
             self.repaint_agents_overview();
             self.refresh_changed_agents_overview_threads(app_server_client);

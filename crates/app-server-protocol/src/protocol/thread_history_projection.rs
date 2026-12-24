@@ -76,6 +76,10 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             }],
             ..Default::default()
         },
+        RolloutItem::EventMsg(EventMsg::ThreadRewound(event)) => ThreadHistoryChangeSet {
+            rewind_before_turn_id: Some(event.before_turn_id.clone()),
+            ..Default::default()
+        },
         RolloutItem::SessionMeta(_)
         | RolloutItem::ResponseItem(_)
         | RolloutItem::InterAgentCommunication(_)

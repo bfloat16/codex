@@ -153,11 +153,7 @@ pub(crate) async fn run_turn(
     prewarmed_client_session: Option<ModelClientSession>,
     cancellation_token: CancellationToken,
 ) -> CodexResult<Option<String>> {
-    if let Some(file_checkpoints) = &sess.services.file_checkpoints
-        && let Err(err) = file_checkpoints.begin_turn(&turn_context.sub_id).await
-    {
-        warn!("failed to begin file checkpoint turn: {err}");
-    }
+    sess.make_file_history_snapshot(&turn_context.sub_id).await;
 
     // Record results from hooks that finished after the previous turn before this turn's user prompt.
     drain_async_hook_results(&sess, &turn_context, /*before_user_prompt*/ true).await;
@@ -1601,6 +1597,7 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<(String, Option<
         | EventMsg::SafetyBuffering(_)
         | EventMsg::ContextCompacted(_)
         | EventMsg::ThreadRolledBack(_)
+        | EventMsg::ThreadRewound(_)
         | EventMsg::TurnStarted(_)
         | EventMsg::ModelRequestProgress(_)
         | EventMsg::ThreadSettingsApplied(_)

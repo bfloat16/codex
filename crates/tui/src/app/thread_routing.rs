@@ -1053,11 +1053,14 @@ impl App {
         if self.abandoned_side_threads.contains(&thread_id) {
             return Ok(());
         }
+        let mut external_rewound_before_turn_id: Option<String> = None;
         if let Some(channel) = self.thread_event_channels.get_mut(&thread_id) {
-            if matches!(notification, ServerNotification::ThreadReverted(_)) {
-                channel.pending_revert_notifications = channel
-                    .pending_revert_notifications
-                    .saturating_sub(/*rhs*/ 1);
+            if let ServerNotification::ThreadRewound(rewound) = &notification {
+                if channel.pending_revert_notifications > 0 {
+                    channel.pending_revert_notifications -= 1;
+                } else {
+                    external_rewound_before_turn_id = Some(rewound.before_turn_id.clone());
+                }
             } else if channel.pending_revert_notifications != 0
                 && matches!(
                     notification,
@@ -1084,9 +1087,28 @@ impl App {
                         | ServerNotification::ItemGuardianApprovalReviewCompleted(_)
                 )
             {
-                // The RPC response can precede delivery of old-runtime notifications to the
-                // app loop. The ordered thread/reverted event ends that obsolete event prefix.
+                // The RPC response can precede delivery of pre-rewind notifications to the
+                // app loop. The ordered thread/rewound event ends that obsolete event prefix.
                 return Ok(());
+            }
+        }
+        if let Some(before_turn_id) = external_rewound_before_turn_id {
+            self.agent_navigation.mark_stopped(thread_id);
+            if self.current_displayed_thread_id() == Some(thread_id) {
+                self.apply_external_thread_rewound(&before_turn_id);
+            }
+        }
+        if self.current_displayed_thread_id() == Some(thread_id) {
+            match &notification {
+                ServerNotification::TurnStarted(turn_started) => {
+                    self.bind_turn_id_to_latest_unbound_user_cell(&turn_started.turn.id);
+                }
+                ServerNotification::ItemCompleted(item_completed)
+                    if matches!(item_completed.item, ThreadItem::UserMessage { .. }) =>
+                {
+                    self.bind_turn_id_to_latest_unbound_user_cell(&item_completed.turn_id);
+                }
+                _ => {}
             }
         }
         if self.current_displayed_thread_id() == Some(thread_id)

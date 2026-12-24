@@ -1245,137 +1245,110 @@ pub struct ThreadBackgroundTerminalsBackgroundResponse {
     pub backgrounded: u32,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-/// DEPRECATED: `thread/rollback` will be removed soon.
-pub struct ThreadRollbackParams {
-    pub thread_id: String,
-    /// The number of turns to drop from the end of the thread. Must be >= 1.
-    ///
-    /// This only modifies the thread's history and does not revert local file changes
-    /// that have been made by the agent. Clients are responsible for reverting these changes.
-    pub num_turns: u32,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadRollbackResponse {
-    /// The updated thread after applying the rollback, with `turns` populated.
-    ///
-    /// The ThreadItems stored in each Turn are lossy since we explicitly do not
-    /// persist all agent interactions, such as command executions. This is the same
-    /// behavior as `thread/resume`.
-    pub thread: Thread,
-}
-
-/// Truncate a paginated thread's existing rollout with the prefix before one turn.
-///
-/// This only changes persisted conversation history. It does not revert local file changes.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadRevertParams {
-    pub thread_id: String,
-    /// Turn excluded from the replacement history, together with every later turn.
-    pub before_turn_id: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadRevertResponse {
-    /// Updated loaded thread metadata. `turns` is always empty; hydrate retained history through
-    /// `thread/turns/list`.
-    pub thread: Thread,
-    /// Opaque cursor for hydrating paginated turns backwards.
-    ///
-    /// Pass this as `cursor` to `thread/turns/list` with
-    /// `sortDirection: "desc"`. The first page includes the turn identified by the cursor.
-    pub turns_backwards_cursor: Option<String>,
-    /// Opaque cursor for hydrating paginated items backwards.
-    ///
-    /// Pass this as `cursor` to `thread/items/list` with
-    /// `sortDirection: "desc"`. The first page includes the item identified by the cursor.
-    pub items_backwards_cursor: Option<String>,
+pub enum ThreadRewindMode {
+    CodeAndConversation,
+    Conversation,
+    Code,
+    SummarizeFromHere,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub enum ThreadFileChangeKind {
+pub enum ThreadRewindFileChangeKind {
     Create,
     Update,
     Delete,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum ThreadFileChangeDisposition {
-    Restorable,
-    Conflict,
-    Unavailable,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct ThreadFileChange {
+pub struct ThreadRewindFileDiff {
     pub environment_id: String,
     pub path: LegacyAppPathString,
-    pub change_kind: ThreadFileChangeKind,
-    pub disposition: ThreadFileChangeDisposition,
-    pub detail: Option<String>,
+    pub change_kind: ThreadRewindFileChangeKind,
+    pub insertions: u64,
+    pub deletions: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct ThreadFileChangeReadParams {
+pub struct ThreadRewindFileFailure {
+    pub environment_id: String,
+    pub path: LegacyAppPathString,
+    pub detail: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadRewindDiffStats {
+    pub files: Vec<ThreadRewindFileDiff>,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadRewindCheckpointSummary {
+    pub checkpoint_id: String,
+    pub can_restore: bool,
+    pub files_changed: Vec<LegacyAppPathString>,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadRewindPreviewParams {
+    pub thread_id: String,
+    #[ts(optional = nullable)]
+    pub before_turn_id: Option<String>,
+    #[ts(optional = nullable)]
+    pub checkpoint_ids: Option<Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadRewindPreviewResponse {
+    pub can_restore_code: bool,
+    pub diff_stats: Option<ThreadRewindDiffStats>,
+    pub checkpoints: Vec<ThreadRewindCheckpointSummary>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadRewindParams {
     pub thread_id: String,
     pub before_turn_id: String,
+    pub mode: ThreadRewindMode,
+    #[ts(optional = nullable)]
+    pub feedback: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct ThreadFileChangeReadResponse {
-    pub data: Vec<ThreadFileChange>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadFileChangeRestoreParams {
+pub struct ThreadRewindResponse {
     pub thread_id: String,
     pub before_turn_id: String,
+    pub mode: ThreadRewindMode,
+    pub restored_files: Vec<ThreadRewindFileDiff>,
+    pub failed_files: Vec<ThreadRewindFileFailure>,
+    pub conversation_rewound: bool,
+    pub summary: Option<String>,
 }
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadFileChangeRestoreResponse {
-    pub restored: Vec<ThreadFileChange>,
-    pub skipped: Vec<ThreadFileChange>,
-    pub failed: Vec<ThreadFileChange>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadFileChangeDiscardParams {
-    pub thread_id: String,
-    pub before_turn_id: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadFileChangeDiscardResponse {}
 
 /// Parameters for listing independently persisted thread sections.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema, TS)]
@@ -2072,11 +2045,13 @@ pub struct ThreadClosedNotification {
     pub thread_id: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct ThreadRevertedNotification {
+pub struct ThreadRewoundNotification {
     pub thread_id: String,
+    pub before_turn_id: String,
+    pub mode: ThreadRewindMode,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

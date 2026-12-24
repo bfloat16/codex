@@ -4066,51 +4066,6 @@
       ],
       "type": "object"
     },
-    "ThreadFileChangeDiscardParams": {
-      "properties": {
-        "beforeTurnId": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "beforeTurnId",
-        "threadId"
-      ],
-      "type": "object"
-    },
-    "ThreadFileChangeReadParams": {
-      "properties": {
-        "beforeTurnId": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "beforeTurnId",
-        "threadId"
-      ],
-      "type": "object"
-    },
-    "ThreadFileChangeRestoreParams": {
-      "properties": {
-        "beforeTurnId": {
-          "type": "string"
-        },
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "beforeTurnId",
-        "threadId"
-      ],
-      "type": "object"
-    },
     "ThreadForkParams": {
       "description": "There are two ways to fork a thread: 1. By thread_id: load the thread from disk by thread_id and fork it into a new thread. 2. By path: load the thread from disk by path and fork it into a new thread.\n\nIf using a non-empty path, the thread_id param will be ignored. Empty string path values are treated as absent.\n\nPrefer using thread_id whenever possible.",
       "properties": {
@@ -4826,12 +4781,28 @@
       ],
       "type": "object"
     },
-    "ThreadRevertParams": {
-      "description": "Truncate a paginated thread's existing rollout with the prefix before one turn.\n\nThis only changes persisted conversation history. It does not revert local file changes.",
+    "ThreadRewindMode": {
+      "enum": [
+        "codeAndConversation",
+        "conversation",
+        "code",
+        "summarizeFromHere"
+      ],
+      "type": "string"
+    },
+    "ThreadRewindParams": {
       "properties": {
         "beforeTurnId": {
-          "description": "Turn excluded from the replacement history, together with every later turn.",
           "type": "string"
+        },
+        "feedback": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/definitions/ThreadRewindMode"
         },
         "threadId": {
           "type": "string"
@@ -4839,25 +4810,33 @@
       },
       "required": [
         "beforeTurnId",
+        "mode",
         "threadId"
       ],
       "type": "object"
     },
-    "ThreadRollbackParams": {
-      "description": "DEPRECATED: `thread/rollback` will be removed soon.",
+    "ThreadRewindPreviewParams": {
       "properties": {
-        "numTurns": {
-          "description": "The number of turns to drop from the end of the thread. Must be >= 1.\n\nThis only modifies the thread's history and does not revert local file changes that have been made by the agent. Clients are responsible for reverting these changes.",
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
+        "beforeTurnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkpointIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "threadId": {
           "type": "string"
         }
       },
       "required": [
-        "numTurns",
         "threadId"
       ],
       "type": "object"
@@ -6152,13 +6131,13 @@
         },
         "method": {
           "enum": [
-            "thread/rollback"
+            "thread/rewind"
           ],
-          "title": "Thread/rollbackRequestMethod",
+          "title": "Thread/rewindRequestMethod",
           "type": "string"
         },
         "params": {
-          "$ref": "#/definitions/ThreadRollbackParams"
+          "$ref": "#/definitions/ThreadRewindParams"
         }
       },
       "required": [
@@ -6166,7 +6145,7 @@
         "method",
         "params"
       ],
-      "title": "Thread/rollbackRequest",
+      "title": "Thread/rewindRequest",
       "type": "object"
     },
     {
@@ -6176,13 +6155,13 @@
         },
         "method": {
           "enum": [
-            "thread/revert"
+            "thread/rewind/preview"
           ],
-          "title": "Thread/revertRequestMethod",
+          "title": "Thread/rewind/previewRequestMethod",
           "type": "string"
         },
         "params": {
-          "$ref": "#/definitions/ThreadRevertParams"
+          "$ref": "#/definitions/ThreadRewindPreviewParams"
         }
       },
       "required": [
@@ -6190,79 +6169,7 @@
         "method",
         "params"
       ],
-      "title": "Thread/revertRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "thread/fileChange/read"
-          ],
-          "title": "Thread/fileChange/readRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/ThreadFileChangeReadParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Thread/fileChange/readRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "thread/fileChange/restore"
-          ],
-          "title": "Thread/fileChange/restoreRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/ThreadFileChangeRestoreParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Thread/fileChange/restoreRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "thread/fileChange/discard"
-          ],
-          "title": "Thread/fileChange/discardRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/ThreadFileChangeDiscardParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Thread/fileChange/discardRequest",
+      "title": "Thread/rewind/previewRequest",
       "type": "object"
     },
     {

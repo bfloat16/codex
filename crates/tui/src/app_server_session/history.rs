@@ -7,7 +7,6 @@ use crate::history_cell::HistoryRenderMode;
 use crate::legacy_core::config::Config;
 use crate::resize_reflow_cap::resize_reflow_max_rows;
 use crate::thread_transcript::RawReasoningVisibility;
-use crate::thread_transcript::thread_items_to_transcript_cells;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::Thread;
@@ -70,32 +69,6 @@ pub(crate) struct ThreadHistoryPagination {
 }
 
 impl AppServerSession {
-    pub(crate) fn reset_thread_history_pagination(
-        &mut self,
-        thread_id: ThreadId,
-        history_mode: ThreadHistoryMode,
-        next_turn_cursor: Option<String>,
-        next_item_cursor: Option<String>,
-    ) {
-        self.history_pagination.insert(
-            thread_id,
-            ThreadHistoryPagination {
-                history_mode,
-                next_turn_cursor,
-                next_item_cursor,
-                ..ThreadHistoryPagination::default()
-            },
-        );
-    }
-
-    pub(crate) fn mark_thread_history_complete(&mut self, thread_id: ThreadId) {
-        if let Some(state) = self.history_pagination.get_mut(&thread_id) {
-            state.next_turn_cursor = None;
-            state.next_item_cursor = None;
-            state.loading_older = false;
-        }
-    }
-
     pub(crate) fn has_older_history(&self, thread_id: ThreadId) -> bool {
         self.history_pagination
             .get(&thread_id)
@@ -118,13 +91,17 @@ impl AppServerSession {
         }
     }
 
+    pub(crate) fn clear_thread_history_pagination(&mut self, thread_id: ThreadId) {
+        self.history_pagination.remove(&thread_id);
+    }
+
     pub(crate) async fn apply_older_history_page(
         &mut self,
         thread_id: ThreadId,
         cursor: &str,
         page: ThreadItemsListResponse,
         turns: &mut Vec<Turn>,
-    ) -> Result<Vec<ThreadItem>> {
+    ) -> Result<Vec<(Option<String>, ThreadItem)>> {
         let Some(mut state) = self.history_pagination.get(&thread_id).cloned() else {
             return Ok(Vec::new());
         };
@@ -183,7 +160,7 @@ impl AppServerSession {
         page: ThreadItemsListResponse,
         state: &mut ThreadHistoryPagination,
         turns: &mut Vec<Turn>,
-    ) -> Result<Vec<ThreadItem>> {
+    ) -> Result<Vec<(Option<String>, ThreadItem)>> {
         state.next_item_cursor = advancing_cursor(
             state.next_item_cursor.as_deref(),
             page.next_cursor,
@@ -208,7 +185,7 @@ impl AppServerSession {
             if let Some(turn) = turns.iter_mut().find(|turn| turn.id == entry.turn_id)
                 && !turn.items.iter().any(|item| item.id() == entry.item.id())
             {
-                items.push(entry.item.clone());
+                items.push((Some(entry.turn_id.clone()), entry.item.clone()));
                 turn.items.insert(/*index*/ 0, entry.item);
                 turn.items_view = TurnItemsView::Summary;
             }
@@ -322,7 +299,7 @@ impl AppServerSession {
 fn rendered_history_rows(
     thread_id: ThreadId,
     thread: &Thread,
-    items: Vec<ThreadItem>,
+    items: Vec<(Option<String>, ThreadItem)>,
     config: &Config,
     local_settings: &crate::local_settings::LocalSettings,
     width: u16,
@@ -338,7 +315,7 @@ fn rendered_history_rows(
     } else {
         HistoryRenderMode::Rich
     };
-    thread_items_to_transcript_cells(
+    crate::thread_transcript::thread_turn_items_to_transcript_cells(
         Some(thread_id),
         &thread.cwd,
         items,

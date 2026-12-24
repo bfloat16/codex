@@ -24,8 +24,6 @@ mod thread_usage;
 mod turn_submission;
 
 use super::*;
-use crate::app_backtrack::BacktrackFileRestoreSummary;
-use crate::app_backtrack::BacktrackRollbackTarget;
 use crate::app_backtrack::BacktrackSelection;
 use crate::app_backtrack::BacktrackState;
 use crate::app_backtrack::user_count;
@@ -5418,6 +5416,7 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            turn_id: None,
         }) as Arc<dyn HistoryCell>
     };
     let agent_cell = |text: &str| -> Arc<dyn HistoryCell> {
@@ -6801,7 +6800,7 @@ async fn fresh_session_config_uses_current_service_tier() {
 
 #[tokio::test]
 async fn backtrack_selection_preserves_selected_prompt_and_requests_rollback() {
-    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
 
     let user_cell = |text: &str,
                      text_elements: Vec<TextElement>,
@@ -6813,6 +6812,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_rollback() {
             text_elements,
             local_image_paths,
             remote_image_urls,
+            turn_id: None,
         }) as Arc<dyn HistoryCell>
     };
     let agent_cell = |text: &str| -> Arc<dyn HistoryCell> {
@@ -6928,7 +6928,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_rollback() {
     let expected = BacktrackSelection {
         thread_id: base_id,
         nth_user_message: 1,
-        newer_user_messages: 0,
+        turn_id: None,
         prompt: crate::chatwidget::UserMessage {
             text: edited_text,
             local_images: vec![crate::bottom_pane::LocalImageAttachment {
@@ -6941,22 +6941,6 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_rollback() {
         },
     };
     assert_eq!(selection, expected);
-
-    app.apply_backtrack_selection(selection);
-    let event = std::iter::from_fn(|| app_event_rx.try_recv().ok())
-        .find(|event| matches!(event, AppEvent::RollbackSessionForPromptEdit { .. }))
-        .expect("prompt edit rollback should be requested");
-    assert_matches!(
-        event,
-        AppEvent::RollbackSessionForPromptEdit {
-            thread_id,
-            nth_user_message,
-            newer_user_messages,
-            ..
-        } if thread_id == expected.thread_id
-            && nth_user_message == expected.nth_user_message
-            && newer_user_messages == expected.newer_user_messages
-    );
 
     let transcript_after: Vec<String> = app
         .transcript_cells
@@ -6998,22 +6982,55 @@ async fn double_esc_opens_backtrack_picker_below_composer() -> Result<()> {
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            turn_id: Some("turn-1".to_string()),
         }),
         Arc::new(UserHistoryCell {
             message: "most recent request".to_string(),
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            turn_id: Some("turn-2".to_string()),
         }),
     ];
     let mut tui = crate::tui::test_support::make_test_tui()?;
 
     app.handle_backtrack_esc_key(&mut tui);
     app.handle_backtrack_esc_key(&mut tui);
+    assert!(
+        std::iter::from_fn(|| app_event_rx.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::OpenRewindPicker))
+    );
+    app.show_backtrack_message_picker(
+        &mut tui,
+        &std::collections::HashMap::from([
+            (
+                "turn-1".to_string(),
+                codex_app_server_protocol::ThreadRewindCheckpointSummary {
+                    checkpoint_id: "turn-1".to_string(),
+                    can_restore: true,
+                    files_changed: Vec::new(),
+                    insertions: 0,
+                    deletions: 0,
+                },
+            ),
+            (
+                "turn-2".to_string(),
+                codex_app_server_protocol::ThreadRewindCheckpointSummary {
+                    checkpoint_id: "turn-2".to_string(),
+                    can_restore: true,
+                    files_changed: vec![codex_utils_path_uri::LegacyAppPathString::from(
+                        test_path_buf("/home/user/project/src/app.rs").abs(),
+                    )],
+                    insertions: 12,
+                    deletions: 4,
+                },
+            ),
+        ]),
+    );
 
     assert!(app.overlay.is_none());
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(
-        /*width*/ 80, /*height*/ 18,
+        /*width*/ 80, /*height*/ 20,
     ))?;
     terminal.draw(|frame| {
         app.chat_widget.render(frame.area(), frame.buffer_mut());
@@ -7025,31 +7042,38 @@ async fn double_esc_opens_backtrack_picker_below_composer() -> Result<()> {
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let event = std::iter::from_fn(|| app_event_rx.try_recv().ok())
-        .find(|event| matches!(event, AppEvent::RollbackSessionForPromptEdit { .. }))
-        .expect("historical prompt should request rollback preview");
+        .find(|event| matches!(event, AppEvent::SelectRewindPrompt { .. }))
+        .expect("historical prompt should request rewind preview");
     assert_matches!(
         event,
-        AppEvent::RollbackSessionForPromptEdit {
+        AppEvent::SelectRewindPrompt {
             nth_user_message: 1,
+            before_turn_id,
             ..
-        }
+        } if before_turn_id == "turn-2"
     );
     app.show_backtrack_restore_picker(
         BacktrackSelection {
             thread_id,
             nth_user_message: 1,
-            newer_user_messages: 0,
+            turn_id: Some("turn-2".to_string()),
             prompt: crate::chatwidget::UserMessage::from("most recent request"),
         },
-        BacktrackRollbackTarget {
-            before_turn_id: "turn-2".to_string(),
-            legacy_num_turns: 1,
-            removed_turn_ids: vec!["turn-2".to_string()],
-        },
-        BacktrackFileRestoreSummary {
-            restorable: 1,
-            blocked: 1,
-        },
+        "turn-2".to_string(),
+        /*can_restore_code*/ true,
+        Some(&codex_app_server_protocol::ThreadRewindDiffStats {
+            files: vec![codex_app_server_protocol::ThreadRewindFileDiff {
+                environment_id: "local".to_string(),
+                path: codex_utils_path_uri::LegacyAppPathString::from(
+                    test_path_buf("/home/user/project/src/app.rs").abs(),
+                ),
+                change_kind: codex_app_server_protocol::ThreadRewindFileChangeKind::Update,
+                insertions: 12,
+                deletions: 4,
+            }],
+            insertions: 12,
+            deletions: 4,
+        }),
     );
     terminal.draw(|frame| {
         app.chat_widget.render(frame.area(), frame.buffer_mut());
@@ -7094,6 +7118,7 @@ async fn double_esc_loads_older_prompts_before_opening_backtrack_picker() -> Res
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        turn_id: Some("turn-latest".to_string()),
     })];
     app.scrollback_has_older_history = true;
     let mut tui = crate::tui::test_support::make_test_tui()?;
@@ -7751,7 +7776,6 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
             text_elements: Vec::new(),
             mention_bindings: Vec::new(),
         };
-        let transcript_prompts = app.backtrack_transcript_prompts().into();
         // Esc interruption notifications can update the live transcript after the rewind picker
         // captured its selection but before the rollback event is handled.
         app.transcript_cells.push(Arc::new(UserHistoryCell {
@@ -7759,15 +7783,15 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            turn_id: Some("turn-late".to_string()),
         }));
         let control = Box::pin(app.handle_event(
             &mut tui,
             &mut app_server,
-            AppEvent::RollbackSessionForPromptEdit {
+            AppEvent::SelectRewindPrompt {
                 thread_id: source_thread_id,
                 nth_user_message: 1,
-                newer_user_messages: 0,
-                transcript_prompts,
+                before_turn_id: "turn-2".to_string(),
                 prompt: prompt.clone(),
             },
         ))
@@ -7781,10 +7805,8 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
             .expect("restore selection should request conversation rewind");
         assert_matches!(
             &apply_event,
-            AppEvent::ApplyBacktrackRestore { target, .. }
-                if target.before_turn_id == "turn-2"
-                    && target.legacy_num_turns == 1
-                    && target.removed_turn_ids == ["turn-2"]
+            AppEvent::ApplyBacktrackRestore { before_turn_id, .. }
+                if before_turn_id == "turn-2"
         );
         let control = Box::pin(app.handle_event(&mut tui, &mut app_server, apply_event)).await?;
         assert!(matches!(control, AppRunControl::Continue));
@@ -7816,14 +7838,16 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
             })
             .collect::<Vec<_>>();
         assert_eq!(persisted_turn_ids, vec!["turn-1", "turn-2"]);
-        let persisted_rollbacks = persisted_items
+        let persisted_rewinds = persisted_items
             .iter()
             .filter_map(|line| match &line.item {
-                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(event)) => Some(event.num_turns),
+                RolloutItem::EventMsg(EventMsg::ThreadRewound(event)) => {
+                    Some(event.before_turn_id.as_str())
+                }
                 _ => None,
             })
             .collect::<Vec<_>>();
-        assert_eq!(persisted_rollbacks, vec![1]);
+        assert_eq!(persisted_rewinds, vec!["turn-2"]);
         assert_eq!(
             app_server
                 .thread_read(source_thread_id, /*include_turns*/ true)
@@ -7935,12 +7959,14 @@ fn prompt_edit_rewinds_hook_blocked_prompt_with_partial_paginated_store() -> Res
                 text_elements: Vec::new(),
                 local_image_paths: Vec::new(),
                 remote_image_urls: Vec::new(),
+                turn_id: Some("turn-1".to_string()),
             }),
             Arc::new(UserHistoryCell {
                 message: "123456 example".to_string(),
                 text_elements: Vec::new(),
                 local_image_paths: Vec::new(),
                 remote_image_urls: Vec::new(),
+                turn_id: Some("turn-hook-blocked".to_string()),
             }),
         ];
         {
@@ -7965,16 +7991,14 @@ fn prompt_edit_rewinds_hook_blocked_prompt_with_partial_paginated_store() -> Res
         assert_eq!(user_count(&app.transcript_cells), 2);
 
         let prompt = crate::chatwidget::UserMessage::from("123456 example");
-        let transcript_prompts = app.backtrack_transcript_prompts().into();
         let mut tui = crate::tui::test_support::make_test_tui()?;
         let control = Box::pin(app.handle_event(
             &mut tui,
             &mut app_server,
-            AppEvent::RollbackSessionForPromptEdit {
+            AppEvent::SelectRewindPrompt {
                 thread_id: source_thread_id,
                 nth_user_message: 1,
-                newer_user_messages: 0,
-                transcript_prompts,
+                before_turn_id: "turn-hook-blocked".to_string(),
                 prompt: prompt.clone(),
             },
         ))
@@ -7988,10 +8012,8 @@ fn prompt_edit_rewinds_hook_blocked_prompt_with_partial_paginated_store() -> Res
             .expect("restore selection should request conversation rewind");
         assert_matches!(
             &apply_event,
-            AppEvent::ApplyBacktrackRestore { target, .. }
-                if target.before_turn_id == "turn-hook-blocked"
-                    && target.legacy_num_turns == 0
-                    && target.removed_turn_ids == ["turn-hook-blocked"]
+            AppEvent::ApplyBacktrackRestore { before_turn_id, .. }
+                if before_turn_id == "turn-hook-blocked"
         );
         let control = Box::pin(app.handle_event(&mut tui, &mut app_server, apply_event)).await?;
         assert!(matches!(control, AppRunControl::Continue));
@@ -8014,17 +8036,20 @@ fn prompt_edit_rewinds_hook_blocked_prompt_with_partial_paginated_store() -> Res
                 vec!["turn-1"]
             );
         }
-        let persisted_turn_ids = std::fs::read_to_string(&source_path)?
+        // Append-only rollout records a `ThreadRewound` marker; replaying it keeps only turn-1.
+        let persisted_items = std::fs::read_to_string(&source_path)?
             .lines()
             .map(codex_rollout::parse_rollout_line)
             .collect::<std::result::Result<Vec<_>, _>>()?
             .into_iter()
-            .filter_map(|line| match line.item {
-                RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => Some(event.turn_id),
-                _ => None,
-            })
+            .map(|line| line.item)
             .collect::<Vec<_>>();
-        assert_eq!(persisted_turn_ids, vec!["turn-1".to_string()]);
+        let surviving_turn_ids =
+            codex_app_server_protocol::build_turns_from_rollout_items(&persisted_items)
+                .into_iter()
+                .map(|turn| turn.id)
+                .collect::<Vec<_>>();
+        assert_eq!(surviving_turn_ids, vec!["turn-1".to_string()]);
         app_server.shutdown().await?;
         Ok(())
     }))
@@ -8074,16 +8099,19 @@ fn prompt_edit_before_first_prompt_clears_thread_history() -> Result<()> {
     assert_eq!(user_count(&app.transcript_cells), 1);
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let prompt = crate::chatwidget::UserMessage::from("first prompt");
-    let transcript_prompts = app.backtrack_transcript_prompts().into();
+    let first_turn_id = app
+        .collect_rewind_prompt_selections()
+        .into_iter()
+        .find_map(|(_, selection)| selection.turn_id)
+        .expect("replayed first prompt should carry turn_id");
 
     let control = Box::pin(app.handle_event(
         &mut tui,
         &mut app_server,
-        AppEvent::RollbackSessionForPromptEdit {
+        AppEvent::SelectRewindPrompt {
             thread_id: source_thread_id,
             nth_user_message: 0,
-            newer_user_messages: 0,
-            transcript_prompts,
+            before_turn_id: first_turn_id,
             prompt,
         },
     ))
@@ -8982,6 +9010,7 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        turn_id: None,
     }) as Arc<dyn HistoryCell>];
     app.overlay = Some(Overlay::new_transcript(
         app.transcript_cells.clone(),

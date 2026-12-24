@@ -133,7 +133,12 @@ impl ChatWidget {
                 if self.initial_thread_model.is_none() && !is_compact_command {
                     self.initial_thread_model = Some(self.current_model().to_string());
                 }
-                self.on_committed_user_message(&content, client_id.as_deref(), from_replay);
+                self.on_committed_user_message(
+                    &content,
+                    client_id.as_deref(),
+                    (!turn_id.is_empty()).then(|| turn_id.clone()),
+                    from_replay,
+                );
             }
             ThreadItem::AgentMessage {
                 id,

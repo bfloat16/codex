@@ -201,6 +201,51 @@ impl ContextManager {
         &self.retained_context
     }
 
+    pub(crate) fn retained_context_arc(&self) -> Arc<RetainedContext> {
+        Arc::clone(&self.retained_context)
+    }
+
+    pub(crate) fn items_arc(&self) -> Arc<Vec<ResponseItemEnvelope>> {
+        Arc::clone(&self.items)
+    }
+
+    pub(crate) fn world_state_baseline(&self) -> Option<WorldStateSnapshot> {
+        self.world_state_baseline.clone()
+    }
+
+    pub(crate) fn clear_world_state_baseline(&mut self) {
+        self.world_state_baseline = None;
+    }
+
+    /// Atomically restores every model-visible history field and baseline from an immutable
+    /// turn-start [`crate::context_manager::ContextCheckpoint`].
+    pub(crate) fn restore_from_checkpoint(
+        &mut self,
+        checkpoint: &crate::context_manager::ContextCheckpoint,
+    ) {
+        self.items = Arc::clone(&checkpoint.items);
+        self.retained_context = Arc::clone(&checkpoint.retained_context);
+        self.reference_context_item = checkpoint.reference_context_item.clone();
+        self.world_state_baseline = checkpoint.world_state_baseline.clone();
+        self.token_info = checkpoint.token_info.clone();
+        self.history_version = self.history_version.saturating_add(1);
+        self.user_message_revision = self.user_message_revision.saturating_add(1);
+        if self.guardian_context_mode == GuardianContextMode::ThreadOwned {
+            self.review_history = None;
+        } else {
+            let generation = self
+                .review_history
+                .as_ref()
+                .map_or(self.history_version, TranscriptHistory::generation)
+                .saturating_add(1);
+            self.review_history = checkpoint.guardian_history.as_ref().map(|history_cp| {
+                let mut history = TranscriptHistory::new(generation);
+                history.reset(history_cp.0.iter());
+                history
+            });
+        }
+    }
+
     pub(crate) fn with_guardian_context_mode(
         guardian_context_mode: GuardianContextMode,
         source: &SessionSource,

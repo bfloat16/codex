@@ -230,6 +230,7 @@ mod realtime_history;
 mod reasoning_effort;
 mod retained_context;
 mod review;
+pub(crate) mod rewind;
 mod rollout_budget;
 mod rollout_reconstruction;
 mod runtime_permissions;
@@ -238,7 +239,7 @@ pub(crate) mod session;
 mod step_activation;
 pub(crate) mod step_context;
 pub(crate) mod step_settings;
-mod thread_settings;
+pub(crate) mod thread_settings;
 pub(crate) mod time_reminder;
 mod token_budget;
 pub(crate) mod turn;
@@ -362,6 +363,7 @@ use codex_protocol::protocol::ThreadMemoryMode;
 use codex_protocol::protocol::TokenCountEvent;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TokenUsageInfo;
+#[cfg(test)]
 use codex_protocol::protocol::TokenUsageRecord;
 use codex_protocol::protocol::TurnModerationMetadataEvent;
 use codex_protocol::protocol::WarningEvent;
@@ -1462,14 +1464,9 @@ impl Session {
                     .await;
                 }
 
-                // Seed usage info from the recorded rollout so UIs can show token counts
-                // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    let mut state = self.state.lock().await;
-                    state.set_token_info(Some(info));
-                }
-                self.state.lock().await.latest_token_usage_record =
-                    Self::last_token_usage_record_from_rollout(&rollout_items);
+                // `apply_rollout_reconstruction` already restored the surviving post-rewind token
+                // usage and latest token usage record from replay. Do not overwrite them with
+                // raw-rollout tail scans that may belong to rewound turns.
 
                 // Defer seeding the session's initial context until the first turn starts so
                 // turn/start overrides can be merged before we write to the rollout.
@@ -1483,15 +1480,6 @@ impl Session {
                 Self::assign_missing_rollout_response_item_ids(&mut rollout_items);
                 self.apply_rollout_reconstruction(&turn_context, &rollout_items)
                     .await;
-
-                // Seed usage info from the recorded rollout so UIs can show token counts
-                // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    let mut state = self.state.lock().await;
-                    state.set_token_info(Some(info));
-                }
-                self.state.lock().await.latest_token_usage_record =
-                    Self::last_token_usage_record_from_rollout(&rollout_items);
 
                 let thread_settings_applied =
                     RolloutItem::EventMsg(thread_settings::applied_event(self).await);
@@ -1568,6 +1556,11 @@ impl Session {
             first_window_id,
             previous_window_id,
             window_id,
+            checkpoints,
+            token_info,
+            latest_token_usage_record,
+            next_turn_is_first,
+            collaboration_mode,
         } = self
             .reconstruct_history_from_rollout(turn_context, rollout_items)
             .await;
@@ -1620,6 +1613,19 @@ impl Session {
                 },
             );
             state.set_previous_turn_settings(previous_turn_settings.clone());
+            state.replace_context_checkpoints(checkpoints);
+            if let Some(token_info) = token_info {
+                state.set_token_info(Some(token_info));
+            }
+            if let Some(record) = latest_token_usage_record {
+                state.latest_token_usage_record = Some(record);
+            }
+            state.set_next_turn_is_first(next_turn_is_first);
+            if let Some(mode) = collaboration_mode {
+                Arc::make_mut(&mut state.session_configuration.step_settings)
+                    .collaboration_mode
+                    .mode = mode;
+            }
         }
         let prefix_tokens = if matches!(
             turn_context.config.model_auto_compact_token_limit_scope,
@@ -1654,13 +1660,7 @@ impl Session {
         state.set_auto_compact_window_estimated_prefill(tokens);
     }
 
-    fn last_token_info_from_rollout(rollout_items: &[RolloutItem]) -> Option<TokenUsageInfo> {
-        rollout_items.iter().rev().find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::TokenCount(ev)) => ev.info.clone(),
-            _ => None,
-        })
-    }
-
+    #[cfg(test)]
     fn last_token_usage_record_from_rollout(
         rollout_items: &[RolloutItem],
     ) -> Option<TokenUsageRecord> {
@@ -3388,7 +3388,7 @@ impl Session {
         items
     }
 
-    fn assign_missing_response_item_id(item: &mut ResponseItem) {
+    pub(crate) fn assign_missing_response_item_id(item: &mut ResponseItem) {
         if item.id().is_some_and(|id| !id.is_empty()) {
             return;
         }

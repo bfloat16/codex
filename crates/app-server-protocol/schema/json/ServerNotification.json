@@ -5781,13 +5781,30 @@
       ],
       "type": "string"
     },
-    "ThreadRevertedNotification": {
+    "ThreadRewindMode": {
+      "enum": [
+        "codeAndConversation",
+        "conversation",
+        "code",
+        "summarizeFromHere"
+      ],
+      "type": "string"
+    },
+    "ThreadRewoundNotification": {
       "properties": {
+        "beforeTurnId": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/definitions/ThreadRewindMode"
+        },
         "threadId": {
           "type": "string"
         }
       },
       "required": [
+        "beforeTurnId",
+        "mode",
         "threadId"
       ],
       "type": "object"
@@ -6891,20 +6908,20 @@
       "properties": {
         "method": {
           "enum": [
-            "thread/reverted"
+            "thread/rewound"
           ],
-          "title": "Thread/revertedNotificationMethod",
+          "title": "Thread/rewoundNotificationMethod",
           "type": "string"
         },
         "params": {
-          "$ref": "#/definitions/ThreadRevertedNotification"
+          "$ref": "#/definitions/ThreadRewoundNotification"
         }
       },
       "required": [
         "method",
         "params"
       ],
-      "title": "Thread/revertedNotification",
+      "title": "Thread/rewoundNotification",
       "type": "object"
     },
     {

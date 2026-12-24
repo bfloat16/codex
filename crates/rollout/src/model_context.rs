@@ -94,9 +94,9 @@ impl ModelContextScan {
                 self.saw_compaction = true;
                 self.active_segment.saw_compaction = true;
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)) => {
-                // Paginated threads reject rollback. Keep old rollouts correct rather than
-                // duplicating rollback survival semantics in this bounded selector.
+            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_) | EventMsg::ThreadRewound(_)) => {
+                // Keep rollout reconstruction exact across rewind/rollback markers rather than
+                // duplicating branch survival semantics in this bounded selector.
                 self.must_scan_to_start = true;
             }
             RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {

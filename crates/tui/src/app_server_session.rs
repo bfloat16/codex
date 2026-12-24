@@ -73,12 +73,6 @@ use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadDeleteParams;
 use codex_app_server_protocol::ThreadDeleteResponse;
-use codex_app_server_protocol::ThreadFileChangeDiscardParams;
-use codex_app_server_protocol::ThreadFileChangeDiscardResponse;
-use codex_app_server_protocol::ThreadFileChangeReadParams;
-use codex_app_server_protocol::ThreadFileChangeReadResponse;
-use codex_app_server_protocol::ThreadFileChangeRestoreParams;
-use codex_app_server_protocol::ThreadFileChangeRestoreResponse;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadGoalClearParams;
@@ -105,10 +99,11 @@ use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
-use codex_app_server_protocol::ThreadRevertParams;
-use codex_app_server_protocol::ThreadRevertResponse;
-use codex_app_server_protocol::ThreadRollbackParams;
-use codex_app_server_protocol::ThreadRollbackResponse;
+use codex_app_server_protocol::ThreadRewindMode;
+use codex_app_server_protocol::ThreadRewindParams;
+use codex_app_server_protocol::ThreadRewindPreviewParams;
+use codex_app_server_protocol::ThreadRewindPreviewResponse;
+use codex_app_server_protocol::ThreadRewindResponse;
 use codex_app_server_protocol::ThreadSetNameParams;
 use codex_app_server_protocol::ThreadSetNameResponse;
 use codex_app_server_protocol::ThreadSettingsUpdateParams;
@@ -1579,125 +1574,46 @@ impl AppServerSession {
         Ok(response.backgrounded)
     }
 
-    pub(crate) async fn truncate_thread_before_turn(
+    pub(crate) async fn thread_rewind_preview(
         &mut self,
         thread_id: ThreadId,
-        before_turn_id: String,
-        legacy_num_turns: u32,
-    ) -> Result<ThreadHistoryMode> {
-        let history_mode = match self
-            .history_pagination
-            .get(&thread_id)
-            .map(|state| state.history_mode)
-        {
-            Some(history_mode) => history_mode,
-            None => {
-                self.thread_read(thread_id, /*include_turns*/ false)
-                    .await?
-                    .history_mode
-            }
-        };
-        match history_mode {
-            ThreadHistoryMode::Paginated => {
-                let request_id = self.next_request_id();
-                let ThreadRevertResponse {
-                    thread,
-                    turns_backwards_cursor,
-                    items_backwards_cursor,
-                } = self
-                    .client
-                    .request_typed(ClientRequest::ThreadRevert {
-                        request_id,
-                        params: ThreadRevertParams {
-                            thread_id: thread_id.to_string(),
-                            before_turn_id,
-                        },
-                    })
-                    .await
-                    .wrap_err("thread/revert failed in TUI")?;
-                self.reset_thread_history_pagination(
-                    thread_id,
-                    thread.history_mode,
-                    turns_backwards_cursor,
-                    items_backwards_cursor,
-                );
-                Ok(ThreadHistoryMode::Paginated)
-            }
-            ThreadHistoryMode::Legacy => {
-                if legacy_num_turns == 0 {
-                    return Ok(ThreadHistoryMode::Legacy);
-                }
-                let request_id = self.next_request_id();
-                let _: ThreadRollbackResponse = self
-                    .client
-                    .request_typed(ClientRequest::ThreadRollback {
-                        request_id,
-                        params: ThreadRollbackParams {
-                            thread_id: thread_id.to_string(),
-                            num_turns: legacy_num_turns,
-                        },
-                    })
-                    .await
-                    .wrap_err("thread/rollback failed in TUI")?;
-                Ok(ThreadHistoryMode::Legacy)
-            }
-        }
-    }
-
-    pub(crate) async fn thread_file_change_read(
-        &mut self,
-        thread_id: ThreadId,
-        before_turn_id: String,
-    ) -> Result<ThreadFileChangeReadResponse> {
+        before_turn_id: Option<String>,
+        checkpoint_ids: Option<Vec<String>>,
+    ) -> Result<ThreadRewindPreviewResponse> {
         let request_id = self.next_request_id();
         self.client
-            .request_typed(ClientRequest::ThreadFileChangeRead {
+            .request_typed(ClientRequest::ThreadRewindPreview {
                 request_id,
-                params: ThreadFileChangeReadParams {
+                params: ThreadRewindPreviewParams {
                     thread_id: thread_id.to_string(),
                     before_turn_id,
+                    checkpoint_ids,
                 },
             })
             .await
-            .wrap_err("thread/fileChange/read failed in TUI")
+            .wrap_err("thread/rewind/preview failed in TUI")
     }
 
-    pub(crate) async fn thread_file_change_restore(
+    pub(crate) async fn thread_rewind(
         &mut self,
         thread_id: ThreadId,
         before_turn_id: String,
-    ) -> Result<ThreadFileChangeRestoreResponse> {
+        mode: ThreadRewindMode,
+        feedback: Option<String>,
+    ) -> Result<ThreadRewindResponse> {
         let request_id = self.next_request_id();
         self.client
-            .request_typed(ClientRequest::ThreadFileChangeRestore {
+            .request_typed(ClientRequest::ThreadRewind {
                 request_id,
-                params: ThreadFileChangeRestoreParams {
+                params: ThreadRewindParams {
                     thread_id: thread_id.to_string(),
                     before_turn_id,
+                    mode,
+                    feedback,
                 },
             })
             .await
-            .wrap_err("thread/fileChange/restore failed in TUI")
-    }
-
-    pub(crate) async fn thread_file_change_discard(
-        &mut self,
-        thread_id: ThreadId,
-        before_turn_id: String,
-    ) -> Result<()> {
-        let request_id = self.next_request_id();
-        let _: ThreadFileChangeDiscardResponse = self
-            .client
-            .request_typed(ClientRequest::ThreadFileChangeDiscard {
-                request_id,
-                params: ThreadFileChangeDiscardParams {
-                    thread_id: thread_id.to_string(),
-                    before_turn_id,
-                },
-            })
-            .await
-            .wrap_err("thread/fileChange/discard failed in TUI")?;
-        Ok(())
+            .wrap_err("thread/rewind failed in TUI")
     }
 
     pub(crate) async fn review_start(

@@ -455,7 +455,7 @@ fn thread_event_store_truncates_output_free_turn_in_buffer_only() {
     let mut store = ThreadEventStore::new(/*capacity*/ 8);
     store.push_notification(turn_started_notification(thread_id, "live-turn"));
     store.pending_interrupt_turn_id = Some("live-turn".to_string());
-    assert!(!store.truncate_before_turn("live-turn"));
+    assert!(store.truncate_before_turn("live-turn"));
     assert_eq!(
         (
             store.latest_turn_id,
@@ -468,28 +468,25 @@ fn thread_event_store_truncates_output_free_turn_in_buffer_only() {
 }
 
 #[test]
-fn thread_event_store_removes_reverted_turns_from_partial_history() {
-    let turn = |id: &str| Turn {
-        id: id.to_string(),
-        items: Vec::new(),
-        items_view: codex_app_server_protocol::TurnItemsView::Full,
-        status: TurnStatus::Completed,
-        error: None,
-        started_at: None,
-        completed_at: None,
-        duration_ms: None,
-    };
-    let retained = turn("turn-1");
-    let mut store = ThreadEventStore::new(/*capacity*/ 8);
-    store.set_turns(vec![retained.clone(), turn("turn-3")]);
-    store.active_turn_id = Some("turn-3".to_string());
-    store.pending_interrupt_turn_id = Some("turn-3".to_string());
-    store.buffered_agent_message_delta_bytes = 512;
+fn thread_event_store_truncates_buffer_only_turn_preserving_earlier_turns() {
+    let thread_id = ThreadId::new();
+    let mut store = ThreadEventStore::new(/*capacity*/ 16);
+    store.push_notification(turn_started_notification(thread_id, "turn-1"));
+    store.push_notification(turn_completed_notification(
+        thread_id,
+        "turn-1",
+        TurnStatus::Completed,
+    ));
+    store.push_notification(turn_started_notification(thread_id, "turn-2"));
+    store.push_notification(turn_completed_notification(
+        thread_id,
+        "turn-2",
+        TurnStatus::Completed,
+    ));
+    store.push_notification(turn_started_notification(thread_id, "turn-3"));
 
-    assert!(!store.remove_reverted_turns("turn-2", &["turn-2".to_string(), "turn-3".to_string()],));
-    assert_eq!(store.turns, vec![retained]);
-    assert_eq!(store.latest_turn_id.as_deref(), Some("turn-1"));
+    assert!(store.truncate_before_turn("turn-3"));
+    assert_eq!(store.buffer.len(), 4);
+    assert_eq!(store.latest_turn_id.as_deref(), Some("turn-2"));
     assert_eq!(store.active_turn_id, None);
-    assert_eq!(store.pending_interrupt_turn_id, None);
-    assert_eq!(store.buffered_agent_message_delta_bytes, 0);
 }

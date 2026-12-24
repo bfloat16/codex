@@ -68,7 +68,7 @@ impl App {
                     thread.status = ThreadStatus::NotLoaded;
                 }
             }
-            ServerNotification::ThreadReverted(_) => {
+            ServerNotification::ThreadRewound(_) => {
                 self.agents_overview.activity.remove(&thread_id);
                 self.agents_overview.last_messages.remove(&thread_id);
                 self.repaint_agents_overview();
@@ -93,9 +93,7 @@ impl App {
             }
             _ => return,
         }
-        if !matches!(notification, ServerNotification::ThreadReverted(_))
-            && self.agents_overview.threads.contains_key(&thread_id)
-        {
+        if self.agents_overview.threads.contains_key(&thread_id) {
             self.agents_overview.refresh_thread_ids.insert(thread_id);
         }
         if self.agents_overview.request_id.is_some() {

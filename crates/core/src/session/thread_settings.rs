@@ -114,7 +114,7 @@ pub(super) fn prepare_update(overrides: ThreadSettingsOverrides) -> SessionSetti
 }
 
 /// Acquires the shared permit before capturing or changing persistent settings.
-pub(super) async fn acquire_persistence_lock(session: &Session) -> SemaphorePermit<'_> {
+pub(crate) async fn acquire_persistence_lock(session: &Session) -> SemaphorePermit<'_> {
     session
         .thread_settings_persistence
         .acquire()
@@ -153,7 +153,7 @@ pub(super) async fn emit_applied(
 }
 
 /// Builds a current thread-owned snapshot for fork and compaction persistence.
-pub(super) async fn applied_event(session: &Session) -> EventMsg {
+pub(crate) async fn applied_event(session: &Session) -> EventMsg {
     EventMsg::ThreadSettingsApplied(ThreadSettingsAppliedEvent {
         thread_id: Some(session.thread_id()),
         thread_settings: session.thread_settings_snapshot().await,

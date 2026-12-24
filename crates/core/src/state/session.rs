@@ -12,6 +12,8 @@ use super::AdditionalContextStore;
 use super::auto_compact_window::AutoCompactWindow;
 use super::auto_compact_window::AutoCompactWindowIds;
 use super::auto_compact_window::AutoCompactWindowSnapshot;
+use crate::context_manager::ContextCheckpoint;
+use crate::context_manager::ContextCheckpointStore;
 use crate::context_manager::ContextManager;
 use crate::context_manager::HistoryReplacement;
 use crate::session::PreviousTurnSettings;
@@ -35,6 +37,8 @@ pub(crate) struct SessionState {
     /// Persisted origin of the session base instructions, when known.
     pub(crate) base_instructions_provenance: Option<BaseInstructionsProvenance>,
     pub(crate) history: ContextManager,
+    /// Immutable pre-turn context snapshots keyed by `turn_id` for O(1) atomic rewind.
+    context_checkpoints: ContextCheckpointStore,
     pub(crate) latest_rate_limits: Option<RateLimitSnapshot>,
     pub(crate) latest_token_usage_record: Option<TokenUsageRecord>,
     pub(crate) server_reasoning_included: bool,
@@ -77,6 +81,7 @@ impl SessionState {
             session_configuration,
             base_instructions_provenance: None,
             history,
+            context_checkpoints: ContextCheckpointStore::default(),
             latest_rate_limits: None,
             latest_token_usage_record: None,
             server_reasoning_included: false,
@@ -121,6 +126,66 @@ impl SessionState {
         let is_first_turn = self.next_turn_is_first;
         self.next_turn_is_first = false;
         is_first_turn
+    }
+
+    pub(crate) fn capture_context_checkpoint(
+        &mut self,
+        turn_id: String,
+        collaboration_mode: codex_protocol::config_types::ModeKind,
+        is_user_turn: bool,
+    ) {
+        let checkpoint = ContextCheckpoint {
+            turn_id,
+            items: self.history.items_arc(),
+            reference_context_item: self.history.reference_context_item(),
+            world_state_baseline: self.history.world_state_baseline(),
+            previous_turn_settings: self.previous_turn_settings.clone(),
+            retained_context: self.history.retained_context_arc(),
+            guardian_history: self.history.guardian_history_checkpoint(),
+            auto_compact_window: self.auto_compact_window,
+            token_info: self.history.token_info(),
+            latest_token_usage_record: self.latest_token_usage_record.clone(),
+            next_turn_is_first: self.next_turn_is_first,
+            collaboration_mode,
+            is_user_turn,
+        };
+        self.context_checkpoints.record(checkpoint);
+    }
+
+    pub(crate) fn find_context_checkpoint(&self, turn_id: &str) -> Option<ContextCheckpoint> {
+        self.context_checkpoints.find(turn_id).cloned()
+    }
+
+    pub(crate) fn restore_context_checkpoint(
+        &mut self,
+        before_turn_id: &str,
+    ) -> Option<ContextCheckpoint> {
+        let checkpoint = self.context_checkpoints.take_and_truncate(before_turn_id)?;
+        self.history.restore_from_checkpoint(&checkpoint);
+        self.previous_turn_settings = checkpoint.previous_turn_settings.clone();
+        self.auto_compact_window = checkpoint.auto_compact_window;
+        self.latest_token_usage_record = checkpoint.latest_token_usage_record.clone();
+        self.next_turn_is_first = checkpoint.next_turn_is_first;
+        self.additional_context = AdditionalContextStore::default();
+        self.current_time_reminder = CurrentTimeReminderState::default();
+        self.startup_prewarm = None;
+        Some(checkpoint)
+    }
+
+    pub(crate) fn replace_context_checkpoints(&mut self, checkpoints: Vec<ContextCheckpoint>) {
+        self.context_checkpoints.replace_all(checkpoints);
+    }
+
+    pub(crate) fn context_checkpoint_turn_ids(&self) -> Vec<String> {
+        self.context_checkpoints.turn_ids()
+    }
+
+    pub(crate) fn nth_checkpoint_turn_id_from_end(&self, num_turns: u32) -> Option<String> {
+        self.context_checkpoints.nth_turn_id_from_end(num_turns)
+    }
+
+    pub(crate) fn has_context_checkpoints(&self) -> bool {
+        !self.context_checkpoints.is_empty()
     }
 
     pub(crate) fn clone_history(&self) -> ContextManager {
