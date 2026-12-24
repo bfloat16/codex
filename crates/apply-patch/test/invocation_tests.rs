@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::unified_diff_from_chunks;
 use assert_matches::assert_matches;

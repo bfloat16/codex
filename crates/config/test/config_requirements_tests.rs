@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::AllowDenyRequirementToml;
 use crate::BrowserUseAccessApprovalLifetimeToml;

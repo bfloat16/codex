@@ -1,4 +1,3 @@
-
 use super::ssh_config_dependency_paths;
 use pretty_assertions::assert_eq;
 use std::fs;

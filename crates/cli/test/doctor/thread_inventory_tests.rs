@@ -1,4 +1,3 @@
-
 use super::*;
 use codex_history::RolloutLine;
 use codex_protocol::ThreadId;

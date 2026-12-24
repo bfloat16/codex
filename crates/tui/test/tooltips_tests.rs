@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::tooltips::announcement::parse_announcement_tip_toml;
 use pretty_assertions::assert_eq;
