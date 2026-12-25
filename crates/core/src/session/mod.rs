@@ -2661,6 +2661,7 @@ impl Session {
                 call_id: call_id.clone(),
                 tool_name: ToolName::plain("request_permissions"),
                 strict_auto_review: false,
+                force_user_approval: false,
                 approval_reason: None,
                 retry_reason: None,
                 network_approval_context: None,

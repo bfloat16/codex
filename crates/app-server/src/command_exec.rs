@@ -231,12 +231,24 @@ impl CommandExecManager {
         let ExecRequest {
             command,
             cwd,
-            env,
+            mut env,
+            network,
+            network_environment_id,
             expiration,
-            sandbox: _sandbox,
+            sandbox,
             arg0,
+            permission_profile,
+            windows_sandbox_policy_cwd,
+            windows_sandbox_workspace_roots,
             ..
         } = exec_request;
+        if let Some(network) = network.as_ref() {
+            network
+                .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
+                .map_err(|err| {
+                    internal_error(format!("failed to apply network proxy env: {err}"))
+                })?;
+        }
         // TODO(anp): Keep PathUri through the local command launch boundary.
         let cwd = cwd
             .to_abs_path()
@@ -267,7 +279,33 @@ impl CommandExecManager {
                 CommandExecSession::Active { control_tx },
             );
         }
-        let spawned = if tty {
+        let spawned = if sandbox == SandboxType::Mxc {
+            let sandbox_policy_cwd = windows_sandbox_policy_cwd
+                .to_abs_path()
+                .map_err(|err| invalid_request(format!("invalid sandbox policy cwd: {err}")))?;
+            let network_proxy_url = network.as_ref().map(|proxy| {
+                codex_sandboxing::resolve_network_proxy_url(&env, &[])
+                    .unwrap_or_else(|| format!("http://{}", proxy.http_addr()))
+            });
+            codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
+                command: &command,
+                cwd: cwd.as_path(),
+                env: &env,
+                arg0: &arg0,
+                sandbox,
+                windows_sandbox: None,
+                mxc_sandbox: Some(codex_sandboxing::MxcSandboxSpawnRequest {
+                    permission_profile: &permission_profile,
+                    sandbox_policy_cwd: sandbox_policy_cwd.as_path(),
+                    workspace_roots: &windows_sandbox_workspace_roots,
+                    network_proxy_url: network_proxy_url.as_deref(),
+                }),
+                tty,
+                stdin_open: stream_stdin,
+                inherited_fds: &[],
+            })
+            .await
+        } else if tty {
             codex_utils_pty::spawn_pty_process(
                 program,
                 args,

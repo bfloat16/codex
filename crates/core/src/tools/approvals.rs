@@ -57,6 +57,7 @@ pub(crate) struct ApprovalContext {
     pub(crate) call_id: String,
     pub(crate) tool_name: ToolName,
     pub(crate) strict_auto_review: bool,
+    pub(crate) force_user_approval: bool,
     pub(crate) approval_reason: Option<String>,
     pub(crate) retry_reason: Option<String>,
     pub(crate) network_approval_context: Option<NetworkApprovalContext>,
@@ -110,6 +111,7 @@ pub(crate) enum ApprovalAction {
         #[serde(skip_serializing)]
         changes: Arc<HashMap<PathBuf, FileChange>>,
         permissions_preapproved: bool,
+        constrained_to_writable_paths: bool,
     },
     McpToolCall {
         id: String,
@@ -501,15 +503,19 @@ impl Session {
         )
         .await
         {
-            Some(PermissionRequestDecision::Allow) => ApprovalResolution {
-                decision: ReviewDecision::Approved,
-                source: ApprovalResolutionSource::Hook,
-            },
+            Some(PermissionRequestDecision::Allow) if !ctx.force_user_approval => {
+                ApprovalResolution {
+                    decision: ReviewDecision::Approved,
+                    source: ApprovalResolutionSource::Hook,
+                }
+            }
             Some(PermissionRequestDecision::Deny { message }) => ApprovalResolution {
                 decision: ReviewDecision::denied(message),
                 source: ApprovalResolutionSource::Hook,
             },
-            None => self.request_reviewer_approval(action, &ctx).await,
+            Some(PermissionRequestDecision::Allow) | None => {
+                self.request_reviewer_approval(action, &ctx).await
+            }
         };
         // Network approvals record their final telemetry after validation and persistence.
         if !is_network_approval {
@@ -544,7 +550,9 @@ impl Session {
         action: ApprovalAction,
         ctx: &ApprovalContext,
     ) -> ApprovalResolution {
-        if let Some(decision) = self.request_guardian_approval(action.clone(), ctx).await {
+        if !ctx.force_user_approval
+            && let Some(decision) = self.request_guardian_approval(action.clone(), ctx).await
+        {
             ApprovalResolution {
                 decision,
                 source: ApprovalResolutionSource::Guardian,
@@ -684,6 +692,45 @@ impl Session {
                     .clone()
                     .or_else(|| ctx.approval_reason.clone())
                     .or_else(|| justification.clone());
+                if ctx.force_user_approval {
+                    // Bypass-immune safety check (e.g., file deletion): never
+                    // reuse session cache and never offer "Always allow".
+                    return self
+                        .request_command_approval(
+                            ctx.review_context.turn(),
+                            ExecApprovalKind::Command,
+                            ctx.call_id.clone(),
+                            /*approval_id*/ None,
+                            Some(environment_id.clone()),
+                            command.clone(),
+                            cwd.clone(),
+                            reason,
+                            ctx.network_approval_context.clone(),
+                            /*proposed_execpolicy_amendment*/ None,
+                            additional_permissions.clone(),
+                            Some(vec![
+                                ReviewDecision::Approved,
+                                ReviewDecision::denied("rejected by user"),
+                                ReviewDecision::Abort,
+                            ]),
+                        )
+                        .await;
+                }
+                let available_decisions = if proposed_execpolicy_amendment.is_none()
+                    && additional_permissions.is_none()
+                    && ctx.network_approval_context.is_none()
+                {
+                    // Ensure Manual Mode always offers Allow once, Always allow
+                    // (for session), and Reject even when a persistent prefix
+                    // rule cannot be derived.
+                    Some(vec![
+                        ReviewDecision::Approved,
+                        ReviewDecision::ApprovedForSession,
+                        ReviewDecision::Abort,
+                    ])
+                } else {
+                    None
+                };
                 let policy_fingerprint = ctx
                     .review_context
                     .environments()
@@ -709,7 +756,7 @@ impl Session {
                         ctx.network_approval_context.clone(),
                         proposed_execpolicy_amendment.clone(),
                         additional_permissions.clone(),
-                        /*available_decisions*/ None,
+                        available_decisions,
                     )
                     .await
                 })
@@ -763,23 +810,46 @@ impl Session {
                     Some(environment_id.clone()),
                     command.clone(),
                     cwd.clone().into(),
-                    /*reason*/ None,
+                    ctx.approval_reason.clone(),
                     /*network_approval_context*/ None,
                     /*proposed_execpolicy_amendment*/ None,
                     additional_permissions.clone(),
-                    Some(vec![ReviewDecision::Approved, ReviewDecision::Abort]),
+                    Some(if ctx.force_user_approval {
+                        vec![
+                            ReviewDecision::Approved,
+                            ReviewDecision::Denied,
+                            ReviewDecision::Abort,
+                        ]
+                    } else {
+                        vec![ReviewDecision::Approved, ReviewDecision::Abort]
+                    }),
                 )
                 .await
             }
             ApprovalAction::ApplyPatch {
+                environment_id,
                 changes,
                 permissions_preapproved,
+                constrained_to_writable_paths,
                 ..
             } => {
                 let reason = ctx
                     .retry_reason
                     .clone()
                     .or_else(|| ctx.approval_reason.clone());
+                if ctx.force_user_approval {
+                    // Bypass-immune safety check (e.g., file deletion): never
+                    // honor pre-approval or session cache.
+                    return self
+                        .request_patch_approval(
+                            ctx.review_context.turn(),
+                            ctx.call_id.clone(),
+                            changes.as_ref().clone(),
+                            reason,
+                            /*grant_root*/ None,
+                        )
+                        .await;
+                }
                 if *permissions_preapproved && reason.is_none() {
                     return ReviewDecision::Approved;
                 }
@@ -794,7 +864,20 @@ impl Session {
                         )
                         .await;
                 }
-                with_cached_approval(
+                // Only scope the blanket session-edits approval to patches strictly
+                // inside writable workspace roots; out-of-workspace or read-only
+                // carveout edits must be approved explicitly per file path.
+                let session_edits_key = ("apply_patch_all_edits", environment_id.as_str());
+                if *constrained_to_writable_paths {
+                    let store = self.services.tool_approvals.lock().await;
+                    if matches!(
+                        store.get(&session_edits_key),
+                        Some(ReviewDecision::ApprovedForSession)
+                    ) {
+                        return ReviewDecision::ApprovedForSession;
+                    }
+                }
+                let decision = with_cached_approval(
                     &self.services,
                     "apply_patch",
                     action.cache_keys(),
@@ -809,7 +892,14 @@ impl Session {
                         .await
                     },
                 )
-                .await
+                .await;
+                if *constrained_to_writable_paths
+                    && matches!(decision, ReviewDecision::ApprovedForSession)
+                {
+                    let mut store = self.services.tool_approvals.lock().await;
+                    store.put(session_edits_key, ReviewDecision::ApprovedForSession);
+                }
+                decision
             }
             ApprovalAction::McpToolCall { .. } => {
                 request_mcp_tool_user_approval(

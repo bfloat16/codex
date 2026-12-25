@@ -28,6 +28,14 @@ pub struct WindowsSandboxSpawnRequest<'a> {
     pub use_private_desktop: bool,
 }
 
+/// MXC-specific inputs for an executor-native MXC process spawn.
+pub struct MxcSandboxSpawnRequest<'a> {
+    pub permission_profile: &'a PermissionProfile,
+    pub sandbox_policy_cwd: &'a Path,
+    pub workspace_roots: &'a [AbsolutePathBuf],
+    pub network_proxy_url: Option<&'a str>,
+}
+
 /// Executor-native process launch request shared by local and exec-server execution.
 pub struct SpawnRequest<'a> {
     pub command: &'a [String],
@@ -36,6 +44,7 @@ pub struct SpawnRequest<'a> {
     pub arg0: &'a Option<String>,
     pub sandbox: SandboxType,
     pub windows_sandbox: Option<WindowsSandboxSpawnRequest<'a>>,
+    pub mxc_sandbox: Option<MxcSandboxSpawnRequest<'a>>,
     pub tty: bool,
     pub stdin_open: bool,
     pub inherited_fds: &'a [i32],
@@ -51,6 +60,25 @@ pub async fn spawn_process(request: SpawnRequest<'_>) -> Result<SpawnedProcess> 
             spawned
         }
     };
+
+    if request.sandbox == SandboxType::Mxc {
+        let mxc = request
+            .mxc_sandbox
+            .context("missing MXC sandbox spawn request")?;
+        let spec = codex_mxc_sandbox::MxcSpawnSpec {
+            command: request.command.to_vec(),
+            cwd: request.cwd.to_path_buf(),
+            sandbox_policy_cwd: mxc.sandbox_policy_cwd.to_path_buf(),
+            workspace_roots: mxc.workspace_roots.to_vec(),
+            permission_profile: mxc.permission_profile.clone(),
+            env: request.env.clone(),
+            timeout_ms: None,
+            tty: request.tty,
+            stdin_open: request.stdin_open,
+            network_proxy_url: mxc.network_proxy_url.map(str::to_owned),
+        };
+        return codex_mxc_sandbox::spawn_process(spec).map(finish_spawn);
+    }
 
     if request.sandbox == SandboxType::WindowsRestrictedToken {
         #[cfg(target_os = "windows")]

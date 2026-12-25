@@ -1251,6 +1251,9 @@ fn permissions_display(config: &Config) -> String {
                     AskForApproval::from(config.permissions.approval_policy.value()),
                     config.approvals_reviewer,
                 ) {
+                    (AskForApproval::UnlessTrusted, ApprovalsReviewer::User) => {
+                        "Manual Mode".to_string()
+                    }
                     (AskForApproval::OnRequest, ApprovalsReviewer::AutoReview) => {
                         "Approval For Me".to_string()
                     }
@@ -1281,6 +1284,7 @@ fn permissions_display(config: &Config) -> String {
             AskForApproval::from(config.permissions.approval_policy.value()),
             config.approvals_reviewer,
         ) {
+            (AskForApproval::UnlessTrusted, ApprovalsReviewer::User) => "Manual Mode".to_string(),
             (AskForApproval::OnRequest, ApprovalsReviewer::AutoReview) => {
                 "Approval For Me".to_string()
             }

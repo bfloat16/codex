@@ -1,5 +1,5 @@
 ---
-source: tui/src/app/tests.rs
+source: crates/tui/src/../test/app/tests.rs
 expression: rendered
 ---
   Would you like to make the following edits?
@@ -8,7 +8,7 @@ expression: rendered
   Destination: /tmp/project/visible-target.md
 
 › 1. Yes, proceed (y)
-  2. Yes, and don't ask again for these files (a)
+  2. Yes, allow all edits during this session (a)
   3. No, and tell Codex what to do differently (esc)
 
   Press enter to confirm or esc to cancel

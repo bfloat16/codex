@@ -355,6 +355,7 @@ pub struct ExecResponse {
 pub enum ProcessSandboxType {
     /// The process was explicitly started without a platform sandbox.
     None,
+    Mxc,
     MacosSeatbelt,
     LinuxSeccomp,
     WindowsRestrictedToken,

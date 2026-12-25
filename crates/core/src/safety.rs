@@ -40,6 +40,24 @@ pub fn assess_patch_safety(
         };
     }
 
+    // Strict read-only mode forbids all file writes and deletions outright,
+    // regardless of approval policy.
+    if crate::file_deletion::is_strict_read_only_policy(
+        permission_profile,
+        file_system_sandbox_policy,
+        context,
+    ) {
+        return SafetyCheck::Reject {
+            reason: PATCH_REJECTED_READ_ONLY_REASON.to_string(),
+        };
+    }
+
+    // File deletion always requires explicit human approval across all modes
+    // (Manual, Auto Approve, Bypass Permissions).
+    if !crate::file_deletion::patch_deletes_files(action).is_empty() {
+        return SafetyCheck::AskUser;
+    }
+
     match policy {
         AskForApproval::Never | AskForApproval::OnRequest | AskForApproval::Granular(_) => {
             // Continue to see if this can be auto-approved.
@@ -103,7 +121,7 @@ fn patch_rejection_reason(
     }
 }
 
-fn is_write_patch_constrained_to_writable_paths(
+pub(crate) fn is_write_patch_constrained_to_writable_paths(
     action: &ApplyPatchAction,
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
     context: &FileSystemSandboxPolicyContext<'_>,

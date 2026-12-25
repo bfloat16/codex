@@ -66,6 +66,7 @@ mod environment_selection;
 pub mod exec;
 pub mod exec_env;
 mod exec_policy;
+pub mod file_deletion;
 #[cfg(test)]
 #[path = "../test/git_info_tests.rs"]
 mod git_info_tests;

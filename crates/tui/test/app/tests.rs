@@ -3074,6 +3074,55 @@ async fn replayed_file_change_approval_recovers_snapshot_changes() {
 }
 
 #[tokio::test]
+async fn file_deletion_patch_approval_omits_always_allow_and_shows_warning() {
+    let (mut app, _app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    let thread_id = ThreadId::new();
+    let cwd = test_path_buf("/tmp/project").abs();
+    app.replay_thread_snapshot(
+        ThreadEventSnapshot {
+            session: Some(test_thread_session(thread_id, cwd.clone().into_path_buf())),
+            turns: vec![test_turn(
+                "turn-delete-approval",
+                TurnStatus::InProgress,
+                vec![ThreadItem::FileChange {
+                    id: "patch-delete-approval".to_string(),
+                    changes: vec![FileUpdateChange {
+                        path: "obsolete.md".to_string(),
+                        kind: PatchChangeKind::Delete,
+                        diff: "bye\n".to_string(),
+                    }],
+                    status: codex_app_server_protocol::PatchApplyStatus::InProgress,
+                }],
+            )],
+            events: vec![ThreadBufferedEvent::Request(Box::new(
+                ServerRequest::FileChangeRequestApproval {
+                    request_id: AppServerRequestId::Integer(12),
+                    params: FileChangeRequestApprovalParams {
+                        thread_id: thread_id.to_string(),
+                        turn_id: "turn-delete-approval".to_string(),
+                        item_id: "patch-delete-approval".to_string(),
+                        started_at_ms: 0,
+                        reason: Some(
+                            "File deletion requires explicit approval: deleting `obsolete.md`"
+                                .to_string(),
+                        ),
+                        grant_root: None,
+                    },
+                },
+            ))],
+            input_state: None,
+        },
+        /*resume_restored_queue*/ false,
+    );
+
+    let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 100).replace(
+        &cwd.join("obsolete.md").display().to_string(),
+        "/tmp/project/obsolete.md",
+    );
+    assert_app_snapshot!("file_deletion_patch_approval", rendered);
+}
+
+#[tokio::test]
 async fn inactive_thread_permissions_approval_preserves_file_system_permissions() {
     let app = make_test_app().await;
     let thread_id = ThreadId::new();

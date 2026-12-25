@@ -141,6 +141,7 @@ async fn zsh_fork_first_attempt_preserves_parent_sandbox_override() {
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         },
     );
     let direct_runtime = UnifiedExecRuntime::new(&manager, UnifiedExecShellMode::Direct);
@@ -166,6 +167,7 @@ async fn zsh_fork_first_attempt_preserves_additional_permissions_request() {
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         },
     );
     let zsh_fork_runtime = UnifiedExecRuntime::new(&manager, zsh_fork_mode());

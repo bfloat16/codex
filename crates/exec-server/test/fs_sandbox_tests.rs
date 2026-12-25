@@ -183,18 +183,20 @@ fn sandbox_exec_request_carries_helper_env() {
     };
     #[cfg(windows)]
     let sandbox_context = {
-        let error = runner
-            .sandbox_exec_request(
-                &permission_profile,
-                &sandbox_cwd,
-                std::slice::from_ref(&sandbox_cwd.native),
-                &sandbox_context,
-            )
-            .expect_err("disabled Windows sandbox must not run the helper unsandboxed");
-        assert_eq!(
-            error.message,
-            "filesystem sandbox cannot be enforced on this executor"
-        );
+        if codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false).is_none() {
+            let error = runner
+                .sandbox_exec_request(
+                    &permission_profile,
+                    &sandbox_cwd,
+                    std::slice::from_ref(&sandbox_cwd.native),
+                    &sandbox_context,
+                )
+                .expect_err("disabled Windows sandbox must not run the helper unsandboxed");
+            assert_eq!(
+                error.message,
+                "filesystem sandbox cannot be enforced on this executor"
+            );
+        }
         crate::FileSystemSandboxContext {
             windows_sandbox_level:
                 codex_protocol::config_types::WindowsSandboxLevel::RestrictedToken,

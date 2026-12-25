@@ -165,6 +165,10 @@ pub(crate) enum ExecApprovalRequirement {
         /// Proposed execpolicy amendment to skip future approvals for similar commands
         /// See core/src/exec_policy.rs for more details on how proposed_execpolicy_amendment is determined.
         proposed_execpolicy_amendment: Option<ExecPolicyAmendment>,
+        /// When true, bypasses `AskForApproval::Never`, session caches, and
+        /// Guardian auto-review so the human user must explicitly approve
+        /// (e.g., file deletion safety checks).
+        force_user_approval: bool,
     },
     /// Execution forbidden for this tool call.
     Forbidden { reason: String },
@@ -220,6 +224,7 @@ pub(crate) fn default_exec_approval_requirement(
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         }
     } else {
         ExecApprovalRequirement::Skip {

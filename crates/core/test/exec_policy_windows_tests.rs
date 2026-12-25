@@ -136,9 +136,15 @@ fn read_only_windows_sandbox_prompts_before_unmatched_on_request_command() {
 #[test]
 fn read_only_windows_policy_without_sandbox_backend_still_requires_approval() {
     let command = vec!["cmd.exe".to_string(), "/c".to_string(), "dir".to_string()];
+    let expected =
+        if codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false).is_some() {
+            Decision::Allow
+        } else {
+            Decision::Forbidden
+        };
 
     assert_eq!(
-        Decision::Forbidden,
+        expected,
         render_decision_for_unmatched_command(
             &command,
             UnmatchedCommandContext {
@@ -149,7 +155,6 @@ fn read_only_windows_policy_without_sandbox_backend_still_requires_approval() {
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
         ),
-        "command is forbidden because approval policy is never and there is no Windows sandbox to rely on"
     );
 }
 
@@ -176,9 +181,15 @@ fn writable_windows_policy_without_sandbox_backend_still_requires_approval() {
         &file_system_sandbox_policy,
         NetworkSandboxPolicy::Restricted,
     );
+    let expected =
+        if codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false).is_some() {
+            Decision::Allow
+        } else {
+            Decision::Forbidden
+        };
 
     assert_eq!(
-        Decision::Forbidden,
+        expected,
         render_decision_for_unmatched_command(
             &command,
             UnmatchedCommandContext {
@@ -194,12 +205,6 @@ fn writable_windows_policy_without_sandbox_backend_still_requires_approval() {
 
 #[tokio::test]
 async fn unmatched_dangerous_powershell_inner_commands_require_approval() {
-    let inner_command = vec![
-        "Remove-Item".to_string(),
-        "test".to_string(),
-        "-Force".to_string(),
-    ];
-
     assert_exec_approval_requirement_for_command(
         ExecApprovalRequirementScenario {
             policy_src: None,
@@ -215,8 +220,9 @@ async fn unmatched_dangerous_powershell_inner_commands_require_approval() {
             prefix_rule: None,
         },
         ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(inner_command)),
+            reason: Some("File deletion requires explicit approval (`Remove-Item`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
     )
     .await;

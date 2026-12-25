@@ -82,18 +82,15 @@ impl ChatWidget {
             );
             return;
         };
-        let mut items = vec![
-            self.builtin_permission_mode_selection_item(
-                &discovery,
-                default,
-                ":workspace",
-                default
-                    .description
-                    .replace(" (Identical to Agent mode)", ""),
-                AskForApproval::from(default.approval),
-                ApprovalsReviewer::User,
-            ),
-        ];
+        let mut items = vec![self.builtin_permission_mode_selection_item(
+            &discovery,
+            default,
+            ":workspace",
+            "Manual mode. Every command, file edit, and tool call prompts for approval (allow once, always allow, or reject)."
+                .to_string(),
+            AskForApproval::UnlessTrusted,
+            ApprovalsReviewer::User,
+        )];
         if self.config.features.enabled(Feature::GuardianApproval) {
             items.push(self.builtin_permission_mode_selection_item(
                 &discovery,
@@ -183,7 +180,7 @@ impl ChatWidget {
     ) -> SelectionItem {
         let label = match (preset.id, approvals_reviewer) {
             ("auto", ApprovalsReviewer::AutoReview) => APPROVE_FOR_ME_LABEL,
-            ("auto", ApprovalsReviewer::User) => ASK_FOR_APPROVAL_LABEL,
+            ("auto", ApprovalsReviewer::User) => "Manual Mode",
             _ => preset.label,
         };
         let active_profile_id = self

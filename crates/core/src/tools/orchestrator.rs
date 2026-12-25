@@ -171,6 +171,7 @@ impl ToolOrchestrator {
             environment.permission_profile_with_workspace_roots()
         };
         let file_system_sandbox_policy = permissions.file_system_sandbox_policy();
+        let strict_read_only = crate::file_deletion::is_strict_read_only_profile(&permissions);
         let requirement = tool.exec_approval_requirement(req).unwrap_or_else(|| {
             default_exec_approval_requirement(approval_policy, &file_system_sandbox_policy)
         });
@@ -188,6 +189,7 @@ impl ToolOrchestrator {
                         call_id: tool_ctx.call_id.clone(),
                         tool_name: tool_ctx.tool_name.clone(),
                         strict_auto_review,
+                        force_user_approval: false,
                         approval_reason: None,
                         retry_reason: None,
                         network_approval_context: None,
@@ -209,7 +211,11 @@ impl ToolOrchestrator {
             ExecApprovalRequirement::Forbidden { reason } => {
                 return Err(ToolError::Rejected(reason.clone()));
             }
-            ExecApprovalRequirement::NeedsApproval { reason, .. } => {
+            ExecApprovalRequirement::NeedsApproval {
+                reason,
+                force_user_approval,
+                ..
+            } => {
                 let action = tool
                     .approval_action(req, &tool_ctx.call_id)
                     .map_err(|err| {
@@ -221,6 +227,7 @@ impl ToolOrchestrator {
                     call_id: tool_ctx.call_id.clone(),
                     tool_name: tool_ctx.tool_name.clone(),
                     strict_auto_review,
+                    force_user_approval: *force_user_approval,
                     approval_reason: reason.clone(),
                     retry_reason: None,
                     network_approval_context: None,
@@ -234,8 +241,10 @@ impl ToolOrchestrator {
         }
 
         // 2) First attempt under the selected sandbox.
-        let unsandboxed_allowed =
-            !owner_network_policy && unsandboxed_execution_allowed(&file_system_sandbox_policy);
+        // Strict read-only mode never bypasses or escalates out of the sandbox.
+        let unsandboxed_allowed = !strict_read_only
+            && !owner_network_policy
+            && unsandboxed_execution_allowed(&file_system_sandbox_policy);
         let sandbox_override = if unsandboxed_allowed {
             sandbox_override_for_first_attempt(
                 tool.sandbox_permissions(req),
@@ -413,10 +422,14 @@ impl ToolOrchestrator {
                     && tool.should_bypass_approval(approval_policy, already_approved)
                     && network_approval_context.is_none();
                 if !bypass_retry_approval {
-                    let approval_reason = match &requirement {
-                        ExecApprovalRequirement::NeedsApproval { reason, .. } => reason.clone(),
+                    let (approval_reason, force_user_approval) = match &requirement {
+                        ExecApprovalRequirement::NeedsApproval {
+                            reason,
+                            force_user_approval,
+                            ..
+                        } => (reason.clone(), *force_user_approval),
                         ExecApprovalRequirement::Skip { .. }
-                        | ExecApprovalRequirement::Forbidden { .. } => None,
+                        | ExecApprovalRequirement::Forbidden { .. } => (None, false),
                     };
                     let action = tool
                         .approval_action(req, &tool_ctx.call_id)
@@ -429,6 +442,7 @@ impl ToolOrchestrator {
                         call_id: tool_ctx.call_id.clone(),
                         tool_name: tool_ctx.tool_name.clone(),
                         strict_auto_review,
+                        force_user_approval,
                         approval_reason,
                         retry_reason: Some(retry_reason),
                         network_approval_context: network_approval_context.clone(),

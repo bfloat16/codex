@@ -104,6 +104,7 @@ fn restricted_sandbox_requires_exec_approval_on_request() {
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         }
     );
 }
@@ -147,6 +148,7 @@ fn default_exec_approval_requirement_keeps_prompt_when_granular_allows_sandbox_a
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         }
     );
 }
@@ -189,6 +191,7 @@ fn approved_default_permission_request_bypasses_first_sandbox_attempt() {
             &ExecApprovalRequirement::NeedsApproval {
                 reason: None,
                 proposed_execpolicy_amendment: None,
+                force_user_approval: false,
             },
             &FileSystemSandboxPolicy::default(),
         ),

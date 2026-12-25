@@ -602,6 +602,7 @@ async fn execute_verified_patch(
         exec_approval_requirement: apply.exec_approval_requirement,
         additional_permissions: effective_additional_permissions.additional_permissions,
         permissions_preapproved: effective_additional_permissions.permissions_preapproved,
+        constrained_to_writable_paths: apply.constrained_to_writable_paths,
     };
     let mut orchestrator = ToolOrchestrator::new();
     let mut runtime = ApplyPatchRuntime::new();

@@ -787,6 +787,7 @@ impl NetworkApprovalService {
             call_id: approval_call_id,
             tool_name: telemetry_tool_name.clone(),
             strict_auto_review,
+            force_user_approval: false,
             approval_reason: Some(prompt_reason),
             retry_reason: Some(policy_denial_message.clone()),
             network_approval_context: Some(network_approval_context.clone()),

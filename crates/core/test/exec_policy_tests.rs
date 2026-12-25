@@ -772,6 +772,7 @@ async fn heredoc_script_stays_in_sandbox_despite_inner_allow_rule() {
                 "-lc".to_string(),
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -799,6 +800,7 @@ async fn proposes_full_command_amendment_for_heredoc_prompts() {
                 "-lc".to_string(),
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -830,6 +832,7 @@ async fn heredoc_prompt_replaces_unrelated_requested_prefix_with_full_command() 
                 "-lc".to_string(),
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -857,6 +860,7 @@ async fn heredoc_prompt_replaces_inner_requested_prefix_with_full_command() {
                 "-lc".to_string(),
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -918,6 +922,7 @@ hello world
 EOF"#
                     .to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -951,6 +956,7 @@ hello world
 EOF"#
                     .to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -999,8 +1005,9 @@ async fn exec_approval_requirement_prefers_execpolicy_match() {
             prefix_rule: None,
         },
         ExecApprovalRequirement::NeedsApproval {
-            reason: Some("`rm` requires approval by policy".to_string()),
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
             proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
     )
     .await;
@@ -1018,6 +1025,7 @@ async fn git_status_obeys_approval_policy_and_explicit_rules() {
             ExecApprovalRequirement::NeedsApproval {
                 reason: None,
                 proposed_execpolicy_amendment: amendment.clone(),
+                force_user_approval: false,
             },
         ),
         (
@@ -1026,6 +1034,7 @@ async fn git_status_obeys_approval_policy_and_explicit_rules() {
             ExecApprovalRequirement::NeedsApproval {
                 reason: None,
                 proposed_execpolicy_amendment: amendment,
+                force_user_approval: false,
             },
         ),
         (
@@ -1110,6 +1119,7 @@ prefix_rule(pattern=["git"], decision="prompt")
                 disallowed_git_path,
                 "status".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1136,6 +1146,7 @@ async fn requested_prefix_rule_can_approve_absolute_path_commands() {
                 "cargo".to_string(),
                 "install".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1145,8 +1156,8 @@ async fn requested_prefix_rule_can_approve_absolute_path_commands() {
 async fn exec_approval_requirement_respects_approval_policy() {
     assert_exec_approval_requirement_for_command(
         ExecApprovalRequirementScenario {
-            policy_src: Some(r#"prefix_rule(pattern=["rm"], decision="prompt")"#.to_string()),
-            command: vec!["rm".to_string()],
+            policy_src: Some(r#"prefix_rule(pattern=["cargo"], decision="prompt")"#.to_string()),
+            command: vec!["cargo".to_string()],
             approval_policy: AskForApproval::Never,
             permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
@@ -1341,6 +1352,7 @@ async fn exec_approval_requirement_prompts_for_inline_additional_permissions_und
                 "touch".to_string(),
                 "requested-dir/requested-but-unused.txt".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1363,6 +1375,7 @@ async fn exec_approval_requirement_prompts_for_known_safe_escalation_under_on_re
                 "echo".to_string(),
                 "hello".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1515,7 +1528,7 @@ async fn forced_rm_preserves_rule_rejection_when_granular_rules_are_disabled() {
     assert_eq!(
         requirement,
         ExecApprovalRequirement::Forbidden {
-            reason: REJECT_RULES_APPROVAL_REASON.to_string(),
+            reason: "file deletion is blocked in read-only mode".to_string(),
         }
     );
 }
@@ -1542,7 +1555,8 @@ async fn exec_approval_requirement_falls_back_to_heuristics() {
         requirement,
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command))
+            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            force_user_approval: false,
         }
     );
 }
@@ -1570,6 +1584,7 @@ async fn empty_bash_lc_script_falls_back_to_original_command() {
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            force_user_approval: false,
         }
     );
 }
@@ -1601,6 +1616,7 @@ async fn whitespace_bash_lc_script_falls_back_to_original_command() {
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            force_user_approval: false,
         }
     );
 }
@@ -1635,6 +1651,7 @@ async fn request_rule_uses_prefix_rule() {
                 "cargo".to_string(),
                 "install".to_string(),
             ])),
+            force_user_approval: false,
         }
     );
 }
@@ -1664,12 +1681,9 @@ async fn request_rule_falls_back_when_prefix_rule_does_not_approve_all_commands(
     assert_eq!(
         requirement,
         ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-                "rm".to_string(),
-                "-rf".to_string(),
-                "/tmp/codex".to_string(),
-            ])),
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         }
     );
 }
@@ -1705,7 +1719,8 @@ async fn heuristics_apply_when_other_commands_match_policy() {
             reason: None,
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
                 "orange".to_string()
-            ]))
+            ])),
+            force_user_approval: false,
         }
     );
 }
@@ -1777,6 +1792,7 @@ async fn proposed_execpolicy_amendment_is_present_for_single_command_without_pol
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1803,6 +1819,7 @@ async fn proposed_execpolicy_amendment_is_present_for_multi_command_scripts() {
                 "cargo".to_string(),
                 "build".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1831,6 +1848,7 @@ async fn proposed_execpolicy_amendment_uses_first_no_match_in_multi_command_scri
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
                 "apple".to_string(),
             ])),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1852,6 +1870,7 @@ async fn proposed_execpolicy_amendment_is_present_for_default_restricted_approva
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            force_user_approval: false,
         },
     )
     .await;
@@ -1904,6 +1923,7 @@ prefix_rule(pattern=["cat"], decision="allow")
                     "-o".to_string(),
                     "setup.sh".to_string(),
                 ])),
+                force_user_approval: false,
             },
         ),
         (
@@ -2118,8 +2138,9 @@ async fn dangerous_rm_rf_requires_approval_in_danger_full_access() {
             prefix_rule: None,
         },
         ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
     )
     .await;
@@ -2143,8 +2164,9 @@ async fn dangerous_rm_rf_in_shell_loop_requires_approval_in_danger_full_access()
             prefix_rule: None,
         },
         ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(command)),
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
     )
     .await;
@@ -2159,14 +2181,10 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
     let policy = ExecPolicyManager::new(Arc::new(Policy::empty()));
     let permissions = SandboxPermissions::UseDefault;
     let dangerous_command = vec_str(&["rm", "-rf", "/important/data"]);
+    // Strict read-only forbids file deletion outright.
     assert_eq!(
-        ExecApprovalRequirement::NeedsApproval {
-            reason: None,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec_str(&[
-                "rm",
-                "-rf",
-                "/important/data",
-            ]))),
+        ExecApprovalRequirement::Forbidden {
+            reason: "file deletion is blocked in read-only mode".to_string(),
         },
         policy
             .create_exec_approval_requirement_for_command(ExecApprovalRequest {
@@ -2180,22 +2198,20 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
                 allow_prefix_rules: AllowPrefixRules::Honor,
             })
             .await,
-        r#"On all platforms, a forbidden command should require approval
-            (unless AskForApproval::Never is specified)."#
     );
 
-    // A dangerous command should be forbidden if the user has specified
-    // AskForApproval::Never.
+    // Writable modes always force human user approval on file deletion, even under Never.
     assert_eq!(
-        ExecApprovalRequirement::Forbidden {
-            reason: "`rm -rf /important/data` rejected: rm -f style commands are not permitted. Use a safer approach"
-                .to_string(),
+        ExecApprovalRequirement::NeedsApproval {
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
         policy
             .create_exec_approval_requirement_for_command(ExecApprovalRequest {
                 command: &dangerous_command,
                 approval_policy: AskForApproval::Never,
-                permission_profile: PermissionProfile::read_only(),
+                permission_profile: PermissionProfile::workspace_write(),
                 environment_policy: None,
                 windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: permissions,
@@ -2203,8 +2219,6 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
                 allow_prefix_rules: AllowPrefixRules::Honor,
             })
             .await,
-        r#"On all platforms, a forbidden command should require approval
-            (unless AskForApproval::Never is specified)."#
     );
 }
 
@@ -2238,6 +2252,7 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
             ExecApprovalRequirement::NeedsApproval {
                 reason: None,
                 proposed_execpolicy_amendment: expected_amendment.clone(),
+                force_user_approval: false,
             },
         )
     } else {
@@ -2281,9 +2296,10 @@ async fn dangerous_command_forbidden_when_sandbox_is_explicitly_disabled() {
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
-        ExecApprovalRequirement::Forbidden {
-            reason: "`rm -rf /tmp/nonexistent` rejected: rm -f style commands are not permitted. Use a safer approach"
-                .to_string(),
+        ExecApprovalRequirement::NeedsApproval {
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
     )
     .await;
@@ -2303,8 +2319,10 @@ async fn dangerous_command_forbidden_in_external_sandbox_when_policy_matches() {
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
-        ExecApprovalRequirement::Forbidden {
-            reason: "approval required by policy, but AskForApproval is set to Never".to_string(),
+        ExecApprovalRequirement::NeedsApproval {
+            reason: Some("File deletion requires explicit approval (`rm`).".to_string()),
+            proposed_execpolicy_amendment: None,
+            force_user_approval: true,
         },
     )
     .await;

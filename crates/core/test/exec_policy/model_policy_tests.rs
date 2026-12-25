@@ -153,6 +153,7 @@ async fn cyber_policy_requires_approval_for_broad_wrapped_and_resolved_prefixes(
             ExecApprovalRequirement::NeedsApproval {
                 reason: None,
                 proposed_execpolicy_amendment: None,
+                force_user_approval: false,
             },
             "command {command:?} must not inherit a saved prefix approval",
         );
@@ -185,6 +186,7 @@ async fn cyber_policy_keeps_heuristically_safe_commands_inside_the_sandbox() {
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         },
     );
 

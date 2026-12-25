@@ -49,8 +49,20 @@ async fn prepare_apply_patch_uses_action_policy_before_turn_policy() {
     let path = tmp.path().join("outside.txt");
     let path_uri = PathUri::from_host_native_path(&path).expect("absolute test path");
     let action = ApplyPatchAction::new_add_for_test(&path_uri, "hello".to_string());
-    let permission_profile = PermissionProfile::read_only();
-    let file_system_policy = permission_profile.file_system_sandbox_policy();
+    let file_system_policy = FileSystemSandboxPolicy::restricted(vec![
+        codex_protocol::permissions::FileSystemSandboxEntry::new(
+            codex_protocol::permissions::FileSystemPath::Special {
+                value: codex_protocol::permissions::FileSystemSpecialPath::project_roots(
+                    /*subpath*/ None,
+                ),
+            },
+            codex_protocol::permissions::FileSystemAccessMode::Write,
+        ),
+    ]);
+    let permission_profile = PermissionProfile::from_runtime_permissions(
+        &file_system_policy,
+        codex_protocol::permissions::NetworkSandboxPolicy::Restricted,
+    );
     let mut environment = step
         .environments
         .primary()

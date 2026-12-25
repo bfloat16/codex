@@ -8,7 +8,7 @@ use tracing::warn;
 const EXIT_CODE_SIGNAL_BASE: i32 = 128;
 const OUTPUT_SNIPPET_MAX_CHARS: usize = 512;
 
-const SANDBOX_DENIED_KEYWORDS: [(FileSystemSandboxViolationReason, &str); 7] = [
+const SANDBOX_DENIED_KEYWORDS: [(FileSystemSandboxViolationReason, &str); 8] = [
     (
         FileSystemSandboxViolationReason::OperationNotPermitted,
         "operation not permitted",
@@ -16,6 +16,10 @@ const SANDBOX_DENIED_KEYWORDS: [(FileSystemSandboxViolationReason, &str); 7] = [
     (
         FileSystemSandboxViolationReason::PermissionDenied,
         "permission denied",
+    ),
+    (
+        FileSystemSandboxViolationReason::PermissionDenied,
+        "access is denied",
     ),
     (
         FileSystemSandboxViolationReason::ReadOnlyFileSystem,
@@ -48,6 +52,7 @@ pub enum SandboxViolationEvent {
 pub enum SandboxViolationBackend {
     LinuxSandbox,
     ManagedNetworkProxy,
+    Mxc,
     Seatbelt,
     WindowsSandbox,
 }
@@ -57,6 +62,7 @@ impl SandboxViolationBackend {
         match self {
             Self::LinuxSandbox => "linux_sandbox",
             Self::ManagedNetworkProxy => "managed_network_proxy",
+            Self::Mxc => "mxc",
             Self::Seatbelt => "seatbelt",
             Self::WindowsSandbox => "windows_sandbox",
         }
@@ -140,6 +146,7 @@ fn classify_filesystem_sandbox_violation(
     }
     let backend = match sandbox_type {
         SandboxType::None => return None,
+        SandboxType::Mxc => SandboxViolationBackend::Mxc,
         SandboxType::MacosSeatbelt => SandboxViolationBackend::Seatbelt,
         SandboxType::LinuxSeccomp => SandboxViolationBackend::LinuxSandbox,
         SandboxType::WindowsRestrictedToken => SandboxViolationBackend::WindowsSandbox,

@@ -258,6 +258,12 @@ impl ApprovalOverlay {
                             format!("Would you like to send input to terminal {process_id}?")
                         },
                     )
+                } else if request
+                    .reason
+                    .as_deref()
+                    .is_some_and(is_file_deletion_reason)
+                {
+                    "Would you like to delete files with the following command?".to_string()
                 } else {
                     request.network_approval_context.as_ref().map_or_else(
                         || "Would you like to run the following command?".to_string(),
@@ -283,10 +289,18 @@ impl ApprovalOverlay {
                 permissions_options(approval_keymap),
                 "Would you like to grant these permissions?".to_string(),
             ),
-            ApprovalRequest::ApplyPatch(_) => (
-                patch_options(approval_keymap),
-                "Would you like to make the following edits?".to_string(),
-            ),
+            ApprovalRequest::ApplyPatch(request) => {
+                let deletes_files = request
+                    .changes
+                    .values()
+                    .any(|change| matches!(change, FileChange::Delete { .. }));
+                let title = if deletes_files {
+                    "Would you like to apply the following file deletions?".to_string()
+                } else {
+                    "Would you like to make the following edits?".to_string()
+                };
+                (patch_options(deletes_files, approval_keymap), title)
+            }
             ApprovalRequest::McpElicitation(request) => (
                 elicitation_options(approval_keymap),
                 format!("{} needs your approval.", request.server_name),
@@ -694,7 +708,14 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
                 header.push(Line::from(""));
             }
             if let Some(reason) = &request.reason {
-                header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
+                if is_file_deletion_reason(reason) {
+                    header.push(Line::from(vec![
+                        "Warning: ".yellow().bold(),
+                        reason.clone().yellow(),
+                    ]));
+                } else {
+                    header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
+                }
                 header.push(Line::from(""));
             }
             if let Some(additional_permissions) = &request.additional_permissions
@@ -738,7 +759,14 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
                 header.push(Line::from(""));
             }
             if let Some(reason) = &request.reason {
-                header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
+                if is_file_deletion_reason(reason) {
+                    header.push(Line::from(vec![
+                        "Warning: ".yellow().bold(),
+                        reason.clone().yellow(),
+                    ]));
+                } else {
+                    header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
+                }
                 header.push(Line::from(""));
             }
             if let Some(rule_line) = format_requested_permissions_rule(&request.permissions) {
@@ -997,7 +1025,33 @@ fn path_label(base: &str, subpath: &Option<LegacyAppPathString>) -> String {
     }
 }
 
-fn patch_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
+fn is_file_deletion_reason(reason: &str) -> bool {
+    reason.starts_with("File deletion requires explicit approval")
+}
+
+fn patch_options(deletes_files: bool, keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
+    if deletes_files {
+        // File deletion never offers "Always allow", aligned with Claude Code's
+        // bypass-immune safety checks.
+        return vec![
+            ApprovalOption {
+                label: "Yes, proceed".to_string(),
+                decision: ApprovalDecision::FileChange(FileChangeApprovalDecision::Accept),
+                shortcuts: keymap.approve.clone(),
+            },
+            ApprovalOption {
+                label: "No, continue without deleting".to_string(),
+                decision: ApprovalDecision::FileChange(FileChangeApprovalDecision::Decline),
+                shortcuts: keymap.deny.clone(),
+            },
+            ApprovalOption {
+                label: "No, and tell Codex what to do differently".to_string(),
+                decision: ApprovalDecision::FileChange(FileChangeApprovalDecision::Cancel),
+                shortcuts: keymap.decline.clone(),
+            },
+        ];
+    }
+
     vec![
         ApprovalOption {
             label: "Yes, proceed".to_string(),
@@ -1005,7 +1059,7 @@ fn patch_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
             shortcuts: keymap.approve.clone(),
         },
         ApprovalOption {
-            label: "Yes, and don't ask again for these files".to_string(),
+            label: "Yes, allow all edits during this session".to_string(),
             decision: ApprovalDecision::FileChange(FileChangeApprovalDecision::AcceptForSession),
             shortcuts: keymap.approve_for_session.clone(),
         },

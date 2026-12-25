@@ -473,6 +473,31 @@ async fn managed_network_honors_windows_sandbox_level(windows_sandbox_level: Win
     )
     .await;
 
+    if codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+        == Some(codex_sandboxing::SandboxType::Mxc)
+    {
+        let mut prepared = prepared.expect("managed networking is handled directly by MXC");
+        assert_eq!(prepared.sandbox, codex_sandboxing::SandboxType::Mxc);
+        let spawn = prepared
+            .mxc_sandbox_spawn_request()
+            .expect("MXC sandbox spawn request");
+        assert!(
+            spawn
+                .network_proxy_url
+                .is_some_and(|url| url.starts_with("http://")),
+            "expected managed HTTP proxy URL on MXC spawn request, got {:?}",
+            spawn.network_proxy_url
+        );
+        prepared
+            .network_proxy_handle
+            .take()
+            .expect("running executor proxy")
+            .shutdown()
+            .await
+            .expect("shut down executor proxy");
+        return;
+    }
+
     if windows_sandbox_level == WindowsSandboxLevel::RestrictedToken {
         let error = prepared
             .err()

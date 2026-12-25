@@ -22,6 +22,17 @@ pub(super) fn build_header(request: &ApplyPatchApprovalRequest) -> Box<dyn Rende
         header.push(Line::from(""));
     }
 
+    let deletes_files = request
+        .changes
+        .values()
+        .any(|change| matches!(change, FileChange::Delete { .. }));
+    if deletes_files {
+        header.push(Line::from(vec![
+            "Warning: ".yellow().bold(),
+            "This action deletes files and always requires explicit approval.".yellow(),
+        ]));
+    }
+
     let description = request
         .reason
         .as_deref()

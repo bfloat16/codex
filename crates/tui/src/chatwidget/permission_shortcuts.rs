@@ -61,9 +61,6 @@ impl ChatWidget {
             if !matches!(preset.id, "read-only" | "auto" | "full-access") {
                 continue;
             }
-            if !cfg!(target_os = "windows") && preset.id == "read-only" {
-                continue;
-            }
             for reviewer in [ApprovalsReviewer::User, ApprovalsReviewer::AutoReview] {
                 if reviewer == ApprovalsReviewer::AutoReview
                     && (preset.id != "auto"
@@ -71,7 +68,14 @@ impl ChatWidget {
                 {
                     continue;
                 }
-                let approval = AskForApproval::from(preset.approval);
+                // Manual mode (`auto` + `User`) prompts for every action
+                // (`UnlessTrusted`); Auto Approve (`auto` + `AutoReview`)
+                // routes approvals to the Guardian model (`OnRequest`).
+                let approval = if preset.id == "auto" && reviewer == ApprovalsReviewer::User {
+                    AskForApproval::UnlessTrusted
+                } else {
+                    AskForApproval::from(preset.approval)
+                };
                 let requirements = self.config.config_layer_stack.requirements();
                 if self
                     .permission_mode_disabled_reason(&preset, approval)
@@ -85,8 +89,11 @@ impl ChatWidget {
                 #[cfg(target_os = "windows")]
                 if preset.id == "auto"
                     && reviewer == ApprovalsReviewer::User
-                    && (crate::windows_sandbox::level_from_config(&self.config)
-                        == WindowsSandboxLevel::Disabled
+                    && (codex_sandboxing::get_platform_sandbox(
+                        crate::windows_sandbox::level_from_config(&self.config)
+                            != WindowsSandboxLevel::Disabled,
+                    )
+                    .is_none()
                         || self.world_writable_warning_details().is_some())
                 {
                     continue;
@@ -95,17 +102,19 @@ impl ChatWidget {
                     && self.config.approvals_reviewer == reviewer
                     && active_profile.as_ref().map_or_else(
                         || {
+                            let mut preset_for_match = preset.clone();
+                            preset_for_match.approval = approval.to_core();
                             Self::preset_matches_current(
                                 current_approval,
                                 self.config.permissions.permission_profile(),
                                 self.config.cwd.as_path(),
-                                &preset,
+                                &preset_for_match,
                             )
                         },
                         |active| active.id == preset.active_permission_profile.id,
                     );
                 let label = match (preset.id, reviewer) {
-                    ("auto", ApprovalsReviewer::User) => ASK_FOR_APPROVAL_LABEL,
+                    ("auto", ApprovalsReviewer::User) => "Manual Mode",
                     ("auto", ApprovalsReviewer::AutoReview) => APPROVE_FOR_ME_LABEL,
                     _ => preset.label,
                 };
@@ -185,7 +194,11 @@ impl ChatWidget {
         }
         let current = choices.iter().position(|(current, _)| *current);
         let Some(current) = current else {
-            self.cycle_collaboration_mode_preserving_model();
+            if let Some((_, selection)) = choices.first() {
+                self.apply_permission_shortcut_selection(selection.clone());
+            } else {
+                self.cycle_collaboration_mode_preserving_model();
+            }
             return true;
         };
         if let Some((_, selection)) = choices.get(current + 1) {

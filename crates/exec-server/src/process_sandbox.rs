@@ -46,6 +46,14 @@ pub(crate) struct PreparedExecRequest {
     pub(crate) sandbox: SandboxType,
     pub(crate) network_proxy_handle: Option<NetworkProxyHandle>,
     windows_sandbox: Option<PreparedWindowsSandboxRequest>,
+    mxc_sandbox: Option<PreparedMxcSandboxRequest>,
+}
+
+struct PreparedMxcSandboxRequest {
+    permission_profile: PermissionProfile,
+    sandbox_policy_cwd: AbsolutePathBuf,
+    workspace_roots: Vec<AbsolutePathBuf>,
+    network_proxy_url: Option<String>,
 }
 
 struct PreparedWindowsSandboxRequest {
@@ -72,6 +80,19 @@ impl PreparedExecRequest {
                 proxy_settings_mode: request.proxy_settings_mode,
                 filesystem_overrides: request.filesystem_overrides.as_ref(),
                 use_private_desktop: request.use_private_desktop,
+            })
+    }
+
+    pub(crate) fn mxc_sandbox_spawn_request(
+        &self,
+    ) -> Option<codex_sandboxing::MxcSandboxSpawnRequest<'_>> {
+        self.mxc_sandbox
+            .as_ref()
+            .map(|request| codex_sandboxing::MxcSandboxSpawnRequest {
+                permission_profile: &request.permission_profile,
+                sandbox_policy_cwd: request.sandbox_policy_cwd.as_path(),
+                workspace_roots: &request.workspace_roots,
+                network_proxy_url: request.network_proxy_url.as_deref(),
             })
     }
 }
@@ -119,6 +140,7 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
             sandbox: SandboxType::None,
             network_proxy_handle,
             windows_sandbox: None,
+            mxc_sandbox: None,
         });
     };
     let windows_sandbox_proxy_settings_mode = sandbox_context
@@ -232,7 +254,7 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
                 args,
                 cwd: params.cwd.clone(),
                 env,
-                managed_network,
+                managed_network: managed_network.clone(),
                 additional_permissions: None,
             },
             permissions: &permissions,
@@ -247,16 +269,45 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
             windows_sandbox_private_desktop: sandbox_context.windows_sandbox_private_desktop,
         },
     };
-    let mut request = if sandbox == SandboxType::WindowsRestrictedToken {
-        // The shared launcher invokes the native Windows session spawner directly.
+    let mut request = if matches!(
+        sandbox,
+        SandboxType::WindowsRestrictedToken | SandboxType::Mxc
+    ) {
+        // The shared launcher invokes the native Windows / MXC session spawner directly.
         sandbox_manager.transform(transform_request.transform)
     } else {
         sandbox_manager.transform_for_direct_spawn(transform_request)
     }
     .map_err(|err| invalid_params(format!("failed to prepare process sandbox: {err}")))?;
+    let mxc_sandbox = if sandbox == SandboxType::Mxc {
+        request.arg0 = params.arg0.clone();
+        let network_proxy_url = if params.enforce_managed_network || managed_network.is_some() {
+            let loopback_ports = managed_network
+                .as_ref()
+                .map(|ctx| ctx.loopback_ports.as_slice())
+                .unwrap_or(&[]);
+            codex_sandboxing::resolve_network_proxy_url(&request.env, loopback_ports)
+        } else {
+            None
+        };
+        Some(PreparedMxcSandboxRequest {
+            permission_profile: request.permission_profile.clone(),
+            sandbox_policy_cwd: native_sandbox_policy_cwd.clone(),
+            workspace_roots: native_workspace_roots.clone(),
+            network_proxy_url,
+        })
+    } else {
+        None
+    };
     let windows_sandbox = if sandbox == SandboxType::WindowsRestrictedToken {
         request.arg0 = params.arg0.clone();
         let proxy_enforced = params.enforce_managed_network;
+        #[cfg(target_os = "windows")]
+        if proxy_enforced && network_proxy_restricting_sid.is_none() {
+            return Err(internal_error(
+                "managed Windows proxy route is missing its restricting SID".to_string(),
+            ));
+        }
         let use_elevated =
             windows_sandbox_uses_elevated_backend(sandbox_context.windows_sandbox_level);
         let filesystem_overrides = if use_elevated {
@@ -296,6 +347,7 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
         sandbox: request.sandbox,
         network_proxy_handle,
         windows_sandbox,
+        mxc_sandbox,
     })
 }
 
@@ -350,15 +402,8 @@ async fn prepare_managed_network(
         .await
         .map_err(|err| internal_error(format!("failed to start executor network proxy: {err}")))?;
     #[cfg(target_os = "windows")]
-    let network_proxy_restricting_sid = Some(
-        proxy
-            .network_proxy_restricting_sid(/*environment_id*/ None)
-            .ok_or_else(|| {
-                internal_error(
-                    "managed Windows proxy route is missing its restricting SID".to_string(),
-                )
-            })?,
-    );
+    let network_proxy_restricting_sid =
+        proxy.network_proxy_restricting_sid(/*environment_id*/ None);
     #[cfg(not(target_os = "windows"))]
     let network_proxy_restricting_sid = None;
     let prepared = proxy

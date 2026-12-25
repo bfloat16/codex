@@ -1232,9 +1232,12 @@ async fn maybe_request_mcp_tool_approval(
         .settings
         .mcp_approvals_reviewer_override
         .unwrap_or(config.approvals_reviewer);
+    let effective_approval_policy = step_context.settings.approval_policy();
+    let is_manual_mode = matches!(effective_approval_policy, AskForApproval::UnlessTrusted);
     if !strict_auto_review
+        && !is_manual_mode
         && mcp_permission_prompt_is_auto_approved(
-            config.approval_policy.value(),
+            effective_approval_policy,
             permission_profile,
             McpPermissionPromptAutoApproveContext {
                 tool_approval_mode: Some(policy.mode),
@@ -1245,7 +1248,10 @@ async fn maybe_request_mcp_tool_approval(
     }
 
     let annotations = metadata.annotations.as_ref();
-    if !strict_auto_review && !requires_mcp_tool_approval_for_mode(annotations, policy.mode) {
+    if !strict_auto_review
+        && !is_manual_mode
+        && !requires_mcp_tool_approval_for_mode(annotations, policy.mode)
+    {
         return None;
     }
 
@@ -1285,7 +1291,7 @@ async fn maybe_request_mcp_tool_approval(
                 read_only_hint: annotations.read_only_hint,
             }),
         hook_tool_name: hook_tool_name.clone(),
-        approval_policy: config.approval_policy.value(),
+        approval_policy: effective_approval_policy,
         reviewer: approvals_reviewer,
         approval_mode: policy.mode,
         allow_session_remember: session_approval_key.is_some(),
@@ -1297,6 +1303,7 @@ async fn maybe_request_mcp_tool_approval(
         call_id: call_id.to_string(),
         tool_name: invocation_tool_name.clone(),
         strict_auto_review,
+        force_user_approval: false,
         approval_reason: None,
         retry_reason: None,
         network_approval_context: None,

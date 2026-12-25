@@ -107,6 +107,9 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
     if argv1 == CODEX_FS_HELPER_ARG1 {
         codex_exec_server::run_fs_helper_main();
     }
+    if argv1 == codex_mxc_sandbox::CODEX_MXC_SANDBOX_ARG1 {
+        codex_mxc_sandbox::run_wrapper_main();
+    }
     #[cfg(target_os = "windows")]
     if argv1 == CODEX_WINDOWS_SANDBOX_ARG1 {
         codex_windows_sandbox::run_windows_sandbox_wrapper_main();

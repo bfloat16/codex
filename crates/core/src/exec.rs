@@ -486,6 +486,18 @@ async fn get_raw_output_result(
         &WindowsSandboxFilesystemOverrides,
     >,
 ) -> Result<RawExecToolCallOutput> {
+    if sandbox == SandboxType::Mxc {
+        return exec_mxc_sandbox(
+            params,
+            permission_profile,
+            windows_sandbox_policy_cwd,
+            windows_sandbox_workspace_roots,
+            stdout_stream,
+            after_spawn,
+        )
+        .await;
+    }
+
     #[cfg(target_os = "windows")]
     if sandbox == SandboxType::WindowsRestrictedToken {
         return exec_windows_sandbox(
@@ -499,6 +511,168 @@ async fn get_raw_output_result(
     }
 
     exec(params, network_sandbox_policy, stdout_stream, after_spawn).await
+}
+
+async fn exec_mxc_sandbox(
+    params: ExecParams,
+    permission_profile: &PermissionProfile,
+    sandbox_policy_cwd: &AbsolutePathBuf,
+    workspace_roots: &[AbsolutePathBuf],
+    stdout_stream: Option<StdoutStream>,
+    after_spawn: Option<Box<dyn FnOnce() + Send>>,
+) -> Result<RawExecToolCallOutput> {
+    let ExecParams {
+        command,
+        cwd,
+        mut env,
+        network,
+        network_environment_id,
+        expiration,
+        capture_policy,
+        ..
+    } = params;
+    if let Some(network) = network.as_ref() {
+        network
+            .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
+            .map_err(|err| {
+                network_proxy_environment_error(network_environment_id.as_deref(), err)
+            })?;
+    }
+
+    let network_proxy_url = network.as_ref().map(|proxy| {
+        codex_mxc_sandbox::resolve_network_proxy_url(&env, &[])
+            .unwrap_or_else(|| format!("http://{}", proxy.http_addr()))
+    });
+
+    let resolved_workspace_roots = if workspace_roots.is_empty() {
+        vec![sandbox_policy_cwd.clone()]
+    } else {
+        workspace_roots.to_vec()
+    };
+    let spec = codex_mxc_sandbox::MxcSpawnSpec {
+        command,
+        cwd: cwd.to_path_buf(),
+        sandbox_policy_cwd: sandbox_policy_cwd.to_path_buf(),
+        workspace_roots: resolved_workspace_roots,
+        permission_profile: permission_profile.clone(),
+        env,
+        timeout_ms: None,
+        tty: false,
+        stdin_open: false,
+        network_proxy_url,
+    };
+
+    let spawned = tokio::task::spawn_blocking(move || codex_mxc_sandbox::spawn_process(spec))
+        .await
+        .map_err(|join_err| {
+            CodexErr::Io(io::Error::other(format!(
+                "MXC sandbox join error: {join_err}"
+            )))
+        })?
+        .map_err(|err| CodexErr::Io(io::Error::other(format!("MXC sandbox: {err}"))))?;
+
+    if let Some(after_spawn) = after_spawn {
+        after_spawn();
+    }
+
+    let codex_utils_pty::SpawnedProcess {
+        session,
+        mut stdout_rx,
+        mut stderr_rx,
+        mut exit_rx,
+    } = spawned;
+
+    let max_bytes = capture_policy.retained_bytes_cap();
+    let stdout_stream_clone = stdout_stream.clone();
+    let stdout_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        while let Some(chunk) = stdout_rx.recv().await {
+            if let Some(stream) = stdout_stream_clone.as_ref() {
+                let _ = stream
+                    .tx_event
+                    .send(Event {
+                        id: stream.sub_id.clone(),
+                        msg: EventMsg::ExecCommandOutputDelta(ExecCommandOutputDeltaEvent {
+                            call_id: stream.call_id.clone(),
+                            stream: ExecOutputStream::Stdout,
+                            chunk: chunk.clone(),
+                        }),
+                    })
+                    .await;
+            }
+            if let Some(cap) = max_bytes {
+                let remaining = cap.saturating_sub(buf.len());
+                if remaining > 0 {
+                    buf.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                }
+            } else {
+                buf.extend_from_slice(&chunk);
+            }
+        }
+        buf
+    });
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = Vec::new();
+        while let Some(chunk) = stderr_rx.recv().await {
+            if let Some(stream) = stdout_stream.as_ref() {
+                let _ = stream
+                    .tx_event
+                    .send(Event {
+                        id: stream.sub_id.clone(),
+                        msg: EventMsg::ExecCommandOutputDelta(ExecCommandOutputDeltaEvent {
+                            call_id: stream.call_id.clone(),
+                            stream: ExecOutputStream::Stderr,
+                            chunk: chunk.clone(),
+                        }),
+                    })
+                    .await;
+            }
+            if let Some(cap) = max_bytes {
+                let remaining = cap.saturating_sub(buf.len());
+                if remaining > 0 {
+                    buf.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                }
+            } else {
+                buf.extend_from_slice(&chunk);
+            }
+        }
+        buf
+    });
+
+    let (exit_code, timed_out) = if capture_policy.uses_expiration() {
+        tokio::select! {
+            res = &mut exit_rx => (res.unwrap_or(-1), false),
+            _ = expiration.wait_with_outcome() => {
+                session.terminate();
+                (EXEC_TIMEOUT_EXIT_CODE, true)
+            }
+        }
+    } else {
+        (exit_rx.await.unwrap_or(-1), false)
+    };
+
+    drop(session);
+    let stdout_text = stdout_task.await.unwrap_or_default();
+    let stderr_text = stderr_task.await.unwrap_or_default();
+
+    let exit_status = synthetic_exit_status_for_code(exit_code);
+    let stdout = StreamOutput {
+        text: stdout_text,
+        truncated_after_lines: None,
+    };
+    let stderr = StreamOutput {
+        text: stderr_text,
+        truncated_after_lines: None,
+    };
+    let aggregated_output = aggregate_output(&stdout, &stderr, max_bytes);
+
+    Ok(RawExecToolCallOutput {
+        exit_status,
+        stdout,
+        stderr,
+        aggregated_output,
+        timed_out,
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -710,7 +884,7 @@ async fn exec_windows_sandbox(
         }
     };
 
-    let exit_status = synthetic_exit_status(capture.exit_code);
+    let exit_status = synthetic_exit_status_for_code(capture.exit_code);
     let mut stdout_text = capture.stdout;
     if let Some(max_bytes) = capture_policy.retained_bytes_cap()
         && stdout_text.len() > max_bytes

@@ -353,6 +353,15 @@ impl ExecPolicyManager {
             prefix_rule,
             allow_prefix_rules,
         } = req;
+
+        let strict_read_only =
+            crate::file_deletion::is_strict_read_only_profile(&permission_profile);
+        let deletion_match = crate::file_deletion::detect_file_deletion(command).or_else(|| {
+            commands
+                .iter()
+                .find_map(|subcmd| crate::file_deletion::detect_file_deletion(subcmd))
+        });
+
         let exec_policy = self.current_for_environment(environment_policy, allow_prefix_rules);
         // Avoid reusable approvals when this model does not honor prefix rules.
         let auto_amendment_allowed = allow_prefix_rules == AllowPrefixRules::Honor;
@@ -390,6 +399,77 @@ impl ExecPolicyManager {
         } else {
             None
         };
+
+        // Explicit policy `Forbidden` rules always win over read-only skips and
+        // prompting (matching Claude Code precedence: deny rule > safetyCheck ask > allow/bypass).
+        let explicit_policy_forbidden = evaluation.decision == Decision::Forbidden
+            && evaluation.matched_rules.iter().any(|rule_match| {
+                is_policy_match(rule_match) && rule_match.decision() == Decision::Forbidden
+            });
+        if explicit_policy_forbidden {
+            return ExecApprovalRequirement::Forbidden {
+                reason: derive_forbidden_reason(
+                    command,
+                    &evaluation,
+                    dangerous_command_match_for_heuristics(
+                        &evaluation,
+                        Decision::Forbidden,
+                        command_origin,
+                        command_platform,
+                    ),
+                ),
+            };
+        }
+
+        // Strict read-only mode: file deletions are always forbidden, and
+        // commands cannot bypass the read-only sandbox.
+        if strict_read_only {
+            if deletion_match.is_some() {
+                return ExecApprovalRequirement::Forbidden {
+                    reason: "file deletion is blocked in read-only mode".to_string(),
+                };
+            }
+            if matches!(approval_policy, AskForApproval::Never) {
+                let has_platform_sandbox = codex_sandboxing::get_platform_sandbox(
+                    windows_sandbox_level != WindowsSandboxLevel::Disabled,
+                )
+                .is_some();
+                if has_platform_sandbox {
+                    return ExecApprovalRequirement::Skip {
+                        bypass_sandbox: false,
+                        proposed_execpolicy_amendment: None,
+                    };
+                }
+                if commands.iter().all(|subcmd| {
+                    let parsed = codex_shell_command::parse_command::parse_command(subcmd);
+                    !parsed.is_empty()
+                        && parsed.iter().all(|item| {
+                            matches!(
+                                item,
+                                codex_protocol::parse_command::ParsedCommand::Read { .. }
+                                    | codex_protocol::parse_command::ParsedCommand::ListFiles { .. }
+                                    | codex_protocol::parse_command::ParsedCommand::Search { .. }
+                            )
+                        })
+                }) {
+                    return ExecApprovalRequirement::Skip {
+                        bypass_sandbox: false,
+                        proposed_execpolicy_amendment: None,
+                    };
+                }
+                return ExecApprovalRequirement::Forbidden {
+                    reason: "only read-only commands are permitted in read-only mode".to_string(),
+                };
+            }
+        }
+
+        if let Some(deletion) = deletion_match {
+            return ExecApprovalRequirement::NeedsApproval {
+                reason: Some(deletion.reason),
+                proposed_execpolicy_amendment: None,
+                force_user_approval: true,
+            };
+        }
 
         match evaluation.decision {
             Decision::Forbidden => ExecApprovalRequirement::Forbidden {
@@ -434,6 +514,7 @@ impl ExecPolicyManager {
                                 None
                             }
                         }),
+                        force_user_approval: false,
                     },
                 }
             }
@@ -787,7 +868,10 @@ fn render_decision_for_unmatched_command_for_platform(
     // enforce the boundary. Keep that legacy case conservative while still
     // relying on the real Windows sandbox when it is enabled.
     let windows_managed_fs_restrictions_without_sandbox_backend = cfg!(windows)
-        && windows_sandbox_level == WindowsSandboxLevel::Disabled
+        && codex_sandboxing::get_platform_sandbox(
+            windows_sandbox_level != WindowsSandboxLevel::Disabled,
+        )
+        .is_none()
         && profile_has_managed_filesystem_restrictions(permission_profile);
 
     // If the command is flagged as dangerous or we have no sandbox protection,

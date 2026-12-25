@@ -268,6 +268,7 @@ impl CoreShellActionProvider {
         additional_permissions: Option<AdditionalPermissionProfile>,
     ) -> anyhow::Result<ReviewDecision> {
         let command = join_program_and_argv(program, argv);
+        let deletion_match = crate::file_deletion::detect_file_deletion(&command);
         let action = ApprovalAction::Execve {
             id: self.call_id.clone(),
             approval_id: Uuid::new_v4().to_string(),
@@ -301,7 +302,8 @@ impl CoreShellActionProvider {
                     call_id: self.call_id.clone(),
                     tool_name: self.tool_name.clone(),
                     strict_auto_review,
-                    approval_reason: None,
+                    force_user_approval: deletion_match.is_some(),
+                    approval_reason: deletion_match.map(|m| m.reason),
                     retry_reason: None,
                     network_approval_context: None,
                 };

@@ -86,9 +86,11 @@ async fn approval_action_preserves_patch_path_uris() {
         exec_approval_requirement: ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         },
         additional_permissions: None,
         permissions_preapproved: false,
+        constrained_to_writable_paths: true,
     };
 
     let approval_action = ApplyPatchRuntime::build_approval_action(&request, "call-1");
@@ -103,6 +105,7 @@ async fn approval_action_preserves_patch_path_uris() {
             patch: expected_patch,
             changes: Arc::new(HashMap::new()),
             permissions_preapproved: false,
+            constrained_to_writable_paths: true,
         }
     );
 }
@@ -123,9 +126,11 @@ async fn permission_request_payload_uses_apply_patch_hook_name_and_aliases() {
         exec_approval_requirement: ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: None,
+            force_user_approval: false,
         },
         additional_permissions: None,
         permissions_preapproved: false,
+        constrained_to_writable_paths: true,
     };
 
     let payload =
@@ -160,6 +165,7 @@ async fn approval_keys_include_environment_id() {
         },
         additional_permissions: None,
         permissions_preapproved: false,
+        constrained_to_writable_paths: true,
     };
 
     let keys = runtime
@@ -198,6 +204,7 @@ async fn sandbox_cwd_uses_patch_action_cwd() {
         },
         additional_permissions: None,
         permissions_preapproved: false,
+        constrained_to_writable_paths: true,
     };
 
     assert_eq!(runtime.sandbox_cwd(&req), Some(&req.action.cwd));
@@ -229,6 +236,7 @@ async fn file_system_sandbox_context_preserves_executor_workspace_permissions() 
         },
         additional_permissions: Some(additional_permissions.clone()),
         permissions_preapproved: false,
+        constrained_to_writable_paths: true,
     };
     let exec_server_permissions = PermissionProfile::workspace_write();
     let file_system_policy = exec_server_permissions.file_system_sandbox_policy();
@@ -302,6 +310,7 @@ async fn file_system_sandbox_context_respects_sandbox_request() {
         },
         additional_permissions: None,
         permissions_preapproved: false,
+        constrained_to_writable_paths: true,
     };
     let permissions = PermissionProfile::Disabled;
     let manager = SandboxManager::new();

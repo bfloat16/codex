@@ -18,6 +18,7 @@ use std::path::PathBuf;
 pub(crate) struct ApplyPatchRuntimeInvocation {
     pub(crate) action: ApplyPatchAction,
     pub(crate) auto_approved: bool,
+    pub(crate) constrained_to_writable_paths: bool,
     pub(crate) exec_approval_requirement: ExecApprovalRequirement,
 }
 
@@ -29,6 +30,11 @@ pub(crate) fn prepare_apply_patch(
     sandbox_route: PatchSandboxRoute,
     action: ApplyPatchAction,
 ) -> Result<ApplyPatchRuntimeInvocation, FunctionCallError> {
+    let constrained_to_writable_paths = crate::safety::is_write_patch_constrained_to_writable_paths(
+        &action,
+        file_system_sandbox_policy,
+        context,
+    );
     match assess_patch_safety(
         &action,
         step_context.settings.approval_policy(),
@@ -40,21 +46,28 @@ pub(crate) fn prepare_apply_patch(
         SafetyCheck::AutoApprove => Ok(ApplyPatchRuntimeInvocation {
             action,
             auto_approved: true,
+            constrained_to_writable_paths,
             exec_approval_requirement: ExecApprovalRequirement::Skip {
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,
             },
         }),
         SafetyCheck::AskUser => {
+            let deleted_paths = crate::file_deletion::patch_deletes_files(&action);
+            let force_user_approval = !deleted_paths.is_empty();
+            let reason = force_user_approval
+                .then(|| crate::file_deletion::format_patch_deletion_reason(&deleted_paths));
             // Delegate the approval prompt (including cached approvals) to the
             // tool runtime, consistent with how shell/unified_exec approvals
             // are orchestrator-driven.
             Ok(ApplyPatchRuntimeInvocation {
                 action,
                 auto_approved: false,
+                constrained_to_writable_paths,
                 exec_approval_requirement: ExecApprovalRequirement::NeedsApproval {
-                    reason: None,
+                    reason,
                     proposed_execpolicy_amendment: None,
+                    force_user_approval,
                 },
             })
         }

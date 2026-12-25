@@ -50,6 +50,7 @@ pub struct ApplyPatchRequest {
     pub exec_approval_requirement: ExecApprovalRequirement,
     pub additional_permissions: Option<AdditionalPermissionProfile>,
     pub permissions_preapproved: bool,
+    pub constrained_to_writable_paths: bool,
 }
 
 #[derive(Default)]
@@ -81,6 +82,7 @@ impl ApplyPatchRuntime {
             patch: req.action.patch.clone(),
             changes: Arc::clone(&req.changes),
             permissions_preapproved: req.permissions_preapproved,
+            constrained_to_writable_paths: req.constrained_to_writable_paths,
         }
     }
 

@@ -60,6 +60,7 @@ impl BackgroundTasksFooterState {
 pub(crate) enum PermissionModeBadge {
     Plan,
     FullAccess,
+    Manual,
     AskForApproval,
     ApprovalForMe,
     ReadOnly,
@@ -72,6 +73,7 @@ impl PermissionModeBadge {
         match label.trim() {
             "Plan Mode" | "Plan mode" => Self::Plan,
             "Full Access" => Self::FullAccess,
+            "Manual Mode" | "Manual mode" => Self::Manual,
             "Ask For Approval" => Self::AskForApproval,
             "Approval For Me" => Self::ApprovalForMe,
             "Read Only" => Self::ReadOnly,
@@ -84,6 +86,7 @@ impl PermissionModeBadge {
         let primary = match self {
             Self::Plan => "⏵ Plan mode".magenta(),
             Self::FullAccess => "⏵⏵ Full Access".light_red(),
+            Self::Manual => "⏵ Manual Mode".light_magenta(),
             Self::AskForApproval => "⏵ Ask For Approval".light_magenta(),
             Self::ApprovalForMe => "⏵ Approval For Me".cyan(),
             Self::ReadOnly => "Read Only".dim(),

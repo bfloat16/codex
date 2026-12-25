@@ -30,7 +30,7 @@ impl ChatWidget {
     }
 
     pub(super) fn open_legacy_permissions_popup(&mut self) {
-        let include_read_only = cfg!(target_os = "windows");
+        let include_read_only = true;
         let current_approval =
             AskForApproval::from(self.config.permissions.approval_policy.value());
         let current_permission_profile = self.config.permissions.permission_profile().clone();
@@ -65,9 +65,9 @@ impl ChatWidget {
                 continue;
             }
             let base_name = if preset.id == "auto" && windows_degraded_sandbox_enabled {
-                format!("{ASK_FOR_APPROVAL_LABEL} (non-admin sandbox)")
+                "Manual Mode (non-admin sandbox)".to_string()
             } else if preset.id == "auto" {
-                ASK_FOR_APPROVAL_LABEL.to_string()
+                "Manual Mode".to_string()
             } else {
                 preset.label.to_string()
             };
@@ -91,19 +91,38 @@ impl ChatWidget {
                 /*profile_selection*/ None,
             );
             if preset.id == "auto" {
+                let mut manual_preset = preset.clone();
+                manual_preset.approval = AskForApproval::UnlessTrusted.to_core();
+                let manual_disabled_reason = match self
+                    .config
+                    .permissions
+                    .approval_policy
+                    .can_set(&manual_preset.approval)
+                {
+                    Ok(()) => guardian_disabled_reason(false),
+                    Err(err) => Some(err.to_string()),
+                };
+                let manual_actions = self.permission_mode_actions(
+                    &manual_preset,
+                    ApprovalsReviewer::User,
+                    /*profile_selection*/ None,
+                );
                 items.push(SelectionItem {
                     name: base_name.clone(),
-                    description: base_description.clone(),
+                    description: Some(
+                        "Manual mode. Every command, file edit, and tool call prompts for approval (allow once, always allow, or reject)."
+                            .to_string(),
+                    ),
                     is_current: current_review_policy == ApprovalsReviewer::User
                         && Self::preset_matches_current(
                             current_approval,
                             &current_permission_profile,
                             self.config.cwd.as_path(),
-                            &preset,
+                            &manual_preset,
                         ),
-                    actions: default_actions,
+                    actions: manual_actions,
                     dismiss_on_select: true,
-                    disabled_reason: default_disabled_reason,
+                    disabled_reason: manual_disabled_reason,
                     ..Default::default()
                 });
 
@@ -309,9 +328,12 @@ impl ChatWidget {
         if approvals_reviewer == ApprovalsReviewer::User && preset.id == "auto" {
             #[cfg(target_os = "windows")]
             {
-                if crate::windows_sandbox::level_from_config(&self.config)
-                    == WindowsSandboxLevel::Disabled
-                {
+                let has_platform_sandbox = codex_sandboxing::get_platform_sandbox(
+                    crate::windows_sandbox::level_from_config(&self.config)
+                        != WindowsSandboxLevel::Disabled,
+                )
+                .is_some();
+                if !has_platform_sandbox {
                     let preset = preset.clone();
                     if crate::windows_sandbox::sandbox_setup_is_complete(
                         self.config.codex_home.as_path(),

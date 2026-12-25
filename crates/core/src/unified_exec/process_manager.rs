@@ -1082,6 +1082,7 @@ impl UnifiedExecProcessManager {
                 call_id: context.call_id.clone(),
                 tool_name: ToolName::plain("write_stdin"),
                 strict_auto_review,
+                force_user_approval: false,
                 approval_reason: Some(approval_reason),
                 retry_reason: None,
                 network_approval_context: None,
@@ -1632,6 +1633,49 @@ impl UnifiedExecProcessManager {
             } else {
                 None
             };
+        let mxc_sandbox_policy_cwd = if request.sandbox == codex_sandboxing::SandboxType::Mxc {
+            Some(
+                request
+                    .windows_sandbox_policy_cwd
+                    .to_abs_path()
+                    .map_err(|err| {
+                        UnifiedExecError::create_process(format!(
+                            "invalid sandbox policy cwd: {err}"
+                        ))
+                    })?,
+            )
+        } else {
+            None
+        };
+        let mxc_network_proxy_url = if request.sandbox == codex_sandboxing::SandboxType::Mxc {
+            let loopback_ports = request
+                .exec_server_managed_network
+                .as_ref()
+                .map(|ctx| ctx.loopback_ports.as_slice())
+                .unwrap_or(&[]);
+            if let Some(network) = request.network.as_ref() {
+                Some(
+                    codex_mxc_sandbox::resolve_network_proxy_url(&request.env, loopback_ports)
+                        .unwrap_or_else(|| format!("http://{}", network.http_addr())),
+                )
+            } else if request.exec_server_enforce_managed_network
+                || request.exec_server_managed_network.is_some()
+            {
+                codex_mxc_sandbox::resolve_network_proxy_url(&request.env, loopback_ports)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mxc_sandbox = mxc_sandbox_policy_cwd.as_ref().map(|sandbox_policy_cwd| {
+            codex_sandboxing::MxcSandboxSpawnRequest {
+                permission_profile: &request.permission_profile,
+                sandbox_policy_cwd: sandbox_policy_cwd.as_path(),
+                workspace_roots: &request.windows_sandbox_workspace_roots,
+                network_proxy_url: mxc_network_proxy_url.as_deref(),
+            }
+        });
         let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
             command: &request.command,
             cwd: native_cwd.as_path(),
@@ -1639,6 +1683,7 @@ impl UnifiedExecProcessManager {
             arg0: &request.arg0,
             sandbox: request.sandbox,
             windows_sandbox,
+            mxc_sandbox,
             tty,
             stdin_open: tty,
             inherited_fds: &inherited_fds,
