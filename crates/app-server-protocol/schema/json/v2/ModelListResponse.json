@@ -93,6 +93,11 @@
             "null"
           ]
         },
+        "openSource": {
+          "default": false,
+          "description": "Whether this model is open-source (cannot be mixed with closed-source models in a session).",
+          "type": "boolean"
+        },
         "serviceTiers": {
           "default": [],
           "items": {

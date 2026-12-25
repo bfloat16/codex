@@ -58,9 +58,7 @@ impl SessionTask for CompactTask {
         };
         crate::compact::record_manual_compact_command(&session, &ctx, command).await;
 
-        let mode = if codex_protocol::openai_models::model_family(&ctx.model_info().slug)
-            == codex_protocol::openai_models::ModelFamily::OpenWeight
-        {
+        let mode = if ctx.model_info().open_source {
             Some(CompactionMode::Local)
         } else {
             self.mode.or(ctx.provider.info().compact)

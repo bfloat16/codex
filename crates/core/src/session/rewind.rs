@@ -471,8 +471,13 @@ impl Session {
             {
                 let mut state = self.state.lock().await;
                 state.history.drop_last_n_user_turns(num_turns);
-                if state.history.raw_items().next().is_none() {
+                if !state
+                    .history
+                    .raw_items()
+                    .any(crate::context_manager::is_user_turn_boundary)
+                {
                     state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
+                    state.session_configuration.initial_model = None;
                 }
             }
             self.clear_transient_runtime_state_after_rewind().await;
@@ -505,8 +510,13 @@ impl Session {
                             .and_then(|preset| preset.developer_instructions)
                             .flatten();
                 }
-                if cp.items.is_empty() {
+                let has_surviving_user_turn = cp
+                    .items
+                    .iter()
+                    .any(|env| crate::context_manager::is_user_turn_boundary(&env.item));
+                if cp.items.is_empty() || !has_surviving_user_turn {
                     state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
+                    state.session_configuration.initial_model = None;
                 } else if cp.auto_compact_window.ids().window_id != previous_window_id {
                     state.reasoning_effort_pin = crate::state::ReasoningEffortPin::Unset;
                 }

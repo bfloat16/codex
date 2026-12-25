@@ -248,14 +248,12 @@ pub trait ModelProvider: fmt::Debug + Send + Sync {
         config_model_catalog: Option<ModelsResponse>,
     ) -> SharedModelsManager;
 
-    /// Creates a model manager backed by the configured or bundled local catalog.
+    /// Creates a model manager backed by the configured local catalog (without an embedded fallback).
     fn models_manager_without_cache(
         &self,
         config_model_catalog: Option<ModelsResponse>,
     ) -> SharedModelsManager {
-        let model_catalog = config_model_catalog
-            .or_else(|| codex_models_manager::bundled_models_response().ok())
-            .unwrap_or_default();
+        let model_catalog = config_model_catalog.unwrap_or_default();
         Arc::new(StaticModelsManager::new(self.auth_manager(), model_catalog))
     }
 
@@ -399,10 +397,15 @@ impl ModelProvider for ConfiguredModelProvider {
 
     fn models_manager(
         &self,
-        _codex_home: PathBuf,
+        codex_home: PathBuf,
         config_model_catalog: Option<ModelsResponse>,
     ) -> SharedModelsManager {
-        self.models_manager_without_cache(config_model_catalog)
+        let model_catalog = config_model_catalog.or_else(|| {
+            codex_models_manager::load_models_response_from_codex_home(&codex_home)
+                .ok()
+                .flatten()
+        });
+        self.models_manager_without_cache(model_catalog)
     }
 }
 

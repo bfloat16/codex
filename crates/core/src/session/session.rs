@@ -341,23 +341,39 @@ impl SessionConfiguration {
         &self,
         environments: &[TurnEnvironmentSelection],
     ) -> ConstraintResult<()> {
-        self.validate_model_family(self.step_settings.collaboration_mode.model())?;
+        self.validate_model_lock(self.step_settings.collaboration_mode.model())?;
         self.step_settings
             .validate(&self.step_settings_constraints(environments))?;
         super::environment::validate_environment_selections(environments)
     }
 
-    fn validate_model_family(&self, model: &str) -> ConstraintResult<()> {
-        if let Some(initial_model) = self.initial_model.as_deref()
-            && codex_protocol::openai_models::model_family(model)
-                != codex_protocol::openai_models::model_family(initial_model)
-        {
-            return Err(ConstraintError::InvalidValue {
-                field_name: "model",
-                candidate: model.to_string(),
-                allowed: format!("same model family as `{initial_model}`"),
-                requirement_source: codex_config::RequirementSource::Unknown,
-            });
+    pub(super) fn is_model_open_source(&self, model: &str) -> bool {
+        let candidates = self
+            .original_config_do_not_use
+            .model_catalog
+            .as_ref()
+            .map(|catalog| catalog.models.as_slice())
+            .unwrap_or(&[]);
+        codex_models_manager::is_open_source_model(model, candidates)
+    }
+
+    pub(super) fn validate_model_lock(&self, model: &str) -> ConstraintResult<()> {
+        if let Some(initial_model) = self.initial_model.as_deref() {
+            let initial_open_source = self.is_model_open_source(initial_model);
+            let candidate_open_source = self.is_model_open_source(model);
+            if initial_open_source != candidate_open_source {
+                let allowed = if initial_open_source {
+                    format!("an open-source model matching `{initial_model}`")
+                } else {
+                    format!("a closed-source model matching `{initial_model}`")
+                };
+                return Err(ConstraintError::InvalidValue {
+                    field_name: "model",
+                    candidate: model.to_string(),
+                    allowed,
+                    requirement_source: codex_config::RequirementSource::Unknown,
+                });
+            }
         }
         Ok(())
     }
@@ -395,7 +411,7 @@ impl SessionConfiguration {
             .map(CollaborationMode::model)
             .or(updates.step_settings.model.as_deref())
             .unwrap_or_else(|| self.step_settings.collaboration_mode.model());
-        self.validate_model_family(next_model)?;
+        self.validate_model_lock(next_model)?;
         let mut next_configuration = self.clone();
         let current_file_system_sandbox_policy =
             self.file_system_sandbox_policy(current_environments);

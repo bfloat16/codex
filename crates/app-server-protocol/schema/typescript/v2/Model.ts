@@ -16,4 +16,8 @@ additionalSpeedTiers: Array<string>, serviceTiers: Array<ModelServiceTier>,
 /**
  * Catalog default service tier id for this model, when one is configured.
  */
-defaultServiceTier: string | null, isDefault: boolean, };
+defaultServiceTier: string | null,
+/**
+ * Whether this model is open-source (cannot be mixed with closed-source models in a session).
+ */
+openSource: boolean, isDefault: boolean, };

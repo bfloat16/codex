@@ -66,7 +66,7 @@ use codex_features::FeaturesToml;
 use codex_login::default_client::RESIDENCY_HEADER_NAME;
 use codex_model_provider::ProviderCapabilities;
 use codex_model_provider_info::WireApi;
-use codex_models_manager::bundled_models_response;
+use codex_models_manager::test_support::repo_models_response;
 use codex_network_proxy::NetworkMode;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::config_types::ServiceTier;
@@ -1022,19 +1022,19 @@ env_http_headers = { "x-openai-internal-codex-residency" = "CODEX_TEST_UNSET_RES
 }
 
 #[tokio::test]
-async fn load_config_accepts_matching_deepseek_model_and_provider() {
+async fn load_config_accepts_custom_provider_with_compaction() {
     let cfg = toml::from_str::<ConfigToml>(
         r#"
-model = "deepseek-flash"
-model_provider = "deepseek"
+model = "custom-model"
+model_provider = "custom"
 
-[model_providers.deepseek]
-name = "DeepSeek"
-base_url = "https://api.deepseek.com/"
+[model_providers.custom]
+name = "Custom"
+base_url = "https://api.custom.example.com/"
 compact = "remotev2"
 "#,
     )
-    .expect("DeepSeek provider should deserialize");
+    .expect("Custom provider should deserialize");
 
     let config = Config::load_from_base_config_with_overrides(
         cfg,
@@ -1050,7 +1050,7 @@ compact = "remotev2"
             config.model_provider.name.as_str(),
             config.model_provider.compact,
         ),
-        ("deepseek", "DeepSeek", Some(CompactionMode::RemoteV2))
+        ("custom", "Custom", Some(CompactionMode::RemoteV2))
     );
 }
 
@@ -1058,12 +1058,12 @@ compact = "remotev2"
 async fn load_config_replaces_stale_resume_provider() {
     let cfg = toml::from_str::<ConfigToml>(
         r#"
-model = "deepseek-flash"
-model_provider = "deepseek"
+model = "custom-model"
+model_provider = "custom"
 
-[model_providers.deepseek]
-name = "DeepSeek"
-base_url = "https://api.deepseek.com/"
+[model_providers.custom]
+name = "Custom"
+base_url = "https://api.custom.example.com/"
 
 [model_providers.anyrouter]
 name = "AnyRouter"
@@ -1084,7 +1084,7 @@ base_url = "https://anyrouter.example.com/"
     )
     .await
     .expect("stale resumed provider should fall back to the configured provider");
-    assert_eq!(config.model_provider_id, "deepseek");
+    assert_eq!(config.model_provider_id, "custom");
     assert_eq!(config.model.as_deref(), Some("gpt-6-sol"));
 
     let explicit_override = ConfigOverrides {
@@ -8740,7 +8740,7 @@ async fn load_config_rejects_unsafe_agent_role_nickname_candidates() -> std::io:
 async fn model_catalog_json_loads_from_path() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     let catalog_path = codex_home.path().join("catalog.json");
-    let mut catalog = bundled_models_response()
+    let mut catalog = repo_models_response()
         .unwrap_or_else(|err| panic!("bundled models.json should parse: {err}"));
     catalog.models = catalog.models.into_iter().take(1).collect();
     std::fs::write(
@@ -8761,6 +8761,30 @@ async fn model_catalog_json_loads_from_path() -> std::io::Result<()> {
     .await?;
 
     assert_eq!(config.model_catalog, Some(catalog));
+    assert!(config.has_custom_model_catalog);
+    Ok(())
+}
+
+#[tokio::test]
+async fn codex_home_models_json_loads_by_default() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let mut catalog = repo_models_response()
+        .unwrap_or_else(|err| panic!("reference models.json should parse: {err}"));
+    catalog.models = catalog.models.into_iter().take(1).collect();
+    std::fs::write(
+        codex_home.path().join("models.json"),
+        serde_json::to_string(&catalog).expect("serialize catalog"),
+    )?;
+
+    let config = Config::load_from_base_config_with_overrides(
+        ConfigToml::default(),
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert_eq!(config.model_catalog, Some(catalog));
+    assert!(!config.has_custom_model_catalog);
     Ok(())
 }
 
@@ -10962,7 +10986,7 @@ async fn load_with_enterprise_requirement(
 async fn exact_requirements_apply_to_runtime_config() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     let catalog_path = codex_home.path().join("required-models.json");
-    let mut catalog = bundled_models_response()
+    let mut catalog = repo_models_response()
         .unwrap_or_else(|err| panic!("bundled models.json should parse: {err}"));
     catalog.models = catalog.models.into_iter().take(1).collect();
     std::fs::write(

@@ -1101,9 +1101,7 @@ async fn run_auto_compact(
 ) -> CodexResult<()> {
     let turn_context = &step_context.turn;
     let _profile_guard = turn_context.turn_timing_state.begin_compaction();
-    let mode = if codex_protocol::openai_models::model_family(&turn_context.model_info().slug)
-        == codex_protocol::openai_models::ModelFamily::OpenWeight
-    {
+    let mode = if turn_context.model_info().open_source {
         Some(CompactionMode::Local)
     } else {
         turn_context.provider.info().compact

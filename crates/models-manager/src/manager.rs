@@ -16,6 +16,7 @@ use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -213,9 +214,10 @@ pub type ModelsManagerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a
 /// Shared model manager handle used across runtime services.
 pub type SharedModelsManager = Arc<dyn ModelsManager>;
 
-/// OpenAI-compatible model manager backed by bundled models, cache, and `/models`.
+/// OpenAI-compatible model manager backed by external `CODEX_HOME/models.json`, cache, and `/models`.
 #[derive(Debug)]
 pub struct OpenAiModelsManager {
+    codex_home: Option<PathBuf>,
     remote_models: RwLock<Vec<ModelInfo>>,
     etag: RwLock<Option<String>>,
     cache: Option<Arc<dyn ModelsCache>>,
@@ -239,6 +241,7 @@ impl OpenAiModelsManager {
     ) -> Self {
         let cache_path = codex_home.join(MODEL_CACHE_FILE);
         Self::new_with_optional_cache(
+            Some(codex_home),
             Some(Arc::new(FileModelsCache::new(
                 cache_path,
                 DEFAULT_MODEL_CACHE_TTL,
@@ -253,7 +256,12 @@ impl OpenAiModelsManager {
         endpoint_client: Arc<dyn ModelsEndpointClient>,
         auth_manager: Option<Arc<AuthManager>>,
     ) -> Self {
-        Self::new_with_optional_cache(/*cache*/ None, endpoint_client, auth_manager)
+        Self::new_with_optional_cache(
+            /*codex_home*/ None,
+            /*cache*/ None,
+            endpoint_client,
+            auth_manager,
+        )
     }
 
     /// Constructs an OpenAI-compatible model manager with a caller-provided cache.
@@ -265,16 +273,23 @@ impl OpenAiModelsManager {
         endpoint_client: Arc<dyn ModelsEndpointClient>,
         auth_manager: Option<Arc<AuthManager>>,
     ) -> Self {
-        Self::new_with_optional_cache(Some(cache), endpoint_client, auth_manager)
+        Self::new_with_optional_cache(
+            /*codex_home*/ None,
+            Some(cache),
+            endpoint_client,
+            auth_manager,
+        )
     }
 
     fn new_with_optional_cache(
+        codex_home: Option<PathBuf>,
         cache: Option<Arc<dyn ModelsCache>>,
         endpoint_client: Arc<dyn ModelsEndpointClient>,
         auth_manager: Option<Arc<AuthManager>>,
     ) -> Self {
-        let remote_models = load_remote_models_from_file().unwrap_or_default();
+        let remote_models = load_remote_models_from_file(codex_home.as_deref()).unwrap_or_default();
         Self {
+            codex_home,
             remote_models: RwLock::new(remote_models),
             etag: RwLock::new(None),
             cache,
@@ -460,7 +475,8 @@ impl OpenAiModelsManager {
             return;
         }
 
-        let mut existing_models = load_remote_models_from_file().unwrap_or_default();
+        let mut existing_models =
+            load_remote_models_from_file(self.codex_home.as_deref()).unwrap_or_default();
         for model in models {
             if let Some(existing_index) = existing_models
                 .iter()
@@ -590,8 +606,56 @@ impl ModelsManager for StaticModelsManager {
     }
 }
 
-fn load_remote_models_from_file() -> Result<Vec<ModelInfo>, std::io::Error> {
-    Ok(crate::bundled_models_response()?.models)
+fn load_remote_models_from_file(
+    codex_home: Option<&Path>,
+) -> Result<Vec<ModelInfo>, std::io::Error> {
+    let Some(codex_home) = codex_home else {
+        return Ok(Vec::new());
+    };
+    Ok(crate::load_models_response_from_codex_home(codex_home)?
+        .map(|response| response.models)
+        .unwrap_or_default())
+}
+
+/// Returns whether `model` is marked `open_source: true` in `candidates`.
+///
+/// Uses the same longest-prefix and single-namespace-suffix matching rules as
+/// model metadata resolution. Unknown models default to `false` (closed-source).
+pub fn is_open_source_model(model: &str, candidates: &[ModelInfo]) -> bool {
+    find_model_by_longest_prefix(model, candidates)
+        .or_else(|| find_model_by_namespaced_suffix(model, candidates))
+        .is_some_and(|info| info.open_source)
+}
+
+/// Returns whether `model` is marked `open_source: true` in picker `presets`.
+pub fn is_open_source_preset(model: &str, presets: &[ModelPreset]) -> bool {
+    let find_longest_prefix = |target: &str| {
+        let mut best: Option<&ModelPreset> = None;
+        for preset in presets {
+            if !target.starts_with(&preset.model) {
+                continue;
+            }
+            if best.is_none_or(|current| preset.model.len() > current.model.len()) {
+                best = Some(preset);
+            }
+        }
+        best
+    };
+    let find_namespaced = || {
+        let (namespace, suffix) = model.split_once('/')?;
+        if suffix.contains('/')
+            || namespace.is_empty()
+            || !namespace
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return None;
+        }
+        find_longest_prefix(suffix)
+    };
+    find_longest_prefix(model)
+        .or_else(find_namespaced)
+        .is_some_and(|preset| preset.open_source)
 }
 
 fn default_model_from_available(available: Vec<ModelPreset>) -> String {

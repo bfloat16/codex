@@ -202,6 +202,10 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
             client_home.path().join("config.toml"),
             "model = \"stale-client-model\"\nmodel_reasoning_effort = \"low\"\n",
         )?;
+        std::fs::copy(
+            codex_models_manager::test_support::repo_models_json_path(),
+            server_home.path().join("models.json"),
+        )?;
         std::fs::write(
             server_home.path().join("config.toml"),
             "model_reasoning_effort = \"high\"\n",

@@ -1,8 +1,8 @@
 use codex_config::types::Personality;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
-use codex_models_manager::bundled_models_response;
 use codex_models_manager::model_info::BASE_INSTRUCTIONS;
+use codex_models_manager::test_support::repo_models_response;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
@@ -500,7 +500,7 @@ async fn disabled_personality_sends_remote_default_instructions() -> anyhow::Res
     let remote_slug = "remote-disabled-personality";
     let default_personality = "default remote personality";
     let friendly_personality = "friendly remote personality";
-    let mut remote_model = bundled_models_response()?
+    let mut remote_model = repo_models_response()?
         .models
         .into_iter()
         .find(|model| model.slug == "gpt-6.1-sol")
@@ -641,6 +641,7 @@ async fn remote_model_friendly_personality_instructions_with_feature() -> anyhow
         shell_type: ConfigShellToolType::UnifiedExec,
         visibility: ModelVisibility::List,
         supported_in_api: true,
+        open_source: false,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),
@@ -769,6 +770,7 @@ async fn user_turn_personality_remote_model_template_includes_update_message() -
         shell_type: ConfigShellToolType::UnifiedExec,
         visibility: ModelVisibility::List,
         supported_in_api: true,
+        open_source: false,
         priority: 1,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),

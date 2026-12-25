@@ -61,6 +61,7 @@ fn model_from_preset(preset: ModelPreset) -> Model {
             })
             .collect(),
         default_service_tier: preset.default_service_tier,
+        open_source: preset.open_source,
         is_default: preset.is_default,
     }
 }

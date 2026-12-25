@@ -3,6 +3,10 @@
 use super::ChatWidget;
 
 impl ChatWidget {
+    pub(crate) fn clear_initial_thread_model(&mut self) {
+        self.initial_thread_model = None;
+    }
+
     pub(crate) fn clear_reverted_turn(&mut self) {
         self.bottom_pane
             .dismiss_view_by_id(crate::app_backtrack::BACKTRACK_RESTORE_VIEW_ID);

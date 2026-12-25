@@ -1583,7 +1583,7 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
     let call_id = "sandbox-meta-call";
     let restricted_call_id = "owner-restricted-call";
     let namespace = format!("mcp__{server_name}");
-    let mut models = codex_models_manager::bundled_models_response()?;
+    let mut models = codex_models_manager::test_support::repo_models_response()?;
     let model = models
         .models
         .iter_mut()
@@ -2606,6 +2606,7 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
             shell_type: ConfigShellToolType::UnifiedExec,
             visibility: ModelVisibility::List,
             supported_in_api: true,
+            open_source: false,
             priority: 1,
             additional_speed_tiers: Vec::new(),
             service_tiers: Vec::new(),

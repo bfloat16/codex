@@ -50,32 +50,6 @@ const PERSONALITY_PLACEHOLDER: &str = "{{ personality }}";
 /// Backend model-catalog specialty identifying cybersecurity-focused models.
 pub const MODEL_SPECIALTY_CYBER: &str = "cyber";
 pub const SPEED_TIER_FAST: &str = "fast";
-pub const DEEPSEEK_PROVIDER_ID: &str = "deepseek";
-
-/// Name fragments that identify open-weight model families.
-const OPEN_WEIGHT_MODEL_KEYWORDS: &[&str] = &["deepseek", "kimi", "glm"];
-
-/// Model family a thread locks to once its first prompt is sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModelFamily {
-    /// OpenAI GPT-family models.
-    Gpt,
-    /// Open-weight models such as DeepSeek, Kimi, and GLM.
-    OpenWeight,
-}
-
-/// Classifies a model slug by the family used for the per-thread model lock.
-pub fn model_family(model: &str) -> ModelFamily {
-    let model = model.to_ascii_lowercase();
-    if OPEN_WEIGHT_MODEL_KEYWORDS
-        .iter()
-        .any(|keyword| model.contains(keyword))
-    {
-        ModelFamily::OpenWeight
-    } else {
-        ModelFamily::Gpt
-    }
-}
 
 /// See https://platform.openai.com/docs/guides/reasoning?api-mode=responses#get-started-with-reasoning
 #[derive(Debug, Default, Clone, PartialEq, Eq, TS, Hash)]
@@ -293,6 +267,9 @@ pub struct ModelPreset {
     pub availability_nux: Option<ModelAvailabilityNux>,
     /// whether this model is supported in the api
     pub supported_in_api: bool,
+    /// Whether this model is open-source (cannot be mixed with closed-source models in a session).
+    #[serde(default)]
+    pub open_source: bool,
     /// Input modalities accepted when composing user turns for this preset.
     #[serde(default = "default_input_modalities")]
     pub input_modalities: Vec<InputModality>,
@@ -432,6 +409,9 @@ pub struct ModelInfo {
     pub shell_type: ConfigShellToolType,
     pub visibility: ModelVisibility,
     pub supported_in_api: bool,
+    /// Whether this model is open-source (cannot be mixed with closed-source models in a session).
+    #[serde(default)]
+    pub open_source: bool,
     pub priority: i32,
     #[serde(default)]
     pub additional_speed_tiers: Vec<String>,
@@ -891,6 +871,7 @@ impl From<ModelInfo> for ModelPreset {
             show_in_picker: info.visibility == ModelVisibility::List,
             availability_nux: info.availability_nux,
             supported_in_api: info.supported_in_api,
+            open_source: info.open_source,
             input_modalities: info.input_modalities,
         }
     }

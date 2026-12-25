@@ -74,6 +74,7 @@ async fn models_client_hits_models_endpoint() {
             shell_type: ConfigShellToolType::UnifiedExec,
             visibility: ModelVisibility::List,
             supported_in_api: true,
+            open_source: false,
             priority: 1,
             additional_speed_tiers: Vec::new(),
             service_tiers: Vec::new(),

@@ -151,6 +151,13 @@ impl App {
         self.chat_widget.clear_reverted_turn();
         if let Some(cut_idx) = user_position_by_turn_id(&self.transcript_cells, before_turn_id) {
             self.transcript_cells.truncate(cut_idx);
+            if !self
+                .transcript_cells
+                .iter()
+                .any(|cell| cell.as_any().is::<UserHistoryCell>())
+            {
+                self.chat_widget.clear_initial_thread_model();
+            }
             self.sync_owned_screen_cells();
             if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
                 overlay.replace_cells(self.transcript_cells.clone());
@@ -182,6 +189,13 @@ impl App {
             return;
         };
         self.transcript_cells.truncate(cut_idx);
+        if !self
+            .transcript_cells
+            .iter()
+            .any(|cell| cell.as_any().is::<UserHistoryCell>())
+        {
+            self.chat_widget.clear_initial_thread_model();
+        }
         self.sync_owned_screen_cells();
         self.chat_widget.clear_pending_token_activity_refreshes();
         self.chat_widget.clear_pending_rate_limit_reset_hint();

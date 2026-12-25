@@ -166,7 +166,7 @@ async fn static_manager_uses_empty_default_when_fallback_is_allowed_and_catalog_
 async fn get_model_info_tracks_fallback_usage() {
     let config = ModelsManagerConfig::default();
     let manager = static_manager_for_tests(
-        crate::bundled_models_response().expect("bundled models should parse"),
+        crate::test_support::repo_models_response().expect("bundled models should parse"),
     );
     let known_slug = manager
         .get_remote_models()
@@ -244,7 +244,7 @@ async fn get_model_info_matches_hyphenated_provider_namespace_suffix() {
 async fn get_model_info_rejects_multi_segment_namespace_suffix_matching() {
     let config = ModelsManagerConfig::default();
     let manager = static_manager_for_tests(
-        crate::bundled_models_response().expect("bundled models should parse"),
+        crate::test_support::repo_models_response().expect("bundled models should parse"),
     );
     let known_slug = manager
         .get_remote_models()
@@ -326,7 +326,7 @@ async fn static_manager_reads_latest_auth_mode() {
 
 #[test]
 fn bundled_models_json_roundtrips_and_ignores_unknown_fields() {
-    let response = crate::bundled_models_response()
+    let response = crate::test_support::repo_models_response()
         .unwrap_or_else(|err| panic!("bundled models.json should parse: {err}"));
 
     let serialized =
@@ -343,8 +343,11 @@ fn bundled_models_json_roundtrips_and_ignores_unknown_fields() {
         "bundled models.json should contain at least one model"
     );
 
-    let mut extended: serde_json::Value =
-        serde_json::from_str(include_str!("../models.json")).expect("bundled JSON");
+    let mut extended: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(crate::test_support::repo_models_json_path())
+            .expect("read reference models.json"),
+    )
+    .expect("reference JSON");
     extended["future_catalog_field"] = json!({"version": 2});
     for model in extended["models"].as_array_mut().expect("models array") {
         model["future_model_field"] = json!(["unknown", {"enabled": true}]);

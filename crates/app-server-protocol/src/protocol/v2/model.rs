@@ -104,6 +104,9 @@ pub struct Model {
     /// Catalog default service tier id for this model, when one is configured.
     #[serde(default)]
     pub default_service_tier: Option<String>,
+    /// Whether this model is open-source (cannot be mixed with closed-source models in a session).
+    #[serde(default)]
+    pub open_source: bool,
     // Only one model should be marked as default.
     pub is_default: bool,
 }

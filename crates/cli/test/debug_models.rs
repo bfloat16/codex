@@ -10,10 +10,14 @@ fn codex_command(codex_home: &Path) -> Result<assert_cmd::Command> {
 }
 
 #[test]
-fn debug_models_bundled_prints_json() -> Result<()> {
+fn debug_models_reads_codex_home_models_json() -> Result<()> {
     let codex_home = TempDir::new()?;
+    std::fs::copy(
+        codex_models_manager::test_support::repo_models_json_path(),
+        codex_home.path().join("models.json"),
+    )?;
     let mut cmd = codex_command(codex_home.path())?;
-    let output = cmd.args(["debug", "models", "--bundled"]).output()?;
+    let output = cmd.args(["debug", "models"]).output()?;
 
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
@@ -25,7 +29,7 @@ fn debug_models_bundled_prints_json() -> Result<()> {
 }
 
 #[test]
-fn debug_models_default_prints_json_without_auth() -> Result<()> {
+fn debug_models_without_codex_home_catalog_is_empty() -> Result<()> {
     let codex_home = TempDir::new()?;
     let mut cmd = codex_command(codex_home.path())?;
     let output = cmd.args(["debug", "models"]).output()?;
@@ -33,8 +37,7 @@ fn debug_models_default_prints_json_without_auth() -> Result<()> {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout)?;
     let value: serde_json::Value = serde_json::from_str(&stdout)?;
-    assert!(value["models"].is_array());
-    assert!(!value["models"].as_array().unwrap_or(&Vec::new()).is_empty());
+    assert_eq!(value["models"], serde_json::json!([]));
 
     Ok(())
 }

@@ -39,7 +39,7 @@ impl Session {
             .model_info()
             .get_model_instructions(turn_context.personality());
         let model_instructions = if !turn_context.config.update_plan_enabled
-            && turn_context.config.model_catalog.is_none()
+            && !turn_context.config.has_custom_model_catalog
             && (turn_context.config.base_instructions.is_none()
                 || matches!(
                     turn_context.config.base_instructions_provenance,
@@ -175,7 +175,7 @@ impl Session {
                     .as_ref()
                     .and_then(|messages| messages.collaboration_modes.as_ref()),
                 turn_context.config.update_plan_enabled,
-                turn_context.config.model_catalog.is_some(),
+                turn_context.config.has_custom_model_catalog,
             ));
         }
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {

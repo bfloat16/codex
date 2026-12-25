@@ -239,18 +239,13 @@ impl Session {
         update: TurnSettingsUpdate,
     ) -> TurnSettingsUpdateOutcome {
         if let Some(model) = update.model.as_deref() {
-            let initial_model = {
+            let lock_result = {
                 let state = self.state.lock().await;
-                state.session_configuration.initial_model.clone()
+                state.session_configuration.validate_model_lock(model)
             };
-            if let Some(initial_model) = initial_model
-                && codex_protocol::openai_models::model_family(model)
-                    != codex_protocol::openai_models::model_family(&initial_model)
-            {
+            if let Err(err) = lock_result {
                 return TurnSettingsUpdateOutcome::Rejected {
-                    reason: format!(
-                        "model `{model}` must use the same model family as the thread's initial model `{initial_model}`"
-                    ),
+                    reason: err.to_string(),
                 };
             }
         }

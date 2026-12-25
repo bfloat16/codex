@@ -496,21 +496,6 @@ fn debug_prompt_input_parses_prompt_and_images() {
 }
 
 #[test]
-fn debug_models_parses_bundled_flag() {
-    let cli =
-        MultitoolCli::try_parse_from(["codex", "debug", "models", "--bundled"]).expect("parse");
-
-    let Some(Subcommand::Debug(DebugCommand {
-        subcommand: DebugSubcommand::Models(cmd),
-    })) = cli.subcommand
-    else {
-        panic!("expected debug models subcommand");
-    };
-
-    assert!(cmd.bundled);
-}
-
-#[test]
 fn responses_subcommand_is_not_registered() {
     let command = MultitoolCli::command();
     assert!(

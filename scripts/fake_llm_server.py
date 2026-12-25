@@ -1795,6 +1795,23 @@ def main() -> int:
         cfg_path = args.write_config / "config.toml"
         cfg_path.write_text(config_toml, encoding="utf-8", newline="\n")
         print(f"[fake-llm] wrote isolated Codex config to: {cfg_path}", flush=True)
+        repo_models = (
+            Path(__file__).resolve().parent.parent
+            / "crates"
+            / "models-manager"
+            / "models.json"
+        )
+        if repo_models.is_file():
+            dst_models = args.write_config / "models.json"
+            if not dst_models.exists():
+                dst_models.write_text(
+                    repo_models.read_text(encoding="utf-8"),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                print(
+                    f"[fake-llm] copied reference catalog to: {dst_models}", flush=True
+                )
 
     print(
         f"[fake-llm] listening on http://{config.host}:{bound_port}/v1/responses",

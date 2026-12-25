@@ -939,7 +939,7 @@ async fn review_uses_custom_review_model_from_config() {
 
     let (server, request_log) =
         start_responses_server_with_sse(completed_sse(), /*expected_requests*/ 1).await;
-    let mut models = codex_models_manager::bundled_models_response()
+    let mut models = codex_models_manager::test_support::repo_models_response()
         .expect("bundled model catalog should parse");
     let model = models
         .models

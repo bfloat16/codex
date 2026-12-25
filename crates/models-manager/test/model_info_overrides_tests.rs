@@ -12,12 +12,12 @@ async fn offline_model_info_with_tool_output_override() {
         ..Default::default()
     };
     let manager = static_manager_for_tests(
-        crate::bundled_models_response().expect("bundled models should parse"),
+        crate::test_support::repo_models_response().expect("bundled models should parse"),
     );
 
     // Pick a model that ships in the bundled catalog so the override takes the token
     // truncation branch instead of falling back to byte-based metadata.
-    let slug = crate::bundled_models_response()
+    let slug = crate::test_support::repo_models_response()
         .expect("bundled models.json should parse")
         .models
         .into_iter()

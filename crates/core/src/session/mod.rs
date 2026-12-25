@@ -108,7 +108,6 @@ use codex_protocol::models::InternalChatMessageMetadataPassthrough;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::SandboxEnforcement;
 use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::model_family;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
 use codex_protocol::permissions::NetworkSandboxPolicy;
@@ -1306,7 +1305,7 @@ impl Session {
         let config = self.get_config().await;
         let instructions = self.get_base_instructions().await;
         if !config.update_plan_enabled
-            && config.model_catalog.is_none()
+            && !config.has_custom_model_catalog
             && matches!(
                 instructions.provenance,
                 Some(BaseInstructionsProvenance::Model { .. })
@@ -1560,6 +1559,14 @@ impl Session {
                 },
             );
             state.set_previous_turn_settings(previous_turn_settings.clone());
+            if next_turn_is_first {
+                state.session_configuration.initial_model = None;
+            } else if let Some(prev) = &previous_turn_settings {
+                state
+                    .session_configuration
+                    .initial_model
+                    .get_or_insert_with(|| prev.model.clone());
+            }
             state.replace_context_checkpoints(checkpoints);
             if let Some(token_info) = token_info {
                 state.set_token_info(Some(token_info));
@@ -1884,20 +1891,8 @@ impl Session {
         requested_model_provider_id: Option<String>,
     ) -> ConstraintResult<Option<session::SessionModelProviderUpdate>> {
         if let Some(model) = model {
-            let initial_model = {
-                let state = self.state.lock().await;
-                state.session_configuration.initial_model.clone()
-            };
-            if let Some(initial_model) = initial_model
-                && model_family(model) != model_family(&initial_model)
-            {
-                return Err(codex_config::ConstraintError::InvalidValue {
-                    field_name: "model",
-                    candidate: model.to_string(),
-                    allowed: format!("same model family as `{initial_model}`"),
-                    requirement_source: codex_config::RequirementSource::Unknown,
-                });
-            }
+            let state = self.state.lock().await;
+            state.session_configuration.validate_model_lock(model)?;
         }
         let Some(model_provider_id) = requested_model_provider_id else {
             return Ok(None);

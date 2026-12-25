@@ -111,6 +111,7 @@ fn test_model_info(
         shell_type: ConfigShellToolType::UnifiedExec,
         visibility: ModelVisibility::List,
         supported_in_api: true,
+        open_source: false,
         input_modalities,
         used_fallback_model_metadata: false,
         supports_search_tool: false,
@@ -152,45 +153,61 @@ fn test_model_info(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn gpt_thread_rejects_switching_to_deepseek() -> Result<()> {
+async fn closed_source_thread_rejects_switching_to_open_source_model() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let openai_server = MockServer::start().await;
     let test = test_codex()
         .with_model("gpt-5.5")
         .with_pre_build_hook(move |home| {
+            let mut catalog = codex_models_manager::test_support::repo_models_response()
+                .expect("reference models.json should parse");
+            let mut open_model = catalog.models[0].clone();
+            open_model.slug = "open-model-v1".to_string();
+            open_model.display_name = "Open Model V1".to_string();
+            open_model.open_source = true;
+            catalog.models.push(open_model);
+            std::fs::write(
+                home.join("models.json"),
+                serde_json::to_string(&catalog).expect("serialize catalog"),
+            )
+            .expect("write models.json");
             std::fs::write(
                 home.join("config.toml"),
-                "[model_providers.deepseek]\nname = \"DeepSeek\"\nbase_url = \"https://api.deepseek.test/\"\ncompact = \"remotev2\"\n",
+                "[model_providers.custom_open]\nname = \"Custom Open\"\nbase_url = \"https://api.open.test/\"\ncompact = \"remotev2\"\n",
             )
-            .expect("write DeepSeek provider config");
+            .expect("write provider config");
         })
         .build(&openai_server)
         .await?;
 
     test.codex
         .preview_thread_settings_overrides(CodexThreadSettingsOverrides {
-            model: Some("deepseek-flash".to_string()),
-            model_provider: Some("deepseek".to_string()),
+            model: Some("open-model-v1".to_string()),
+            model_provider: Some("custom_open".to_string()),
             ..Default::default()
         })
         .await
-        .expect("empty thread should allow selecting its initial model family");
+        .expect("empty thread should allow selecting either open-source or closed-source models");
 
-    let _response_mock = mount_sse_once(&openai_server, sse_completed("resp-gpt-family")).await;
+    let _response_mock = mount_sse_once(&openai_server, sse_completed("resp-closed-lock")).await;
     submit_model_turn(&test.codex, "gpt-5.5", ThreadSettingsOverrides::default()).await?;
 
     let error = test
         .codex
         .preview_thread_settings_overrides(CodexThreadSettingsOverrides {
-            model: Some("deepseek-flash".to_string()),
-            model_provider: Some("deepseek".to_string()),
+            model: Some("open-model-v1".to_string()),
+            model_provider: Some("custom_open".to_string()),
             ..Default::default()
         })
         .await
-        .expect_err("GPT thread must reject DeepSeek models");
+        .expect_err("closed-source thread must reject open-source models");
 
-    assert!(error.to_string().contains("same model family as `gpt-5.5`"));
+    assert!(
+        error
+            .to_string()
+            .contains("closed-source model matching `gpt-5.5`")
+    );
     assert_eq!(
         test.codex.config_snapshot().await.model_provider_id,
         "openai"
@@ -199,21 +216,33 @@ async fn gpt_thread_rejects_switching_to_deepseek() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deepseek_thread_rejects_gpt_models() -> Result<()> {
+async fn open_source_thread_rejects_closed_source_models() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let openai_server = MockServer::start().await;
-    let deepseek_base_url = format!("{}/v1", openai_server.uri());
+    let base_url = format!("{}/v1", openai_server.uri());
     let test = test_codex()
-        .with_model("deepseek-flash")
+        .with_model("open-model-v1")
         .with_pre_build_hook(move |home| {
+            let mut catalog = codex_models_manager::test_support::repo_models_response()
+                .expect("reference models.json should parse");
+            let mut open_model = catalog.models[0].clone();
+            open_model.slug = "open-model-v1".to_string();
+            open_model.display_name = "Open Model V1".to_string();
+            open_model.open_source = true;
+            catalog.models.push(open_model);
+            std::fs::write(
+                home.join("models.json"),
+                serde_json::to_string(&catalog).expect("serialize catalog"),
+            )
+            .expect("write models.json");
             std::fs::write(
                 home.join("config.toml"),
                 format!(
-                    "model = \"deepseek-flash\"\nmodel_provider = \"deepseek\"\n\n[model_providers.deepseek]\nname = \"DeepSeek\"\nbase_url = \"{deepseek_base_url}\"\ncompact = \"remotev2\"\n\n[model_providers.alpha]\nname = \"Alpha\"\nbase_url = \"{deepseek_base_url}\"\ncompact = \"remotev2\"\n"
+                    "model = \"open-model-v1\"\nmodel_provider = \"custom_open\"\n\n[model_providers.custom_open]\nname = \"Custom Open\"\nbase_url = \"{base_url}\"\ncompact = \"remotev2\"\n\n[model_providers.alpha]\nname = \"Alpha\"\nbase_url = \"{base_url}\"\ncompact = \"remotev2\"\n"
                 ),
             )
-            .expect("write DeepSeek provider config");
+            .expect("write provider config");
         })
         .build(&openai_server)
         .await?;
@@ -225,13 +254,12 @@ async fn deepseek_thread_rejects_gpt_models() -> Result<()> {
             ..Default::default()
         })
         .await
-        .expect("empty thread should allow selecting its initial model family");
+        .expect("empty thread should allow selecting either open-source or closed-source models");
 
-    let _response_mock =
-        mount_sse_once(&openai_server, sse_completed("resp-deepseek-family")).await;
+    let _response_mock = mount_sse_once(&openai_server, sse_completed("resp-open-lock")).await;
     submit_model_turn(
         &test.codex,
-        "deepseek-flash",
+        "open-model-v1",
         ThreadSettingsOverrides::default(),
     )
     .await?;
@@ -243,11 +271,11 @@ async fn deepseek_thread_rejects_gpt_models() -> Result<()> {
             ..Default::default()
         })
         .await
-        .expect_err("DeepSeek thread must reject GPT models");
+        .expect_err("open-source thread must reject closed-source models");
     assert!(
         model_error
             .to_string()
-            .contains("same model family as `deepseek-flash`")
+            .contains("open-source model matching `open-model-v1`")
     );
     Ok(())
 }
@@ -1088,6 +1116,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
         shell_type: ConfigShellToolType::UnifiedExec,
         visibility: ModelVisibility::List,
         supported_in_api: true,
+        open_source: false,
         input_modalities: default_input_modalities(),
         used_fallback_model_metadata: false,
         supports_search_tool: false,

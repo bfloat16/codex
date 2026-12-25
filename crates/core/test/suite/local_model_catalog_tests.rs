@@ -2,8 +2,8 @@
 
 use anyhow::Result;
 use codex_core::TurnInputRequest;
-use codex_models_manager::bundled_models_response;
 use codex_models_manager::model_info::BASE_INSTRUCTIONS;
+use codex_models_manager::test_support::repo_models_response;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_completed;
@@ -29,7 +29,7 @@ async fn disabled_update_plan_preserves_custom_catalog_instructions() -> Result<
         sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
     )
     .await;
-    let mut catalog = bundled_models_response()?;
+    let mut catalog = repo_models_response()?;
     let model = catalog
         .models
         .iter_mut()

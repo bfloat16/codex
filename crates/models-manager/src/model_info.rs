@@ -150,6 +150,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         shell_type: ConfigShellToolType::UnifiedExec,
         visibility: ModelVisibility::None,
         supported_in_api: true,
+        open_source: false,
         priority: 99,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),

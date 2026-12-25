@@ -36,8 +36,8 @@ use codex_home::CodexHomeUserInstructionsProvider;
 use codex_login::CodexAuth;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::built_in_model_providers;
-use codex_models_manager::bundled_models_response;
 use codex_models_manager::manager::SharedModelsManager;
+use codex_models_manager::test_support::repo_models_response;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
@@ -376,7 +376,7 @@ impl TestCodexBuilder {
         let model = model.to_string();
         self.with_config(move |config| {
             let model_catalog = config.model_catalog.get_or_insert_with(|| {
-                bundled_models_response().expect("bundled models.json should parse")
+                repo_models_response().expect("bundled models.json should parse")
             });
             let model_info = model_catalog
                 .models
@@ -803,6 +803,13 @@ impl TestCodexBuilder {
         for hook in self.pre_build_hooks.drain(..) {
             hook(home.path());
         }
+        let default_models_path = codex_models_manager::codex_home_models_path(home.path());
+        if !default_models_path.exists() {
+            std::fs::copy(
+                codex_models_manager::test_support::repo_models_json_path(),
+                &default_models_path,
+            )?;
+        }
         let mut config = if let Some(cloud_config_bundle) = self.cloud_config_bundle.take() {
             load_default_config_for_test_with_cloud_config_bundle(home, cloud_config_bundle).await
         } else {
@@ -849,7 +856,7 @@ fn ensure_test_model_catalog(config: &mut Config) -> Result<()> {
         return Ok(());
     }
 
-    let bundled_models = bundled_models_response().expect("bundled models.json should parse");
+    let bundled_models = repo_models_response().expect("bundled models.json should parse");
     let mut model = bundled_models
         .models
         .iter()

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::model_catalog::LUNA_RESERVE_MODEL;
-use codex_protocol::openai_models::model_family;
+use codex_models_manager::is_open_source_preset;
 
 const ULTRA_REASONING_CONCURRENCY_WARNING_THRESHOLD: usize = 8;
 pub(super) const MODEL_SELECTION_VIEW_ID: &str = "model-selection";
@@ -105,7 +105,7 @@ impl ChatWidget {
         let mut items: Vec<SelectionItem> = auto_presets
             .into_iter()
             .map(|preset| {
-                let disabled_reason = self.model_family_disabled_reason(&preset.model);
+                let disabled_reason = self.model_lock_disabled_reason(&preset);
                 let description =
                     (!preset.description.is_empty()).then_some(preset.description.clone());
                 let model = preset.model.clone();
@@ -205,14 +205,20 @@ impl ChatWidget {
         self.open_all_models_popup_with_view_id(presets, ALL_MODELS_SELECTION_VIEW_ID);
     }
 
-    fn model_family_disabled_reason(&self, model: &str) -> Option<String> {
-        self.initial_thread_model
-            .as_deref()
-            .and_then(|initial_model| {
-                (model_family(model) != model_family(initial_model)).then(|| {
-                    format!("Unavailable because this thread started with `{initial_model}`.")
-                })
-            })
+    fn model_lock_disabled_reason(&self, preset: &ModelPreset) -> Option<String> {
+        let initial_model = self.initial_thread_model.as_deref()?;
+        let initial_open_source = is_open_source_preset(initial_model, &self.model_catalog.models);
+        (preset.open_source != initial_open_source).then(|| {
+            if initial_open_source {
+                format!(
+                    "Unavailable: this thread is locked to open-source models (started with `{initial_model}`)."
+                )
+            } else {
+                format!(
+                    "Unavailable: this thread is locked to closed-source models (started with `{initial_model}`)."
+                )
+            }
+        })
     }
 
     fn open_all_models_popup_with_view_id(
@@ -231,7 +237,7 @@ impl ChatWidget {
 
         let mut items: Vec<SelectionItem> = Vec::new();
         for preset in presets.into_iter() {
-            let disabled_reason = self.model_family_disabled_reason(&preset.model);
+            let disabled_reason = self.model_lock_disabled_reason(&preset);
             let description =
                 (!preset.description.is_empty()).then_some(preset.description.to_string());
             let is_current = preset.model.as_str() == self.current_model();
@@ -257,9 +263,9 @@ impl ChatWidget {
         }
 
         let subtitle = if self.initial_thread_model.is_some() {
-            "Choose a model in the same family as this thread's initial model."
+            "Choose a model matching this thread's open-source / closed-source lock."
         } else {
-            "Choose a model. Its family locks after this thread's first turn."
+            "Choose a model. Open-source vs closed-source locks after this thread's first turn."
         };
         let header = self.model_menu_header("Select Model and Effort", subtitle);
         self.show_model_selection_view(SelectionViewParams {

@@ -945,9 +945,12 @@ pub struct Config {
     /// using the Responses API. When unset, the model catalog default is used.
     pub model_reasoning_summary: Option<ReasoningSummary>,
 
-    /// Optional full model catalog loaded from `model_catalog_json`.
-    /// When set, this replaces the bundled catalog for the current process.
+    /// Optional full model catalog loaded from `model_catalog_json` or `<codex_home>/models.json`.
     pub model_catalog: Option<ModelsResponse>,
+
+    /// Whether `model_catalog_json` was explicitly configured (distinguishing custom catalog
+    /// overrides from the default `<codex_home>/models.json`).
+    pub has_custom_model_catalog: bool,
 
     /// Optional verbosity control for GPT-5 models (Responses API `text.verbosity`).
     pub model_verbosity: Option<Verbosity>,
@@ -1785,35 +1788,16 @@ pub fn validate_feature_requirements_for_config_toml(
     managed_features::validate_feature_requirements_in_config_toml(cfg, feature_requirements)
 }
 
-fn load_catalog_json(path: &AbsolutePathBuf) -> std::io::Result<ModelsResponse> {
-    let file_contents = std::fs::read_to_string(path)?;
-    let catalog = serde_json::from_str::<ModelsResponse>(&file_contents).map_err(|err| {
-        std::io::Error::new(
-            ErrorKind::InvalidData,
-            format!(
-                "failed to parse model_catalog_json path `{}` as JSON: {err}",
-                path.display()
-            ),
-        )
-    })?;
-    if catalog.models.is_empty() {
-        return Err(std::io::Error::new(
-            ErrorKind::InvalidData,
-            format!(
-                "model_catalog_json path `{}` must contain at least one model",
-                path.display()
-            ),
-        ));
-    }
-    Ok(catalog)
-}
-
 fn load_model_catalog(
     model_catalog_json: Option<AbsolutePathBuf>,
+    codex_home: &Path,
 ) -> std::io::Result<Option<ModelsResponse>> {
-    model_catalog_json
-        .map(|path| load_catalog_json(&path))
-        .transpose()
+    match model_catalog_json {
+        Some(path) => {
+            codex_models_manager::load_models_response_from_path(path.as_path()).map(Some)
+        }
+        None => codex_models_manager::load_models_response_from_codex_home(codex_home),
+    }
 }
 
 fn filter_mcp_servers_by_requirements(
@@ -3422,7 +3406,9 @@ impl Config {
 
         let review_model = override_review_model.or(cfg.review_model);
 
-        let model_catalog = load_model_catalog(cfg.model_catalog_json.clone())?;
+        let has_custom_model_catalog = cfg.model_catalog_json.is_some();
+        let model_catalog =
+            load_model_catalog(cfg.model_catalog_json.clone(), codex_home.as_path())?;
 
         let log_dir = cfg
             .log_dir
@@ -3735,6 +3721,7 @@ impl Config {
             plan_mode_reasoning_effort: cfg.plan_mode_reasoning_effort,
             model_reasoning_summary: cfg.model_reasoning_summary,
             model_catalog,
+            has_custom_model_catalog,
             model_verbosity: cfg.model_verbosity,
             chatgpt_base_url: cfg
                 .chatgpt_base_url

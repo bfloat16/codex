@@ -608,7 +608,9 @@ impl AppServerSession {
                     .map(|model| model.model.clone())
             })
             .or_else(|| available_models.first().map(|model| model.model.clone()))
-            .wrap_err("model/list returned no models for TUI bootstrap")?;
+            .wrap_err(
+                "model/list returned no models for TUI bootstrap (place models.json in CODEX_HOME or set model_catalog_json)",
+            )?;
         self.default_model = Some(default_model.clone());
         self.available_models = available_models.clone();
 
@@ -1722,6 +1724,7 @@ fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
         }),
         // `model/list` already returns models filtered for the active client/auth context.
         supported_in_api: true,
+        open_source: model.open_source,
         input_modalities: model.input_modalities,
     }
 }

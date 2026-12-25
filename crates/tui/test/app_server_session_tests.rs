@@ -29,6 +29,11 @@ use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 async fn build_config(temp_dir: &TempDir) -> Config {
+    std::fs::copy(
+        codex_models_manager::test_support::repo_models_json_path(),
+        temp_dir.path().join("models.json"),
+    )
+    .expect("copy models.json into temp CODEX_HOME");
     ConfigBuilder::default()
         .codex_home(temp_dir.path().to_path_buf())
         .build()
@@ -129,6 +134,7 @@ fn api_model_with_upgrade_retirement_at(retirement_at: Option<i64>) -> ApiModel 
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),
         default_service_tier: None,
+        open_source: false,
         is_default: false,
     }
 }

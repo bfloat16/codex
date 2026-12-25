@@ -22,17 +22,38 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use test_case::test_case;
 
-#[test_case("vendor/DeepSeek-v4", None)]
-#[test_case("moonshot/Kimi-K2", Some(CompactionMode::RemoteV1))]
-#[test_case("zai/GLM-5", Some(CompactionMode::RemoteV2))]
+fn with_open_source_catalog(
+    builder: core_test_support::test_codex::TestCodexBuilder,
+    slug: &str,
+) -> core_test_support::test_codex::TestCodexBuilder {
+    let slug = slug.to_string();
+    builder.with_pre_build_hook(move |home| {
+        let mut catalog = codex_models_manager::test_support::repo_models_response()
+            .expect("reference models.json should parse");
+        let mut open_model = catalog.models[0].clone();
+        open_model.slug = slug.clone();
+        open_model.display_name = slug;
+        open_model.open_source = true;
+        catalog.models.push(open_model);
+        std::fs::write(
+            home.join("models.json"),
+            serde_json::to_string(&catalog).expect("serialize catalog"),
+        )
+        .expect("write models.json");
+    })
+}
+
+#[test_case("open/model-alpha", None)]
+#[test_case("open/model-beta", Some(CompactionMode::RemoteV1))]
+#[test_case("open/model-gamma", Some(CompactionMode::RemoteV2))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn open_weight_models_force_local_compaction(
+async fn open_source_models_force_local_compaction(
     model: &str,
     requested_mode: Option<CompactionMode>,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
-    let test = builder()
+    let test = with_open_source_catalog(builder(), model)
         .with_model(model)
         .with_config(|config| {
             config
@@ -77,11 +98,11 @@ async fn open_weight_models_force_local_compaction(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn open_weight_auto_compaction_uses_local_summary() -> Result<()> {
+async fn open_source_auto_compaction_uses_local_summary() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
-    let test = builder()
-        .with_model("moonshot/Kimi-K2")
+    let test = with_open_source_catalog(builder(), "open/model-beta")
+        .with_model("open/model-beta")
         .with_config(|config| {
             config
                 .features

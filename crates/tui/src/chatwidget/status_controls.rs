@@ -177,9 +177,10 @@ impl ChatWidget {
     }
 
     pub(super) fn start_compaction_status_for_mode(&mut self, mode: CompactionMode) {
-        let mode = if codex_protocol::openai_models::model_family(self.current_model())
-            == codex_protocol::openai_models::ModelFamily::OpenWeight
-        {
+        let mode = if codex_models_manager::is_open_source_preset(
+            self.current_model(),
+            &self.model_catalog.models,
+        ) {
             CompactionMode::Local
         } else {
             mode
@@ -210,9 +211,10 @@ impl ChatWidget {
     }
 
     fn compaction_status_kind(&self) -> CompactionStatusKind {
-        if codex_protocol::openai_models::model_family(self.current_model())
-            == codex_protocol::openai_models::ModelFamily::OpenWeight
-        {
+        if codex_models_manager::is_open_source_preset(
+            self.current_model(),
+            &self.model_catalog.models,
+        ) {
             return CompactionStatusKind::Local;
         }
         let provider = create_model_provider(self.config.model_provider.clone(), None);
