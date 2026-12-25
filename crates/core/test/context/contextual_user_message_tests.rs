@@ -2,7 +2,6 @@ use super::*;
 use crate::context::ContextualUserFragment;
 use crate::context::InternalContextSource;
 use crate::context::InternalModelContextFragment;
-use crate::context::SubagentNotification;
 use codex_protocol::items::HookPromptFragment;
 use codex_protocol::items::build_hook_prompt_message;
 use codex_protocol::models::ContentItemKind;
@@ -62,13 +61,6 @@ fn renders_agents_instructions_without_directory_header() {
         .render(),
         "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nbody\n</INSTRUCTIONS>"
     );
-}
-
-#[test]
-fn detects_subagent_notification_fragment_case_insensitively() {
-    assert!(SubagentNotification::matches_text(
-        "<SUBAGENT_NOTIFICATION>{}</subagent_notification>"
-    ));
 }
 
 #[test]

@@ -234,15 +234,19 @@ impl ChatWidget {
 
     pub(super) fn can_background_foreground_command(&self) -> bool {
         self.bottom_pane.is_task_running()
-            && !self.foreground_unified_exec_calls.is_empty()
+            && (!self.foreground_unified_exec_calls.is_empty()
+                || !self.foreground_subagent_calls.is_empty())
             && !crate::bottom_pane::is_background_tasks_disabled()
     }
 
     pub(super) fn clear_foreground_unified_exec_calls(&mut self) {
-        if self.foreground_unified_exec_calls.is_empty() {
+        if self.foreground_unified_exec_calls.is_empty()
+            && self.foreground_subagent_calls.is_empty()
+        {
             return;
         }
         self.foreground_unified_exec_calls.clear();
+        self.foreground_subagent_calls.clear();
         self.sync_background_tasks_footer_state();
     }
 
@@ -256,10 +260,19 @@ impl ChatWidget {
                     .contains(&process.call_id)
             })
             .count();
+        let background_agent_count = self
+            .subagent_tasks
+            .values()
+            .filter(|task| {
+                task.status == codex_app_server_protocol::SubagentTaskStatus::Running
+                    && task.is_backgrounded
+            })
+            .count();
         let can_background_foreground = self.can_background_foreground_command();
         self.bottom_pane.set_background_tasks_footer_state(
             crate::bottom_pane::BackgroundTasksFooterState {
                 background_terminal_count,
+                background_agent_count,
                 can_background_foreground,
             },
         );
@@ -269,12 +282,19 @@ impl ChatWidget {
         if backgrounded == 0 {
             return;
         }
+        let had_agents = !self.foreground_subagent_calls.is_empty();
+        let had_shells = !self.foreground_unified_exec_calls.is_empty();
         self.foreground_unified_exec_calls.clear();
+        self.foreground_subagent_calls.clear();
         self.sync_background_tasks_footer_state();
-        let label = if backgrounded == 1 {
-            "Moved command to background (/ps to inspect)".to_string()
-        } else {
-            format!("Moved {backgrounded} commands to background (/ps to inspect)")
+        let label = match (had_shells, had_agents, backgrounded) {
+            (false, true, 1) => "Moved agent to background (/agents to inspect)".to_string(),
+            (false, true, n) => format!("Moved {n} agents to background (/agents to inspect)"),
+            (true, true, n) => {
+                format!("Moved {n} tasks to background (/agents or /ps to inspect)")
+            }
+            (_, _, 1) => "Moved command to background (/ps to inspect)".to_string(),
+            (_, _, n) => format!("Moved {n} commands to background (/ps to inspect)"),
         };
         self.bottom_pane
             .show_footer_flash(Line::from(label).cyan(), Duration::from_secs(3));

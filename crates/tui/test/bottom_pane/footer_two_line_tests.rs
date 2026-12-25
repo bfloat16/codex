@@ -118,6 +118,25 @@ fn two_line_footer_idle_with_background_terminal() {
 }
 
 #[test]
+fn two_line_footer_idle_with_background_agent() {
+    let mut props = base_props();
+    props.background_tasks.background_agent_count = 1;
+    let rendered =
+        render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 90);
+    insta::assert_snapshot!(rendered);
+}
+
+#[test]
+fn two_line_footer_idle_with_mixed_background_tasks() {
+    let mut props = base_props();
+    props.background_tasks.background_terminal_count = 1;
+    props.background_tasks.background_agent_count = 2;
+    let rendered =
+        render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 90);
+    insta::assert_snapshot!(rendered);
+}
+
+#[test]
 fn two_line_footer_running_with_multiple_background_terminals_omits_esc_stop() {
     let mut props = base_props();
     props.is_task_running = true;

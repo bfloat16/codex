@@ -6,9 +6,19 @@
       "description": "A path that is guaranteed to be absolute and normalized (though it is not guaranteed to be canonicalized or exist on the filesystem).\n\nIMPORTANT: When deserializing an `AbsolutePathBuf`, a base path must be set using [AbsolutePathBufGuard::new]. If no base path is set, the deserialization will fail unless the path being deserialized is already absolute.",
       "type": "string"
     },
+    "AgentIsolationMode": {
+      "enum": [
+        "worktree"
+      ],
+      "type": "string"
+    },
     "AgentRoleToml": {
       "additionalProperties": false,
       "properties": {
+        "background": {
+          "description": "Always launch this role in the background when spawned.",
+          "type": "boolean"
+        },
         "config_file": {
           "allOf": [
             {
@@ -18,11 +28,39 @@
           "description": "Path to a role-specific config layer. Relative paths are resolved relative to the `config.toml` that defines them."
         },
         "description": {
-          "description": "Human-facing role documentation used in spawn tool guidance. Required unless supplied by the referenced agent role file.",
+          "description": "Human-facing role documentation used in `agent` tool guidance. Required unless supplied by the referenced agent role file.",
           "type": "string"
         },
+        "disallowed_tools": {
+          "description": "Optional denylist of tool names removed from this role.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "isolation": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentIsolationMode"
+            }
+          ],
+          "description": "Optional execution isolation mode (for example `\"worktree\"`)."
+        },
+        "max_turns": {
+          "description": "Optional maximum number of agentic turns before stopping.",
+          "format": "uint",
+          "minimum": 1.0,
+          "type": "integer"
+        },
         "nickname_candidates": {
-          "description": "Candidate nicknames for agents spawned with this role.",
+          "description": "Optional candidate display names for agents spawned with this role.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "description": "Optional allowlist of tool names available to this role (`[\"*\"]` means all tools).",
           "items": {
             "type": "string"
           },
@@ -37,7 +75,7 @@
       },
       "properties": {
         "default_subagent_model": {
-          "description": "Default model for spawned subagents when the spawn call does not select one.",
+          "description": "Default model for spawned subagents when the `agent` call does not select one.",
           "type": "string"
         },
         "default_subagent_reasoning_effort": {
@@ -46,10 +84,10 @@
               "$ref": "#/definitions/ReasoningEffort"
             }
           ],
-          "description": "Default reasoning effort for spawned subagents when the spawn call does not select one."
+          "description": "Default reasoning effort for spawned subagents when the `agent` call does not select one."
         },
         "enabled": {
-          "description": "Whether multi-agent tools are enabled. Defaults to true. An enabled `features.multi_agent_v2` setting takes precedence.",
+          "description": "Whether subagent tools (`agent`, `send_message`, `task_stop`) are enabled. Defaults to true.",
           "type": "boolean"
         },
         "interrupt_message": {
@@ -57,13 +95,13 @@
           "type": "boolean"
         },
         "max_concurrent_threads_per_session": {
-          "description": "Maximum number of spawned agent threads that can be open concurrently per session. When unset, the selected multi-agent backend uses its default.",
+          "description": "Maximum number of spawned subagents that can run concurrently per session.",
           "format": "uint",
           "minimum": 1.0,
           "type": "integer"
         },
         "max_depth": {
-          "description": "Maximum nesting depth for V1 agent threads. Ignored by V2.",
+          "description": "Maximum nesting depth for spawned subagents (default: 1).",
           "format": "int32",
           "type": "integer"
         }
@@ -760,9 +798,6 @@
             "multi_agent_mode": {
               "type": "boolean"
             },
-            "multi_agent_v2": {
-              "$ref": "#/definitions/FeatureToml_for_MultiAgentV2ConfigToml"
-            },
             "network_proxy": {
               "$ref": "#/definitions/FeatureToml_for_NetworkProxyConfigToml"
             },
@@ -1195,16 +1230,6 @@
         },
         {
           "$ref": "#/definitions/GuardianV2ConfigToml"
-        }
-      ]
-    },
-    "FeatureToml_for_MultiAgentV2ConfigToml": {
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/definitions/MultiAgentV2ConfigToml"
         }
       ]
     },
@@ -2190,78 +2215,6 @@
           ],
           "default": "responses",
           "description": "Which wire protocol this provider expects."
-        }
-      },
-      "type": "object"
-    },
-    "MultiAgentV2ConfigToml": {
-      "additionalProperties": false,
-      "properties": {
-        "default_wait_timeout_ms": {
-          "format": "int64",
-          "maximum": 3600000.0,
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "expose_spawn_agent_model_overrides": {
-          "description": "Exposes `model` and `reasoning_effort` on the multi-agent v2 spawn tool and adds corresponding guidance to root and subagent usage hints.",
-          "type": "boolean"
-        },
-        "hide_spawn_agent_metadata": {
-          "type": "boolean"
-        },
-        "max_concurrent_threads_per_session": {
-          "format": "uint",
-          "minimum": 1.0,
-          "type": "integer"
-        },
-        "max_wait_timeout_ms": {
-          "format": "int64",
-          "maximum": 3600000.0,
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "min_wait_timeout_ms": {
-          "format": "int64",
-          "maximum": 3600000.0,
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "multi_agent_mode_hint_text": {
-          "type": "string"
-        },
-        "non_code_mode_only": {
-          "type": "boolean"
-        },
-        "root_agent_usage_hint_text": {
-          "type": "string"
-        },
-        "subagent_developer_instructions": {
-          "description": "Overrides inherited developer instructions for subagents without role-specific instructions.",
-          "type": "string"
-        },
-        "subagent_usage_hint_text": {
-          "type": "string"
-        },
-        "tool_namespace": {
-          "maxLength": 64,
-          "minLength": 1,
-          "pattern": "^[a-zA-Z0-9_-]+$",
-          "type": "string"
-        },
-        "usage_hint_enabled": {
-          "description": "Deprecated compatibility field. Its value is ignored.",
-          "type": "boolean"
-        },
-        "usage_hint_text": {
-          "type": "string"
-        },
-        "wait_agent_enabled": {
-          "description": "Expose the multi-agent v2 `wait_agent` tool.",
-          "type": "boolean"
         }
       },
       "type": "object"
@@ -6086,9 +6039,6 @@
         },
         "multi_agent_mode": {
           "type": "boolean"
-        },
-        "multi_agent_v2": {
-          "$ref": "#/definitions/FeatureToml_for_MultiAgentV2ConfigToml"
         },
         "network_proxy": {
           "$ref": "#/definitions/FeatureToml_for_NetworkProxyConfigToml"

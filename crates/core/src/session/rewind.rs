@@ -149,6 +149,7 @@ impl Session {
         compacted_item.first_window_id = Some(window_ids.first_window_id.to_string());
         compacted_item.previous_window_id = window_ids.previous_window_id.map(|id| id.to_string());
         compacted_item.window_id = Some(window_ids.window_id.to_string());
+        state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
         compacted_item.latest_token_usage_record = state.latest_token_usage_record.clone();
 
         state.replace_annotated_history(
@@ -470,6 +471,9 @@ impl Session {
             {
                 let mut state = self.state.lock().await;
                 state.history.drop_last_n_user_turns(num_turns);
+                if state.history.raw_items().next().is_none() {
+                    state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
+                }
             }
             self.clear_transient_runtime_state_after_rewind().await;
             let rollback_event = EventMsg::ThreadRolledBack(ThreadRolledBackEvent { num_turns });
@@ -487,11 +491,27 @@ impl Session {
     async fn apply_in_place_conversation_rewind(&self, before_turn_id: &str) -> CodexResult<()> {
         let restored = {
             let mut state = self.state.lock().await;
+            let previous_window_id = state.auto_compact_window_ids().window_id;
             let checkpoint = state.restore_context_checkpoint(before_turn_id);
             if let Some(cp) = &checkpoint {
-                Arc::make_mut(&mut state.session_configuration.step_settings)
-                    .collaboration_mode
-                    .mode = cp.collaboration_mode;
+                let collab = &mut Arc::make_mut(&mut state.session_configuration.step_settings)
+                    .collaboration_mode;
+                collab.mode = cp.collaboration_mode;
+                if collab.settings.developer_instructions.is_none() {
+                    collab.settings.developer_instructions =
+                        codex_models_manager::collaboration_mode_presets::builtin_collaboration_mode_presets()
+                            .into_iter()
+                            .find(|preset| preset.mode == Some(cp.collaboration_mode))
+                            .and_then(|preset| preset.developer_instructions)
+                            .flatten();
+                }
+                if cp.items.is_empty() {
+                    state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
+                } else if cp.auto_compact_window.ids().window_id != previous_window_id {
+                    state.reasoning_effort_pin = crate::state::ReasoningEffortPin::Unset;
+                }
+                // Same compaction window with surviving prefix keeps the live `Active` pin
+                // so the next request reuses the surviving prefix's prompt cache!
             }
             checkpoint
         };

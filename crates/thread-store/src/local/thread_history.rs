@@ -820,8 +820,7 @@ WHERE thread_id = ?
             | ThreadItem::FileChange { .. }
             | ThreadItem::McpToolCall { .. }
             | ThreadItem::DynamicToolCall { .. }
-            | ThreadItem::CollabAgentToolCall { .. }
-            | ThreadItem::SubAgentActivity { .. }
+            | ThreadItem::SubagentToolCall { .. }
             | ThreadItem::WebSearch(_)
             | ThreadItem::ImageView { .. }
             | ThreadItem::Sleep(_)

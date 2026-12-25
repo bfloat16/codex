@@ -50,7 +50,6 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_models_manager::model_info;
 use codex_models_manager::test_support::construct_model_info_offline_for_tests;
 use codex_models_manager::test_support::get_model_offline_for_tests;
-use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
@@ -139,8 +138,6 @@ use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::CreditsSnapshot;
 use codex_protocol::protocol::GranularApprovalConfig;
 use codex_protocol::protocol::HistoryPosition;
-use codex_protocol::protocol::InterAgentCommunication;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::NetworkApprovalProtocol;
 use codex_protocol::protocol::RateLimitSnapshot;
 use codex_protocol::protocol::RateLimitWindow;
@@ -2180,176 +2177,6 @@ async fn item_completion_without_a_start_uses_completion_timestamp() {
 }
 
 #[tokio::test]
-async fn subagent_activity_emits_matching_start_and_completion() {
-    let (session, turn_context, rx) = make_session_and_context_with_rx().await;
-    let item = codex_protocol::items::SubAgentActivityItem {
-        id: "activity-1".to_string(),
-        kind: codex_protocol::protocol::SubAgentActivityKind::Started,
-        agent_thread_id: ThreadId::new(),
-        agent_path: AgentPath::root(),
-    };
-
-    crate::tools::handlers::multi_agents_v2::emit_sub_agent_activity(&session, &turn_context, item)
-        .await;
-
-    let EventMsg::ItemStarted(started) = rx.recv().await.expect("started item event").msg else {
-        panic!("expected started item event");
-    };
-    let EventMsg::ItemCompleted(completed) = rx.recv().await.expect("completed item event").msg
-    else {
-        panic!("expected completed item event");
-    };
-    assert_eq!(completed.started_at_ms, Some(started.started_at_ms));
-}
-
-#[tokio::test]
-async fn record_inter_agent_communication_sets_turn_id_in_rollout_and_resume() {
-    let (mut session, turn_context) = make_session_and_context().await;
-    let rollout_path = attach_thread_persistence(&mut session).await;
-    let communication = InterAgentCommunication::new(
-        AgentPath::root().join("worker").expect("worker path"),
-        AgentPath::root(),
-        Vec::new(),
-        "child done".to_string(),
-        /*trigger_turn*/ false,
-    );
-    let mut expected_item = communication.to_model_input_item();
-    expected_item.set_turn_id_if_missing(&turn_context.sub_id);
-
-    session
-        .record_inter_agent_communication(&turn_context, communication)
-        .await;
-
-    let recorded_history = session.clone_history().await;
-    let recorded_items = raw_history_items(&recorded_history);
-    let create_time = recorded_items[0]
-        .executed_tool_call_metadata()
-        .and_then(|metadata| metadata.create_time.clone())
-        .expect("locally authored agent message should receive a creation timestamp");
-    assert!(create_time.as_f64().is_some_and(|seconds| seconds > 0.0));
-    expected_item.set_create_time_if_missing(create_time);
-
-    assert_eq!(
-        strip_response_item_ids(&recorded_items),
-        strip_response_item_ids(std::slice::from_ref(&expected_item))
-    );
-
-    session.flush_rollout().await.expect("rollout should flush");
-    let InitialHistory::Resumed(resumed) = RolloutRecorder::get_rollout_history(&rollout_path)
-        .await
-        .expect("read rollout history")
-    else {
-        panic!("expected resumed rollout history");
-    };
-    let persisted_items = resumed
-        .history
-        .iter()
-        .filter(|item| {
-            matches!(
-                item,
-                RolloutItem::ResponseItem(_)
-                    | RolloutItem::InterAgentCommunication(_)
-                    | RolloutItem::InterAgentCommunicationMetadata { .. }
-            )
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let expected_persisted_items = vec![
-        RolloutItem::InterAgentCommunicationMetadata {
-            trigger_turn: false,
-        },
-        RolloutItem::ResponseItem(expected_item.clone().into()),
-    ];
-    assert_eq!(
-        strip_response_item_ids_from_json(serde_json::to_value(persisted_items).unwrap()),
-        strip_response_item_ids_from_json(serde_json::to_value(expected_persisted_items).unwrap())
-    );
-
-    let (resumed_session, _resumed_turn_context) = make_session_and_context().await;
-    resumed_session
-        .record_initial_history(InitialHistory::Resumed(resumed))
-        .await;
-    assert_eq!(
-        strip_response_item_ids(&raw_history_items(&resumed_session.clone_history().await)),
-        strip_response_item_ids(std::slice::from_ref(&expected_item))
-    );
-}
-
-#[tokio::test]
-async fn record_inter_agent_communication_preserves_item_id_in_rollout_and_resume() {
-    let (mut session, turn_context, _rx) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        |_| {},
-    )
-    .await;
-    let rollout_path =
-        attach_thread_persistence(Arc::get_mut(&mut session).expect("unique session")).await;
-    let communication = InterAgentCommunication::new(
-        AgentPath::root().join("worker").expect("worker path"),
-        AgentPath::root(),
-        Vec::new(),
-        "child done".to_string(),
-        /*trigger_turn*/ false,
-    );
-
-    session
-        .record_inter_agent_communication(&turn_context, communication)
-        .await;
-
-    let live_history = session.clone_history().await;
-    let live_items = raw_history_items(&live_history);
-    let [live_item] = live_items.as_slice() else {
-        panic!("expected exactly one live history item");
-    };
-    let live_item_id = live_item
-        .id()
-        .expect("live agent message should have an item id")
-        .to_string();
-    assert!(live_item_id.starts_with("amsg_"));
-
-    session.flush_rollout().await.expect("rollout should flush");
-    let InitialHistory::Resumed(resumed) = RolloutRecorder::get_rollout_history(&rollout_path)
-        .await
-        .expect("read rollout history")
-    else {
-        panic!("expected resumed rollout history");
-    };
-    let persisted_item_id = resumed.history.iter().find_map(|item| match item {
-        RolloutItem::ResponseItem(item)
-            if matches!(&item.item, ResponseItem::AgentMessage { .. }) =>
-        {
-            item.id()
-        }
-        _ => None,
-    });
-    assert_eq!(
-        persisted_item_id.map(ResponseItemId::as_str),
-        Some(live_item_id.as_str())
-    );
-
-    let (resumed_session, _resumed_turn_context, _rx) =
-        make_session_and_context_with_auth_and_config_and_rx(
-            CodexAuth::from_api_key("Test API Key"),
-            Vec::new(),
-            |_| {},
-        )
-        .await;
-    resumed_session
-        .record_initial_history(InitialHistory::Resumed(resumed))
-        .await;
-    let resumed_history = resumed_session.clone_history().await;
-    let resumed_items = raw_history_items(&resumed_history);
-    let [resumed_item] = resumed_items.as_slice() else {
-        panic!("expected exactly one resumed history item");
-    };
-    assert_eq!(
-        resumed_item.id().map(ResponseItemId::as_str),
-        Some(live_item_id.as_str())
-    );
-}
-
-#[tokio::test]
 async fn prepares_image_failures_before_history_insertion() {
     let (session, turn_context, _rx) = make_session_and_context_with_auth_and_config_and_rx(
         CodexAuth::from_api_key("Test API Key"),
@@ -2496,72 +2323,6 @@ async fn prepares_resumed_history_before_installing_it() {
     );
 }
 
-#[test]
-fn resolve_multi_agent_version_handles_unset_and_legacy_history() {
-    let thread_id = ThreadId::default();
-
-    assert_eq!(
-        resolve_multi_agent_version(
-            &InitialHistory::New,
-            /*inherited_multi_agent_version*/ None
-        ),
-        None
-    );
-    assert_eq!(
-        resolve_multi_agent_version(
-            &InitialHistory::Resumed(ResumedHistory {
-                conversation_id: thread_id,
-                history: Arc::new(Vec::new()),
-                rollout_path: None,
-            }),
-            /*inherited_multi_agent_version*/ None,
-        ),
-        Some(MultiAgentVersion::V1)
-    );
-    assert_eq!(
-        resolve_multi_agent_version(
-            &InitialHistory::Resumed(ResumedHistory {
-                conversation_id: thread_id,
-                history: Arc::new(Vec::new()),
-                rollout_path: None,
-            }),
-            Some(MultiAgentVersion::V2),
-        ),
-        Some(MultiAgentVersion::V2)
-    );
-    assert_eq!(
-        resolve_multi_agent_version(
-            &InitialHistory::Resumed(ResumedHistory {
-                conversation_id: thread_id,
-                history: Arc::new(vec![session_meta_item(
-                    thread_id,
-                    Some(MultiAgentVersion::Disabled)
-                )]),
-                rollout_path: None,
-            }),
-            Some(MultiAgentVersion::V2),
-        ),
-        Some(MultiAgentVersion::Disabled)
-    );
-    assert_eq!(
-        resolve_multi_agent_version(
-            &InitialHistory::Forked(vec![session_meta_item(
-                thread_id,
-                Some(MultiAgentVersion::V2)
-            )]),
-            Some(MultiAgentVersion::Disabled),
-        ),
-        Some(MultiAgentVersion::Disabled)
-    );
-    assert_eq!(
-        resolve_multi_agent_version(
-            &InitialHistory::Forked(Vec::new()),
-            /*inherited_multi_agent_version*/ None
-        ),
-        Some(MultiAgentVersion::V1)
-    );
-}
-
 #[tokio::test]
 async fn record_initial_history_new_defers_initial_context_until_first_turn() {
     let (session, _turn_context) = make_session_and_context().await;
@@ -2574,15 +2335,11 @@ async fn record_initial_history_new_defers_initial_context_until_first_turn() {
     assert_eq!(session.previous_turn_settings().await, None);
 }
 
-fn session_meta_item(
-    thread_id: ThreadId,
-    multi_agent_version: Option<MultiAgentVersion>,
-) -> RolloutItem {
+fn session_meta_item(thread_id: ThreadId) -> RolloutItem {
     RolloutItem::SessionMeta(SessionMetaLine {
         meta: SessionMeta {
             session_id: thread_id.into(),
             id: thread_id,
-            multi_agent_version,
             ..SessionMeta::default()
         },
         git: None,
@@ -3342,8 +3099,6 @@ async fn start_new_context_window_persists_checkpoint_state() {
         RolloutItem::Compacted(compacted) => Some(compacted),
         RolloutItem::SessionMeta(_)
         | RolloutItem::ResponseItem(_)
-        | RolloutItem::InterAgentCommunication(_)
-        | RolloutItem::InterAgentCommunicationMetadata { .. }
         | RolloutItem::TurnContext(_)
         | RolloutItem::WorldState(_)
         | RolloutItem::RetainedContext(_)
@@ -3431,8 +3186,6 @@ async fn record_initial_history_assigns_and_persists_id_for_forked_response_item
     let persisted_item = resumed.history.iter().find_map(|item| match item {
         RolloutItem::ResponseItem(response_item) => Some(response_item),
         RolloutItem::SessionMeta(_)
-        | RolloutItem::InterAgentCommunication(_)
-        | RolloutItem::InterAgentCommunicationMetadata { .. }
         | RolloutItem::Compacted(_)
         | RolloutItem::TurnContext(_)
         | RolloutItem::WorldState(_)
@@ -3612,8 +3365,6 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
         comp_hash: None,
         personality: turn_context.personality(),
         collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        multi_agent_mode: None,
         realtime_active: Some(turn_context.realtime_active),
         cyber_access_program: None,
         effort: turn_context.reasoning_effort().cloned(),
@@ -4780,7 +4531,6 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
             base_instructions: BaseInstructions::default(),
             dynamic_tools: Vec::new(),
             selected_capability_roots: Vec::new(),
-            multi_agent_version: None,
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
@@ -5643,6 +5393,7 @@ enabled = false
             description: None,
             config_file: Some(role_path.to_path_buf()),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
     crate::agent::role::apply_role_to_config(&mut child_config, Some("custom"))
@@ -6192,7 +5943,6 @@ async fn session_new_fails_when_zsh_fork_enabled_without_packaged_zsh() {
         )),
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*external_time_provider*/ None,
-        Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
         codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
     )
@@ -6438,7 +6188,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         guardian_context_mode: GuardianContextMode::from_features(&config.features),
         windows_sandbox_proxy_settings_mode:
             codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-        multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
         mcp_refresh: McpRefresh::new(),
         mcp_elicitation_reviewer_handle: OnceLock::new(),
         mcp_elicitation_lifecycle_handle: OnceLock::new(),
@@ -6473,7 +6222,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         &session_telemetry,
         session_configuration.provider.clone(),
         &session_configuration,
-        config.multi_agent_version_from_features(),
         session.services.user_shell.as_ref(),
         session.services.shell_zsh_path.as_ref(),
         session.services.main_execve_wrapper_exe.as_ref(),
@@ -6649,7 +6397,6 @@ async fn make_session_with_config_and_rx(
         )),
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*external_time_provider*/ None,
-        Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
         codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
     )
@@ -6777,7 +6524,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         )),
         codex_rollout_trace::ThreadTraceContext::disabled(),
         /*external_time_provider*/ None,
-        Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
         codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
     )
@@ -6820,7 +6566,6 @@ async fn resumed_subagent_session_restores_persisted_session_id() {
     let session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id,
         depth: 1,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
     });
@@ -8009,7 +7754,6 @@ async fn shutdown_complete_does_not_append_to_thread_store_after_shutdown() {
             base_instructions: BaseInstructions::default(),
             dynamic_tools: Vec::new(),
             selected_capability_roots: Vec::new(),
-            multi_agent_version: None,
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
@@ -8120,7 +7864,6 @@ async fn submission_loop_channel_close_runs_full_thread_teardown() {
             base_instructions: BaseInstructions::default(),
             dynamic_tools: Vec::new(),
             selected_capability_roots: Vec::new(),
-            multi_agent_version: None,
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
@@ -8712,7 +8455,6 @@ where
         guardian_context_mode: GuardianContextMode::from_features(&config.features),
         windows_sandbox_proxy_settings_mode:
             codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-        multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
         mcp_refresh: McpRefresh::new(),
         mcp_elicitation_reviewer_handle: OnceLock::new(),
         mcp_elicitation_lifecycle_handle: OnceLock::new(),
@@ -8747,7 +8489,6 @@ where
         &session_telemetry,
         session_configuration.provider.clone(),
         &session_configuration,
-        config.multi_agent_version_from_features(),
         session.services.user_shell.as_ref(),
         session.services.shell_zsh_path.as_ref(),
         session.services.main_execve_wrapper_exe.as_ref(),
@@ -9811,24 +9552,6 @@ async fn record_context_update_items(
     history.raw_items().skip(previous_len).cloned().collect()
 }
 
-async fn make_multi_agent_v2_usage_hint_test_session(
-    enable_multi_agent_v2: bool,
-) -> (Arc<Session>, Arc<TurnContext>) {
-    let (session, turn_context, _rx_event) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        |config| {
-            if enable_multi_agent_v2 {
-                let _ = config.features.enable(Feature::MultiAgentV2);
-            }
-            config.multi_agent_v2.root_agent_usage_hint_text = Some("Root guidance.".to_string());
-            config.multi_agent_v2.subagent_usage_hint_text = Some("Subagent guidance.".to_string());
-        },
-    )
-    .await;
-    (session, turn_context)
-}
-
 struct PromptExtensionTestContributor;
 struct PromptExtensionTestState;
 struct TurnContextExtensionTestContributor;
@@ -10004,128 +9727,6 @@ async fn build_initial_context_omits_prompt_fragments_without_extension_state() 
             .flatten()
             .any(|text| *text == "prompt extension enabled"),
         "did not expect prompt extension developer text, got {developer_messages:?}"
-    );
-}
-
-#[tokio::test]
-async fn build_initial_context_adds_multi_agent_v2_root_usage_hint_as_developer_message() {
-    let (session, turn_context) =
-        make_multi_agent_v2_usage_hint_test_session(/*enable_multi_agent_v2*/ true).await;
-
-    let initial_context = build_initial_context(&session, &turn_context).await;
-
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Root guidance."]),
-        "expected standalone root usage hint developer message, got {developer_messages:?}"
-    );
-    assert!(
-        !developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Subagent guidance."]),
-        "did not expect subagent usage hint for root thread, got {developer_messages:?}"
-    );
-}
-
-#[tokio::test]
-async fn build_initial_context_adds_multi_agent_v2_subagent_usage_hint_as_developer_message() {
-    let (session, mut turn_context) =
-        make_multi_agent_v2_usage_hint_test_session(/*enable_multi_agent_v2*/ true).await;
-    let session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-        parent_thread_id: ThreadId::new(),
-        depth: 1,
-        agent_path: Some(AgentPath::try_from("/root/worker").expect("agent path should parse")),
-        agent_nickname: Some("worker".to_string()),
-        agent_role: None,
-    });
-    session
-        .state
-        .lock()
-        .await
-        .session_configuration
-        .session_source = session_source.clone();
-    let turn_context_mut =
-        Arc::get_mut(&mut turn_context).expect("thread settings should not be shared");
-    turn_context_mut.session_source = session_source;
-    let config = Arc::make_mut(&mut turn_context_mut.config);
-    config.token_budget = Some(crate::config::TokenBudgetConfig::default());
-    config
-        .features
-        .enable(Feature::TokenBudget)
-        .expect("test config should allow token budget");
-
-    let initial_context = build_initial_context(&session, &turn_context).await;
-
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        developer_messages
-            .iter()
-            .flatten()
-            .any(|text| text.contains("<context_window>\nAgent name: /root/worker\n")),
-        "expected subagent context window to include its canonical name, got {developer_messages:?}"
-    );
-    assert!(
-        developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Subagent guidance."]),
-        "expected standalone subagent usage hint developer message, got {developer_messages:?}"
-    );
-    assert!(
-        !developer_messages
-            .iter()
-            .any(|message| message.as_slice() == ["Root guidance."]),
-        "did not expect root usage hint for subagent thread, got {developer_messages:?}"
-    );
-}
-
-#[tokio::test]
-async fn build_initial_context_omits_multi_agent_v2_usage_hints_when_feature_disabled() {
-    let (session, turn_context) =
-        make_multi_agent_v2_usage_hint_test_session(/*enable_multi_agent_v2*/ false).await;
-
-    let initial_context = build_initial_context(&session, &turn_context).await;
-
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        !developer_messages.iter().any(|message| {
-            matches!(
-                message.as_slice(),
-                ["Root guidance."] | ["Subagent guidance."]
-            )
-        }),
-        "did not expect multi-agent v2 usage hint developer messages, got {developer_messages:?}"
-    );
-}
-
-#[tokio::test]
-async fn build_initial_context_omits_multi_agent_v2_usage_hints_when_hint_is_empty() {
-    let (session, turn_context, _rx_event) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        |config| {
-            let _ = config.features.enable(Feature::MultiAgentV2);
-            config.multi_agent_v2.root_agent_usage_hint_text = Some(String::new());
-            config.multi_agent_v2.subagent_usage_hint_text = Some(String::new());
-        },
-    )
-    .await;
-
-    let initial_context = build_initial_context(&session, &turn_context).await;
-
-    let developer_messages = developer_message_texts(&initial_context);
-    assert!(
-        !developer_messages.iter().any(|message| {
-            matches!(
-                message.as_slice(),
-                ["Root guidance."] | ["Subagent guidance."]
-            ) || message.iter().any(|text| {
-                text.contains("You are `/root`, the primary agent")
-                    || text.contains("You are an agent in a team of agents")
-            })
-        }),
-        "did not expect multi-agent v2 usage hint developer messages, got {developer_messages:?}"
     );
 }
 
@@ -10510,7 +10111,6 @@ async fn attach_in_memory_thread_store(
             base_instructions: BaseInstructions::default(),
             dynamic_tools: Vec::new(),
             selected_capability_roots: Vec::new(),
-            multi_agent_version: None,
             history_mode: Default::default(),
             subagent_history_start_ordinal: None,
             history_base: None,
@@ -11185,51 +10785,6 @@ async fn task_finish_emits_thread_idle_lifecycle_after_active_turn_clears() {
 }
 
 #[tokio::test]
-async fn thread_idle_lifecycle_waits_for_trigger_turn_mailbox_work() {
-    struct ThreadIdleRecorder {
-        calls: Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    impl codex_extension_api::ThreadLifecycleContributor<crate::config::Config> for ThreadIdleRecorder {
-        fn on_thread_idle<'a>(
-            &'a self,
-            _input: codex_extension_api::ThreadIdleInput<'a>,
-        ) -> codex_extension_api::ExtensionFuture<'a, ()> {
-            Box::pin(async move {
-                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            })
-        }
-    }
-
-    let (mut session, _turn_context) = make_session_and_context().await;
-    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let mut builder = codex_extension_api::ExtensionRegistryBuilder::<crate::config::Config>::new();
-    builder.thread_lifecycle_contributor(Arc::new(ThreadIdleRecorder {
-        calls: Arc::clone(&calls),
-    }));
-    session.services.extensions = Arc::new(builder.build());
-    session
-        .input_queue
-        .enqueue_mailbox_communication(
-            InterAgentCommunication::new(
-                AgentPath::root(),
-                AgentPath::root(),
-                Vec::new(),
-                "pending trigger".to_string(),
-                /*trigger_turn*/ true,
-            ),
-            Default::default(),
-        )
-        .await;
-
-    session
-        .emit_thread_idle_lifecycle_if_idle(codex_extension_api::ThreadIdleCause::Completed)
-        .await;
-
-    assert_eq!(0, calls.load(std::sync::atomic::Ordering::SeqCst));
-}
-
-#[tokio::test]
 async fn abort_empty_active_turn_preserves_pending_input() {
     let (sess, _tc, _rx) = make_session_and_context_with_rx().await;
     let pending_item = ResponseItem::Message {
@@ -11271,328 +10826,6 @@ async fn set_total_token_usage(sess: &Session, total_token_usage: TokenUsage) {
         last_token_usage: TokenUsage::default(),
         model_context_window: None,
     }));
-}
-
-#[tokio::test]
-async fn queue_only_mailbox_mail_waits_for_next_turn_after_answer_boundary() {
-    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let communication = InterAgentCommunication::new(
-        AgentPath::try_from("/root/worker").expect("worker path should parse"),
-        AgentPath::root(),
-        Vec::new(),
-        "late queue-only update".to_string(),
-        /*trigger_turn*/ false,
-    );
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
-
-    sess.input_queue
-        .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &tc.sub_id)
-        .await;
-    sess.input_queue
-        .enqueue_mailbox_communication(communication.clone(), Default::default())
-        .await;
-
-    assert!(
-        !sess.input_queue.has_pending_input(&sess.active_turn).await,
-        "queue-only mailbox mail should stay buffered once the current turn emitted its answer"
-    );
-    assert_eq!(
-        sess.input_queue
-            .get_pending_input(&sess.active_turn)
-            .await
-            .0,
-        Vec::new()
-    );
-
-    sess.abort_all_tasks(TurnAbortReason::Replaced).await;
-
-    assert_eq!(
-        (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![TurnInput::InterAgentCommunication(communication)],
-    );
-}
-
-#[tokio::test]
-async fn trigger_turn_mailbox_mail_waits_for_next_turn_after_answer_boundary() {
-    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
-
-    sess.input_queue
-        .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &tc.sub_id)
-        .await;
-    sess.input_queue
-        .enqueue_mailbox_communication(
-            InterAgentCommunication::new(
-                AgentPath::try_from("/root/worker").expect("worker path should parse"),
-                AgentPath::root(),
-                Vec::new(),
-                "late trigger update".to_string(),
-                /*trigger_turn*/ true,
-            ),
-            Default::default(),
-        )
-        .await;
-
-    assert!(
-        !sess.input_queue.has_pending_input(&sess.active_turn).await,
-        "trigger-turn mailbox mail should not extend the current turn after its answer boundary"
-    );
-
-    sess.abort_all_tasks(TurnAbortReason::Replaced).await;
-
-    assert!(sess.input_queue.has_trigger_turn_mailbox_items().await);
-}
-
-#[test_case(None; "independent root")]
-#[test_case(Some("root-a"); "inherited root")]
-#[tokio::test]
-async fn active_turn_keeps_first_root_when_mail_coalesces(inherited_root: Option<&str>) {
-    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    if let Some(root) = inherited_root {
-        tc.turn_metadata_state.set_root_turn_id(root.to_string());
-    }
-    let first = InterAgentCommunication::new(
-        AgentPath::try_from("/root/worker_a").expect("worker path should parse"),
-        AgentPath::root(),
-        Vec::new(),
-        "first".to_string(),
-        /*trigger_turn*/ true,
-    );
-    let second = InterAgentCommunication::new(
-        AgentPath::try_from("/root/worker_b").expect("worker path should parse"),
-        AgentPath::root(),
-        Vec::new(),
-        "second".to_string(),
-        /*trigger_turn*/ true,
-    );
-    for (index, (communication, parent_turn_id, root_turn_id)) in [
-        (first.clone(), "parent-a", "root-a"),
-        (second.clone(), "parent-b", "root-b"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        sess.input_queue
-            .enqueue_mailbox_communication(
-                communication,
-                codex_protocol::turn_input::TurnStartOptions {
-                    parent_turn_id: Some(parent_turn_id.to_string()),
-                    root_turn_id: Some(root_turn_id.to_string()),
-                    ..Default::default()
-                },
-            )
-            .await;
-        if index == 0 {
-            // The first message is already queued when this independent task
-            // starts; the second arrives after its root is established.
-            sess.spawn_task(
-                Arc::clone(&tc),
-                Vec::new(),
-                NeverEndingTask {
-                    kind: TaskKind::Regular,
-                    listen_to_cancellation_token: true,
-                },
-            )
-            .await;
-        }
-    }
-
-    assert_eq!(
-        (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![
-            TurnInput::InterAgentCommunication(first),
-            TurnInput::InterAgentCommunication(second),
-        ]
-    );
-    assert_eq!(
-        tc.turn_metadata_state.root_turn_id().as_deref(),
-        Some(inherited_root.unwrap_or(&tc.sub_id))
-    );
-    assert!(!sess.input_queue.has_pending_mailbox_items().await);
-
-    sess.abort_all_tasks(TurnAbortReason::Replaced).await;
-}
-
-#[tokio::test]
-async fn steered_input_reopens_mailbox_delivery_for_current_turn() {
-    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let communication = InterAgentCommunication::new(
-        AgentPath::try_from("/root/worker").expect("worker path should parse"),
-        AgentPath::root(),
-        Vec::new(),
-        "queued child update".to_string(),
-        /*trigger_turn*/ false,
-    );
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
-
-    sess.input_queue
-        .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &tc.sub_id)
-        .await;
-    sess.input_queue
-        .enqueue_mailbox_communication(communication.clone(), Default::default())
-        .await;
-    let submission = submit_steer_only(
-        &sess,
-        vec![UserInput::Text {
-            text: "follow up".to_string(),
-            text_elements: Vec::new(),
-        }],
-        &tc.sub_id,
-    )
-    .await;
-    assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
-
-    assert_eq!(
-        (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![
-            TurnInput::UserInput {
-                acceptance_order: None,
-                content: vec![UserInput::Text {
-                    text: "follow up".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                client_id: None,
-            },
-            TurnInput::InterAgentCommunication(communication),
-        ],
-    );
-}
-
-#[tokio::test]
-async fn stale_defer_mailbox_delivery_does_not_override_steered_input() {
-    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let communication = InterAgentCommunication::new(
-        AgentPath::try_from("/root/worker").expect("worker path should parse"),
-        AgentPath::root(),
-        Vec::new(),
-        "queued child update".to_string(),
-        /*trigger_turn*/ false,
-    );
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
-
-    sess.input_queue
-        .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &tc.sub_id)
-        .await;
-    sess.input_queue
-        .enqueue_mailbox_communication(communication.clone(), Default::default())
-        .await;
-    let submission = submit_steer_only(
-        &sess,
-        vec![UserInput::Text {
-            text: "follow up".to_string(),
-            text_elements: Vec::new(),
-        }],
-        &tc.sub_id,
-    )
-    .await;
-    assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
-
-    sess.input_queue
-        .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &tc.sub_id)
-        .await;
-
-    assert_eq!(
-        (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![
-            TurnInput::UserInput {
-                acceptance_order: None,
-                content: vec![UserInput::Text {
-                    text: "follow up".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                client_id: None,
-            },
-            TurnInput::InterAgentCommunication(communication),
-        ],
-    );
-}
-
-#[tokio::test]
-async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
-    let (sess, tc, _rx) = make_session_and_context_with_rx().await;
-    let communication = InterAgentCommunication::new(
-        AgentPath::try_from("/root/worker").expect("worker path should parse"),
-        AgentPath::root(),
-        Vec::new(),
-        "queued child update".to_string(),
-        /*trigger_turn*/ false,
-    );
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        NeverEndingTask {
-            kind: TaskKind::Regular,
-            listen_to_cancellation_token: true,
-        },
-    )
-    .await;
-
-    sess.input_queue
-        .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &tc.sub_id)
-        .await;
-    sess.input_queue
-        .enqueue_mailbox_communication(communication.clone(), Default::default())
-        .await;
-
-    let item = ResponseItem::FunctionCall {
-        id: None,
-        name: "test_tool".to_string(),
-        namespace: None,
-        arguments: "{}".to_string(),
-        call_id: "call-1".to_string(),
-        encrypted_function_args: None,
-        internal_chat_message_metadata_passthrough: None,
-    };
-    let mut ctx = HandleOutputCtx {
-        sess: Arc::clone(&sess),
-        turn_context: Arc::clone(&tc),
-        turn_store: Arc::new(codex_extension_api::ExtensionData::new(tc.sub_id.clone())),
-        tool_runtime: test_tool_runtime(Arc::clone(&sess), Arc::clone(&tc)),
-        cancellation_token: CancellationToken::new(),
-    };
-
-    let output = handle_output_item_done(&mut ctx, item, /*previously_active_item*/ None)
-        .await
-        .expect("tool call should be handled");
-
-    assert!(output.needs_follow_up);
-    assert!(output.tool_future.is_some());
-    assert_eq!(
-        (sess.input_queue.get_pending_input(&sess.active_turn).await).0,
-        vec![TurnInput::InterAgentCommunication(communication)],
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

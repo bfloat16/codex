@@ -15,7 +15,6 @@ use codex_app_server_protocol::ThreadSectionMoveResponse;
 use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ThreadIdleCause;
 use codex_protocol::SanitizedGitUrl;
-use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -775,6 +774,33 @@ impl ThreadRequestProcessor {
             .map(|response| Some(response.into()))
     }
 
+    pub(crate) async fn thread_subagent_list(
+        &self,
+        params: ThreadSubagentListParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.thread_subagent_list_inner(params)
+            .await
+            .map(|response| Some(response.into()))
+    }
+
+    pub(crate) async fn thread_subagent_read(
+        &self,
+        params: ThreadSubagentReadParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.thread_subagent_read_inner(params)
+            .await
+            .map(|response| Some(response.into()))
+    }
+
+    pub(crate) async fn thread_subagent_stop(
+        &self,
+        params: ThreadSubagentStopParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.thread_subagent_stop_inner(params)
+            .await
+            .map(|response| Some(response.into()))
+    }
+
     async fn send_deprecation_notice(&self, connection_id: ConnectionId, summary: &str) {
         self.outgoing
             .send_server_notification_to_connections(
@@ -1105,7 +1131,6 @@ impl ThreadRequestProcessor {
             mock_experimental_field: _mock_experimental_field,
             experimental_raw_events,
             personality,
-            multi_agent_mode: _multi_agent_mode,
             ephemeral,
             history_mode,
             session_start_source,
@@ -1488,7 +1513,6 @@ impl ThreadRequestProcessor {
         let mut thread = build_thread_from_snapshot(
             thread_id,
             session_configured.session_id.to_string(),
-            thread.multi_agent_version(),
             &config_snapshot,
             session_configured.rollout_path.clone(),
         );
@@ -1553,7 +1577,6 @@ impl ThreadRequestProcessor {
             sandbox,
             active_permission_profile,
             reasoning_effort: config_snapshot.reasoning_effort,
-            multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
         };
         let notif = thread_started_notification(thread);
         listener_task_context
@@ -2134,6 +2157,61 @@ impl ThreadRequestProcessor {
         let backgrounded =
             u32::try_from(thread.background_foreground_terminals().await).unwrap_or(u32::MAX);
         Ok(ThreadBackgroundTerminalsBackgroundResponse { backgrounded })
+    }
+
+    async fn thread_subagent_list_inner(
+        &self,
+        params: ThreadSubagentListParams,
+    ) -> Result<ThreadSubagentListResponse, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        let (tasks, available_roles) = thread.list_subagents().await;
+        let tasks = tasks.into_iter().map(Into::into).collect();
+        let available_agents = available_roles
+            .into_iter()
+            .map(|role| {
+                let tools_summary = role.tools_summary();
+                SubagentDefinitionSummary {
+                    agent_type: role.agent_type,
+                    description: role.description,
+                    is_built_in: role.is_built_in,
+                    model: role.model,
+                    tools_summary,
+                    background: role.background,
+                    isolation: role.isolation.map(|iso| format!("{iso:?}").to_lowercase()),
+                }
+            })
+            .collect();
+        Ok(ThreadSubagentListResponse {
+            tasks,
+            available_agents,
+        })
+    }
+
+    async fn thread_subagent_read_inner(
+        &self,
+        params: ThreadSubagentReadParams,
+    ) -> Result<ThreadSubagentReadResponse, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        let detail = thread
+            .read_subagent(&params.agent_id)
+            .await
+            .map_err(invalid_request)?;
+        Ok(ThreadSubagentReadResponse {
+            task: detail.snapshot.into(),
+            transcript: detail.transcript,
+        })
+    }
+
+    async fn thread_subagent_stop_inner(
+        &self,
+        params: ThreadSubagentStopParams,
+    ) -> Result<ThreadSubagentStopResponse, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        let stopped = thread
+            .stop_subagent(&params.agent_id)
+            .await
+            .map_err(invalid_request)?;
+        Ok(ThreadSubagentStopResponse { stopped })
     }
 
     async fn thread_shell_command_inner(
@@ -3432,51 +3510,6 @@ impl ThreadRequestProcessor {
             .await;
         }
 
-        // Parent-owned V2 children must resume through their owner, not caller configuration.
-        if let InitialHistory::Resumed(resumed_history) = &thread_history
-            && let Some((source, _)) = thread_history.get_resumed_session_sources()
-            && !can_accept_direct_input(thread_history.get_multi_agent_version(), &source)
-        {
-            let child_thread_id = resumed_history.conversation_id;
-            self.thread_manager
-                .ensure_multi_agent_v2_child_loaded(child_thread_id)
-                .await
-                .map_err(|err| {
-                    tracing::warn!(
-                        thread_id = %child_thread_id,
-                        error = %err,
-                        "failed to resume a multi-agent v2 child through its parent"
-                    );
-                    invalid_request(
-                        "cannot resume an unloaded multi-agent v2 sub-agent through its parent; resume the parent first, or use thread/read to inspect it",
-                    )
-                })?;
-
-            let cold_resume_history = paginated_resume.then(|| thread_history.get_rollout_items());
-            // Attach to the resolved child with only the caller's history-paging preferences.
-            let attach_params = ThreadResumeParams {
-                thread_id: child_thread_id.to_string(),
-                exclude_turns,
-                initial_turns_page,
-                ..Default::default()
-            };
-            return match self
-                .resume_running_thread(
-                    &request_id,
-                    &attach_params,
-                    app_server_client_name,
-                    app_server_client_version,
-                    cold_resume_history,
-                )
-                .await?
-            {
-                RunningThreadResumeResult::Handled => Ok(ControlFlow::Break(())),
-                RunningThreadResumeResult::NotRunning(_) => Err(invalid_request(
-                    "cannot resume an unloaded multi-agent v2 sub-agent through its parent; resume the parent first, or use thread/read to inspect it",
-                )),
-            };
-        }
-
         // Copied or referenced history can contain another thread's settings. Only snapshots
         // explicitly owned by this thread can override its startup cwd.
         let history_cwd = if let InitialHistory::Resumed(resumed) = &thread_history {
@@ -3774,7 +3807,6 @@ impl ThreadRequestProcessor {
                     sandbox,
                     active_permission_profile,
                     reasoning_effort: session_configured.reasoning_effort,
-                    multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
                     initial_turns_page,
                     turns_backwards_cursor,
                     items_backwards_cursor,
@@ -3937,11 +3969,8 @@ impl ThreadRequestProcessor {
                 let is_running =
                     matches!(existing_thread.agent_status().await, AgentStatus::Running);
 
-                // Parent-owned V2 children must not be rebuilt from public resume overrides.
-                if can_accept_direct_input(
-                    existing_thread.multi_agent_version(),
-                    &config_snapshot.session_source,
-                ) && !has_subscribers
+                if can_accept_direct_input(&config_snapshot.session_source)
+                    && !has_subscribers
                     && matches!(loaded_status, ThreadStatus::Idle)
                     && !is_running
                 {
@@ -4041,10 +4070,8 @@ impl ThreadRequestProcessor {
             thread_summary.session_id = existing_thread.session_configured().session_id.to_string();
             thread_summary.thread_source = config_snapshot.thread_source.clone().map(Into::into);
             apply_live_thread_settings(&mut thread_summary, &config_snapshot);
-            thread_summary.can_accept_direct_input = Some(can_accept_direct_input(
-                existing_thread.multi_agent_version(),
-                &config_snapshot.session_source,
-            ));
+            thread_summary.can_accept_direct_input =
+                Some(can_accept_direct_input(&config_snapshot.session_source));
             let instruction_sources = existing_thread.legacy_instruction_sources().await;
 
             let listener_command_tx = {
@@ -4327,10 +4354,7 @@ impl ThreadRequestProcessor {
     ) -> std::result::Result<Thread, String> {
         let config_snapshot = thread.config_snapshot().await;
         let session_id = thread.session_configured().session_id.to_string();
-        let can_accept_direct_input = can_accept_direct_input(
-            thread.multi_agent_version(),
-            &config_snapshot.session_source,
-        );
+        let can_accept_direct_input = can_accept_direct_input(&config_snapshot.session_source);
         let thread = match thread_history {
             InitialHistory::Resumed(resumed) => {
                 let fallback_provider = config_snapshot.model_provider_id.as_str();
@@ -4393,7 +4417,6 @@ impl ThreadRequestProcessor {
                 let mut thread = build_thread_from_snapshot(
                     thread_id,
                     session_id.clone(),
-                    thread.multi_agent_version(),
                     &config_snapshot,
                     Some(rollout_path.into()),
                 );
@@ -4880,7 +4903,6 @@ impl ThreadRequestProcessor {
             let mut thread = build_thread_from_snapshot(
                 thread_id,
                 session_configured.session_id.to_string(),
-                forked_thread.multi_agent_version(),
                 &config_snapshot,
                 /*path*/ None,
             );
@@ -4901,10 +4923,8 @@ impl ThreadRequestProcessor {
         if let Some(name) = source_thread_name {
             set_thread_name_from_title(&mut thread, name);
         }
-        thread.can_accept_direct_input = Some(can_accept_direct_input(
-            forked_thread.multi_agent_version(),
-            &config_snapshot.session_source,
-        ));
+        thread.can_accept_direct_input =
+            Some(can_accept_direct_input(&config_snapshot.session_source));
         thread.session_id = session_configured.session_id.to_string();
         thread.thread_source = config_snapshot.thread_source.clone().map(Into::into);
         apply_live_thread_settings(&mut thread, &config_snapshot);
@@ -4939,7 +4959,6 @@ impl ThreadRequestProcessor {
             sandbox,
             active_permission_profile,
             reasoning_effort: session_configured.reasoning_effort,
-            multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
         };
 
         let notif = thread_started_notification(thread);
@@ -5852,7 +5871,6 @@ fn preview_from_rollout_items(items: &[RolloutItem]) -> String {
 fn build_thread_from_snapshot(
     thread_id: ThreadId,
     session_id: String,
-    multi_agent_version: Option<codex_protocol::protocol::MultiAgentVersion>,
     config_snapshot: &ThreadConfigSnapshot,
     path: Option<PathBuf>,
 ) -> Thread {
@@ -5891,10 +5909,7 @@ fn build_thread_from_snapshot(
         agent_nickname: config_snapshot.session_source.get_nickname(),
         agent_role: config_snapshot.session_source.get_agent_role(),
         source: config_snapshot.session_source.clone().into(),
-        can_accept_direct_input: Some(can_accept_direct_input(
-            multi_agent_version,
-            &config_snapshot.session_source,
-        )),
+        can_accept_direct_input: Some(can_accept_direct_input(&config_snapshot.session_source)),
         thread_source: config_snapshot.thread_source.clone().map(Into::into),
         git_info: None,
         name: None,
@@ -5939,7 +5954,6 @@ fn build_thread_from_loaded_snapshot(
     build_thread_from_snapshot(
         thread_id,
         loaded_thread.session_configured().session_id.to_string(),
-        loaded_thread.multi_agent_version(),
         config_snapshot,
         loaded_thread.rollout_path(),
     )

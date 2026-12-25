@@ -315,6 +315,10 @@ pub(crate) async fn run_turn(
     // 2. After auto-compact, when model/tool continuation needs to resume before any steer.
 
     let mut next_step_context = Some(first_step_context);
+    let mut sampling_rounds = 0usize;
+    if turn_context.config.agent_max_turns == Some(0) {
+        return Ok(None);
+    }
     loop {
         // Note that pending_input would be something like a message the user
         // submitted through the UI while the model was running. Though the UI
@@ -419,13 +423,14 @@ pub(crate) async fn run_turn(
                     needs_follow_up: model_needs_follow_up,
                     last_agent_message: sampling_request_last_agent_message,
                 } = sampling_request_output;
-                if model_needs_follow_up {
-                    sess.input_queue
-                        .accept_mailbox_delivery_for_current_turn(
-                            &sess.active_turn,
-                            &turn_context.sub_id,
-                        )
-                        .await;
+                sampling_rounds += 1;
+                if let Some(max_turns) = turn_context.config.agent_max_turns
+                    && sampling_rounds >= max_turns
+                {
+                    if let Some(msg) = sampling_request_last_agent_message {
+                        last_agent_message = Some(msg);
+                    }
+                    break;
                 }
                 can_drain_pending_input = true;
                 // Process async hooks only after sampling and its tools have finished.
@@ -547,12 +552,6 @@ pub(crate) async fn run_turn(
                                 hook_prompt_message,
                             )
                             .await;
-                            sess.input_queue
-                                .accept_mailbox_delivery_for_current_turn(
-                                    &sess.active_turn,
-                                    &turn_context.sub_id,
-                                )
-                                .await;
                             stop_hook_active = true;
                             continue;
                         } else {
@@ -680,9 +679,7 @@ fn turn_user_input(input: &[TurnInput]) -> Vec<UserInput> {
         .iter()
         .filter_map(|item| match item {
             TurnInput::UserInput { content, .. } => Some(content.as_slice()),
-            TurnInput::ResponseItem(_)
-            | TurnInput::FunctionCallOutput(_)
-            | TurnInput::InterAgentCommunication(_) => None,
+            TurnInput::ResponseItem(_) | TurnInput::FunctionCallOutput(_) => None,
         })
         .flatten()
         .cloned()
@@ -893,9 +890,7 @@ async fn track_turn_resolved_config_analytics(
                 .iter()
                 .filter_map(|item| match item {
                     TurnInput::UserInput { content, .. } => Some(content.as_slice()),
-                    TurnInput::ResponseItem(_)
-                    | TurnInput::FunctionCallOutput(_)
-                    | TurnInput::InterAgentCommunication(_) => None,
+                    TurnInput::ResponseItem(_) | TurnInput::FunctionCallOutput(_) => None,
                 })
                 .flatten()
                 .filter(|item| {
@@ -1649,17 +1644,8 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<(String, Option<
         | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
-        | EventMsg::CollabAgentSpawnBegin(_)
-        | EventMsg::CollabAgentSpawnEnd(_)
-        | EventMsg::CollabAgentInteractionBegin(_)
-        | EventMsg::CollabAgentInteractionEnd(_)
-        | EventMsg::CollabWaitingBegin(_)
-        | EventMsg::CollabWaitingEnd(_)
-        | EventMsg::CollabCloseBegin(_)
-        | EventMsg::CollabCloseEnd(_)
-        | EventMsg::CollabResumeBegin(_)
-        | EventMsg::CollabResumeEnd(_)
-        | EventMsg::SubAgentActivity(_) => None,
+        | EventMsg::SubagentToolCallProgress(_)
+        | EventMsg::SubagentTaskUpdated(_) => None,
     }
 }
 
@@ -2037,7 +2023,11 @@ async fn try_run_sampling_request(
             prompt,
             &step_context.settings.model_info,
             &step_context.session_telemetry,
-            step_context.settings.reasoning_effort().cloned(),
+            sess.reasoning_effort_for_request(
+                &step_context.settings,
+                super::RequestEffortUsage::Sampling,
+            )
+            .await,
             step_context.settings.reasoning_summary,
             step_context.settings.service_tier.clone(),
             responses_metadata,
@@ -2070,7 +2060,7 @@ async fn try_run_sampling_request(
             .as_ref())
         .map(std::string::ToString::to_string)
         .unwrap_or_else(|| "default".to_string());
-    let plan_mode = turn_context.mode() == ModeKind::Plan;
+    let plan_mode = step_context.settings.mode() == ModeKind::Plan;
     let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new(plan_mode);
     let mut plan_mode_state = plan_mode.then(|| PlanModeStreamState::new(&turn_context.sub_id));
     let defer_streamed_turn_items_for_contributors =
@@ -2224,29 +2214,7 @@ async fn try_run_sampling_request(
                     turn_store: Arc::clone(&turn_store),
                     tool_runtime: tool_runtime.clone(),
                     cancellation_token: cancellation_token.child_token(),
-                };
-
-                let preempt_for_mailbox_mail = match &item {
-                    ResponseItem::Message { role, phase, .. } => {
-                        role == "assistant" && matches!(phase, Some(MessagePhase::Commentary))
-                    }
-                    ResponseItem::Reasoning { .. } => true,
-                    ResponseItem::AgentMessage { .. } => false,
-                    ResponseItem::AdditionalTools { .. }
-                    | ResponseItem::LocalShellCall { .. }
-                    | ResponseItem::FunctionCall { .. }
-                    | ResponseItem::ToolSearchCall { .. }
-                    | ResponseItem::FunctionCallOutput { .. }
-                    | ResponseItem::CustomToolCall { .. }
-                    | ResponseItem::CustomToolCallOutput { .. }
-                    | ResponseItem::ToolSearchOutput { .. }
-                    | ResponseItem::WebSearchCall { .. }
-                    | ResponseItem::ImageGenerationCall { .. }
-                    | ResponseItem::Compaction { .. }
-                    | ResponseItem::ConfigurationUpdate { .. }
-                    | ResponseItem::CompactionTrigger { .. }
-                    | ResponseItem::ContextCompaction { .. }
-                    | ResponseItem::Other => false,
+                    plan_mode,
                 };
 
                 let output_result =
@@ -2264,13 +2232,6 @@ async fn try_run_sampling_request(
                     last_agent_message = Some(agent_message);
                 }
                 needs_follow_up |= output_result.needs_follow_up;
-                // todo: remove before stabilizing multi-agent v2
-                if preempt_for_mailbox_mail && sess.input_queue.has_pending_mailbox_items().await {
-                    break Ok(SamplingRequestResult {
-                        needs_follow_up: true,
-                        last_agent_message,
-                    });
-                }
             }
             ResponseEvent::OutputItemAdded(mut item) => {
                 assign_missing_streamed_response_item_id(&mut item, /*active_item*/ None);

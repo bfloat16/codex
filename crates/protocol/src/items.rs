@@ -1,4 +1,3 @@
-use crate::AgentPath;
 use crate::ResponseItemId;
 use crate::ThreadId;
 use crate::dynamic_tools::DynamicToolCallOutputContentItem;
@@ -12,15 +11,12 @@ use crate::models::ResponseItem;
 use crate::models::WebSearchAction;
 use crate::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use crate::parse_command::ParsedCommand;
-use crate::protocol::AgentStatus;
-use crate::protocol::CollabAgentRef;
 use crate::protocol::ExecCommandSource;
 use crate::protocol::ExecCommandStatus;
 use crate::protocol::FileChange;
 use crate::protocol::PatchApplyStatus;
 use crate::protocol::ReviewOutputEvent;
 use crate::protocol::ReviewTarget;
-use crate::protocol::SubAgentActivityKind;
 use crate::user_input::ByteRange;
 use crate::user_input::TextElement;
 use crate::user_input::UserInput;
@@ -51,8 +47,7 @@ pub enum TurnItem {
     Reasoning(ReasoningItem),
     CommandExecution(CommandExecutionItem),
     DynamicToolCall(DynamicToolCallItem),
-    CollabAgentToolCall(CollabAgentToolCallItem),
-    SubAgentActivity(SubAgentActivityItem),
+    SubagentToolCall(SubagentToolCallItem),
     /// Hosted Responses API web-search item handled directly by core.
     ///
     /// Standalone web search uses Self::Extension instead because its display
@@ -305,37 +300,39 @@ pub struct DynamicToolCallItem {
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum CollabAgentTool {
-    SpawnAgent,
-    SendInput,
-    ResumeAgent,
-    Wait,
-    CloseAgent,
+pub enum SubagentToolKind {
+    Agent,
     SendMessage,
-    FollowupTask,
-    InterruptAgent,
-    ListAgents,
+    TaskStop,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum CollabAgentToolCallStatus {
+pub enum SubagentToolCallStatus {
     InProgress,
+    AsyncLaunched,
     Completed,
     Failed,
-    Interrupted,
+    Killed,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
-pub struct CollabAgentToolCallItem {
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+pub struct SubagentToolCallItem {
     pub id: String,
-    pub tool: CollabAgentTool,
-    pub status: CollabAgentToolCallStatus,
-    pub sender_thread_id: ThreadId,
-    #[serde(default)]
-    pub receiver_thread_ids: Vec<ThreadId>,
-    #[serde(default)]
-    pub receiver_agents: Vec<CollabAgentRef>,
+    pub tool: SubagentToolKind,
+    pub status: SubagentToolCallStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
@@ -346,15 +343,33 @@ pub struct CollabAgentToolCallItem {
     #[ts(optional)]
     pub reasoning_effort: Option<ReasoningEffortConfig>,
     #[serde(default)]
-    pub agents_states: HashMap<ThreadId, AgentStatus>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
-pub struct SubAgentActivityItem {
-    pub id: String,
-    pub kind: SubAgentActivityKind,
-    pub agent_thread_id: ThreadId,
-    pub agent_path: AgentPath,
+    pub run_in_background: bool,
+    #[serde(default)]
+    pub tool_use_count: u32,
+    #[serde(default)]
+    pub total_tokens: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_activity: Option<String>,
+    #[serde(default)]
+    pub recent_activities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq)]
@@ -707,8 +722,7 @@ impl TurnItem {
             TurnItem::Reasoning(item) => item.id.clone(),
             TurnItem::CommandExecution(item) => item.id.clone(),
             TurnItem::DynamicToolCall(item) => item.id.clone(),
-            TurnItem::CollabAgentToolCall(item) => item.id.clone(),
-            TurnItem::SubAgentActivity(item) => item.id.clone(),
+            TurnItem::SubagentToolCall(item) => item.id.clone(),
             TurnItem::WebSearch(item) => item.id.clone(),
             TurnItem::ImageView(item) => item.id.clone(),
             TurnItem::Extension(item) => item.id().to_string(),

@@ -3,7 +3,6 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 
-use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
@@ -74,9 +73,6 @@ fn spawned_thread_start_appends_to_root_bundle() -> anyhow::Result<()> {
         session_source: SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id: root_thread_id,
             depth: 1,
-            agent_path: Some(
-                AgentPath::try_from("/root/repo_file_counter").map_err(anyhow::Error::msg)?,
-            ),
             agent_nickname: Some("Kepler".to_string()),
             agent_role: Some("worker".to_string()),
         }),

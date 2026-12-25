@@ -1,3 +1,4 @@
+use codex_config::config_toml::AgentIsolationMode;
 use codex_config::config_toml::ConfigToml;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
 use serde::Deserialize;
@@ -8,13 +9,23 @@ use toml::Value as TomlValue;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentRoleConfig {
-    /// Human-facing role documentation used in spawn tool guidance.
+    /// Human-facing role documentation used in `agent` tool guidance.
     /// Required for loaded user-defined roles after deprecated/new metadata precedence resolves.
     pub description: Option<String>,
     /// Path to a role-specific config layer.
     pub config_file: Option<PathBuf>,
-    /// Candidate nicknames for agents spawned with this role.
+    /// Optional candidate display names for agents spawned with this role.
     pub nickname_candidates: Option<Vec<String>>,
+    /// Optional allowlist of tool names available to this role (`["*"]` means all tools).
+    pub tools: Option<Vec<String>>,
+    /// Optional denylist of tool names removed from this role.
+    pub disallowed_tools: Option<Vec<String>>,
+    /// Always launch this role in the background when spawned.
+    pub background: Option<bool>,
+    /// Optional execution isolation mode (for example `"worktree"`).
+    pub isolation: Option<AgentIsolationMode>,
+    /// Optional maximum number of agentic turns before stopping.
+    pub max_turns: Option<usize>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default, PartialEq)]
@@ -23,6 +34,11 @@ struct RawAgentRoleFileToml {
     name: Option<String>,
     description: Option<String>,
     nickname_candidates: Option<Vec<String>>,
+    tools: Option<Vec<String>>,
+    disallowed_tools: Option<Vec<String>>,
+    background: Option<bool>,
+    isolation: Option<AgentIsolationMode>,
+    max_turns: Option<usize>,
     #[serde(flatten)]
     config: ConfigToml,
 }
@@ -32,6 +48,11 @@ pub struct ResolvedAgentRoleFile {
     pub role_name: String,
     pub description: Option<String>,
     pub nickname_candidates: Option<Vec<String>>,
+    pub tools: Option<Vec<String>>,
+    pub disallowed_tools: Option<Vec<String>>,
+    pub background: Option<bool>,
+    pub isolation: Option<AgentIsolationMode>,
+    pub max_turns: Option<usize>,
     pub config: TomlValue,
 }
 
@@ -108,11 +129,21 @@ pub fn parse_agent_role_file_contents(
     config_table.remove("name");
     config_table.remove("description");
     config_table.remove("nickname_candidates");
+    config_table.remove("tools");
+    config_table.remove("disallowed_tools");
+    config_table.remove("background");
+    config_table.remove("isolation");
+    config_table.remove("max_turns");
 
     Ok(ResolvedAgentRoleFile {
         role_name,
         description,
         nickname_candidates,
+        tools: parsed.tools,
+        disallowed_tools: parsed.disallowed_tools,
+        background: parsed.background,
+        isolation: parsed.isolation,
+        max_turns: parsed.max_turns,
         config,
     })
 }

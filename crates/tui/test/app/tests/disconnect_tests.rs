@@ -50,8 +50,6 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
         .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     app.chat_widget
         .restore_user_message_to_composer("keep this draft".into());
-    let overview = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
-    app.chat_widget.show_bottom_pane_view(Box::new(overview));
     app.chat_widget.show_selection_view(SelectionViewParams {
         items: vec![SelectionItem {
             name: "Stale server action".into(),
@@ -186,75 +184,6 @@ async fn lost_mutation_reply_preserves_work_without_resubmitting() -> Result<()>
     }
     session.shutdown().await?;
     assert_eq!(server.await??, vec!["initialize", "turn/start"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn disconnected_command_center_keeps_input_and_blocks_actions() -> Result<()> {
-    let (mut app, mut events, _) = make_test_app_with_channels().await;
-    let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
-    assert!(!app.begin_reconnect(), "embedded behavior stays unchanged");
-    app.app_server_target = AppServerTarget::Remote {
-        endpoint: crate::resolve_remote_addr("ws://127.0.0.1:9")?,
-    };
-    let view = app.agents_overview_view(Vec::new(), /*selected_thread_id*/ None);
-    app.chat_widget.show_bottom_pane_view(Box::new(view));
-    app.chat_widget.handle_paste("task draft".into());
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-    app.handle_tui_event(
-        &mut tui,
-        &mut session,
-        TuiEvent::Key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL)),
-    )
-    .await?;
-    app.handle_tui_event(
-        &mut tui,
-        &mut session,
-        TuiEvent::Paste("search query".into()),
-    )
-    .await?;
-    assert!(app.begin_reconnect());
-    for key in [
-        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
-        KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
-    ] {
-        app.handle_tui_event(&mut tui, &mut session, TuiEvent::Key(key))
-            .await?;
-    }
-    app.handle_tui_event(&mut tui, &mut session, TuiEvent::Paste("!".into()))
-        .await?;
-    app.handle_tui_event(
-        &mut tui,
-        &mut session,
-        TuiEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-    )
-    .await?;
-    assert_eq!(
-        app.agents_overview
-            .view_state
-            .lock()
-            .unwrap()
-            .composer
-            .as_ref()
-            .unwrap()
-            .current_text_with_pending(),
-        "task draft!"
-    );
-    assert!(
-        !std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
-            event,
-            AppEvent::DispatchAgentsOverviewTask { .. } | AppEvent::OpenResumePicker
-        ))
-    );
-    assert_snapshot!(
-        "offline_command_center",
-        render_bottom_popup(&app.chat_widget, /*width*/ 100)
-    );
-    session.shutdown().await?;
     Ok(())
 }
 

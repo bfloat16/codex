@@ -514,15 +514,14 @@ async fn function_hook_input_defaults_empty_arguments_to_object() {
 }
 
 #[tokio::test]
-async fn spawn_agent_function_tools_use_agent_matcher_alias() {
+async fn agent_function_tools_use_agent_matcher_alias() {
     let (session, turn) = crate::session::tests::make_session_and_context().await;
     let session = Arc::new(session);
     let turn = Arc::new(turn);
 
     let hook_payloads = [
-        codex_tools::ToolName::plain("spawn_agent"),
-        codex_tools::ToolName::namespaced(DEFAULT_FUNCTION_NAMESPACE, "spawn_agent"),
-        codex_tools::ToolName::namespaced(MULTI_AGENT_V1_NAMESPACE, "spawn_agent"),
+        codex_tools::ToolName::plain("agent"),
+        codex_tools::ToolName::namespaced(DEFAULT_FUNCTION_NAMESPACE, "agent"),
     ]
     .into_iter()
     .map(|tool_name| {
@@ -531,7 +530,7 @@ async fn spawn_agent_function_tools_use_agent_matcher_alias() {
         };
         let invocation = ToolInvocation {
             payload: ToolPayload::Function {
-                arguments: serde_json::json!({ "message": "inspect this repo" }).to_string(),
+                arguments: serde_json::json!({ "prompt": "inspect this repo" }).to_string(),
             },
             ..test_invocation(Arc::clone(&session), Arc::clone(&turn), "call-1", tool_name)
         };
@@ -544,15 +543,11 @@ async fn spawn_agent_function_tools_use_agent_matcher_alias() {
         vec![
             Some(PreToolUsePayload {
                 tool_name: HookToolName::spawn_agent(),
-                tool_input: serde_json::json!({ "message": "inspect this repo" }),
+                tool_input: serde_json::json!({ "prompt": "inspect this repo" }),
             }),
             Some(PreToolUsePayload {
                 tool_name: HookToolName::spawn_agent(),
-                tool_input: serde_json::json!({ "message": "inspect this repo" }),
-            }),
-            Some(PreToolUsePayload {
-                tool_name: HookToolName::spawn_agent(),
-                tool_input: serde_json::json!({ "message": "inspect this repo" }),
+                tool_input: serde_json::json!({ "prompt": "inspect this repo" }),
             }),
         ]
     );

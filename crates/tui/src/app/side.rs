@@ -453,9 +453,7 @@ impl App {
         self.abort_thread_event_listener(thread_id);
         self.thread_event_channels.remove(&thread_id);
         self.pending_server_profiles.remove(&thread_id);
-        self.agents_overview.activity.remove(&thread_id);
         self.side_threads.remove(&thread_id);
-        self.agent_navigation.remove(thread_id);
         if self.active_thread_id == Some(thread_id) {
             self.clear_active_thread().await;
         } else {
@@ -660,14 +658,6 @@ impl App {
                 }
                 self.side_threads
                     .insert(child_thread_id, SideThreadState::new(parent_thread_id));
-                // `thread/started` is delivered after the fork response; seed navigation before
-                // the first selection without blocking on another app-server read.
-                self.upsert_agent_picker_thread(
-                    child_thread_id,
-                    /*agent_nickname*/ None,
-                    /*agent_role*/ None,
-                    /*is_closed*/ false,
-                );
                 if let Err(err) = app_server
                     .thread_inject_items(child_thread_id, vec![Self::side_boundary_prompt_item()])
                     .await

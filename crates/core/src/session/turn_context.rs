@@ -23,7 +23,6 @@ use codex_protocol::permissions::RawFileSystemSandboxPolicy;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::ErrorEvent;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::turn_input::CyberAccessProgram;
@@ -223,7 +222,6 @@ pub struct TurnContext {
     pub(crate) timezone: Option<String>,
     pub(crate) app_server_client_name: Option<String>,
     pub(crate) developer_instructions: Option<String>,
-    pub(crate) multi_agent_version: MultiAgentVersion,
     pub(crate) runtime_permissions: Arc<ArcSwap<RuntimePermissions>>,
     pub(crate) available_models: Vec<ModelPreset>,
     pub(crate) unified_exec_shell_mode: UnifiedExecShellMode,
@@ -237,11 +235,6 @@ pub struct TurnContext {
     pub(crate) model_verification_emitted: AtomicBool,
     /// Effective cyber treatment for this turn, including any child-agent inheritance.
     pub(crate) cyber_access_program: Option<CyberAccessProgram>,
-}
-
-enum TurnMultiAgentRuntime {
-    ResolveAndStore,
-    Preview,
 }
 
 impl TurnContext {
@@ -263,26 +256,18 @@ impl TurnContext {
         self.initial_settings.reasoning_summary
     }
 
-    /// Legacy: returns the frozen initial-turn collaboration mode kind.
-    /// Step-scoped consumers should use their captured `StepContext::settings`.
+    /// Returns the live collaboration mode kind for this turn.
     pub(crate) fn mode(&self) -> ModeKind {
-        self.initial_settings.selected_collaboration_mode().mode
+        self.current_settings
+            .load()
+            .selected_collaboration_mode()
+            .mode
     }
 
     /// Legacy: returns the frozen initial-turn personality.
     /// Step-scoped consumers should use their captured `StepContext::settings`.
     pub(crate) fn personality(&self) -> Option<Personality> {
         self.initial_settings.personality()
-    }
-
-    /// Legacy: returns the frozen initial-turn collaboration-mode developer instructions.
-    /// Step-scoped consumers should use their captured `StepContext::settings`.
-    pub(crate) fn collaboration_mode_developer_instructions(&self) -> &Option<String> {
-        &self
-            .initial_settings
-            .selected_collaboration_mode()
-            .settings
-            .developer_instructions
     }
 
     pub(crate) fn skills_snapshot(&self) -> Arc<HostSkillsSnapshot> {
@@ -292,17 +277,9 @@ impl TurnContext {
         snapshot
     }
 
-    /// Legacy: returns the frozen initial-turn collaboration mode with the resolved model slug.
-    /// Step-scoped consumers should use their captured `StepContext::settings`.
+    /// Returns the live collaboration mode with the active model slug.
     pub(crate) fn collaboration_mode(&self) -> CollaborationMode {
-        CollaborationMode {
-            mode: self.mode(),
-            settings: Settings {
-                model: self.model_info().slug.clone(),
-                reasoning_effort: self.reasoning_effort().cloned(),
-                developer_instructions: self.collaboration_mode_developer_instructions().clone(),
-            },
-        }
+        self.current_settings.load().collaboration_mode_with_model()
     }
 
     /// Legacy: returns the frozen initial-turn approval policy.
@@ -511,7 +488,6 @@ impl TurnContext {
             timezone: self.timezone.clone(),
             app_server_client_name: self.app_server_client_name.clone(),
             developer_instructions: self.developer_instructions.clone(),
-            multi_agent_version: self.multi_agent_version,
             runtime_permissions: Arc::clone(&self.runtime_permissions),
             available_models,
             unified_exec_shell_mode: self.unified_exec_shell_mode.clone(),
@@ -575,8 +551,6 @@ impl TurnContext {
             comp_hash: self.model_info().comp_hash.clone(),
             personality: self.personality(),
             collaboration_mode: Some(self.collaboration_mode()),
-            multi_agent_version: Some(self.multi_agent_version),
-            multi_agent_mode: None,
             realtime_active: Some(self.realtime_active),
             cyber_access_program: self.cyber_access_program,
             effort: self.reasoning_effort().cloned(),
@@ -711,7 +685,6 @@ impl Session {
         session_telemetry: &SessionTelemetry,
         provider: SharedModelProvider,
         session_configuration: &SessionConfiguration,
-        multi_agent_version: MultiAgentVersion,
         user_shell: &shell::Shell,
         shell_zsh_path: Option<&PathBuf>,
         main_execve_wrapper_exe: Option<&PathBuf>,
@@ -806,7 +779,6 @@ impl Session {
             timezone: Some(timezone),
             app_server_client_name: session_configuration.app_server_client_name.clone(),
             developer_instructions: session_configuration.developer_instructions.clone(),
-            multi_agent_version,
             runtime_permissions: Arc::new(ArcSwap::from_pointee(runtime_permissions)),
             available_models,
             unified_exec_shell_mode,
@@ -890,7 +862,6 @@ impl Session {
             sub_id,
             session_configuration,
             options,
-            TurnMultiAgentRuntime::ResolveAndStore,
             self.git_enrichment_policy,
         )
         .await
@@ -905,7 +876,6 @@ impl Session {
             sub_id,
             session_configuration,
             NewTurnContextOptions::default(),
-            TurnMultiAgentRuntime::Preview,
             GitEnrichmentPolicy::Skip,
         )
         .await
@@ -917,7 +887,6 @@ impl Session {
         sub_id: String,
         session_configuration: SessionConfiguration,
         options: NewTurnContextOptions,
-        multi_agent_runtime: TurnMultiAgentRuntime,
         git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
         let turn_environments = self.services.turn_environments.snapshot().await;
@@ -945,15 +914,6 @@ impl Session {
             .thread_extension_data
             .insert(model_info.clone());
 
-        let multi_agent_version = match multi_agent_runtime {
-            TurnMultiAgentRuntime::ResolveAndStore => {
-                self.resolve_multi_agent_version_for_model(&model_info, &per_turn_config)
-            }
-            TurnMultiAgentRuntime::Preview => per_turn_config.multi_agent_version_for_model(
-                self.multi_agent_version()
-                    .or(model_info.multi_agent_version),
-            ),
-        };
         let skills_snapshot = if per_turn_config
             .features
             .enabled(Feature::SkipHostSkillDiscovery)
@@ -982,7 +942,6 @@ impl Session {
             &self.services.session_telemetry,
             session_configuration.provider.clone(),
             &session_configuration,
-            multi_agent_version,
             self.services.user_shell.as_ref(),
             self.services.shell_zsh_path.as_ref(),
             self.services.main_execve_wrapper_exe.as_ref(),
@@ -1055,6 +1014,45 @@ impl Session {
             self.refresh_turn_runtime_permissions(turn_context.as_ref())
                 .await;
         }
+    }
+
+    pub(crate) async fn refresh_active_turn_collaboration_mode(&self) {
+        let turn_context = {
+            let active_turn = self.active_turn.lock().await;
+            active_turn
+                .as_ref()
+                .and_then(|active_turn| active_turn.task.as_ref())
+                .map(|task| Arc::clone(&task.turn_context))
+        };
+        let Some(turn_context) = turn_context else {
+            return;
+        };
+        // Re-read the latest committed collaboration mode under `state.lock()` so concurrent
+        // settings updates cannot overwrite `current_settings` out of order, and publish via RCU
+        // so concurrent step-settings updates (model/effort/reviewer/service_tier) are preserved.
+        let collaboration_mode = {
+            let state = self.state.lock().await;
+            state
+                .session_configuration
+                .step_settings
+                .collaboration_mode
+                .clone()
+        };
+        let target_mode = collaboration_mode.mode;
+        let target_instructions = collaboration_mode.settings.developer_instructions;
+        turn_context.current_settings.rcu(|current| {
+            let current_mode = current.selected_collaboration_mode();
+            if current_mode.mode == target_mode
+                && current_mode.settings.developer_instructions == target_instructions
+            {
+                Arc::clone(current)
+            } else {
+                Arc::new(
+                    current
+                        .with_collaboration_mode_switch(target_mode, target_instructions.clone()),
+                )
+            }
+        });
     }
 
     pub(crate) async fn maybe_emit_model_warnings_for_turn(&self, tc: &TurnContext) {

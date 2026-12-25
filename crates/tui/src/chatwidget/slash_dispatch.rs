@@ -84,7 +84,7 @@ impl ChatWidget {
         self.bottom_pane.record_pending_slash_command_history();
     }
 
-    fn apply_plan_slash_command(&mut self) -> bool {
+    fn apply_plan_slash_command(&mut self, notify: bool) -> bool {
         if !self.collaboration_modes_enabled() {
             self.add_info_message(
                 "Collaboration modes are disabled.".to_string(),
@@ -92,8 +92,21 @@ impl ChatWidget {
             );
             return false;
         }
+        if self.active_mode_kind() == ModeKind::Plan {
+            if notify {
+                self.add_info_message("Already in plan mode.".to_string(), /*hint*/ None);
+            }
+            return true;
+        }
         if let Some(mask) = collaboration_modes::plan_mask(self.model_catalog.as_ref()) {
+            if self.pre_plan_permission_selection.is_none() {
+                self.pre_plan_permission_selection = self.current_permission_shortcut_selection();
+            }
+            self.entered_plan_via_slash = true;
             self.set_collaboration_mask_preserving_model(mask);
+            if notify {
+                self.add_info_message("Enabled plan mode.".to_string(), /*hint*/ None);
+            }
             true
         } else {
             self.add_info_message(
@@ -312,7 +325,7 @@ impl ChatWidget {
                 self.defer_input_until_settings_applied();
             }
             SlashCommand::Plan => {
-                self.apply_plan_slash_command();
+                self.apply_plan_slash_command(/*notify*/ true);
             }
             SlashCommand::Goal => {
                 if !self.config.features.enabled(Feature::Goals) {
@@ -333,10 +346,7 @@ impl ChatWidget {
                 self.request_empty_side_conversation(cmd);
             }
             SlashCommand::Agents => {
-                self.app_event_tx.send(AppEvent::OpenAgentsOverview);
-            }
-            SlashCommand::MultiAgents => {
-                self.app_event_tx.send(AppEvent::OpenAgentPicker);
+                self.app_event_tx.send(AppEvent::OpenAgentsView);
             }
             SlashCommand::Permissions => {
                 if self.remote_connection.is_some() {
@@ -802,7 +812,7 @@ impl ChatWidget {
                 );
             }
             SlashCommand::Plan if !trimmed.is_empty() => {
-                let plan_available = self.apply_plan_slash_command();
+                let plan_available = self.apply_plan_slash_command(/*notify*/ false);
                 let mut user_message = self.prepared_inline_user_message(
                     args,
                     text_elements,
@@ -830,14 +840,26 @@ impl ChatWidget {
                     return;
                 }
                 if self.is_session_configured() {
-                    self.reasoning_buffer.clear();
-                    self.reasoning_header = None;
-                    self.reasoning_summary_parts.clear();
-                    self.set_status_header(String::from("Working"));
-                    self.submit_user_message_with_shell_escape_policy(
-                        user_message,
-                        ShellEscapePolicy::Disallow,
-                    );
+                    let should_submit_now = !self.is_plan_streaming_in_tui()
+                        && !self.input_queue.suppress_queue_autosend
+                        && !self.input_queue.rate_limit_recovery_pending
+                        && (!self.input_queue.user_turn_pending_start
+                            || self.turn_lifecycle.agent_turn_running)
+                        && !self.only_user_shell_commands_running();
+                    if should_submit_now {
+                        if !self.turn_lifecycle.agent_turn_running {
+                            self.reasoning_buffer.clear();
+                            self.reasoning_header = None;
+                            self.reasoning_summary_parts.clear();
+                            self.set_status_header(String::from("Working"));
+                        }
+                        self.submit_user_message_with_shell_escape_policy(
+                            user_message,
+                            ShellEscapePolicy::Disallow,
+                        );
+                    } else {
+                        self.queue_user_message(user_message);
+                    }
                 } else {
                     self.queue_user_message_with_options(
                         user_message,
@@ -1183,7 +1205,6 @@ impl ChatWidget {
             | SlashCommand::Btw
             | SlashCommand::Keymap
             | SlashCommand::Agents
-            | SlashCommand::MultiAgents
             | SlashCommand::Permissions
             | SlashCommand::ElevateSandbox
             | SlashCommand::SandboxReadRoot

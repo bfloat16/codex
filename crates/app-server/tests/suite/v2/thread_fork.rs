@@ -54,7 +54,6 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::UserMessageEvent;
@@ -141,7 +140,6 @@ async fn thread_fork_creates_new_thread_and_emits_started() -> Result<()> {
         original_path.display()
     );
     let mut session_meta = read_session_meta_line(&original_path).await?;
-    session_meta.meta.multi_agent_version = Some(MultiAgentVersion::V1);
     append_rollout_item_to_path(&original_path, &RolloutItem::SessionMeta(session_meta)).await?;
     let original_contents = std::fs::read_to_string(&original_path)?;
 
@@ -1628,29 +1626,14 @@ async fn thread_fork_warns_for_paginated_full_history_hydration() -> Result<()> 
 
 #[tokio::test]
 async fn thread_fork_freezes_active_paginated_turn_as_interrupted() -> Result<()> {
-    assert_thread_fork_freezes_active_paginated_turn_as_interrupted(MultiAgentVersion::V1).await
+    assert_thread_fork_freezes_active_paginated_turn_as_interrupted().await
 }
 
-#[tokio::test]
-async fn thread_fork_persists_developer_interruption_marker_for_multi_agent_v2() -> Result<()> {
-    assert_thread_fork_freezes_active_paginated_turn_as_interrupted(MultiAgentVersion::V2).await
-}
-
-async fn assert_thread_fork_freezes_active_paginated_turn_as_interrupted(
-    multi_agent_version: MultiAgentVersion,
-) -> Result<()> {
+async fn assert_thread_fork_freezes_active_paginated_turn_as_interrupted() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
     let config = MockResponsesConfig::new(&server.uri());
-    let (config, expected_marker_role, thread_source) = match multi_agent_version {
-        MultiAgentVersion::V2 => (
-            config.enable_feature(Feature::MultiAgentV2),
-            "developer",
-            Some(ThreadSource::Subagent),
-        ),
-        MultiAgentVersion::V1 => (config, "user", None),
-        MultiAgentVersion::Disabled => unreachable!("interruption markers require agent support"),
-    };
+    let (config, expected_marker_role, thread_source) = (config, "user", None);
     config.write(codex_home.path())?;
     let source_thread_id = create_fake_paginated_rollout(
         codex_home.path(),

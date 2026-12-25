@@ -667,12 +667,43 @@ impl ChatWidget {
         });
     }
 
-    pub(crate) fn set_collaboration_mask_from_user_action(
+    pub(super) fn set_collaboration_mask_locally_from_user_action(
         &mut self,
         mut mask: CollaborationModeMask,
     ) {
         mask.reasoning_effort = Some(self.effective_reasoning_effort());
+        if self.thread_id.is_none() {
+            self.pending_user_collaboration_mask = true;
+        }
         self.apply_collaboration_mask(mask);
+    }
+
+    pub(crate) fn set_collaboration_mask_from_user_action(&mut self, mask: CollaborationModeMask) {
+        self.set_collaboration_mask_locally_from_user_action(mask);
+        if self.thread_id.is_some() {
+            self.sync_active_collaboration_mode_to_thread();
+        }
+    }
+
+    pub(super) fn sync_active_collaboration_mode_to_thread(&self) {
+        if !self.collaboration_modes_enabled() || self.thread_id.is_none() {
+            return;
+        }
+        self.app_event_tx
+            .send(AppEvent::CodexOp(AppCommand::override_turn_context(
+                /*cwd*/ None,
+                /*approval_policy*/ None,
+                /*approvals_reviewer*/ None,
+                /*permission_profile*/ None,
+                /*active_permission_profile*/ None,
+                /*windows_sandbox_level*/ None,
+                /*model*/ None,
+                /*effort*/ None,
+                /*summary*/ None,
+                /*service_tier*/ None,
+                Some(self.effective_collaboration_mode()),
+                /*personality*/ None,
+            )));
     }
 
     /// Update the active collaboration mask.

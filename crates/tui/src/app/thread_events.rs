@@ -77,6 +77,7 @@ impl ThreadEventStore {
                 ServerNotification::HookStarted(_)
                     | ServerNotification::HookCompleted(_)
                     | ServerNotification::McpServerStatusUpdated(_)
+                    | ServerNotification::SubagentTaskUpdated(_)
             ),
             ThreadBufferedEvent::HistoryEntryResponse(_) => false,
         }

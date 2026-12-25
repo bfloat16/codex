@@ -41,7 +41,6 @@ async fn catalog_permission_message_loaded_from_local_models_is_sent() -> Result
             workspace_write: None,
             read_only: Some("remote catalog permissions: {{ network_access }}".to_string()),
         }),
-        multi_agent: None,
         token_budget: None,
         confirmation_policies: None,
         guardian_v2: None,

@@ -134,15 +134,6 @@ impl ChatWidget {
     }
 
     pub(crate) fn as_renderable(&self) -> RenderableItem<'_> {
-        if self
-            .bottom_pane
-            .selected_index_for_active_view(crate::app::AGENTS_OVERVIEW_VIEW_ID)
-            .is_some()
-        {
-            return self
-                .bottom_pane
-                .as_renderable_with_composer_right_reserve(/*composer_right_reserve*/ 0);
-        }
         let active_cell_renderable = match &self.transcript.active_cell {
             Some(cell) => RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
                 child: cell.as_ref(),

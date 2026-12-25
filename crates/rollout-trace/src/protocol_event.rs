@@ -21,8 +21,6 @@ use codex_protocol::protocol::McpToolCallEndEvent;
 use codex_protocol::protocol::PatchApplyBeginEvent;
 use codex_protocol::protocol::PatchApplyEndEvent;
 use codex_protocol::protocol::PatchApplyStatus;
-use codex_protocol::protocol::SubAgentActivityEvent;
-use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::TurnAbortReason;
 use serde::Serialize;
 use std::time::Duration;
@@ -105,15 +103,6 @@ pub(crate) enum ToolRuntimePayload<'a> {
     PatchApplyEnd(&'a PatchApplyEndEvent),
     McpToolCallBegin(&'a McpToolCallBeginEvent),
     McpToolCallEnd(&'a McpToolCallEndEvent),
-    CollabAgentSpawnBegin(&'a codex_protocol::protocol::CollabAgentSpawnBeginEvent),
-    CollabAgentSpawnEnd(&'a codex_protocol::protocol::CollabAgentSpawnEndEvent),
-    CollabAgentInteractionBegin(&'a codex_protocol::protocol::CollabAgentInteractionBeginEvent),
-    CollabAgentInteractionEnd(&'a codex_protocol::protocol::CollabAgentInteractionEndEvent),
-    CollabWaitingBegin(&'a codex_protocol::protocol::CollabWaitingBeginEvent),
-    CollabWaitingEnd(&'a codex_protocol::protocol::CollabWaitingEndEvent),
-    CollabCloseBegin(&'a codex_protocol::protocol::CollabCloseBeginEvent),
-    CollabCloseEnd(&'a codex_protocol::protocol::CollabCloseEndEvent),
-    SubAgentActivity(&'a SubAgentActivityEvent),
 }
 
 impl Serialize for ToolRuntimePayload<'_> {
@@ -132,15 +121,6 @@ impl Serialize for ToolRuntimePayload<'_> {
             ToolRuntimePayload::PatchApplyEnd(event) => event.serialize(serializer),
             ToolRuntimePayload::McpToolCallBegin(event) => event.serialize(serializer),
             ToolRuntimePayload::McpToolCallEnd(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabAgentSpawnBegin(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabAgentSpawnEnd(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabAgentInteractionBegin(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabAgentInteractionEnd(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabWaitingBegin(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabWaitingEnd(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabCloseBegin(event) => event.serialize(serializer),
-            ToolRuntimePayload::CollabCloseEnd(event) => event.serialize(serializer),
-            ToolRuntimePayload::SubAgentActivity(event) => event.serialize(serializer),
         }
     }
 }
@@ -311,56 +291,6 @@ pub(crate) fn tool_runtime_trace_event(event: &EventMsg) -> Option<ToolRuntimeTr
             },
             payload: ToolRuntimePayload::McpToolCallEnd(event),
         }),
-        EventMsg::CollabAgentSpawnBegin(event) => Some(ToolRuntimeTraceEvent::Started {
-            tool_call_id: &event.call_id,
-            payload: ToolRuntimePayload::CollabAgentSpawnBegin(event),
-        }),
-        EventMsg::CollabAgentSpawnEnd(event) => Some(ToolRuntimeTraceEvent::Ended {
-            tool_call_id: &event.call_id,
-            // A spawn end without a child thread id means the runtime boundary
-            // finished without creating the requested child thread.
-            status: if event.new_thread_id.is_some() {
-                ExecutionStatus::Completed
-            } else {
-                ExecutionStatus::Failed
-            },
-            payload: ToolRuntimePayload::CollabAgentSpawnEnd(event),
-        }),
-        EventMsg::CollabAgentInteractionBegin(event) => Some(ToolRuntimeTraceEvent::Started {
-            tool_call_id: &event.call_id,
-            payload: ToolRuntimePayload::CollabAgentInteractionBegin(event),
-        }),
-        EventMsg::CollabAgentInteractionEnd(event) => Some(ToolRuntimeTraceEvent::Ended {
-            tool_call_id: &event.call_id,
-            status: ExecutionStatus::Completed,
-            payload: ToolRuntimePayload::CollabAgentInteractionEnd(event),
-        }),
-        EventMsg::CollabWaitingBegin(event) => Some(ToolRuntimeTraceEvent::Started {
-            tool_call_id: &event.call_id,
-            payload: ToolRuntimePayload::CollabWaitingBegin(event),
-        }),
-        EventMsg::CollabWaitingEnd(event) => Some(ToolRuntimeTraceEvent::Ended {
-            tool_call_id: &event.call_id,
-            status: ExecutionStatus::Completed,
-            payload: ToolRuntimePayload::CollabWaitingEnd(event),
-        }),
-        EventMsg::CollabCloseBegin(event) => Some(ToolRuntimeTraceEvent::Started {
-            tool_call_id: &event.call_id,
-            payload: ToolRuntimePayload::CollabCloseBegin(event),
-        }),
-        EventMsg::CollabCloseEnd(event) => Some(ToolRuntimeTraceEvent::Ended {
-            tool_call_id: &event.call_id,
-            status: ExecutionStatus::Completed,
-            payload: ToolRuntimePayload::CollabCloseEnd(event),
-        }),
-        EventMsg::SubAgentActivity(event) if event.kind != SubAgentActivityKind::Completed => {
-            Some(ToolRuntimeTraceEvent::Ended {
-                tool_call_id: &event.event_id,
-                status: ExecutionStatus::Completed,
-                payload: ToolRuntimePayload::SubAgentActivity(event),
-            })
-        }
-        EventMsg::SubAgentActivity(_) => None,
         EventMsg::Error(_)
         | EventMsg::ModelRequestProgress(_)
         | EventMsg::Warning(_)
@@ -431,8 +361,8 @@ pub(crate) fn tool_runtime_trace_event(event: &EventMsg) -> Option<ToolRuntimeTr
         | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
-        | EventMsg::CollabResumeBegin(_)
-        | EventMsg::CollabResumeEnd(_) => None,
+        | EventMsg::SubagentToolCallProgress(_)
+        | EventMsg::SubagentTaskUpdated(_) => None,
     }
 }
 
@@ -512,17 +442,8 @@ pub(crate) fn wrapped_protocol_event_type(event: &EventMsg) -> Option<&'static s
         | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
-        | EventMsg::CollabAgentSpawnBegin(_)
-        | EventMsg::CollabAgentSpawnEnd(_)
-        | EventMsg::CollabAgentInteractionBegin(_)
-        | EventMsg::CollabAgentInteractionEnd(_)
-        | EventMsg::CollabWaitingBegin(_)
-        | EventMsg::CollabWaitingEnd(_)
-        | EventMsg::CollabCloseBegin(_)
-        | EventMsg::CollabCloseEnd(_)
-        | EventMsg::CollabResumeBegin(_)
-        | EventMsg::CollabResumeEnd(_)
-        | EventMsg::SubAgentActivity(_) => None,
+        | EventMsg::SubagentToolCallProgress(_)
+        | EventMsg::SubagentTaskUpdated(_) => None,
     }
 }
 

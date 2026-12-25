@@ -1,7 +1,7 @@
-//! Availability of the empty-prompt agents shortcut and its footer hint.
+//! Availability of the empty-prompt agents shortcut (`← for agents`) and its footer hint.
 //!
-//! Only local-daemon sessions enable this shortcut. Draft contents, transient input surfaces,
-//! and explicit editor remaps take precedence over navigation.
+//! Draft contents, transient input surfaces, and explicit editor remaps take precedence over
+//! navigation.
 
 use super::*;
 

@@ -284,14 +284,10 @@ impl LegacyRolloutCanonicalizer {
                     }
                 }
             }
-            item @ RolloutItem::InterAgentCommunication(_) => {
-                self.write_item(writer, &timestamp, item).await?;
-            }
             item @ RolloutItem::Compacted(_) => {
                 self.write_item(writer, &timestamp, item).await?;
             }
-            item @ (RolloutItem::InterAgentCommunicationMetadata { .. }
-            | RolloutItem::TurnContext(_)
+            item @ (RolloutItem::TurnContext(_)
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::RetainedContext(_)

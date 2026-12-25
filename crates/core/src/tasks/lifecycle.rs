@@ -52,9 +52,6 @@ impl Session {
                 cause
             }
         };
-        if self.input_queue.has_trigger_turn_mailbox_items().await {
-            return;
-        }
 
         for contributor in self.services.extensions.thread_lifecycle_contributors() {
             contributor

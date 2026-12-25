@@ -21,7 +21,6 @@ use crate::history_cell::new_patch_events;
 use crate::history_cell::split_reasoning_summary_parts;
 use crate::inline_visualization::InlineVisualizationContext;
 use crate::legacy_core::config::Config;
-use crate::multi_agents::sub_agent_activity_summary;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::UserInput;
@@ -313,13 +312,37 @@ fn fallback_transcript_cell(item: &ThreadItem) -> Option<PlainHistoryCell> {
                 .unwrap_or_else(|| tool.clone());
             vec![format!("tool: {name} · {status:?}").dim().into()]
         }
-        ThreadItem::CollabAgentToolCall { tool, status, .. } => {
-            vec![format!("agent tool: {tool:?} · {status:?}").dim().into()]
-        }
-        ThreadItem::SubAgentActivity {
-            kind, agent_path, ..
+        ThreadItem::SubagentToolCall {
+            tool,
+            agent_type,
+            description,
+            status,
+            ..
         } => {
-            vec![sub_agent_activity_summary(*kind, agent_path).dim().into()]
+            let tool_label = match tool {
+                codex_app_server_protocol::SubagentToolKind::Agent => "agent",
+                codex_app_server_protocol::SubagentToolKind::SendMessage => "send_message",
+                codex_app_server_protocol::SubagentToolKind::TaskStop => "task_stop",
+            };
+            let status_label = match status {
+                codex_app_server_protocol::SubagentToolCallStatus::InProgress => "running",
+                codex_app_server_protocol::SubagentToolCallStatus::AsyncLaunched => {
+                    "running in background"
+                }
+                codex_app_server_protocol::SubagentToolCallStatus::Completed => "completed",
+                codex_app_server_protocol::SubagentToolCallStatus::Failed => "failed",
+                codex_app_server_protocol::SubagentToolCallStatus::Killed => "stopped",
+            };
+            let label = description
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or(agent_type.as_deref())
+                .unwrap_or("subagent");
+            vec![
+                format!("{tool_label}: {label} · {status_label}")
+                    .dim()
+                    .into(),
+            ]
         }
         ThreadItem::WebSearch(item) => {
             vec![vec!["web search: ".dim(), item.query.clone().into()].into()]

@@ -58,6 +58,7 @@ use std::time::Instant;
 
 mod action_required_title;
 mod actionable_banner;
+mod agents_view;
 mod app_link_view;
 mod apply_patch_header;
 mod approval_overlay;
@@ -75,6 +76,7 @@ mod title_setup;
 pub(crate) use action_required_title::ACTION_REQUIRED_PREVIEW_PREFIX;
 pub(crate) use action_required_title::build_action_required_title_text;
 pub(crate) use actionable_banner::ActionableBanner;
+pub(crate) use agents_view::AgentsView;
 pub(crate) use app_link_view::AppLinkElicitationTarget;
 pub(crate) use app_link_view::AppLinkSuggestionType;
 pub(crate) use app_link_view::AppLinkView;
@@ -1495,7 +1497,7 @@ impl BottomPane {
             .lines()
             .next()
             .and_then(parse_slash_name)
-            .is_some_and(|(name, _, _)| matches!(name, "agents" | "subagents"));
+            .is_some_and(|(name, _, _)| name == "agents");
 
         self.keymap.chat.interrupt_turn.is_pressed(key_event)
             && self.is_task_running
@@ -1557,6 +1559,72 @@ impl BottomPane {
 
     pub(crate) fn show_view(&mut self, view: Box<dyn BottomPaneView>) {
         self.push_view(view);
+    }
+
+    pub(crate) fn has_active_agents_view(&self) -> bool {
+        self.view_stack
+            .iter()
+            .any(|view| view.view_id() == Some(agents_view::AGENTS_VIEW_ID))
+    }
+
+    pub(crate) fn show_agents_view(
+        &mut self,
+        tasks: Vec<codex_app_server_protocol::SubagentTask>,
+        available_agents: Vec<codex_app_server_protocol::SubagentDefinitionSummary>,
+    ) {
+        if let Some(view) = self.agents_view_mut() {
+            view.apply_snapshot(tasks, available_agents);
+            self.request_redraw();
+            return;
+        }
+        let view = AgentsView::new(tasks, available_agents, self.app_event_tx.clone());
+        self.push_view(Box::new(view));
+    }
+
+    pub(crate) fn update_agents_view_list(
+        &mut self,
+        tasks: Vec<codex_app_server_protocol::SubagentTask>,
+        available_agents: Vec<codex_app_server_protocol::SubagentDefinitionSummary>,
+    ) {
+        if let Some(view) = self.agents_view_mut() {
+            view.apply_snapshot(tasks, available_agents);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_agents_view_task(
+        &mut self,
+        task: codex_app_server_protocol::SubagentTask,
+    ) {
+        if let Some(view) = self.agents_view_mut() {
+            view.upsert_task(task);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_agents_view_detail(
+        &mut self,
+        task: codex_app_server_protocol::SubagentTask,
+        transcript: Vec<codex_app_server_protocol::SubagentTranscriptEntry>,
+    ) {
+        if let Some(view) = self.agents_view_mut() {
+            view.apply_task_detail(task, transcript);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_agents_view_detail_error(&mut self, agent_id: &str, message: String) {
+        if let Some(view) = self.agents_view_mut() {
+            view.apply_task_detail_error(agent_id, message);
+            self.request_redraw();
+        }
+    }
+
+    fn agents_view_mut(&mut self) -> Option<&mut AgentsView> {
+        self.view_stack.iter_mut().rev().find_map(|view| {
+            view.as_any_mut()
+                .and_then(|any| any.downcast_mut::<AgentsView>())
+        })
     }
 
     /// Show a text prompt with the composer's current editing preferences.

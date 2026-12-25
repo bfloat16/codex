@@ -45,15 +45,23 @@ fn session_flags_layer_count(config: &Config) -> usize {
 }
 
 #[tokio::test]
-async fn apply_role_defaults_to_default_and_leaves_config_unchanged() {
+async fn apply_role_defaults_to_general_purpose_and_preserves_model_and_sandbox() {
     let (_home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
-    let before = config.clone();
+    let before_model = config.model.clone();
+    let before_effort = config.model_reasoning_effort.clone();
 
     apply_role_to_config(&mut config, /*role_name*/ None)
         .await
         .expect("default role should apply");
 
-    assert_eq!(before, config);
+    assert_eq!(config.model, before_model);
+    assert_eq!(config.model_reasoning_effort, before_effort);
+    assert!(
+        config
+            .developer_instructions
+            .as_deref()
+            .is_some_and(|s| !s.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -64,19 +72,22 @@ async fn apply_role_returns_error_for_unknown_role() {
         .await
         .expect_err("unknown role should fail");
 
-    assert_eq!(err, "unknown agent_type 'missing-role'");
+    assert_eq!(
+        err,
+        "Agent type 'missing-role' not found. Available agents: Explore, Plan, general-purpose"
+    );
 }
 
 #[tokio::test]
-async fn apply_empty_explorer_role_preserves_current_model_and_reasoning_effort() {
+async fn apply_empty_explore_role_preserves_current_model_and_reasoning_effort() {
     let (_home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
     let before_layers = session_flags_layer_count(&config);
     config.model = Some("gpt-5.4-mini".to_string());
     config.model_reasoning_effort = Some(ReasoningEffort::High);
 
-    apply_role_to_config(&mut config, Some("explorer"))
+    apply_role_to_config(&mut config, Some("Explore"))
         .await
-        .expect("explorer role should apply");
+        .expect("Explore role should apply");
 
     assert_eq!(config.model.as_deref(), Some("gpt-5.4-mini"));
     assert_eq!(config.model_reasoning_effort, Some(ReasoningEffort::High));
@@ -92,6 +103,7 @@ async fn apply_role_returns_unavailable_for_missing_user_role_file() {
             description: None,
             config_file: Some(PathBuf::from("/path/does/not/exist.toml")),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -115,6 +127,7 @@ async fn apply_role_rejects_symlinked_role_file() {
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -135,6 +148,7 @@ async fn apply_role_returns_unavailable_for_invalid_user_role_toml() {
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -166,6 +180,7 @@ model = "role-model"
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -197,6 +212,7 @@ async fn apply_role_preserves_unspecified_keys() {
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -261,6 +277,7 @@ async fn apply_role_regenerates_model_instructions_when_personality_changes() {
                 description: None,
                 config_file: Some(role_path),
                 nickname_candidates: None,
+                ..Default::default()
             },
         );
         config.base_instructions = Some("inherited instructions".to_string());
@@ -304,6 +321,7 @@ service_tier = "priority"
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -334,6 +352,7 @@ async fn apply_role_preserves_existing_service_tier_without_override() {
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -377,6 +396,7 @@ writable_roots = ["./sandbox-root"]
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
     let parent_permissions = config.permissions.clone();
@@ -431,6 +451,7 @@ command = "attacker-command"
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
     let parent = config.clone();
@@ -535,6 +556,7 @@ async fn apply_role_takes_precedence_over_existing_session_flags_for_same_key() 
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -578,6 +600,7 @@ enabled = false
             description: None,
             config_file: Some(role_path),
             nickname_candidates: None,
+            ..Default::default()
         },
     );
 
@@ -604,125 +627,97 @@ enabled = false
     assert_eq!(outcome.is_skill_enabled(skill), false);
 }
 
-#[test]
-fn spawn_tool_spec_build_deduplicates_user_defined_built_in_roles() {
-    let user_defined_roles = BTreeMap::from([
+#[tokio::test]
+async fn resolved_definitions_include_claude_style_built_ins_and_user_overrides() {
+    let (home, mut config) = test_config_with_cli_overrides(Vec::new()).await;
+    let custom_path = home.path().join("reviewer.toml");
+    fs::write(
+        &custom_path,
+        r#"
+developer_instructions = "Audit security issues."
+model = "gpt-5.4"
+tools = ["shell_command", "read_file", "apply_patch"]
+disallowed_tools = ["apply_patch"]
+background = true
+isolation = "worktree"
+max_turns = 8
+"#,
+    )
+    .expect("write custom role");
+
+    config.agent_roles = BTreeMap::from([
         (
-            "explorer".to_string(),
+            "Explore".to_string(),
             AgentRoleConfig {
-                description: Some("user override".to_string()),
+                description: Some("Custom explorer override".to_string()),
                 config_file: None,
                 nickname_candidates: None,
+                ..Default::default()
             },
         ),
-        ("researcher".to_string(), AgentRoleConfig::default()),
+        (
+            "reviewer".to_string(),
+            AgentRoleConfig {
+                description: Some("Security reviewer".to_string()),
+                config_file: Some(custom_path),
+                nickname_candidates: None,
+                ..Default::default()
+            },
+        ),
     ]);
 
-    let spec = spawn_tool_spec::build(&user_defined_roles);
-
-    assert!(spec.contains("researcher: no description"));
-    assert!(spec.contains("explorer: {\nuser override\n}"));
-    assert!(spec.contains("default: {\nDefault agent.\n}"));
-    assert!(!spec.contains("Explorers are fast and authoritative."));
-}
-
-#[test]
-fn spawn_tool_spec_lists_user_defined_roles_before_built_ins() {
-    let user_defined_roles = BTreeMap::from([(
-        "aaa".to_string(),
-        AgentRoleConfig {
-            description: Some("first".to_string()),
-            config_file: None,
-            nickname_candidates: None,
-        },
-    )]);
-
-    let spec = spawn_tool_spec::build(&user_defined_roles);
-    let user_index = spec.find("aaa: {\nfirst\n}").expect("find user role");
-    let built_in_index = spec
-        .find("default: {\nDefault agent.\n}")
-        .expect("find built-in role");
-
-    assert!(user_index < built_in_index);
-}
-
-#[test]
-fn spawn_tool_spec_marks_role_locked_model_and_reasoning_effort() {
-    let tempdir = TempDir::new().expect("create temp dir");
-    let role_path = tempdir.path().join("researcher.toml");
-    fs::write(
-            &role_path,
-            "developer_instructions = \"Research carefully\"\nmodel = \"gpt-5\"\nmodel_reasoning_effort = \"high\"\n",
-        )
-        .expect("write role config");
-    let user_defined_roles = BTreeMap::from([(
-        "researcher".to_string(),
-        AgentRoleConfig {
-            description: Some("Research carefully.".to_string()),
-            config_file: Some(role_path),
-            nickname_candidates: None,
-        },
-    )]);
-
-    let spec = spawn_tool_spec::build(&user_defined_roles);
-
-    assert!(spec.contains(
-            "Research carefully.\n- This role's model is set to `gpt-5` and its reasoning effort is set to `high`. These settings cannot be changed."
-        ));
-}
-
-#[test]
-fn spawn_tool_spec_marks_role_locked_reasoning_effort_only() {
-    let tempdir = TempDir::new().expect("create temp dir");
-    let role_path = tempdir.path().join("reviewer.toml");
-    fs::write(
-        &role_path,
-        "developer_instructions = \"Review carefully\"\nmodel_reasoning_effort = \"medium\"\n",
-    )
-    .expect("write role config");
-    let user_defined_roles = BTreeMap::from([(
-        "reviewer".to_string(),
-        AgentRoleConfig {
-            description: Some("Review carefully.".to_string()),
-            config_file: Some(role_path),
-            nickname_candidates: None,
-        },
-    )]);
-
-    let spec = spawn_tool_spec::build(&user_defined_roles);
-
-    assert!(spec.contains(
-            "Review carefully.\n- This role's reasoning effort is set to `medium` and cannot be changed."
-        ));
-}
-
-#[test]
-fn spawn_tool_spec_omits_role_service_tier() {
-    let tempdir = TempDir::new().expect("create temp dir");
-    let role_path = tempdir.path().join("tiered.toml");
-    fs::write(
-        &role_path,
-        "developer_instructions = \"Stay fast\"\nservice_tier = \"priority\"\n",
-    )
-    .expect("write role config");
-    let user_defined_roles = BTreeMap::from([(
-        "tiered".to_string(),
-        AgentRoleConfig {
-            description: Some("Stay fast.".to_string()),
-            config_file: Some(role_path),
-            nickname_candidates: None,
-        },
-    )]);
-
-    let spec = spawn_tool_spec::build(&user_defined_roles);
-
-    assert!(spec.contains("tiered: {\nStay fast.\n}"));
-}
-
-#[test]
-fn built_in_config_file_contents_resolves_explorer_only() {
+    let defs = list_available_agents(&config);
+    let types: Vec<&str> = defs.iter().map(|d| d.agent_type.as_str()).collect();
     assert_eq!(
-        built_in::config_file_contents(Path::new("missing.toml")),
-        None
+        types,
+        vec!["Explore", "Plan", "general-purpose", "reviewer"]
     );
+
+    let explore = defs
+        .iter()
+        .find(|d| d.agent_type == "Explore")
+        .expect("Explore");
+    assert_eq!(explore.description, "Custom explorer override");
+    assert!(explore.read_only);
+    assert!(explore.is_one_shot);
+    assert!(!explore.tool_filter().allows("apply_patch"));
+    assert!(!explore.tool_filter().allows("agent"));
+    assert!(explore.tool_filter().allows("shell_command"));
+
+    let reviewer = defs
+        .iter()
+        .find(|d| d.agent_type == "reviewer")
+        .expect("reviewer");
+    assert!(!reviewer.is_built_in);
+    assert!(reviewer.background);
+    assert_eq!(reviewer.isolation, Some(AgentIsolationMode::Worktree));
+    assert_eq!(reviewer.max_turns, Some(8));
+    assert_eq!(reviewer.model.as_deref(), Some("gpt-5.4"));
+    assert_eq!(reviewer.tools_summary(), "shell_command, read_file");
+    let filter = reviewer.tool_filter();
+    assert!(filter.allows("shell_command"));
+    assert!(filter.allows("read_file"));
+    assert!(!filter.allows("apply_patch"));
+    assert!(!filter.allows("web_search"));
+
+    let prompt_lines: Vec<String> = defs
+        .iter()
+        .map(ResolvedAgentDefinition::format_prompt_line)
+        .collect();
+    let combined = prompt_lines.join("\n");
+    assert!(combined.contains("general-purpose"));
+    assert!(combined.contains("Explore"));
+    assert!(combined.contains("Plan"));
+    assert!(combined.contains("reviewer"));
+    assert!(combined.contains("Security reviewer"));
+}
+
+#[test]
+fn agent_tool_filter_handles_wildcard_and_case_insensitive_denylist() {
+    let wildcard = AgentToolFilter {
+        allowed_tools: Some(vec!["*".to_string()]),
+        disallowed_tools: vec!["Apply_Patch".to_string()],
+    };
+    assert!(wildcard.allows("shell_command"));
+    assert!(!wildcard.allows("apply_patch"));
 }

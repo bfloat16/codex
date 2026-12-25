@@ -128,7 +128,6 @@ fn api_model_with_upgrade_retirement_at(retirement_at: Option<i64>) -> ApiModel 
         default_reasoning_effort: ReasoningEffort::Medium,
         input_modalities: Vec::new(),
         supports_personality: false,
-        multi_agent_version: None,
         additional_speed_tiers: Vec::new(),
         service_tiers: Vec::new(),
         default_service_tier: None,
@@ -316,7 +315,7 @@ async fn shared_thread_start_preserves_explicit_session_overrides() -> Result<()
         })
         .cli_overrides(vec![
             (
-                "features.multi_agent_mode".to_string(),
+                "features.shell_tool".to_string(),
                 toml::Value::Boolean(true),
             ),
             (
@@ -348,7 +347,7 @@ async fn shared_thread_start_preserves_explicit_session_overrides() -> Result<()
             overrides.get("instructions").cloned(),
         ),
         (
-            Some(serde_json::json!({ "multi_agent_mode": true })),
+            Some(serde_json::json!({ "shell_tool": true })),
             Some(serde_json::json!({ "network_access": false })),
             None,
         )
@@ -1434,7 +1433,6 @@ async fn resume_response_restores_turns_from_thread_items() {
             .into(),
         active_permission_profile: None,
         reasoning_effort: None,
-        multi_agent_mode: Default::default(),
         initial_turns_page: None,
         turns_backwards_cursor: None,
         items_backwards_cursor: None,

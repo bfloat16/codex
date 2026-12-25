@@ -124,6 +124,12 @@ pub(super) fn server_notification_thread_target(
         ServerNotification::McpToolCallProgress(notification) => {
             Some(notification.thread_id.as_str())
         }
+        ServerNotification::SubagentToolCallProgress(notification) => {
+            Some(notification.thread_id.as_str())
+        }
+        ServerNotification::SubagentTaskUpdated(notification) => {
+            Some(notification.thread_id.as_str())
+        }
         ServerNotification::ReasoningSummaryTextDelta(notification) => {
             Some(notification.thread_id.as_str())
         }

@@ -60,8 +60,8 @@ impl PendingThreadApprovals {
         lines.push(
             Line::from(vec![
                 "    ".into(),
-                "/subagents".cyan().bold(),
-                " to switch threads".dim(),
+                "/agents".cyan().bold(),
+                " to inspect agents".dim(),
             ])
             .dim(),
         );

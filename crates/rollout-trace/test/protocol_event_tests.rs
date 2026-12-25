@@ -1,68 +1,14 @@
-use codex_protocol::AgentPath;
-use codex_protocol::ThreadId;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandBeginEvent;
 use codex_protocol::protocol::ExecCommandEndEvent;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus;
-use codex_protocol::protocol::SubAgentActivityEvent;
-use codex_protocol::protocol::SubAgentActivityKind;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::time::Duration;
 
 use super::ToolRuntimeTraceEvent;
 use super::tool_runtime_trace_event;
-use crate::ExecutionStatus;
-
-#[test]
-fn sub_agent_activity_is_a_terminal_tool_runtime_event() -> anyhow::Result<()> {
-    let agent_thread_id = ThreadId::new();
-    let event = EventMsg::SubAgentActivity(SubAgentActivityEvent {
-        event_id: "call-spawn".to_string(),
-        occurred_at_ms: 1234,
-        agent_thread_id,
-        agent_path: AgentPath::try_from("/root/reviewer").map_err(anyhow::Error::msg)?,
-        kind: SubAgentActivityKind::Started,
-    });
-
-    let Some(ToolRuntimeTraceEvent::Ended {
-        tool_call_id,
-        status,
-        payload,
-    }) = tool_runtime_trace_event(&event)
-    else {
-        panic!("expected terminal tool runtime event");
-    };
-
-    assert_eq!(tool_call_id, "call-spawn");
-    assert_eq!(status, ExecutionStatus::Completed);
-    assert_eq!(
-        serde_json::to_value(payload)?,
-        json!({
-            "event_id": "call-spawn",
-            "occurred_at_ms": 1234,
-            "agent_thread_id": agent_thread_id,
-            "agent_path": "/root/reviewer",
-            "kind": "started"
-        })
-    );
-    Ok(())
-}
-
-#[test]
-fn completed_sub_agent_activity_is_not_a_tool_runtime_event() -> anyhow::Result<()> {
-    let event = EventMsg::SubAgentActivity(SubAgentActivityEvent {
-        event_id: "child-turn-completed".to_string(),
-        occurred_at_ms: 1234,
-        agent_thread_id: ThreadId::new(),
-        agent_path: AgentPath::try_from("/root/reviewer").map_err(anyhow::Error::msg)?,
-        kind: SubAgentActivityKind::Completed,
-    });
-
-    assert!(tool_runtime_trace_event(&event).is_none());
-    Ok(())
-}
 
 #[test]
 fn exec_command_trace_payloads_use_inferred_native_cwd() -> anyhow::Result<()> {

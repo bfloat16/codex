@@ -245,7 +245,6 @@ fn spawned_session_source() -> SessionSource {
     SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: ThreadId::new(),
         depth: 1,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
     })
@@ -550,7 +549,6 @@ fn build_ws_client_metadata_includes_window_lineage_and_turn_metadata() {
     let client = test_model_client(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id,
         depth: 2,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
     }));

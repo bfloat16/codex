@@ -12,7 +12,6 @@ use crate::session::GitEnrichmentPolicy;
 use crate::session::INITIAL_SUBMIT_ID;
 use crate::session::SessionIo;
 use crate::session::SessionSpawnArgs;
-use crate::session::resolve_multi_agent_version;
 use crate::session::session::Session;
 use crate::tasks::InterruptedTurnHistoryMarker;
 use crate::tasks::interrupted_turn_history_marker;
@@ -52,7 +51,6 @@ use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InternalSessionSource;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionConfiguredEvent;
 use codex_protocol::protocol::SessionSource;
@@ -115,13 +113,6 @@ pub(crate) type ThreadIdGenerator = Arc<dyn Fn() -> ThreadId + Send + Sync>;
 fn capture_test_op(op: &Op) -> Option<Op> {
     match op {
         Op::Interrupt => Some(Op::Interrupt),
-        Op::InterAgentCommunication {
-            communication,
-            start_options,
-        } => Some(Op::InterAgentCommunication {
-            communication: communication.clone(),
-            start_options: start_options.clone(),
-        }),
         Op::Shutdown => Some(Op::Shutdown),
         _ => None,
     }
@@ -995,16 +986,10 @@ impl ThreadManager {
                 ))
             })?;
         let history = stored_thread_to_initial_history(stored_thread, fork_source.rollout_path())?;
-        let inherited_multi_agent_version = fork_source
-            .multi_agent_version()
-            .unwrap_or(MultiAgentVersion::V1);
         options.initial_history = fork_history_from_snapshot(
             ForkSnapshot::Interrupted,
             history,
-            InterruptedTurnHistoryMarker::from_config_and_version(
-                &options.config,
-                inherited_multi_agent_version,
-            ),
+            InterruptedTurnHistoryMarker::from_config(&options.config),
         );
         self.start_thread_inner(options, Some(forked_from_thread_id))
             .await
@@ -1027,39 +1012,6 @@ impl ThreadManager {
             client_mcp_extensions,
         ))
         .await
-    }
-
-    /// Reloads a recorded Multi-Agent V2 child through its currently loaded immediate parent.
-    ///
-    /// The child keeps the existing parent-controlled reload semantics. Callers cannot supply
-    /// configuration overrides, and an unavailable or unrecognized owner is an error.
-    pub async fn ensure_multi_agent_v2_child_loaded(
-        &self,
-        child_thread_id: ThreadId,
-    ) -> CodexResult<()> {
-        let stored_thread = self
-            .state
-            .read_stored_thread(ReadThreadParams {
-                thread_id: child_thread_id,
-                include_archived: true,
-                include_history: false,
-            })
-            .await?;
-        let Some(parent_thread_id) = stored_thread.parent_thread_id else {
-            return Err(CodexErr::InvalidRequest(format!(
-                "thread {child_thread_id} is not a recorded multi-agent v2 child"
-            )));
-        };
-        let parent = self.get_thread(parent_thread_id).await.map_err(|_| {
-            CodexErr::InvalidRequest(format!(
-                "cannot resume multi-agent v2 child {child_thread_id}: parent {parent_thread_id} is not loaded; resume the parent first"
-            ))
-        })?;
-        let config = parent.session.get_config().await.as_ref().clone();
-        let agent_control = parent.session.services.agent_control.clone();
-        agent_control
-            .ensure_v2_agent_loaded(config, child_thread_id, Some(parent))
-            .await
     }
 
     #[instrument(level = "trace", skip_all)]
@@ -1118,14 +1070,6 @@ impl ThreadManager {
         let (session_source, thread_source) = initial_history
             .get_resumed_session_sources()
             .unwrap_or_else(|| (self.state.session_source.clone(), None));
-        if let InitialHistory::Resumed(resumed) = &initial_history
-            && initial_history.get_multi_agent_version() == Some(MultiAgentVersion::V2)
-            && !session_source.is_non_root_agent()
-        {
-            agent_control
-                .restore_v2_agent_metadata(&config, resumed.conversation_id)
-                .await;
-        }
         let mut options = StartThreadOptions {
             initial_history,
             session_source: Some(session_source),
@@ -1400,18 +1344,7 @@ impl ThreadManager {
             InitialHistory::Forked(_) => history.forked_from_id(),
             InitialHistory::New | InitialHistory::Cleared => None,
         };
-        let multi_agent_version = self
-            .state
-            .effective_multi_agent_version_for_spawn(
-                &history,
-                /*session_source*/ None,
-                /*parent_thread_id*/ None,
-                source_thread_id,
-                &config,
-            )
-            .await;
-        let interrupted_marker =
-            InterruptedTurnHistoryMarker::from_config_and_version(&config, multi_agent_version);
+        let interrupted_marker = InterruptedTurnHistoryMarker::from_config(&config);
         let history = fork_history_from_snapshot(snapshot, history, interrupted_marker);
         let agent_control = self.agent_control_for_config(&config);
         let options = StartThreadOptions {
@@ -1576,55 +1509,6 @@ impl ThreadManagerState {
     /// Remove a thread from the manager by ID, returning it when present.
     pub(crate) async fn remove_thread(&self, thread_id: &ThreadId) -> Option<Arc<CodexThread>> {
         self.threads.write().await.remove(thread_id)
-    }
-
-    pub(crate) async fn effective_multi_agent_version_for_spawn(
-        &self,
-        initial_history: &InitialHistory,
-        session_source: Option<&SessionSource>,
-        parent_thread_id: Option<ThreadId>,
-        forked_from_thread_id: Option<ThreadId>,
-        config: &Config,
-    ) -> MultiAgentVersion {
-        if let Some(multi_agent_version) = config.multi_agent_version_override() {
-            return multi_agent_version;
-        }
-        self.initial_multi_agent_version_for_spawn(
-            initial_history,
-            session_source,
-            parent_thread_id,
-            forked_from_thread_id,
-        )
-        .await
-        .unwrap_or_else(|| config.multi_agent_version_from_features())
-    }
-
-    async fn initial_multi_agent_version_for_spawn(
-        &self,
-        initial_history: &InitialHistory,
-        session_source: Option<&SessionSource>,
-        parent_thread_id: Option<ThreadId>,
-        forked_from_thread_id: Option<ThreadId>,
-    ) -> Option<MultiAgentVersion> {
-        let inherited_thread_id = match session_source {
-            Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id, ..
-            })) => Some(*parent_thread_id),
-            _ => match initial_history {
-                InitialHistory::Resumed(resumed) => Some(resumed.conversation_id),
-                InitialHistory::Forked(_) => forked_from_thread_id.or(parent_thread_id),
-                InitialHistory::New | InitialHistory::Cleared => parent_thread_id,
-            },
-        };
-        let inherited_multi_agent_version = match inherited_thread_id {
-            Some(thread_id) => self
-                .get_thread(thread_id)
-                .await
-                .ok()
-                .and_then(|thread| thread.multi_agent_version()),
-            None => None,
-        };
-        resolve_multi_agent_version(initial_history, inherited_multi_agent_version)
     }
 
     /// Resolves the provider snapshot for a newly spawned runtime.
@@ -1944,40 +1828,27 @@ impl ThreadManagerState {
                 threads.remove(&resumed.conversation_id);
             }
         }
-        let (
-            user_instructions,
-            inherited_exec_policy,
-            extensions,
-            mcp_manager,
-            multi_agent_version,
-        ) = if crate::guardian::is_basic_session_source(&session_source) {
-            (
-                LoadedUserInstructions::default(),
-                None,
-                empty_extension_registry(),
-                Arc::new(McpManager::new()),
-                Some(MultiAgentVersion::Disabled),
-            )
-        } else {
-            (
-                self.user_instructions_for_spawn(
-                    &session_source,
-                    parent_thread_id,
-                    forked_from_thread_id,
+        let (user_instructions, inherited_exec_policy, extensions, mcp_manager) =
+            if crate::guardian::is_basic_session_source(&session_source) {
+                (
+                    LoadedUserInstructions::default(),
+                    None,
+                    empty_extension_registry(),
+                    Arc::new(McpManager::new()),
                 )
-                .await,
-                inherited_exec_policy,
-                Arc::clone(&self.extensions),
-                Arc::clone(&self.mcp_manager),
-                self.initial_multi_agent_version_for_spawn(
-                    &initial_history,
-                    Some(&session_source),
-                    parent_thread_id,
-                    forked_from_thread_id,
+            } else {
+                (
+                    self.user_instructions_for_spawn(
+                        &session_source,
+                        parent_thread_id,
+                        forked_from_thread_id,
+                    )
+                    .await,
+                    inherited_exec_policy,
+                    Arc::clone(&self.extensions),
+                    Arc::clone(&self.mcp_manager),
                 )
-                .await,
-            )
-        };
+            };
         let parent_rollout_thread_trace = self
             .parent_rollout_thread_trace_for_source(&session_source, &initial_history)
             .await;
@@ -2043,7 +1914,6 @@ impl ThreadManagerState {
             analytics_events_client: self.analytics_events_client.clone(),
             thread_store: Arc::clone(&self.thread_store),
             external_time_provider: self.external_time_provider.clone(),
-            inherited_multi_agent_version: multi_agent_version,
             git_enrichment_policy: GitEnrichmentPolicy::Fresh,
             windows_sandbox_proxy_settings_mode,
         })
@@ -2152,7 +2022,7 @@ impl ThreadManagerState {
     }
 }
 
-fn stored_thread_to_initial_history(
+pub(crate) fn stored_thread_to_initial_history(
     stored_thread: StoredThread,
     rollout_path: Option<PathBuf>,
 ) -> CodexResult<InitialHistory> {

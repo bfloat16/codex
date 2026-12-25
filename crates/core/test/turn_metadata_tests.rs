@@ -26,7 +26,6 @@ use codex_analytics::CompactionReason;
 use codex_analytics::CompactionTrigger;
 use codex_analytics::TurnAnalyticsMetadata;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_protocol::AgentPath;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::SessionSource;
@@ -357,7 +356,6 @@ fn turn_metadata_state_includes_thread_spawn_subagent_parent_without_fork() {
         &SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id,
             depth: 1,
-            agent_path: Some(AgentPath::root().join("worker").expect("agent path")),
             agent_nickname: None,
             agent_role: None,
         }),
@@ -380,7 +378,7 @@ fn turn_metadata_state_includes_thread_spawn_subagent_parent_without_fork() {
         Some("22222222-2222-4222-8222-222222222222")
     );
     assert_eq!(json["subagent_kind"].as_str(), Some("thread_spawn"));
-    assert_eq!(json["agent_name"].as_str(), Some("/root/worker"));
+    assert_eq!(json["agent_name"].as_str(), Some("/root"));
 }
 
 #[test]
@@ -399,7 +397,6 @@ fn turn_metadata_state_omits_fork_lineage_for_context_inheriting_subagent() {
         &SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id,
             depth: 1,
-            agent_path: None,
             agent_nickname: None,
             agent_role: None,
         }),
@@ -714,7 +711,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
         &SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id,
             depth: 1,
-            agent_path: None,
             agent_nickname: None,
             agent_role: None,
         }),
@@ -1133,7 +1129,6 @@ async fn turn_metadata_state_preserves_subagent_parent_after_git_enrichment() {
         &SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
             parent_thread_id,
             depth: 1,
-            agent_path: None,
             agent_nickname: None,
             agent_role: None,
         }),

@@ -134,6 +134,8 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::ThreadRealtimeClosed(_)
         | ServerNotification::WindowsWorldWritableWarning(_)
         | ServerNotification::WindowsSandboxSetupCompleted(_)
+        | ServerNotification::SubagentToolCallProgress(_)
+        | ServerNotification::SubagentTaskUpdated(_)
         | ServerNotification::AccountLoginCompleted(_) => notification,
     }
 }
@@ -203,8 +205,7 @@ fn without_thread_item_media(mut item: ThreadItem) -> ThreadItem {
             content_items: None,
             ..
         }
-        | ThreadItem::CollabAgentToolCall { .. }
-        | ThreadItem::SubAgentActivity { .. }
+        | ThreadItem::SubagentToolCall { .. }
         | ThreadItem::WebSearch(_)
         | ThreadItem::ImageView { .. }
         | ThreadItem::Sleep(_)

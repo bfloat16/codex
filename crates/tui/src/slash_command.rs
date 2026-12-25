@@ -72,8 +72,6 @@ pub enum SlashCommand {
     Clear,
     Personality,
     TestApproval,
-    #[strum(serialize = "subagents")]
-    MultiAgents,
     // Debugging commands.
     #[strum(serialize = "debug-m-drop")]
     MemoryDrop,
@@ -129,8 +127,7 @@ impl SlashCommand {
             SlashCommand::Personality => "choose a communication style for Codex",
             SlashCommand::Plan => "switch to Plan mode",
             SlashCommand::Goal => "set or view the goal for a long-running task",
-            SlashCommand::Agents => "view and switch between all active agent sessions",
-            SlashCommand::MultiAgents => "switch between this session's subagents",
+            SlashCommand::Agents => "view and manage running subagents and agent roles",
             SlashCommand::Side | SlashCommand::Btw => {
                 "start a side conversation in an ephemeral fork"
             }
@@ -220,7 +217,6 @@ impl SlashCommand {
             | SlashCommand::Experimental
             | SlashCommand::Memories
             | SlashCommand::Review
-            | SlashCommand::Plan
             | SlashCommand::Cd
             | SlashCommand::Clear
             | SlashCommand::Logout
@@ -232,6 +228,7 @@ impl SlashCommand {
             | SlashCommand::Model
             | SlashCommand::Provider
             | SlashCommand::Personality
+            | SlashCommand::Plan
             | SlashCommand::Permissions
             | SlashCommand::Copy
             | SlashCommand::Raw
@@ -258,7 +255,7 @@ impl SlashCommand {
             | SlashCommand::Btw => true,
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
-            SlashCommand::Agents | SlashCommand::MultiAgents => true,
+            SlashCommand::Agents => true,
             SlashCommand::Theme => false,
         }
     }

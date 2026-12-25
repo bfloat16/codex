@@ -11,9 +11,6 @@ import type { WebSearchItem } from "../WebSearchItem";
 import type { JsonValue } from "../serde_json/JsonValue";
 import type { AgentMessageDelivery } from "./AgentMessageDelivery";
 import type { AsyncUserInputQuestion } from "./AsyncUserInputQuestion";
-import type { CollabAgentState } from "./CollabAgentState";
-import type { CollabAgentTool } from "./CollabAgentTool";
-import type { CollabAgentToolCallStatus } from "./CollabAgentToolCallStatus";
 import type { CommandAction } from "./CommandAction";
 import type { CommandExecutionSource } from "./CommandExecutionSource";
 import type { CommandExecutionStatus } from "./CommandExecutionStatus";
@@ -27,7 +24,8 @@ import type { McpToolCallResult } from "./McpToolCallResult";
 import type { McpToolCallStatus } from "./McpToolCallStatus";
 import type { MemoryCitation } from "./MemoryCitation";
 import type { PatchApplyStatus } from "./PatchApplyStatus";
-import type { SubAgentActivityKind } from "./SubAgentActivityKind";
+import type { SubagentToolCallStatus } from "./SubagentToolCallStatus";
+import type { SubagentToolKind } from "./SubagentToolKind";
 import type { UserInput } from "./UserInput";
 
 export type ThreadItem = { "type": "userMessage", id: string, clientId: string | null, content: Array<UserInput>, } | { "type": "hookPrompt", id: string, fragments: Array<HookPromptFragment>, } | { "type": "agentMessage", id: string, text: string, phase: MessagePhase | null, memoryCitation: MemoryCitation | null, delivery: AgentMessageDelivery | null, questions: Array<AsyncUserInputQuestion> | null, } | { "type": "functionCallOutput", id: string, name: string, namespace: string | null, output: FunctionCallOutputBody, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
@@ -80,41 +78,88 @@ durationMs: number | null, } | { "type": "dynamicToolCall", id: string, namespac
 /**
  * The duration of the dynamic tool call in milliseconds.
  */
-durationMs: number | null, } | { "type": "collabAgentToolCall",
+durationMs: number | null, } | { "type": "subagentToolCall",
 /**
- * Unique identifier for this collab tool call.
+ * Unique identifier for this subagent tool call.
  */
 id: string,
 /**
- * Name of the collab tool that was invoked.
+ * Subagent tool that was invoked (`agent`, `sendMessage`, `taskStop`).
  */
-tool: CollabAgentTool,
+tool: SubagentToolKind,
 /**
- * Current status of the collab tool call.
+ * Current lifecycle status of the tool call.
  */
-status: CollabAgentToolCallStatus,
+status: SubagentToolCallStatus,
 /**
- * Thread ID of the agent issuing the collab request.
+ * Target or spawned subagent thread ID, when known.
  */
-senderThreadId: string,
+agentId: string | null,
 /**
- * Thread ID of the receiving agent, when applicable. In case of spawn operation,
- * this corresponds to the newly spawned agent.
+ * Subagent role / type (e.g., `general-purpose`, `Explore`, `Plan`).
  */
-receiverThreadIds: Array<string>,
+agentType: string | null,
 /**
- * Prompt text sent as part of the collab tool call, when available.
+ * Optional human-readable name for the subagent.
+ */
+agentName: string | null,
+/**
+ * Short 3-5 word task description.
+ */
+description: string | null,
+/**
+ * Task prompt or message text, when available.
  */
 prompt: string | null,
 /**
- * Model requested for the spawned agent, when applicable.
+ * Resolved or requested model override, when applicable.
  */
 model: string | null,
 /**
- * Reasoning effort requested for the spawned agent, when applicable.
+ * Resolved or requested reasoning effort, when applicable.
  */
 reasoningEffort: ReasoningEffort | null,
 /**
- * Last known status of the target agents, when available.
+ * Whether this agent was launched or moved into the background.
  */
-agentsStates: { [key in string]?: CollabAgentState }, } | { "type": "subAgentActivity", id: string, kind: SubAgentActivityKind, agentThreadId: string, agentPath: string, } | { "type": "webSearch" } & WebSearchItem | { "type": "imageView", id: string, path: LegacyAppPathString, } | { "type": "sleep" } & SleepItem | { "type": "imageGeneration" } & ImageGenerationItem | { "type": "enteredReviewMode", id: string, review: string, } | { "type": "exitedReviewMode", id: string, review: string, } | { "type": "contextCompaction", id: string, };
+runInBackground: boolean,
+/**
+ * Cumulative tool invocations observed for this subagent run.
+ */
+toolUseCount: number,
+/**
+ * Cumulative tokens reported for this subagent run.
+ */
+totalTokens: number,
+/**
+ * Elapsed wall-clock duration in milliseconds.
+ */
+durationMs: number,
+/**
+ * Latest human-readable tool activity description.
+ */
+lastActivity: string | null,
+/**
+ * Recent tool activity descriptions (bounded).
+ */
+recentActivities: Array<string>,
+/**
+ * Concise preview of the subagent's final output.
+ */
+resultPreview: string | null,
+/**
+ * Error message when `status` is `failed`.
+ */
+error: string | null,
+/**
+ * Isolated git worktree path if retained after completion.
+ */
+worktreePath: string | null,
+/**
+ * Isolated git worktree branch if retained after completion.
+ */
+worktreeBranch: string | null,
+/**
+ * Disk transcript output path for background runs.
+ */
+outputFile: string | null, } | { "type": "webSearch" } & WebSearchItem | { "type": "imageView", id: string, path: LegacyAppPathString, } | { "type": "sleep" } & SleepItem | { "type": "imageGeneration" } & ImageGenerationItem | { "type": "enteredReviewMode", id: string, review: string, } | { "type": "exitedReviewMode", id: string, review: string, } | { "type": "contextCompaction", id: string, };

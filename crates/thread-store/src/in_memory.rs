@@ -149,7 +149,6 @@ impl InMemoryThreadStore {
             cwd: params.metadata.cwd.clone().unwrap_or_default(),
             agent_nickname: params.source.get_nickname(),
             agent_role: params.source.get_agent_role(),
-            agent_path: params.source.get_agent_path().map(Into::into),
             originator: params.originator.clone(),
             source: params.source.clone(),
             thread_source: params.thread_source.clone(),
@@ -162,7 +161,6 @@ impl InMemoryThreadStore {
             history_mode: params.history_mode,
             history_base: params.history_base,
             subagent_history_start_ordinal: params.subagent_history_start_ordinal,
-            multi_agent_version: params.multi_agent_version,
             context_window: Some(SessionContextWindow::new(params.initial_window_id.clone())),
             ..SessionMeta::default()
         };

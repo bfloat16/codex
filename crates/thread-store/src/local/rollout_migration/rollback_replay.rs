@@ -66,15 +66,13 @@ impl ModelReplayPlanner {
                 ReplayRecord::TurnAborted(event.turn_id.clone())
             }
             RolloutItem::TurnContext(context) => ReplayRecord::TurnContext(context.turn_id.clone()),
-            RolloutItem::EventMsg(EventMsg::UserMessage(_))
-            | RolloutItem::InterAgentCommunication(_) => ReplayRecord::UserBoundary,
+            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => ReplayRecord::UserBoundary,
             RolloutItem::ResponseItem(response) if rollback::counts_as_boundary(&response.item) => {
                 ReplayRecord::UserBoundary
             }
             RolloutItem::SessionMeta(_)
             | RolloutItem::ResponseItem(_)
             | RolloutItem::EventMsg(_)
-            | RolloutItem::InterAgentCommunicationMetadata { .. }
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::RetainedContext(_)

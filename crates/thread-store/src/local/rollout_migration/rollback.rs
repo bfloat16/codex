@@ -11,7 +11,6 @@
 use codex_protocol::items::parse_hook_prompt_fragment;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::InterAgentCommunication;
 use std::borrow::Borrow;
 
 /// Match the rollback boundaries used by legacy history reconstruction without
@@ -26,8 +25,7 @@ pub(super) fn counts_as_boundary(response: &ResponseItem) -> bool {
     let ResponseItem::Message { role, content, .. } = response else {
         return false;
     };
-    (role == "user" && !is_known_contextual_user_message_content(content))
-        || (role == "assistant" && InterAgentCommunication::is_message_content(content))
+    role == "user" && !is_known_contextual_user_message_content(content)
 }
 
 pub(super) fn is_pre_turn_context_update(response: &ResponseItem) -> bool {

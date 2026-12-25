@@ -51,58 +51,6 @@
       ],
       "type": "object"
     },
-    "CollabAgentState": {
-      "properties": {
-        "message": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "status": {
-          "$ref": "#/definitions/CollabAgentStatus"
-        }
-      },
-      "required": [
-        "status"
-      ],
-      "type": "object"
-    },
-    "CollabAgentStatus": {
-      "enum": [
-        "pendingInit",
-        "running",
-        "interrupted",
-        "completed",
-        "errored",
-        "shutdown",
-        "notFound"
-      ],
-      "type": "string"
-    },
-    "CollabAgentTool": {
-      "enum": [
-        "spawnAgent",
-        "sendInput",
-        "resumeAgent",
-        "wait",
-        "closeAgent",
-        "sendMessage",
-        "followupTask",
-        "interruptAgent",
-        "listAgents"
-      ],
-      "type": "string"
-    },
-    "CollabAgentToolCallStatus": {
-      "enum": [
-        "inProgress",
-        "completed",
-        "failed",
-        "interrupted"
-      ],
-      "type": "string"
-    },
     "CommandAction": {
       "oneOf": [
         {
@@ -695,12 +643,21 @@
       "minLength": 1,
       "type": "string"
     },
-    "SubAgentActivityKind": {
+    "SubagentToolCallStatus": {
       "enum": [
-        "started",
-        "interacted",
-        "interrupted",
-        "completed"
+        "inProgress",
+        "asyncLaunched",
+        "completed",
+        "failed",
+        "killed"
+      ],
+      "type": "string"
+    },
+    "SubagentToolKind": {
+      "enum": [
+        "agent",
+        "sendMessage",
+        "taskStop"
       ],
       "type": "string"
     },
@@ -1232,26 +1189,73 @@
         },
         {
           "properties": {
-            "agentsStates": {
-              "additionalProperties": {
-                "$ref": "#/definitions/CollabAgentState"
-              },
-              "description": "Last known status of the target agents, when available.",
-              "type": "object"
+            "agentId": {
+              "description": "Target or spawned subagent thread ID, when known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "agentName": {
+              "description": "Optional human-readable name for the subagent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "agentType": {
+              "description": "Subagent role / type (e.g., `general-purpose`, `Explore`, `Plan`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "description": "Short 3-5 word task description.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "durationMs": {
+              "description": "Elapsed wall-clock duration in milliseconds.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "error": {
+              "description": "Error message when `status` is `failed`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "id": {
-              "description": "Unique identifier for this collab tool call.",
+              "description": "Unique identifier for this subagent tool call.",
               "type": "string"
             },
+            "lastActivity": {
+              "description": "Latest human-readable tool activity description.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "model": {
-              "description": "Model requested for the spawned agent, when applicable.",
+              "description": "Resolved or requested model override, when applicable.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outputFile": {
+              "description": "Disk transcript output path for background runs.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "prompt": {
-              "description": "Prompt text sent as part of the collab tool call, when available.",
+              "description": "Task prompt or message text, when available.",
               "type": [
                 "string",
                 "null"
@@ -1266,85 +1270,87 @@
                   "type": "null"
                 }
               ],
-              "description": "Reasoning effort requested for the spawned agent, when applicable."
+              "description": "Resolved or requested reasoning effort, when applicable."
             },
-            "receiverThreadIds": {
-              "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
+            "recentActivities": {
+              "description": "Recent tool activity descriptions (bounded).",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
-            "senderThreadId": {
-              "description": "Thread ID of the agent issuing the collab request.",
-              "type": "string"
+            "resultPreview": {
+              "description": "Concise preview of the subagent's final output.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runInBackground": {
+              "description": "Whether this agent was launched or moved into the background.",
+              "type": "boolean"
             },
             "status": {
               "allOf": [
                 {
-                  "$ref": "#/definitions/CollabAgentToolCallStatus"
+                  "$ref": "#/definitions/SubagentToolCallStatus"
                 }
               ],
-              "description": "Current status of the collab tool call."
+              "description": "Current lifecycle status of the tool call."
             },
             "tool": {
               "allOf": [
                 {
-                  "$ref": "#/definitions/CollabAgentTool"
+                  "$ref": "#/definitions/SubagentToolKind"
                 }
               ],
-              "description": "Name of the collab tool that was invoked."
+              "description": "Subagent tool that was invoked (`agent`, `sendMessage`, `taskStop`)."
+            },
+            "toolUseCount": {
+              "description": "Cumulative tool invocations observed for this subagent run.",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "totalTokens": {
+              "description": "Cumulative tokens reported for this subagent run.",
+              "format": "int64",
+              "type": "integer"
             },
             "type": {
               "enum": [
-                "collabAgentToolCall"
+                "subagentToolCall"
               ],
-              "title": "CollabAgentToolCallThreadItemType",
+              "title": "SubagentToolCallThreadItemType",
               "type": "string"
+            },
+            "worktreeBranch": {
+              "description": "Isolated git worktree branch if retained after completion.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "worktreePath": {
+              "description": "Isolated git worktree path if retained after completion.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
-            "agentsStates",
+            "durationMs",
             "id",
-            "receiverThreadIds",
-            "senderThreadId",
+            "recentActivities",
+            "runInBackground",
             "status",
             "tool",
+            "toolUseCount",
+            "totalTokens",
             "type"
           ],
-          "title": "CollabAgentToolCallThreadItem",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "agentPath": {
-              "type": "string"
-            },
-            "agentThreadId": {
-              "type": "string"
-            },
-            "id": {
-              "type": "string"
-            },
-            "kind": {
-              "$ref": "#/definitions/SubAgentActivityKind"
-            },
-            "type": {
-              "enum": [
-                "subAgentActivity"
-              ],
-              "title": "SubAgentActivityThreadItemType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "agentPath",
-            "agentThreadId",
-            "id",
-            "kind",
-            "type"
-          ],
-          "title": "SubAgentActivityThreadItem",
+          "title": "SubagentToolCallThreadItem",
           "type": "object"
         },
         {

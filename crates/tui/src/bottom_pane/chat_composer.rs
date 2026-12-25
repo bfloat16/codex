@@ -413,7 +413,6 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Side
                 | SlashCommand::Btw
                 | SlashCommand::Agents
-                | SlashCommand::MultiAgents
                 | SlashCommand::Vim
                 | SlashCommand::Keymap
                 | SlashCommand::ElevateSandbox
@@ -638,7 +637,7 @@ impl ChatComposer {
             popups: PopupState::default(),
             app_event_tx,
             history: ChatComposerHistory::new(),
-            agents_navigation_enabled: false,
+            agents_navigation_enabled: true,
             footer: FooterState {
                 quit_shortcut_expires_at: None,
                 quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
@@ -3817,7 +3816,7 @@ impl ChatComposer {
 
         if key_hint::plain(KeyCode::Left).is_press(*key_event) && self.agents_navigation_available()
         {
-            self.app_event_tx.send(AppEvent::OpenAgentsOverview);
+            self.app_event_tx.send(AppEvent::OpenAgentsView);
             return true;
         }
 

@@ -7,9 +7,6 @@ use codex_protocol::openai_models::CollaborationModeMessages;
 use codex_protocol::openai_models::ConfirmationPolicies;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::ModelTokenBudgetConfig;
-use codex_protocol::openai_models::MultiAgentMessages;
-use codex_protocol::openai_models::MultiAgentModeMessages;
-use codex_protocol::openai_models::MultiAgentRoleMessages;
 use codex_protocol::openai_models::PermissionMessages;
 use codex_protocol::openai_models::ToolMessage;
 use codex_protocol::openai_models::ToolMessages;
@@ -51,17 +48,6 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
         workspace_write: Some(String::new()),
         read_only: None,
     };
-    let multi_agent = MultiAgentMessages {
-        role: Some(MultiAgentRoleMessages {
-            root: Some("root base".to_string()),
-            subagent: Some("subagent base".to_string()),
-        }),
-        mode: Some(MultiAgentModeMessages {
-            explicit: Some("explicit mode".to_string()),
-            proactive: Some("proactive mode".to_string()),
-            hint_text: Some("mode hint".to_string()),
-        }),
-    };
     let token_budget = ModelTokenBudgetConfig {
         enabled: false,
         use_history_notes_extension: false,
@@ -96,7 +82,6 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
         collaboration_modes: Some(collaboration_modes.clone()),
         auto_review: Some(auto_review.clone()),
         permissions: Some(permissions.clone()),
-        multi_agent: Some(multi_agent.clone()),
         token_budget: Some(token_budget.clone()),
         confirmation_policies: Some(confirmation_policies.clone()),
         guardian_v2: Some(guardian_v2.clone()),
@@ -123,7 +108,6 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
             collaboration_modes: Some(collaboration_modes),
             auto_review: Some(auto_review),
             permissions: Some(permissions),
-            multi_agent: Some(multi_agent),
             token_budget: Some(token_budget),
             confirmation_policies: Some(confirmation_policies),
             guardian_v2: Some(guardian_v2),
@@ -161,7 +145,6 @@ fn disabled_personality_bakes_default_and_preserves_catalog_approval_messages() 
         collaboration_modes: None,
         auto_review: None,
         permissions: None,
-        multi_agent: None,
         token_budget: None,
         confirmation_policies: None,
         guardian_v2: None,
@@ -188,7 +171,6 @@ fn disabled_personality_bakes_default_and_preserves_catalog_approval_messages() 
             collaboration_modes: None,
             auto_review: None,
             permissions: None,
-            multi_agent: None,
             token_budget: None,
             confirmation_policies: None,
             guardian_v2: None,
@@ -218,7 +200,6 @@ fn disabled_personality_uses_plain_base_instructions_for_local_personality_model
                 collaboration_modes: None,
                 auto_review: None,
                 permissions: None,
-                multi_agent: None,
                 token_budget: None,
                 confirmation_policies: None,
                 guardian_v2: None,
@@ -262,7 +243,6 @@ fn personality_none_strips_catalog_instruction_sources_through_the_next_h1() {
             collaboration_modes: None,
             auto_review: None,
             permissions: None,
-            multi_agent: None,
             token_budget: None,
             confirmation_policies: None,
             guardian_v2: None,

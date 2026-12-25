@@ -1,0 +1,14 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/agents_view_tests.rs
+expression: "render_view(&view, 92)"
+---
+"                                                                                            "
+"  Agents  [Running (1)]  Library (3)                                                        "
+"                                                                                            "
+"  › ▶ scout (Explore) Inspect TUI layout · bg · 4 tools · 8.2k tok                          "
+"                                                                                            "
+"    Recently completed                                                                      "
+"    ✓ Plan Design refactor stages · fg · 2 tools · 5.1k tok                                 "
+"                                                                                            "
+"  Tab switch tab · Enter inspect · x stop · r refresh · Esc close                           "
+"                                                                                            "

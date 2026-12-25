@@ -31,7 +31,6 @@ use crate::config_types::ReasoningSummary;
 use crate::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use crate::config_types::ServiceTier;
 use crate::config_types::Verbosity;
-use crate::protocol::MultiAgentVersion;
 
 #[path = "openai_models/guardian.rs"]
 mod guardian;
@@ -290,11 +289,6 @@ pub struct ModelPreset {
     pub upgrade: Option<ModelUpgrade>,
     /// Whether this preset should appear in the picker UI.
     pub show_in_picker: bool,
-    /// Multi-agent backend selected when this model starts a new thread.
-    #[serde(default, skip_serializing, skip_deserializing)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    pub multi_agent_version: Option<MultiAgentVersion>,
     /// Availability NUX shown when this preset becomes accessible to the user.
     pub availability_nux: Option<ModelAvailabilityNux>,
     /// whether this model is supported in the api
@@ -501,6 +495,10 @@ pub struct ModelInfo {
     pub supports_experimental_context: bool,
     #[serde(default)]
     pub use_responses_lite: bool,
+    /// Whether the model accepts reasoning-effort `configuration_update` items.
+    /// Missing metadata keeps effort changes on the ordinary request parameter.
+    #[serde(default)]
+    pub supports_reasoning_effort_updates: bool,
     #[serde(default)]
     pub node_repl_auto_review_required: bool,
     #[serde(default)]
@@ -515,12 +513,6 @@ pub struct ModelInfo {
         deserialize_with = "deserialize_optional_model_selector"
     )]
     pub tool_mode: Option<ToolMode>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_model_selector"
-    )]
-    pub multi_agent_version: Option<MultiAgentVersion>,
     /// Reasoning effort used for multi-agent work when the user selects Ultra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_reasoning_effort: Option<ReasoningEffort>,
@@ -596,7 +588,6 @@ pub struct ModelMessages {
     pub collaboration_modes: Option<CollaborationModeMessages>,
     pub auto_review: Option<AutoReviewMessages>,
     pub permissions: Option<PermissionMessages>,
-    pub multi_agent: Option<MultiAgentMessages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<ModelTokenBudgetConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -677,27 +668,6 @@ pub struct PermissionMessages {
     pub danger_full_access: Option<String>,
     pub workspace_write: Option<String>,
     pub read_only: Option<String>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
-pub struct MultiAgentMessages {
-    pub role: Option<MultiAgentRoleMessages>,
-    pub mode: Option<MultiAgentModeMessages>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
-pub struct MultiAgentRoleMessages {
-    pub root: Option<String>,
-    pub subagent: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
-pub struct MultiAgentModeMessages {
-    pub explicit: Option<String>,
-    /// Ultra-only mode instructions. Missing or null uses the built-in proactive hint;
-    /// an empty string suppresses the mode message. `hint_text` takes precedence.
-    pub proactive: Option<String>,
-    pub hint_text: Option<String>,
 }
 
 impl ModelMessages {
@@ -867,7 +837,6 @@ where
                     collaboration_modes: None,
                     auto_review: None,
                     permissions: None,
-                    multi_agent: None,
                     token_budget: None,
                     confirmation_policies: None,
                     guardian_v2: None,
@@ -920,7 +889,6 @@ impl From<ModelInfo> for ModelPreset {
                 retirement_at: upgrade.retirement_at,
             }),
             show_in_picker: info.visibility == ModelVisibility::List,
-            multi_agent_version: info.multi_agent_version,
             availability_nux: info.availability_nux,
             supported_in_api: info.supported_in_api,
             input_modalities: info.input_modalities,

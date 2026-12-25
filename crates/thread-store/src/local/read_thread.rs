@@ -516,7 +516,7 @@ fn stored_thread_from_meta_line(
         thread_source: meta_line.meta.thread_source,
         agent_nickname: meta_line.meta.agent_nickname,
         agent_role: meta_line.meta.agent_role,
-        agent_path: meta_line.meta.agent_path,
+        agent_path: None,
         git_info: meta_line.git,
         approval_mode: AskForApproval::OnRequest,
         permission_profile: PermissionProfile::read_only(),

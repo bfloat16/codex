@@ -27,6 +27,8 @@ impl ChatWidget {
                 .then(|| search.call_id().to_string())
                 .into_iter()
                 .collect()
+        } else if let Some(subagent) = cell.as_any().downcast_ref::<history_cell::SubagentCell>() {
+            subagent.running_item_ids()
         } else {
             Vec::new()
         };
@@ -51,6 +53,11 @@ impl ChatWidget {
                 mcp.mark_failed();
             } else if let Some(search) = cell.as_any_mut().downcast_mut::<WebSearchCell>() {
                 search.complete();
+            } else if let Some(subagent) = cell
+                .as_any_mut()
+                .downcast_mut::<history_cell::SubagentCell>()
+            {
+                subagent.mark_failed();
             }
         }
         self.transcript

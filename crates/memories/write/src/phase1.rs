@@ -410,11 +410,7 @@ mod job {
             .iter()
             .filter_map(|item| match item {
                 RolloutItem::ResponseItem(item) => sanitize_response_item_for_memories(&item.item),
-                RolloutItem::InterAgentCommunication(communication) => {
-                    Some(communication.to_model_input_item())
-                }
                 RolloutItem::SessionMeta(_)
-                | RolloutItem::InterAgentCommunicationMetadata { .. }
                 | RolloutItem::Compacted(_)
                 | RolloutItem::TurnContext(_)
                 | RolloutItem::TokenUsageRecord(_)

@@ -1,0 +1,7 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&done_cell, 90)"
+---
+"• Plan(Design subagent refactor)                                                          "
+"  └ Done (5 tool uses · 18.2k tokens · 6.4s)                                              "
+"    Proposed 3-stage plan covering core, protocol, and TUI.                               "

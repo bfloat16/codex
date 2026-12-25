@@ -58,24 +58,14 @@ impl App {
                     "Creating a worktree requires an idle primary session without queued input.",
                 );
             };
-            let agents = self.agent_navigation.ordered_threads();
-            let closed_agents: HashSet<_> = agents
-                .iter()
-                .filter_map(|(id, agent)| agent.is_closed.then_some(*id))
-                .collect();
             let active = self.thread_event_channels.iter().any(|(id, channel)| {
                 *id != thread_id
-                    && !closed_agents.contains(id)
                     && !channel
                         .store
                         .try_lock()
                         .is_ok_and(|store| store.active_turn_id().is_none())
             });
-            if active
-                || agents
-                    .iter()
-                    .any(|(id, agent)| *id != thread_id && agent.is_running)
-            {
+            if active {
                 return self.working_directory_error("Cannot change: another agent is running.");
             }
             let rollout = self.chat_widget.rollout_path();
@@ -99,17 +89,7 @@ impl App {
             {
                 return self.working_directory_error("Conversation history is not saved.");
             }
-            let mut ids: HashSet<_> = self
-                .thread_event_channels
-                .keys()
-                .copied()
-                .filter(|id| !closed_agents.contains(id))
-                .collect();
-            ids.extend(
-                agents
-                    .iter()
-                    .filter_map(|(id, agent)| (!agent.is_closed).then_some(*id)),
-            );
+            let ids: HashSet<_> = self.thread_event_channels.keys().copied().collect();
             for tracked_id in ids {
                 let request = ClientRequest::ThreadBackgroundTerminalsList {
                     request_id: app_server.next_request_id(),

@@ -23,7 +23,6 @@ use codex_app_server_protocol::McpServerStatus;
 use codex_app_server_protocol::McpServerStatusDetail;
 use codex_app_server_protocol::RequestId as AppServerRequestId;
 use codex_app_server_protocol::SkillsListResponse;
-use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadGoalStatus;
 use codex_app_server_protocol::ThreadItemsListResponse;
 use codex_file_search::FileMatch;
@@ -211,36 +210,37 @@ pub(crate) enum RecapTrigger {
     Manual,
 }
 
-#[derive(Debug)]
-pub(crate) struct AgentsOverviewThreadRefresh {
-    pub(crate) threads: std::collections::HashMap<ThreadId, Option<Thread>>,
-    pub(crate) last_messages: std::collections::HashMap<ThreadId, String>,
-    pub(crate) recent_seed_complete: bool,
-}
-
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, IntoStaticStr)]
 pub(crate) enum AppEvent {
-    /// Open the daemon-wide overview of recent and locally retained root sessions.
-    OpenAgentsOverview,
-    /// Update the daemon-wide overview after a background thread listing finishes.
-    AgentsOverviewThreadsLoaded {
-        request_id: Uuid,
-        result: Result<AgentsOverviewThreadRefresh, String>,
-    },
-    /// Switch to a root session selected from the shared dashboard.
-    SelectAgentsOverviewThread {
+    /// Open the `/agents` view showing running subagents and available agent roles.
+    OpenAgentsView,
+    /// Refresh the `/agents` list from app-server (`thread/subagent/list`).
+    RefreshSubagents,
+    /// Deliver the loaded subagents & agent roles snapshot to the open `/agents` view.
+    SubagentsListLoaded {
         thread_id: ThreadId,
+        result: Result<codex_app_server_protocol::ThreadSubagentListResponse, String>,
     },
-    /// Start a background task directly from the shared dashboard.
-    DispatchAgentsOverviewTask {
-        prompt: String,
-        cwd: Option<AbsolutePathBuf>,
+    /// Fetch detail & transcript for a selected subagent (`thread/subagent/read`).
+    ReadSubagentDetail {
+        agent_id: String,
     },
-    /// Rename a task directly from the shared dashboard.
-    RenameAgentsOverviewThread {
+    /// Deliver a loaded subagent detail & transcript to the open `/agents` view.
+    SubagentDetailLoaded {
         thread_id: ThreadId,
-        name: String,
+        agent_id: String,
+        result: Result<codex_app_server_protocol::ThreadSubagentReadResponse, String>,
+    },
+    /// Stop a running subagent (`thread/subagent/stop`).
+    StopSubagent {
+        agent_id: String,
+    },
+    /// Report the outcome of stopping a subagent.
+    SubagentStopped {
+        thread_id: ThreadId,
+        agent_id: String,
+        result: Result<bool, String>,
     },
     /// Generate an editable title suggestion for the active rename prompt.
     SuggestThreadName {
@@ -262,28 +262,6 @@ pub(crate) enum AppEvent {
         destination: ThreadTitleDestination,
         result: Result<String, String>,
     },
-    /// Interrupt a task directly from the shared dashboard.
-    StopAgentsOverviewThread {
-        thread_id: ThreadId,
-    },
-    /// Start the shared app-server daemon without moving the current embedded session.
-    #[cfg(any(unix, windows))]
-    StartAgentsDaemon,
-    /// Report whether starting the shared app-server daemon succeeded.
-    #[cfg(any(unix, windows))]
-    AgentsDaemonStarted {
-        result: Result<(), String>,
-    },
-    /// Open the agent picker for switching active threads.
-    OpenAgentPicker,
-    /// Merge a completed root-scoped agent-picker refresh without blocking terminal input.
-    AgentPickerThreadsLoaded {
-        primary_thread_id: ThreadId,
-        request_id: Uuid,
-        result: Result<Vec<Thread>, String>,
-    },
-    /// Switch the active thread to the selected agent.
-    SelectAgentThread(ThreadId),
 
     /// Fork the current thread into a transient side conversation.
     StartSide {

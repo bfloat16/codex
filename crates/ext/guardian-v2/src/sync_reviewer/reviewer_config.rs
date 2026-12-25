@@ -291,7 +291,7 @@ For anything else, use this JSON schema:
   "rationale": string
 }"#;
 
-const DISABLED_FEATURES: [Feature; 20] = [
+const DISABLED_FEATURES: [Feature; 19] = [
     Feature::Apps,
     Feature::CodexHooks,
     Feature::Collab,
@@ -302,7 +302,6 @@ const DISABLED_FEATURES: [Feature; 20] = [
     Feature::GuardianExt,
     Feature::GuardianV2,
     Feature::MemoryTool,
-    Feature::MultiAgentV2,
     Feature::Personality,
     Feature::Plugins,
     Feature::RecommendedPlugins,

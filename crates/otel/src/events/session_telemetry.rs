@@ -37,7 +37,6 @@ use crate::tool_result::ToolResultEvent;
 use crate::tool_result::emit_tool_result;
 use codex_api::ApiError;
 use codex_api::ResponseEvent;
-use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::ToolName;
 use codex_protocol::config_types::ReasoningSummary;
@@ -477,17 +476,13 @@ impl SessionTelemetry {
         terminal_type: String,
         session_source: SessionSource,
     ) -> SessionTelemetry {
-        let agent_name = session_source
-            .get_agent_path()
-            .map(|path| path.to_string())
-            .or_else(|| session_source.get_nickname())
-            .unwrap_or_else(|| {
-                if session_source.is_non_root_agent() {
-                    conversation_id.to_string()
-                } else {
-                    AgentPath::ROOT.to_string()
-                }
-            });
+        let agent_name = session_source.get_nickname().unwrap_or_else(|| {
+            if session_source.is_non_root_agent() {
+                conversation_id.to_string()
+            } else {
+                "/root".to_string()
+            }
+        });
         Self {
             tool_result_log_config: ToolResultLogConfig::default(),
             metadata: SessionTelemetryMetadata {

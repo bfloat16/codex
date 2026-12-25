@@ -711,10 +711,7 @@ impl ChatWidget {
             return None;
         }
 
-        let max_threads = self
-            .config
-            .multi_agent_v2
-            .max_concurrent_threads_per_session;
+        let max_threads = self.config.agent_max_threads.unwrap_or(6);
         if max_threads < ULTRA_REASONING_CONCURRENCY_WARNING_THRESHOLD {
             return None;
         }
@@ -723,8 +720,7 @@ impl ChatWidget {
         Some(format!(
             "Ultra reasoning may proactively use multiple agents. This session is configured for \
              {max_threads} concurrent threads with up to {max_subagents} subagents which can \
-             increase usage quickly. Consider setting \
-             features.multi_agent_v2.max_concurrent_threads_per_session below 8."
+             increase usage quickly. Consider setting agents.max_threads below 8."
         ))
     }
 

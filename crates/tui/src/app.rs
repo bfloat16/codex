@@ -61,11 +61,6 @@ use crate::model_catalog::ModelCatalog;
 use crate::model_migration::ModelMigrationOutcome;
 use crate::model_migration::migration_copy_for_models;
 use crate::model_migration::run_model_migration_prompt;
-use crate::multi_agents::agent_picker_status_dot_spans;
-use crate::multi_agents::format_agent_picker_item_name;
-use crate::multi_agents::next_agent_shortcut_matches;
-use crate::multi_agents::previous_agent_shortcut_matches;
-use crate::multi_agents::sub_agent_activity_display;
 use crate::pager_overlay::Overlay;
 use crate::render::highlight::highlight_bash_to_lines;
 use crate::render::renderable::Renderable;
@@ -115,7 +110,6 @@ use codex_app_server_protocol::SkillErrorInfo;
 use codex_app_server_protocol::SkillsListParams;
 use codex_app_server_protocol::SkillsListResponse;
 use codex_app_server_protocol::ThreadItem;
-use codex_app_server_protocol::ThreadLoadedListParams;
 use codex_app_server_protocol::ThreadMemoryMode;
 use codex_app_server_protocol::ThreadSettingsUpdateParams;
 use codex_app_server_protocol::ThreadStartSource;
@@ -188,14 +182,6 @@ use tokio::task::JoinHandle;
 use toml::Value as TomlValue;
 use uuid::Uuid;
 mod agent_message_consolidation;
-mod agent_navigation;
-mod agent_picker;
-mod agent_status_feed;
-mod agents_overview;
-mod agents_overview_details;
-mod agents_overview_threads;
-mod agents_overview_view;
-pub(crate) use agents_overview::AGENTS_OVERVIEW_VIEW_ID;
 mod app_server_event_targets;
 mod app_server_events;
 pub(crate) mod app_server_requests;
@@ -210,7 +196,6 @@ mod file_change_approvals;
 mod history_pagination;
 mod history_ui;
 mod input;
-mod loaded_threads;
 mod managed_worktree_creation;
 mod model_defaults;
 mod new_session;
@@ -239,10 +224,7 @@ mod thread_title;
 mod transcript_export;
 mod working_directory;
 
-use self::agent_navigation::AgentNavigationDirection;
-use self::agent_navigation::AgentNavigationState;
 use self::app_server_requests::PendingAppServerRequests;
-use self::loaded_threads::find_loaded_subagent_threads_for_primary;
 use self::pending_interactive_replay::PendingInteractiveReplayState;
 use self::platform_actions::*;
 use self::side::SideParentStatus;
@@ -258,64 +240,6 @@ enum ThreadInteractiveRequest {
     AppLink(AppLinkViewParams),
     Approval(ApprovalRequest),
     McpServerElicitation(McpServerElicitationFormRequest),
-}
-
-/// Extracts `receiver_thread_ids` from collab agent tool-call notifications.
-///
-/// Only `ItemStarted` and `ItemCompleted` notifications with a `CollabAgentToolCall` item carry
-/// receiver thread ids. All other notification variants return `None`.
-fn collab_receiver_thread_ids(notification: &ServerNotification) -> Option<&[String]> {
-    match notification {
-        ServerNotification::ItemStarted(notification) => match &notification.item {
-            ThreadItem::CollabAgentToolCall {
-                receiver_thread_ids,
-                ..
-            } => Some(receiver_thread_ids),
-            _ => None,
-        },
-        ServerNotification::ItemCompleted(notification) => match &notification.item {
-            ThreadItem::CollabAgentToolCall {
-                receiver_thread_ids,
-                ..
-            } => Some(receiver_thread_ids),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn sub_agent_activity_item(notification: &ServerNotification) -> Option<&ThreadItem> {
-    match notification {
-        ServerNotification::ItemStarted(notification) => match &notification.item {
-            ThreadItem::SubAgentActivity { .. } => Some(&notification.item),
-            _ => None,
-        },
-        ServerNotification::ItemCompleted(notification) => match &notification.item {
-            ThreadItem::SubAgentActivity { .. } => Some(&notification.item),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn collab_receiver_is_not_found(
-    notification: &ServerNotification,
-    receiver_thread_id: &str,
-) -> bool {
-    match notification {
-        ServerNotification::ItemCompleted(notification) => match &notification.item {
-            ThreadItem::CollabAgentToolCall { agents_states, .. } => {
-                agents_states.get(receiver_thread_id).is_some_and(|state| {
-                    matches!(
-                        &state.status,
-                        codex_app_server_protocol::CollabAgentStatus::NotFound
-                    )
-                })
-            }
-            _ => false,
-        },
-        _ => false,
-    }
 }
 
 fn default_exec_approval_decisions(
@@ -599,14 +523,11 @@ pub(crate) struct App {
     /// Track title generation across thread switches and deduplicate automatic requests.
     pending_thread_titles: HashSet<(ThreadId, ThreadTitleDestination)>,
     thread_event_listener_tasks: HashMap<ThreadId, JoinHandle<()>>,
-    agent_navigation: AgentNavigationState,
-    agents_overview: agents_overview::AgentsOverviewState,
     side_threads: HashMap<ThreadId, SideThreadState>,
     abandoned_side_threads: HashSet<ThreadId>,
     active_thread_id: Option<ThreadId>,
     active_thread_rx: Option<mpsc::Receiver<ThreadBufferedEvent>>,
     primary_thread_id: Option<ThreadId>,
-    last_subagent_backfill_attempt: Option<ThreadId>,
     primary_session_configured: Option<ThreadSessionState>,
     pending_primary_events: VecDeque<ThreadBufferedEvent>,
     pending_app_server_requests: PendingAppServerRequests,
@@ -975,30 +896,17 @@ impl App {
         if let Some(rendered_area) = self.render_owned_screen_frame(tui)? {
             return Ok(rendered_area);
         }
-        let dashboard_visible = self
-            .chat_widget
-            .selected_index_for_present_view(AGENTS_OVERVIEW_VIEW_ID)
-            .is_some();
-        let dashboard_was_visible = std::mem::replace(
-            &mut self.agents_overview.rendered_full_screen,
-            dashboard_visible,
-        );
         // Full-height inline overlays scroll history off screen without a terminal resize.
         // Rebuild it once when returning to a content-height chat viewport.
         let restoring_inline_viewport = !tui.is_alt_screen_active()
             && tui.terminal.viewport_area.height == screen_size.height
             && self.with_chat_widget_frame(screen_size.width, |height, _| height)
                 < screen_size.height;
-        if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
+        if restoring_inline_viewport {
             self.schedule_immediate_resize_reflow(tui);
             self.maybe_run_resize_reflow(tui, screen_size)?;
         }
         self.with_chat_widget_frame(screen_size.width, |desired_height, chat_widget| {
-            let desired_height = if dashboard_visible {
-                screen_size.height
-            } else {
-                desired_height
-            };
             let mut rendered_area = Rect::default();
             tui.draw_with_resize_reflow(desired_height, screen_size, |frame| {
                 let area = frame.area();

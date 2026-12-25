@@ -46,7 +46,6 @@ fn thread_settings(model: &str) -> ThreadSettings {
                 developer_instructions: None,
             },
         },
-        multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
         personality: None,
     }
 }

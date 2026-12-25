@@ -25,6 +25,8 @@ impl ChatWidget {
         self.thread_id = Some(session.thread_id);
         if previous_thread_id != self.thread_id {
             self.initial_thread_model = None;
+            self.pre_plan_permission_selection = None;
+            self.entered_plan_via_slash = false;
         }
         self.bottom_pane
             .set_queue_submissions(/*queue_submissions*/ false);
@@ -96,20 +98,30 @@ impl ChatWidget {
         if session.reasoning_effort == Some(ReasoningEffortConfig::Ultra) {
             self.set_plan_mode_reasoning_effort(Some(ReasoningEffortConfig::Ultra));
         }
-        match session.collaboration_mode.as_deref() {
-            Some(collaboration_mode) => {
-                self.set_effective_collaboration_mode(collaboration_mode.clone());
-            }
-            None => {
-                self.active_collaboration_mask = Self::initial_collaboration_mask(
-                    &self.config,
-                    self.model_catalog.as_ref(),
-                    Some(&default_model),
-                );
-                if let Some(mask) = self.active_collaboration_mask.as_mut() {
-                    mask.reasoning_effort = Some(session.reasoning_effort.clone());
+        let preserve_pending_user_mask =
+            previous_thread_id.is_none() && self.pending_user_collaboration_mask;
+        self.pending_user_collaboration_mask = false;
+        if preserve_pending_user_mask && let Some(mask) = self.active_collaboration_mask.as_mut() {
+            mask.model = Some(default_model.clone());
+            mask.reasoning_effort = Some(session.reasoning_effort.clone());
+            self.update_collaboration_mode_indicator();
+            self.sync_active_collaboration_mode_to_thread();
+        } else {
+            match session.collaboration_mode.as_deref() {
+                Some(collaboration_mode) => {
+                    self.set_effective_collaboration_mode(collaboration_mode.clone());
                 }
-                self.update_collaboration_mode_indicator();
+                None => {
+                    self.active_collaboration_mask = Self::initial_collaboration_mask(
+                        &self.config,
+                        self.model_catalog.as_ref(),
+                        Some(&default_model),
+                    );
+                    if let Some(mask) = self.active_collaboration_mask.as_mut() {
+                        mask.reasoning_effort = Some(session.reasoning_effort.clone());
+                    }
+                    self.update_collaboration_mode_indicator();
+                }
             }
         }
         let effort = self.effective_reasoning_effort();

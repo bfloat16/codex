@@ -57,7 +57,6 @@ use codex_app_server_protocol::ReviewDelivery;
 use codex_app_server_protocol::ReviewStartParams;
 use codex_app_server_protocol::ReviewStartResponse;
 use codex_app_server_protocol::ReviewTarget;
-use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::SkillsListParams;
 use codex_app_server_protocol::SkillsListResponse;
 use codex_app_server_protocol::Thread;
@@ -141,7 +140,6 @@ use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ModelUpgrade;
 use codex_protocol::openai_models::ReasoningEffortPreset;
-use codex_protocol::protocol::SubAgentSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use color_eyre::eyre::ContextCompat;
@@ -358,21 +356,11 @@ pub(crate) fn is_active_writer_error(err: &color_eyre::eyre::Report) -> bool {
         .any(|cause| cause.to_string().contains("already has an active writer"))
 }
 
-pub(crate) fn source_agent_path(source: &SessionSource) -> Option<String> {
-    match source {
-        SessionSource::SubAgent(SubAgentSource::ThreadSpawn { agent_path, .. }) => {
-            agent_path.clone().map(String::from)
-        }
-        _ => None,
-    }
-}
-
-/// Uses the server capability when available and preserves compatibility with older servers.
+/// Uses the server capability when available.
 pub(crate) fn thread_blocks_direct_input(thread: &Thread) -> bool {
     thread
         .can_accept_direct_input
-        .map(|can_accept| !can_accept)
-        .unwrap_or_else(|| source_agent_path(&thread.source).is_some())
+        .is_some_and(|can_accept| !can_accept)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1284,7 +1272,6 @@ impl AppServerSession {
                     personality,
                     output_schema,
                     collaboration_mode,
-                    multi_agent_mode: None,
                     cyber_access_program: None,
                 },
             })
@@ -1773,7 +1760,6 @@ fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
         is_default: model.is_default,
         upgrade,
         show_in_picker: !model.hidden,
-        multi_agent_version: None,
         availability_nux: model.availability_nux.map(|nux| ModelAvailabilityNux {
             message: nux.message,
         }),

@@ -16,7 +16,6 @@ use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::GitInfo;
 use codex_protocol::protocol::HistoryPosition;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadMemoryMode as MemoryMode;
@@ -94,8 +93,6 @@ pub struct CreateThreadParams {
     /// Environment-qualified capability roots selected for this thread.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selected_capability_roots: Vec<SelectedCapabilityRoot>,
-    /// Multi-agent runtime selected when the thread was created.
-    pub multi_agent_version: Option<MultiAgentVersion>,
     /// Persisted thread history contract selected when the thread was created.
     pub history_mode: ThreadHistoryMode,
     /// Exclusive prefix of another paginated rollout inherited by this thread.
@@ -207,9 +204,6 @@ pub struct RevertThreadParams {
     pub thread_id: ThreadId,
     /// First turn excluded from the retained history.
     pub before_turn_id: String,
-    /// Resolved runtime version to preserve when its turn context is removed.
-    /// When absent, keep the version in the existing session metadata.
-    pub multi_agent_version: Option<MultiAgentVersion>,
 }
 
 /// Frozen source history and model context for a reference-backed fork.

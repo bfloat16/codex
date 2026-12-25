@@ -158,6 +158,11 @@ async fn read_declared_role(
         role_name = parsed_file.role_name;
         role.description = parsed_file.description.or(role.description);
         role.nickname_candidates = parsed_file.nickname_candidates.or(role.nickname_candidates);
+        role.tools = parsed_file.tools.or(role.tools);
+        role.disallowed_tools = parsed_file.disallowed_tools.or(role.disallowed_tools);
+        role.background = parsed_file.background.or(role.background);
+        role.isolation = parsed_file.isolation.or(role.isolation);
+        role.max_turns = parsed_file.max_turns.or(role.max_turns);
     }
 
     Ok((role_name, role))
@@ -170,6 +175,14 @@ fn merge_missing_role_fields(role: &mut AgentRoleConfig, fallback: &AgentRoleCon
         .nickname_candidates
         .clone()
         .or(fallback.nickname_candidates.clone());
+    role.tools = role.tools.clone().or(fallback.tools.clone());
+    role.disallowed_tools = role
+        .disallowed_tools
+        .clone()
+        .or(fallback.disallowed_tools.clone());
+    role.background = role.background.or(fallback.background);
+    role.isolation = role.isolation.or(fallback.isolation);
+    role.max_turns = role.max_turns.or(fallback.max_turns);
 }
 
 fn agents_toml_from_layer(
@@ -213,6 +226,11 @@ async fn agent_role_config_from_toml(
         description,
         config_file: config_file.map(AbsolutePathBuf::into_path_buf),
         nickname_candidates,
+        tools: role.tools.clone(),
+        disallowed_tools: role.disallowed_tools.clone(),
+        background: role.background,
+        isolation: role.isolation,
+        max_turns: role.max_turns,
     })
 }
 
@@ -327,6 +345,11 @@ async fn discover_agent_roles_in_dir(
                 description: parsed_file.description,
                 config_file: Some(agent_file.to_path_buf()),
                 nickname_candidates: parsed_file.nickname_candidates,
+                tools: parsed_file.tools,
+                disallowed_tools: parsed_file.disallowed_tools,
+                background: parsed_file.background,
+                isolation: parsed_file.isolation,
+                max_turns: parsed_file.max_turns,
             },
         );
     }

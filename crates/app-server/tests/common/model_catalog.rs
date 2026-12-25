@@ -38,7 +38,6 @@ fn preset_to_info(preset: &ModelPreset, priority: i32) -> ModelInfo {
             collaboration_modes: None,
             auto_review: None,
             permissions: None,
-            multi_agent: None,
             token_budget: None,
             confirmation_policies: None,
             guardian_v2: None,
@@ -66,13 +65,13 @@ fn preset_to_info(preset: &ModelPreset, priority: i32) -> ModelInfo {
         supports_search_tool: false,
         supports_experimental_context: false,
         use_responses_lite: false,
+        supports_reasoning_effort_updates: false,
         guardian: None,
         node_repl_auto_review_required: false,
         node_repl_disabled: false,
         auto_review_model_override: None,
         model_specialty: None,
         tool_mode: None,
-        multi_agent_version: preset.multi_agent_version,
         multi_agent_reasoning_effort: None,
     }
 }

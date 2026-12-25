@@ -1,0 +1,7 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&cell, 90)"
+---
+"● Explore(Find auth handlers)                                                             "
+"  └ 3 tool uses · 12.4k tokens · Shell: rg -n "oauth" crates/                             "
+"    ctrl+b to background                                                                  "

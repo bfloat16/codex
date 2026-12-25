@@ -1052,10 +1052,10 @@ async fn execute_inner(
                                         "id": id, "turnId": turn.id, "type": "dynamicToolCall",
                                         "name": tool, "status": status
                                     })),
-                                    ThreadItem::CollabAgentToolCall {
+                                    ThreadItem::SubagentToolCall {
                                         id, tool, status, ..
                                     } => Some(json!({
-                                        "id": id, "turnId": turn.id, "type": "collabAgentToolCall",
+                                        "id": id, "turnId": turn.id, "type": "subagentToolCall",
                                         "name": tool, "status": status
                                     })),
                                     ThreadItem::Sleep(item) => Some(json!({
@@ -1072,7 +1072,6 @@ async fn execute_inner(
                                     | ThreadItem::AgentMessage { .. }
                                     | ThreadItem::Plan { .. }
                                     | ThreadItem::Reasoning { .. }
-                                    | ThreadItem::SubAgentActivity { .. }
                                     | ThreadItem::ImageView { .. }
                                     | ThreadItem::EnteredReviewMode { .. }
                                     | ThreadItem::ExitedReviewMode { .. }
@@ -1465,30 +1464,19 @@ fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Valu
                 "tool": tool, "arguments": arguments, "status": status,
                 "success": success, "durationMs": duration_ms
             }),
-            ThreadItem::CollabAgentToolCall {
+            ThreadItem::SubagentToolCall {
                 id,
                 tool,
                 status,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                model,
-                reasoning_effort,
+                agent_id,
+                agent_type,
+                description,
+                run_in_background,
                 ..
             } => json!({
-                "type": "collabAgentToolCall", "id": id, "tool": tool,
-                "status": status, "senderThreadId": sender_thread_id,
-                "receiverThreadIds": receiver_thread_ids, "prompt": prompt,
-                "model": model, "reasoningEffort": reasoning_effort
-            }),
-            ThreadItem::SubAgentActivity {
-                id,
-                kind,
-                agent_thread_id,
-                agent_path,
-            } => json!({
-                "type": "subAgentActivity", "id": id, "kind": kind,
-                "agentThreadId": agent_thread_id, "agentPath": agent_path
+                "type": "subagentToolCall", "id": id, "tool": tool,
+                "status": status, "agentId": agent_id, "agentType": agent_type,
+                "description": description, "runInBackground": run_in_background
             }),
             ThreadItem::WebSearch(item) => json!({
                 "type": "webSearch", "id": item.id,

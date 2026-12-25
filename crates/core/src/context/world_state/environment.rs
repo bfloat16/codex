@@ -75,13 +75,6 @@ impl EnvironmentsState {
         }
     }
 
-    pub(crate) fn with_subagents(mut self, subagents: String) -> Self {
-        if !subagents.is_empty() {
-            self.subagents = Some(subagents);
-        }
-        self
-    }
-
     fn rendered_full(&self) -> RenderedEnvironments {
         RenderedEnvironments {
             updates: self

@@ -26,14 +26,13 @@ use codex_protocol::protocol::SubAgentSource;
 
 impl App {
     pub(super) fn refresh_mcp_startup_expected_servers_from_config(&mut self) {
-        if self
-            .current_displayed_thread_id()
-            .zip(self.primary_thread_id)
-            .is_some_and(|(thread_id, primary_thread_id)| {
-                self.agent_navigation.is_parent_owned(thread_id)
-                    || (thread_id != primary_thread_id
-                        && !self.side_threads.contains_key(&thread_id))
-            })
+        if self.chat_widget.blocks_direct_input()
+            || self
+                .current_displayed_thread_id()
+                .zip(self.primary_thread_id)
+                .is_some_and(|(thread_id, primary_thread_id)| {
+                    thread_id != primary_thread_id && !self.side_threads.contains_key(&thread_id)
+                })
         {
             // Subagents can defer cached servers indefinitely, so only servers
             // that actually report startup should keep their status running.
@@ -66,32 +65,14 @@ impl App {
                 );
                 self.refresh_mcp_startup_expected_servers_from_config();
                 self.chat_widget.finish_mcp_startup_after_lag();
-                if let Some(task) = self.agents_overview.refresh_task.take() {
-                    task.abort();
-                }
-                self.agents_overview.request_id = None;
-                self.agents_overview.refresh_pending = false;
-                self.agents_overview.refresh_notifications.clear();
-                self.agents_overview.activity.clear();
-                self.agents_overview.last_messages.clear();
-                self.repaint_agents_overview();
-                self.refresh_agents_overview_threads(app_server_client);
             }
             AppServerEvent::ServerNotification(notification) => {
-                let request_resolved = matches!(
-                    notification.as_ref(),
-                    ServerNotification::ServerRequestResolved(_)
-                );
                 self.handle_server_notification_event(app_server_client, *notification)
                     .await;
-                if request_resolved {
-                    self.repaint_agents_overview();
-                }
             }
             AppServerEvent::ServerRequest(request) => {
                 self.handle_server_request_event(app_server_client, *request)
                     .await;
-                self.repaint_agents_overview();
             }
             AppServerEvent::Disconnected { message } => {
                 if self.begin_reconnect() {
@@ -138,36 +119,6 @@ impl App {
             return;
         }
 
-        if let ServerNotification::ThreadStarted(started) = &notification
-            && let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id, ..
-            }) = &started.thread.source
-            && self
-                .agents_overview
-                .dispatched_requests
-                .contains_key(parent_thread_id)
-            && let Ok(thread_id) = codex_protocol::ThreadId::from_string(&started.thread.id)
-        {
-            self.agents_overview
-                .dispatched_requests
-                .entry(thread_id)
-                .or_default();
-        }
-        self.track_agents_overview_notification(&notification);
-        if matches!(
-            &notification,
-            ServerNotification::ThreadStarted(_)
-                | ServerNotification::ThreadStatusChanged(_)
-                | ServerNotification::ThreadSettingsUpdated(_)
-                | ServerNotification::ThreadNameUpdated(_)
-                | ServerNotification::ThreadArchived(_)
-                | ServerNotification::ThreadDeleted(_)
-                | ServerNotification::ThreadClosed(_)
-                | ServerNotification::ThreadRewound(_)
-        ) {
-            self.repaint_agents_overview();
-            self.refresh_changed_agents_overview_threads(app_server_client);
-        }
         match &notification {
             ServerNotification::ServerRequestResolved(notification) => {
                 if let Some((_, task)) = self.dynamic_tool_tasks.remove(&notification.request_id) {
@@ -180,12 +131,6 @@ impl App {
                         if request.id() == &notification.request_id
                             && server_request_thread_id(request) == notification_thread_id)
                 });
-                if let Some(thread_id) = notification_thread_id
-                    && let Some(requests) =
-                        self.agents_overview.dispatched_requests.get_mut(&thread_id)
-                {
-                    requests.retain(|request| request.id() != &notification.request_id);
-                }
                 if let Some(request) = self
                     .pending_app_server_requests
                     .resolve_notification(&notification.thread_id, &notification.request_id)
@@ -272,7 +217,6 @@ impl App {
                         .as_mut()
                         .and_then(|store| store.input_state.as_mut())
                         .into_iter()
-                        .chain(self.agents_overview.input_states.get_mut(&thread_id))
                     {
                         if input
                             .pending_steers
@@ -289,22 +233,8 @@ impl App {
                 if self.primary_thread_id.is_some()
                     && self.primary_thread_id != Some(thread_id)
                     && !self.thread_event_channels.contains_key(&thread_id)
-                    && self.agent_navigation.get(&thread_id).is_none()
                     && !self.side_threads.contains_key(&thread_id)
                     && !matches!(&notification, ServerNotification::McpServerStatusUpdated(_))
-                    && !matches!(
-                        &notification,
-                        ServerNotification::ThreadStarted(started)
-                            if matches!(
-                                &started.thread.source,
-                                SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                                    parent_thread_id,
-                                    ..
-                                }) if self.primary_thread_id == Some(*parent_thread_id)
-                                    || self.thread_event_channels.contains_key(parent_thread_id)
-                                    || self.agent_navigation.get(parent_thread_id).is_some()
-                            )
-                    )
                 {
                     return;
                 }
@@ -471,14 +401,6 @@ impl App {
         {
             return;
         }
-        if let Some(thread_id) = thread_id
-            && self.primary_thread_id != Some(thread_id)
-            && !unsupported_request
-            && let Some(requests) = self.agents_overview.dispatched_requests.get_mut(&thread_id)
-        {
-            requests.push(request);
-            return;
-        }
         if thread_id.is_some()
             && self.primary_thread_id.is_none()
             && !self.pending_startup_thread_start
@@ -490,7 +412,6 @@ impl App {
             && self.primary_thread_id.is_some()
             && self.primary_thread_id != Some(thread_id)
             && !self.thread_event_channels.contains_key(&thread_id)
-            && self.agent_navigation.get(&thread_id).is_none()
             && !self.side_threads.contains_key(&thread_id)
             && !unsupported_request
         {
@@ -515,19 +436,7 @@ impl App {
             };
             if self.primary_thread_id != Some(parent_thread_id)
                 && !self.thread_event_channels.contains_key(&parent_thread_id)
-                && self.agent_navigation.get(&parent_thread_id).is_none()
             {
-                if self
-                    .agents_overview
-                    .dispatched_requests
-                    .contains_key(&parent_thread_id)
-                {
-                    self.agents_overview
-                        .dispatched_requests
-                        .entry(thread_id)
-                        .or_default()
-                        .push(request);
-                }
                 return;
             }
         }

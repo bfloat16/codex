@@ -30,7 +30,11 @@ impl ChatWidget {
         self.unified_exec_processes.clear();
         self.foreground_unified_exec_calls.clear();
         self.interrupted_unified_exec_calls.clear();
+        self.foreground_subagent_calls.clear();
+        self.subagent_tasks.clear();
         self.sync_background_tasks_footer_state();
+        self.app_event_tx
+            .send(crate::app_event::AppEvent::RefreshSubagents);
         self.transcript.running_tool_cells.clear();
         self.output_free_interrupt_turn_id = None;
         self.finalize_turn();

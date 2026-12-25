@@ -26,6 +26,7 @@ use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_retry::ResponsesStreamRequest;
 use crate::responses_retry::ResponsesStreamRetryState;
 use crate::responses_retry::handle_retryable_response_stream_error;
+use crate::session::RequestEffortUsage;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
@@ -376,10 +377,14 @@ async fn run_remote_compaction_request_v2(
         let result = match client_session
             .stream(
                 prompt,
-                turn_context.model_info(),
+                &step_context.settings.model_info,
                 &turn_context.session_telemetry,
-                turn_context.reasoning_effort().cloned(),
-                turn_context.reasoning_summary(),
+                sess.reasoning_effort_for_request(
+                    &step_context.settings,
+                    RequestEffortUsage::Compaction,
+                )
+                .await,
+                step_context.settings.reasoning_summary,
                 step_context.settings.service_tier.clone(),
                 responses_metadata,
                 &InferenceTraceContext::disabled(),

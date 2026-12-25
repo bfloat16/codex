@@ -173,10 +173,62 @@ impl Session {
     }
 
     /// Publishes changed MCP state, waiting for any refresh already in progress.
+    ///
+    /// Runs the actual refresh on a detached runtime task (bounded by session shutdown)
+    /// so cancelling an active turn mid-refresh never aborts an in-flight `publish_mcp_runtime`
+    /// or drops/cancels pending MCP connections.
     #[tracing::instrument(name = "mcp.runtime.refresh_if_dirty", skip_all)]
     pub(crate) async fn refresh_mcp_if_dirty(self: &Arc<Self>) {
+        if self.mcp_prewarm_shutdown.is_cancelled() {
+            return;
+        }
+        // Fast path: skip spawning a detached task when nothing is dirty and
+        // live environments/auth already match the published runtime.
+        let environments = self.services.turn_environments.snapshot().await;
+        let ready_environments = environments
+            .turn_environments()
+            .map(|environment| {
+                (
+                    environment.selection.environment_id.clone(),
+                    Arc::clone(&environment.environment),
+                )
+            })
+            .collect();
+        let auth = self.services.auth_manager.auth_cached();
+        if !self.mcp_refresh.is_dirty()
+            && self
+                .services
+                .mcp_runtime
+                .current_environments_match(&ready_environments)
+            && self
+                .services
+                .mcp_runtime
+                .current_auth_matches(auth.as_ref())
+        {
+            return;
+        }
+
+        let session = Arc::clone(self);
+        let shutdown = self.mcp_prewarm_shutdown.clone();
+        let handle = self.services.runtime_handle.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {},
+                _ = session.refresh_mcp_if_dirty_detached() => {},
+            }
+        });
+        if let Err(err) = handle.await {
+            error!("MCP runtime refresh task failed: {err}");
+        }
+    }
+
+    async fn refresh_mcp_if_dirty_detached(self: &Arc<Self>) {
         let Ok(_refresh) = self.mcp_refresh.acquire().await else {
-            error!("MCP runtime refresh semaphore closed");
+            if self.mcp_prewarm_shutdown.is_cancelled() {
+                tracing::debug!("MCP runtime refresh semaphore closed during shutdown");
+            } else {
+                error!("MCP runtime refresh semaphore closed");
+            }
             return;
         };
         loop {
@@ -727,10 +779,6 @@ impl Session {
             .iter()
             .map(|root| root.selected_root().clone())
             .collect()
-    }
-
-    pub(crate) fn cancel_mcp_startup(&self) {
-        self.services.mcp_runtime.cancel_startup();
     }
 }
 

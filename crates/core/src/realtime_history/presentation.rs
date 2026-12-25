@@ -6,7 +6,6 @@ use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::DynamicToolCallStatus;
 use codex_protocol::items::McpToolCallStatus;
 use codex_protocol::items::TurnItem;
-use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::realtime::BemItemPresentation;
 use codex_protocol::realtime::RealtimeItem;
 
@@ -44,6 +43,9 @@ impl RealtimeHistoryState {
             TurnItem::ImageGeneration(image) => {
                 self.add_promotion(items, turn_id, &image.id, BemItemPresentation::WholeItem);
             }
+            TurnItem::SubagentToolCall(call) => {
+                self.add_promotion(items, turn_id, &call.id, BemItemPresentation::WholeItem);
+            }
             TurnItem::Extension(extension)
                 if serde_json::to_value(extension)
                     .is_ok_and(|item| item["kind"] == "image_gen.generation") =>
@@ -54,11 +56,6 @@ impl RealtimeHistoryState {
                     extension.id(),
                     BemItemPresentation::WholeItem,
                 );
-            }
-            TurnItem::SubAgentActivity(activity)
-                if completed && activity.kind == SubAgentActivityKind::Started =>
-            {
-                self.add_promotion(items, turn_id, &activity.id, BemItemPresentation::WholeItem);
             }
             TurnItem::DynamicToolCall(call)
                 if self.active_session_id.is_some()

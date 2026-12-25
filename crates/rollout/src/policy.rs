@@ -3,15 +3,12 @@ use crate::protocol::EventMsg;
 use codex_extension_items::ExtensionItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::ThreadHistoryMode;
 
 /// Whether a rollout `item` should be persisted in rollout files.
 pub fn is_persisted_rollout_item(item: &RolloutItem, history_mode: ThreadHistoryMode) -> bool {
     match item {
         RolloutItem::ResponseItem(item) => should_persist_response_item(&item.item),
-        RolloutItem::InterAgentCommunication(_)
-        | RolloutItem::InterAgentCommunicationMetadata { .. } => true,
         RolloutItem::EventMsg(ev) => should_persist_event_msg(ev, history_mode),
         RolloutItem::RealtimeItem(_) => matches!(history_mode, ThreadHistoryMode::Paginated),
         // Persist Codex executive markers so we can analyze flows (e.g., compaction, API turns).
@@ -102,12 +99,8 @@ pub fn should_persist_event_msg(ev: &EventMsg, history_mode: ThreadHistoryMode) 
                     event.item,
                     TurnItem::FunctionCallOutput(_)
                         | TurnItem::Plan(_)
+                        | TurnItem::SubagentToolCall(_)
                         | TurnItem::Extension(ExtensionItem::Sleep(_))
-                )
-                || matches!(
-                    &event.item,
-                    TurnItem::SubAgentActivity(item)
-                        if item.kind == SubAgentActivityKind::Completed
                 )
         }
         EventMsg::TokenCount(_)
@@ -134,10 +127,6 @@ pub fn should_persist_event_msg(ev: &EventMsg, history_mode: ThreadHistoryMode) 
         | EventMsg::ImageGenerationEnd(_) => {
             matches!(history_mode, ThreadHistoryMode::Legacy)
         }
-        EventMsg::SubAgentActivity(event) => {
-            matches!(history_mode, ThreadHistoryMode::Legacy)
-                && event.kind != SubAgentActivityKind::Completed
-        }
 
         // Transient, non-durable events.
         EventMsg::Error(_)
@@ -145,11 +134,6 @@ pub fn should_persist_event_msg(ev: &EventMsg, history_mode: ThreadHistoryMode) 
         | EventMsg::GuardianAssessment(_)
         | EventMsg::ExecCommandEnd(_)
         | EventMsg::ViewImageToolCall(_)
-        | EventMsg::CollabAgentSpawnEnd(_)
-        | EventMsg::CollabAgentInteractionEnd(_)
-        | EventMsg::CollabWaitingEnd(_)
-        | EventMsg::CollabCloseEnd(_)
-        | EventMsg::CollabResumeEnd(_)
         | EventMsg::DynamicToolCallRequest(_)
         | EventMsg::DynamicToolCallResponse(_)
         | EventMsg::Warning(_)
@@ -199,10 +183,7 @@ pub fn should_persist_event_msg(ev: &EventMsg, history_mode: ThreadHistoryMode) 
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
         | EventMsg::ImageGenerationBegin(_)
-        | EventMsg::CollabAgentSpawnBegin(_)
-        | EventMsg::CollabAgentInteractionBegin(_)
-        | EventMsg::CollabWaitingBegin(_)
-        | EventMsg::CollabCloseBegin(_)
-        | EventMsg::CollabResumeBegin(_) => false,
+        | EventMsg::SubagentToolCallProgress(_)
+        | EventMsg::SubagentTaskUpdated(_) => false,
     }
 }

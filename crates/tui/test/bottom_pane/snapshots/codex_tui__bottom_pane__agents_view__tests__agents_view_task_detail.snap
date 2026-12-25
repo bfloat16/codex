@@ -1,0 +1,19 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/agents_view_tests.rs
+expression: "render_view(&view, 92)"
+---
+"                                                                                            "
+"  Agent: scout (Explore) · running                                                          "
+"  Task: Inspect TUI layout                                                                  "
+"  id 019a0000-... · 4 tool uses · 8.2k tokens · gpt-5.4-mini                                "
+"                                                                                            "
+"  Recent activity                                                                           "
+"    • Shell: rg -n "footer" crates/tui                                                      "
+"    • Shell: ls crates/tui/src/bottom_pane                                                  "
+"                                                                                            "
+"  Transcript                                                                                "
+"  user: Find footer and popup rendering code                                                "
+"  assistant: Found footer_two_line.rs and agents_view.rs.                                   "
+"                                                                                            "
+"  ←/Esc back · ↑/↓ scroll · x stop                                                          "
+"                                                                                            "

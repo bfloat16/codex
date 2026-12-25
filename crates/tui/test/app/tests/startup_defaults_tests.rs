@@ -277,7 +277,7 @@ async fn fresh_startup_reads_destination_and_cleared_model_uses_catalog() -> Res
             › Ask Codex to do anything
 
               gpt-6.3-astra high · <PROJECT>
-              Read Only
+              Read Only · ← for agents
             ");
         }
         let expected_cwd = if override_cwd {

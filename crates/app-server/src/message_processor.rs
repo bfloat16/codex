@@ -1224,6 +1224,15 @@ impl MessageProcessor {
                     .thread_background_terminals_background(params)
                     .await
             }
+            ClientRequest::ThreadSubagentList { params, .. } => {
+                self.thread_processor.thread_subagent_list(params).await
+            }
+            ClientRequest::ThreadSubagentRead { params, .. } => {
+                self.thread_processor.thread_subagent_read(params).await
+            }
+            ClientRequest::ThreadSubagentStop { params, .. } => {
+                self.thread_processor.thread_subagent_stop(params).await
+            }
             ClientRequest::ThreadRewind { params, .. } => {
                 self.thread_processor
                     .thread_rewind(request_id.clone(), params)

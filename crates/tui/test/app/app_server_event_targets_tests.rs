@@ -38,7 +38,6 @@ fn test_thread_settings() -> ThreadSettings {
                 developer_instructions: None,
             },
         },
-        multi_agent_mode: Default::default(),
         personality: None,
     }
 }

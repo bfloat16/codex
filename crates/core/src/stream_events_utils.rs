@@ -4,7 +4,6 @@ use std::sync::Arc;
 use codex_extension_api::ExtensionData;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::ResponseItemId;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::items::TurnItem;
 use codex_utils_stream_parser::strip_citations;
 use tokio_util::sync::CancellationToken;
@@ -23,7 +22,6 @@ use codex_protocol::error::Result;
 use codex_protocol::memory_citation::MemoryCitation;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
-use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_rollout::state_db;
@@ -97,20 +95,6 @@ pub(crate) async fn record_completed_response_item_with_finalized_facts(
 ) {
     sess.record_conversation_items(turn_context, std::slice::from_ref(item))
         .await;
-    let defers_mailbox_delivery = finalized_facts.map_or_else(
-        || {
-            completed_item_defers_mailbox_delivery_to_next_turn(
-                item,
-                turn_context.mode() == ModeKind::Plan,
-            )
-        },
-        |facts| facts.defers_mailbox_delivery_to_next_turn,
-    );
-    if defers_mailbox_delivery {
-        sess.input_queue
-            .defer_mailbox_delivery_to_next_turn(&sess.active_turn, &turn_context.sub_id)
-            .await;
-    }
     mark_thread_memory_mode_polluted_if_external_context(sess, turn_context, item).await;
     let has_memory_citation = if let Some(memory_citation) =
         finalized_facts.and_then(|facts| facts.memory_citation.as_ref())
@@ -207,6 +191,7 @@ pub(crate) struct HandleOutputCtx {
     pub turn_store: Arc<ExtensionData>,
     pub tool_runtime: ToolCallRuntime,
     pub cancellation_token: CancellationToken,
+    pub plan_mode: bool,
 }
 
 pub(crate) async fn apply_turn_item_contributors(
@@ -239,7 +224,6 @@ pub(crate) struct FinalizedTurnItem {
 pub(crate) struct FinalizedTurnItemFacts {
     pub(crate) memory_citation: Option<MemoryCitation>,
     pub(crate) last_agent_message: Option<String>,
-    pub(crate) defers_mailbox_delivery_to_next_turn: bool,
 }
 
 pub(crate) async fn finalize_non_tool_response_item(
@@ -250,38 +234,29 @@ pub(crate) async fn finalize_non_tool_response_item(
 ) -> Option<FinalizedTurnItem> {
     let turn_item =
         handle_non_tool_response_item(sess, contributor_policy, item, plan_mode).await?;
-    let (memory_citation, last_agent_message, defers_mailbox_delivery_to_next_turn) =
-        match &turn_item {
-            TurnItem::AgentMessage(agent_message) => {
-                let combined = agent_message
-                    .content
-                    .iter()
-                    .map(|entry| match entry {
-                        codex_protocol::items::AgentMessageContent::Text { text } => text.as_str(),
-                    })
-                    .collect::<String>();
-                let last_agent_message = if combined.trim().is_empty() {
-                    None
-                } else {
-                    Some(combined)
-                };
-                let defers_mailbox_delivery_to_next_turn =
-                    !matches!(agent_message.phase, Some(MessagePhase::Commentary))
-                        && last_agent_message.is_some();
-                (
-                    agent_message.memory_citation.clone(),
-                    last_agent_message,
-                    defers_mailbox_delivery_to_next_turn,
-                )
-            }
-            _ => (None, None, false),
-        };
+    let (memory_citation, last_agent_message) = match &turn_item {
+        TurnItem::AgentMessage(agent_message) => {
+            let combined = agent_message
+                .content
+                .iter()
+                .map(|entry| match entry {
+                    codex_protocol::items::AgentMessageContent::Text { text } => text.as_str(),
+                })
+                .collect::<String>();
+            let last_agent_message = if combined.trim().is_empty() {
+                None
+            } else {
+                Some(combined)
+            };
+            (agent_message.memory_citation.clone(), last_agent_message)
+        }
+        _ => (None, None),
+    };
     Some(FinalizedTurnItem {
         turn_item,
         facts: FinalizedTurnItemFacts {
             memory_citation,
             last_agent_message,
-            defers_mailbox_delivery_to_next_turn,
         },
     })
 }
@@ -293,19 +268,11 @@ pub(crate) async fn handle_output_item_done(
     previously_active_item: Option<TurnItem>,
 ) -> Result<OutputItemResult> {
     let mut output = OutputItemResult::default();
-    let plan_mode = ctx.turn_context.mode() == ModeKind::Plan;
+    let plan_mode = ctx.plan_mode;
 
     match ToolRouter::build_tool_call(item.clone()) {
         // The model emitted a tool call; log it, persist the item immediately, and queue the tool execution.
         Ok(Some(call)) => {
-            ctx.sess
-                .input_queue
-                .accept_mailbox_delivery_for_current_turn(
-                    &ctx.sess.active_turn,
-                    &ctx.turn_context.sub_id,
-                )
-                .await;
-
             let payload_preview = tool_log_payload(&call.payload, &call.direct_source());
             tracing::info!(
                 thread_id = %ctx.sess.thread_id,
@@ -483,23 +450,6 @@ pub(crate) fn last_assistant_message_from_item(
         return Some(stripped);
     }
     None
-}
-
-fn completed_item_defers_mailbox_delivery_to_next_turn(
-    item: &ResponseItem,
-    plan_mode: bool,
-) -> bool {
-    match item {
-        ResponseItem::Message { role, phase, .. } => {
-            if role != "assistant" || matches!(phase, Some(MessagePhase::Commentary)) {
-                return false;
-            }
-            // Treat `None` like final-answer text so untagged providers default
-            // to the safer "defer mailbox mail" behavior.
-            last_assistant_message_from_item(item, plan_mode).is_some()
-        }
-        _ => false,
-    }
 }
 
 pub(crate) fn response_input_to_response_item(input: &ResponseInputItem) -> Option<ResponseItem> {

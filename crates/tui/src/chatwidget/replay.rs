@@ -291,28 +291,15 @@ impl ChatWidget {
                 }
             }
             ThreadItem::HookPrompt { .. } => {}
-            ThreadItem::CollabAgentToolCall {
-                id,
-                tool,
-                status,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                model,
-                reasoning_effort,
-                agents_states,
-            } => self.on_collab_agent_tool_call(ThreadItem::CollabAgentToolCall {
-                id,
-                tool,
-                status,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                model,
-                reasoning_effort,
-                agents_states,
-            }),
-            item @ ThreadItem::SubAgentActivity { .. } => self.on_sub_agent_activity(item),
+            item @ ThreadItem::SubagentToolCall {
+                status: codex_app_server_protocol::SubagentToolCallStatus::InProgress,
+                ..
+            } => {
+                self.on_subagent_tool_call_started(item);
+            }
+            item @ ThreadItem::SubagentToolCall { .. } => {
+                self.on_subagent_tool_call_completed(item);
+            }
             ThreadItem::DynamicToolCall { .. } => {}
             ThreadItem::Sleep(_) => {}
         }

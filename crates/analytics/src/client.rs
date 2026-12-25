@@ -55,9 +55,6 @@ use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_login::default_client::create_client;
 use codex_protocol::ThreadId;
-use codex_protocol::items::CollabAgentToolCallItem;
-use codex_protocol::items::CollabAgentToolCallStatus;
-use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
@@ -319,33 +316,6 @@ impl AnalyticsEventsClient {
         if let Some(notification) = session_event_to_analytics_notification(thread_id, event) {
             self.track_notification(&notification);
         }
-    }
-
-    pub fn track_collab_tool_call(
-        &self,
-        turn_id: String,
-        mut item: CollabAgentToolCallItem,
-        started_at_ms: i64,
-        completed_at_ms: i64,
-    ) {
-        let thread_id = item.sender_thread_id.to_string();
-        let completed_item = TurnItem::CollabAgentToolCall(item.clone()).into();
-        item.status = CollabAgentToolCallStatus::InProgress;
-
-        self.track_notification(&ServerNotification::ItemStarted(ItemStartedNotification {
-            item: TurnItem::CollabAgentToolCall(item).into(),
-            thread_id: thread_id.clone(),
-            turn_id: turn_id.clone(),
-            started_at_ms,
-        }));
-        self.track_notification(&ServerNotification::ItemCompleted(
-            ItemCompletedNotification {
-                item: completed_item,
-                thread_id,
-                turn_id,
-                completed_at_ms,
-            },
-        ));
     }
 
     pub fn track_code_mode_tool_call(&self, input: crate::facts::CodeModeToolCallFact) {

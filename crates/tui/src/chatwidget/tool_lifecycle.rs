@@ -119,53 +119,250 @@ impl ChatWidget {
         self.transcript.had_work_activity = true;
     }
 
-    pub(super) fn on_collab_event(&mut self, cell: PlainHistoryCell) {
-        self.flush_answer_stream_with_separator();
-        self.add_to_history(cell);
-        self.request_redraw();
-    }
-
-    pub(super) fn on_collab_agent_tool_call(&mut self, item: ThreadItem) {
-        let ThreadItem::CollabAgentToolCall {
-            id, tool, status, ..
-        } = &item
+    pub(super) fn on_subagent_tool_call_started(&mut self, item: ThreadItem) {
+        let ThreadItem::SubagentToolCall {
+            id,
+            tool,
+            status,
+            agent_id,
+            agent_type,
+            description,
+            run_in_background: is_background,
+            result_preview,
+            error,
+            tool_use_count,
+            total_tokens,
+            duration_ms,
+            ..
+        } = item
         else {
             return;
         };
-        if matches!(tool, CollabAgentTool::SpawnAgent)
-            && let Some(spawn_request) = multi_agents::spawn_request_summary(&item)
+
+        self.flush_answer_stream_with_separator();
+        if tool == codex_app_server_protocol::SubagentToolKind::Agent
+            && !is_background
+            && status == codex_app_server_protocol::SubagentToolCallStatus::InProgress
         {
-            self.pending_collab_spawn_requests
-                .insert(id.clone(), spawn_request);
+            self.foreground_subagent_calls.insert(id.clone());
+            self.sync_background_tasks_footer_state();
         }
 
-        let cached_spawn_request = if matches!(tool, CollabAgentTool::SpawnAgent)
-            && !matches!(status, CollabAgentToolCallStatus::InProgress)
-        {
-            self.pending_collab_spawn_requests.remove(id)
-        } else {
-            None
+        let entry = history_cell::SubagentCallEntry {
+            item_id: id,
+            tool,
+            agent_id,
+            agent_type: agent_type.unwrap_or_else(|| "general-purpose".to_string()),
+            description: description.unwrap_or_default(),
+            status,
+            is_background,
+            tool_use_count,
+            total_tokens,
+            duration_ms,
+            last_activity: None,
+            result_preview,
+            error,
+            started_at: Instant::now(),
+            completed_at: None,
         };
 
-        if let Some(cell) = multi_agents::tool_call_history_cell(
-            &item,
-            cached_spawn_request.as_ref(),
-            |thread_id| self.collab_agent_metadata(thread_id),
-        ) {
-            self.on_collab_event(cell);
-        }
-        if *tool == CollabAgentTool::Wait
-            && *status == CollabAgentToolCallStatus::InProgress
-            && self.bottom_pane.is_task_running()
+        let grouped_into_active = if tool == codex_app_server_protocol::SubagentToolKind::Agent
+            && let Some(cell) = self
+                .transcript
+                .active_cell
+                .as_mut()
+                .and_then(|c| c.as_any_mut().downcast_mut::<history_cell::SubagentCell>())
+            && cell.can_group_agent_call()
         {
-            self.restore_status_indicator_after_modal();
+            cell.upsert_entry(entry.clone());
+            true
+        } else {
+            false
+        };
+
+        if !grouped_into_active {
+            self.flush_active_cell();
+            self.transcript.active_cell = Some(Box::new(history_cell::SubagentCell::new(
+                entry,
+                self.local_settings.tui.animations,
+                !crate::bottom_pane::is_background_tasks_disabled(),
+            )));
+        }
+
+        self.bump_active_cell_revision();
+        self.request_redraw();
+    }
+
+    pub(super) fn on_subagent_tool_call_completed(&mut self, item: ThreadItem) {
+        let ThreadItem::SubagentToolCall {
+            id,
+            tool,
+            status,
+            agent_id,
+            agent_type,
+            description,
+            run_in_background: is_background,
+            result_preview,
+            error,
+            tool_use_count,
+            total_tokens,
+            duration_ms,
+            ..
+        } = item
+        else {
+            return;
+        };
+
+        self.foreground_subagent_calls.remove(&id);
+        self.sync_background_tasks_footer_state();
+        self.flush_answer_stream_with_separator();
+
+        let entry = history_cell::SubagentCallEntry {
+            item_id: id.clone(),
+            tool,
+            agent_id,
+            agent_type: agent_type.unwrap_or_else(|| "general-purpose".to_string()),
+            description: description.unwrap_or_default(),
+            status,
+            is_background,
+            tool_use_count,
+            total_tokens,
+            duration_ms,
+            last_activity: None,
+            result_preview,
+            error,
+            started_at: Instant::now(),
+            completed_at: Some(Instant::now()),
+        };
+
+        let mut updated_active = false;
+        let mut should_flush_active = false;
+        if let Some(cell) = self
+            .transcript
+            .active_cell
+            .as_mut()
+            .and_then(|c| c.as_any_mut().downcast_mut::<history_cell::SubagentCell>())
+            && cell.contains_item_id(&id)
+        {
+            cell.upsert_entry(entry.clone());
+            updated_active = true;
+            should_flush_active = !cell.has_running_entries();
+        }
+
+        if updated_active {
+            self.bump_active_cell_revision();
+            if should_flush_active {
+                self.flush_active_cell();
+            }
+        } else if let Some(shared) = self.transcript.running_tool_cells.remove(&id) {
+            let mut cell = shared.lock();
+            if let Some(subagent) = cell
+                .as_any_mut()
+                .downcast_mut::<history_cell::SubagentCell>()
+            {
+                subagent.upsert_entry(entry);
+            }
+        } else {
+            self.add_to_history(history_cell::SubagentCell::new(
+                entry,
+                self.local_settings.tui.animations,
+                !crate::bottom_pane::is_background_tasks_disabled(),
+            ));
+        }
+
+        self.transcript.had_work_activity = true;
+        self.request_redraw();
+    }
+
+    pub(crate) fn on_subagent_tool_call_progress(
+        &mut self,
+        notification: codex_app_server_protocol::SubagentToolCallProgressNotification,
+    ) {
+        if let Some(cell) = self
+            .transcript
+            .active_cell
+            .as_mut()
+            .and_then(|c| c.as_any_mut().downcast_mut::<history_cell::SubagentCell>())
+            && cell.apply_progress(
+                &notification.item_id,
+                &notification.agent_id,
+                notification.tool_use_count,
+                notification.total_tokens,
+                notification.last_activity.clone(),
+            )
+        {
+            self.bump_active_cell_revision();
+            self.request_redraw();
+            return;
+        }
+
+        if let Some(shared) = self
+            .transcript
+            .running_tool_cells
+            .get(&notification.item_id)
+            .cloned()
+        {
+            let updated = {
+                let mut cell = shared.lock();
+                cell.as_any_mut()
+                    .downcast_mut::<history_cell::SubagentCell>()
+                    .is_some_and(|subagent| {
+                        subagent.apply_progress(
+                            &notification.item_id,
+                            &notification.agent_id,
+                            notification.tool_use_count,
+                            notification.total_tokens,
+                            notification.last_activity.clone(),
+                        )
+                    })
+            };
+            if updated {
+                self.request_redraw();
+            }
         }
     }
 
-    pub(super) fn on_sub_agent_activity(&mut self, item: ThreadItem) {
-        if let Some(cell) = multi_agents::sub_agent_activity_history_cell(&item) {
-            self.on_collab_event(cell);
+    pub(crate) fn on_subagent_task_updated(
+        &mut self,
+        notification: codex_app_server_protocol::SubagentTaskUpdatedNotification,
+    ) {
+        let task = notification.task;
+        if task.is_backgrounded
+            || task.status != codex_app_server_protocol::SubagentTaskStatus::Running
+        {
+            // Only remove this specific tool call so sibling parallel foreground subagents
+            // retain `Ctrl+B` backgrounding support.
+            self.foreground_subagent_calls.remove(&task.tool_call_id);
         }
+        if task.is_backgrounded {
+            if let Some(cell) = self
+                .transcript
+                .active_cell
+                .as_mut()
+                .and_then(|c| c.as_any_mut().downcast_mut::<history_cell::SubagentCell>())
+                && cell.mark_entry_backgrounded(&task.tool_call_id, &task.agent_id)
+            {
+                self.bump_active_cell_revision();
+            } else if let Some(shared) = self
+                .transcript
+                .running_tool_cells
+                .get(&task.tool_call_id)
+                .cloned()
+            {
+                let mut cell = shared.lock();
+                if let Some(subagent) = cell
+                    .as_any_mut()
+                    .downcast_mut::<history_cell::SubagentCell>()
+                {
+                    subagent.mark_entry_backgrounded(&task.tool_call_id, &task.agent_id);
+                }
+            }
+        }
+        self.subagent_tasks
+            .insert(task.agent_id.clone(), task.clone());
+        self.sync_background_tasks_footer_state();
+        self.bottom_pane.update_agents_view_task(task);
+        self.request_redraw();
     }
 
     pub(crate) fn handle_file_change_completed_now(&mut self, item: ThreadItem) {

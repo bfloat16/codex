@@ -30,7 +30,6 @@ async fn multi_agent_v2_request_user_input_rejects_subagent_threads() {
     turn.session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: ThreadId::new(),
         depth: 1,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
     });

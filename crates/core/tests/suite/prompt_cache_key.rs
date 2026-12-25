@@ -6,6 +6,7 @@ use codex_features::Feature;
 use codex_login::CodexAuth;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
+use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once_match;
@@ -43,21 +44,18 @@ async fn api_key_subagent_uses_session_id_as_prompt_cache_key() -> Result<()> {
         "message": CHILD_TASK,
         "task_name": "worker",
     }))?;
+    let spawn_args = serde_json::to_string(&json!({
+        "description": "Inspect child task",
+        "prompt": CHILD_TASK,
+    }))?;
     let root_request = mount_sse_once_match(
         &server,
         |request: &wiremock::Request| {
-            body_contains(request, ROOT_PROMPT)
-                && !request_has_input_type(request, "agent_message")
-                && !body_contains(request, SPAWN_CALL_ID)
+            body_contains(request, ROOT_PROMPT) && !body_contains(request, SPAWN_CALL_ID)
         },
         sse(vec![
             ev_response_created("root-response-1"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                COLLABORATION_NAMESPACE,
-                "spawn_agent",
-                &spawn_args,
-            ),
+            ev_function_call(SPAWN_CALL_ID, "agent", &spawn_args),
             ev_completed("root-response-1"),
         ]),
     )
@@ -91,10 +89,6 @@ async fn api_key_subagent_uses_session_id_as_prompt_cache_key() -> Result<()> {
             config
                 .features
                 .enable(Feature::Collab)
-                .expect("test config should allow feature update");
-            config
-                .features
-                .enable(Feature::MultiAgentV2)
                 .expect("test config should allow feature update");
         });
     let test = builder.build(&server).await?;

@@ -151,7 +151,10 @@ impl ChatWidget {
             self.finish_mcp_startup(failed, cancelled);
             return;
         }
-        if let Some(header) = self.mcp_startup_status_header() {
+        if !self.turn_lifecycle.agent_turn_running
+            && self.status_state.active_compaction.is_none()
+            && let Some(header) = self.mcp_startup_status_header()
+        {
             self.set_status_header(header);
         }
         self.request_redraw();

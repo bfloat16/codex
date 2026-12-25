@@ -1,10 +1,6 @@
-use crate::ThreadId;
 use crate::dynamic_tools::DynamicToolCallRequest;
 use crate::items::AgentMessageContent;
 use crate::items::AgentMessageItem;
-use crate::items::CollabAgentTool;
-use crate::items::CollabAgentToolCallItem;
-use crate::items::CollabAgentToolCallStatus;
 use crate::items::CommandExecutionItem;
 use crate::items::CommandExecutionStatus;
 use crate::items::ContextCompactionItem;
@@ -16,7 +12,6 @@ use crate::items::FileChangeItem;
 use crate::items::ImageGenerationItem;
 use crate::items::McpToolCallItem;
 use crate::items::ReasoningItem;
-use crate::items::SubAgentActivityItem;
 use crate::items::TurnItem;
 use crate::items::UserMessageItem;
 use crate::items::WebSearchItem;
@@ -24,18 +19,6 @@ use crate::protocol::AgentMessageContentDeltaEvent;
 use crate::protocol::AgentMessageEvent;
 use crate::protocol::AgentReasoningEvent;
 use crate::protocol::AgentReasoningRawContentEvent;
-use crate::protocol::AgentStatus;
-use crate::protocol::CollabAgentInteractionBeginEvent;
-use crate::protocol::CollabAgentInteractionEndEvent;
-use crate::protocol::CollabAgentSpawnBeginEvent;
-use crate::protocol::CollabAgentSpawnEndEvent;
-use crate::protocol::CollabAgentStatusEntry;
-use crate::protocol::CollabCloseBeginEvent;
-use crate::protocol::CollabCloseEndEvent;
-use crate::protocol::CollabResumeBeginEvent;
-use crate::protocol::CollabResumeEndEvent;
-use crate::protocol::CollabWaitingBeginEvent;
-use crate::protocol::CollabWaitingEndEvent;
 use crate::protocol::ContextCompactedEvent;
 use crate::protocol::DynamicToolCallResponseEvent;
 use crate::protocol::EnteredReviewModeEvent;
@@ -56,7 +39,6 @@ use crate::protocol::PatchApplyEndEvent;
 use crate::protocol::PatchApplyStatus;
 use crate::protocol::ReasoningContentDeltaEvent;
 use crate::protocol::ReasoningRawContentDeltaEvent;
-use crate::protocol::SubAgentActivityEvent;
 use crate::protocol::UserMessageEvent;
 use crate::protocol::ViewImageToolCallEvent;
 use crate::protocol::WebSearchBeginEvent;
@@ -245,183 +227,6 @@ impl DynamicToolCallItem {
     }
 }
 
-impl CollabAgentToolCallItem {
-    pub(crate) fn as_legacy_begin_event(&self, started_at_ms: i64) -> Option<EventMsg> {
-        let receiver_thread_id = self.receiver_thread_ids.first().copied();
-        match self.tool {
-            // V2 records these tool items privately for analytics, not legacy UI events.
-            CollabAgentTool::SendMessage
-            | CollabAgentTool::FollowupTask
-            | CollabAgentTool::InterruptAgent
-            | CollabAgentTool::ListAgents => None,
-            CollabAgentTool::SpawnAgent => Some(EventMsg::CollabAgentSpawnBegin(
-                CollabAgentSpawnBeginEvent {
-                    call_id: self.id.clone(),
-                    started_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    prompt: self.prompt.clone().unwrap_or_default(),
-                    model: self.model.clone().unwrap_or_default(),
-                    reasoning_effort: self.reasoning_effort.clone().unwrap_or_default(),
-                },
-            )),
-            CollabAgentTool::SendInput => receiver_thread_id.map(|receiver_thread_id| {
-                EventMsg::CollabAgentInteractionBegin(CollabAgentInteractionBeginEvent {
-                    call_id: self.id.clone(),
-                    started_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    receiver_thread_id,
-                    prompt: self.prompt.clone().unwrap_or_default(),
-                })
-            }),
-            CollabAgentTool::ResumeAgent => receiver_thread_id.map(|receiver_thread_id| {
-                let (receiver_agent_nickname, receiver_agent_role) =
-                    self.receiver_agent_identity(receiver_thread_id);
-                EventMsg::CollabResumeBegin(CollabResumeBeginEvent {
-                    call_id: self.id.clone(),
-                    started_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    receiver_thread_id,
-                    receiver_agent_nickname,
-                    receiver_agent_role,
-                })
-            }),
-            CollabAgentTool::Wait => Some(EventMsg::CollabWaitingBegin(CollabWaitingBeginEvent {
-                started_at_ms,
-                sender_thread_id: self.sender_thread_id,
-                receiver_thread_ids: self.receiver_thread_ids.clone(),
-                receiver_agents: self.receiver_agents.clone(),
-                call_id: self.id.clone(),
-            })),
-            CollabAgentTool::CloseAgent => receiver_thread_id.map(|receiver_thread_id| {
-                EventMsg::CollabCloseBegin(CollabCloseBeginEvent {
-                    call_id: self.id.clone(),
-                    started_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    receiver_thread_id,
-                })
-            }),
-        }
-    }
-
-    pub(crate) fn as_legacy_end_event(&self, completed_at_ms: i64) -> Option<EventMsg> {
-        if matches!(self.status, CollabAgentToolCallStatus::InProgress) {
-            return None;
-        }
-        let receiver_thread_id = self.receiver_thread_ids.first().copied();
-        match self.tool {
-            CollabAgentTool::SendMessage
-            | CollabAgentTool::FollowupTask
-            | CollabAgentTool::InterruptAgent
-            | CollabAgentTool::ListAgents => None,
-            CollabAgentTool::SpawnAgent => {
-                let (new_agent_nickname, new_agent_role) = receiver_thread_id
-                    .map(|thread_id| self.receiver_agent_identity(thread_id))
-                    .unwrap_or_default();
-                Some(EventMsg::CollabAgentSpawnEnd(CollabAgentSpawnEndEvent {
-                    call_id: self.id.clone(),
-                    completed_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    new_thread_id: receiver_thread_id,
-                    new_agent_nickname,
-                    new_agent_role,
-                    prompt: self.prompt.clone().unwrap_or_default(),
-                    model: self.model.clone().unwrap_or_default(),
-                    reasoning_effort: self.reasoning_effort.clone().unwrap_or_default(),
-                    status: receiver_thread_id
-                        .map(|thread_id| self.agent_status(thread_id))
-                        .unwrap_or(AgentStatus::NotFound),
-                }))
-            }
-            CollabAgentTool::SendInput => receiver_thread_id.map(|receiver_thread_id| {
-                let (receiver_agent_nickname, receiver_agent_role) =
-                    self.receiver_agent_identity(receiver_thread_id);
-                EventMsg::CollabAgentInteractionEnd(CollabAgentInteractionEndEvent {
-                    call_id: self.id.clone(),
-                    completed_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    receiver_thread_id,
-                    receiver_agent_nickname,
-                    receiver_agent_role,
-                    prompt: self.prompt.clone().unwrap_or_default(),
-                    status: self.agent_status(receiver_thread_id),
-                })
-            }),
-            CollabAgentTool::ResumeAgent => receiver_thread_id.map(|receiver_thread_id| {
-                let (receiver_agent_nickname, receiver_agent_role) =
-                    self.receiver_agent_identity(receiver_thread_id);
-                EventMsg::CollabResumeEnd(CollabResumeEndEvent {
-                    call_id: self.id.clone(),
-                    completed_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    receiver_thread_id,
-                    receiver_agent_nickname,
-                    receiver_agent_role,
-                    status: self.agent_status(receiver_thread_id),
-                })
-            }),
-            CollabAgentTool::Wait => Some(EventMsg::CollabWaitingEnd(CollabWaitingEndEvent {
-                sender_thread_id: self.sender_thread_id,
-                call_id: self.id.clone(),
-                completed_at_ms,
-                agent_statuses: self
-                    .receiver_agents
-                    .iter()
-                    .map(|agent| CollabAgentStatusEntry {
-                        thread_id: agent.thread_id,
-                        agent_nickname: agent.agent_nickname.clone(),
-                        agent_role: agent.agent_role.clone(),
-                        status: self.agent_status(agent.thread_id),
-                    })
-                    .collect(),
-                statuses: self.agents_states.clone(),
-            })),
-            CollabAgentTool::CloseAgent => receiver_thread_id.map(|receiver_thread_id| {
-                let (receiver_agent_nickname, receiver_agent_role) =
-                    self.receiver_agent_identity(receiver_thread_id);
-                EventMsg::CollabCloseEnd(CollabCloseEndEvent {
-                    call_id: self.id.clone(),
-                    completed_at_ms,
-                    sender_thread_id: self.sender_thread_id,
-                    receiver_thread_id,
-                    receiver_agent_nickname,
-                    receiver_agent_role,
-                    status: self.agent_status(receiver_thread_id),
-                })
-            }),
-        }
-    }
-
-    fn receiver_agent_identity(&self, thread_id: ThreadId) -> (Option<String>, Option<String>) {
-        let receiver_agent = self
-            .receiver_agents
-            .iter()
-            .find(|agent| agent.thread_id == thread_id);
-        (
-            receiver_agent.and_then(|agent| agent.agent_nickname.clone()),
-            receiver_agent.and_then(|agent| agent.agent_role.clone()),
-        )
-    }
-
-    fn agent_status(&self, thread_id: ThreadId) -> AgentStatus {
-        self.agents_states
-            .get(&thread_id)
-            .cloned()
-            .unwrap_or(AgentStatus::NotFound)
-    }
-}
-
-impl SubAgentActivityItem {
-    pub(crate) fn as_legacy_event(&self, occurred_at_ms: i64) -> EventMsg {
-        EventMsg::SubAgentActivity(SubAgentActivityEvent {
-            event_id: self.id.clone(),
-            occurred_at_ms,
-            agent_thread_id: self.agent_thread_id,
-            agent_path: self.agent_path.clone(),
-            kind: self.kind,
-        })
-    }
-}
-
 impl WebSearchItem {
     pub fn as_legacy_event(&self) -> EventMsg {
         EventMsg::WebSearchEnd(WebSearchEndEvent {
@@ -526,8 +331,7 @@ impl TurnItem {
             TurnItem::Plan(_) => Vec::new(),
             TurnItem::CommandExecution(_)
             | TurnItem::DynamicToolCall(_)
-            | TurnItem::CollabAgentToolCall(_) => Vec::new(),
-            TurnItem::SubAgentActivity(_) => Vec::new(),
+            | TurnItem::SubagentToolCall(_) => Vec::new(),
             TurnItem::WebSearch(item) => vec![item.as_legacy_event()],
             TurnItem::ImageView(item) => {
                 vec![EventMsg::ViewImageToolCall(ViewImageToolCallEvent {
@@ -569,10 +373,6 @@ impl HasLegacyEvent for ItemStartedEvent {
             TurnItem::DynamicToolCall(item) => {
                 vec![item.as_legacy_request_event(self.turn_id.clone(), self.started_at_ms)]
             }
-            TurnItem::CollabAgentToolCall(item) => item
-                .as_legacy_begin_event(self.started_at_ms)
-                .into_iter()
-                .collect(),
             _ => Vec::new(),
         }
     }
@@ -593,13 +393,6 @@ impl HasLegacyEvent for ItemCompletedEvent {
                 .as_legacy_response_event(self.turn_id.clone(), self.completed_at_ms)
                 .into_iter()
                 .collect(),
-            TurnItem::CollabAgentToolCall(item) => item
-                .as_legacy_end_event(self.completed_at_ms)
-                .into_iter()
-                .collect(),
-            TurnItem::SubAgentActivity(item) => {
-                vec![item.as_legacy_event(self.completed_at_ms)]
-            }
             TurnItem::EnteredReviewMode(item) => {
                 vec![item.as_legacy_event(self.turn_id.clone())]
             }

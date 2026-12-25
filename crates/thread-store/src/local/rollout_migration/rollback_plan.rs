@@ -222,13 +222,6 @@ impl RollbackPlanner {
             RolloutItem::EventMsg(event) => {
                 self.assign_targeted_record(index, explicit_event_turn_id(event));
             }
-            RolloutItem::InterAgentCommunication(_) => {
-                self.start_boundary(index);
-            }
-            RolloutItem::InterAgentCommunicationMetadata { .. } => {
-                let boundary = self.start_boundary(index);
-                self.pending_delivery_boundary = Some(boundary);
-            }
             RolloutItem::Compacted(item) => {
                 let owner = self
                     .active_turn_id

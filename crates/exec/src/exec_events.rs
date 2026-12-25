@@ -2,7 +2,6 @@ use codex_protocol::models::WebSearchAction;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
 use ts_rs::TS;
 
 /// Top-level JSONL events emitted by codex exec
@@ -119,9 +118,8 @@ pub enum ThreadItemDetails {
     /// Represents a call to an MCP tool. The item starts when the invocation is
     /// dispatched and completes when the MCP server reports success or failure.
     McpToolCall(McpToolCallItem),
-    /// Represents a call to a collab tool. The item starts when the collab tool is
-    /// invoked and completes when the collab tool reports success or failure.
-    CollabToolCall(CollabToolCallItem),
+    /// Represents a call to a subagent tool (`agent`, `send_message`, `task_stop`).
+    SubagentToolCall(SubagentToolCallItem),
     /// Captures a web search request. It starts when the search is kicked off
     /// and completes when results are returned to the agent.
     WebSearch(WebSearchItem),
@@ -207,55 +205,40 @@ pub enum McpToolCallStatus {
     Failed,
 }
 
-/// The status of a collab tool call.
+/// The status of a subagent tool call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum CollabToolCallStatus {
+pub enum SubagentToolCallStatus {
     #[default]
     InProgress,
+    AsyncLaunched,
     Completed,
     Failed,
+    Killed,
 }
 
-/// Supported collab tools.
+/// Supported subagent tools.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 #[serde(rename_all = "snake_case")]
-pub enum CollabTool {
-    SpawnAgent,
-    SendInput,
-    Wait,
-    CloseAgent,
+pub enum SubagentToolKind {
+    Agent,
+    SendMessage,
+    TaskStop,
 }
 
-/// The status of a collab agent.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum CollabAgentStatus {
-    PendingInit,
-    Running,
-    Interrupted,
-    Completed,
-    Errored,
-    Shutdown,
-    NotFound,
-}
-
-/// Last known state of a collab agent.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
-pub struct CollabAgentState {
-    pub status: CollabAgentStatus,
-    pub message: Option<String>,
-}
-
-/// A call to a collab tool.
+/// A call to a subagent tool (`agent`, `send_message`, `task_stop`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
-pub struct CollabToolCallItem {
-    pub tool: CollabTool,
-    pub sender_thread_id: String,
-    pub receiver_thread_ids: Vec<String>,
-    pub prompt: Option<String>,
-    pub agents_states: HashMap<String, CollabAgentState>,
-    pub status: CollabToolCallStatus,
+pub struct SubagentToolCallItem {
+    pub tool: SubagentToolKind,
+    pub agent_id: Option<String>,
+    pub agent_type: Option<String>,
+    pub description: Option<String>,
+    pub status: SubagentToolCallStatus,
+    pub result_preview: Option<String>,
+    pub error: Option<String>,
+    pub tool_use_count: Option<u64>,
+    pub total_tokens: Option<u64>,
+    pub duration_ms: Option<u64>,
 }
 
 /// Result payload produced by an MCP tool invocation.

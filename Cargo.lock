@@ -2061,6 +2061,7 @@ dependencies = [
  "codex-utils-string",
  "codex-web-search-extension",
  "codex-windows-sandbox",
+ "codex-worktree",
  "core_test_support",
  "ctor 0.6.3",
  "dirs",

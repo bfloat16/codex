@@ -2,7 +2,6 @@
 
 use crate::models::ResponseItem;
 use crate::protocol::AdditionalContextEntry;
-use crate::protocol::InterAgentCommunication;
 use crate::protocol::NonSteerableTurnKind;
 use crate::protocol::ThreadSettingsOverrides;
 use crate::protocol::W3cTraceContext;
@@ -35,7 +34,6 @@ pub enum TurnInput {
         client_id: Option<String>,
     },
     ResponseItem(ResponseItem),
-    InterAgentCommunication(InterAgentCommunication),
 }
 
 /// One turn input and the context that follows it through submission.
@@ -217,9 +215,6 @@ pub enum SteerSubmission {
 pub enum NotSubmittedReason {
     /// `start_turn_if_idle` found an active turn.
     NotIdle,
-
-    /// `start_turn_if_idle` yielded to higher-priority trigger-turn mailbox input.
-    PendingTriggerTurn,
 
     /// `start_turn_if_idle` received automatic non-user input for a turn that
     /// would run in Plan mode.

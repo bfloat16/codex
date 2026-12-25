@@ -43,7 +43,6 @@ async fn create_metadata_records_originator_without_project() {
         base_instructions: codex_protocol::models::BaseInstructions::default(),
         dynamic_tools: Vec::new(),
         selected_capability_roots: Vec::new(),
-        multi_agent_version: None,
         history_mode: ThreadHistoryMode::Legacy,
         history_base: None,
         subagent_history_start_ordinal: None,

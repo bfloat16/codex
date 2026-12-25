@@ -15,7 +15,6 @@ use codex_protocol::models::ReasoningItemContent;
 use codex_protocol::models::ReasoningItemReasoningSummary;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::plaintext_agent_message_content;
-use codex_protocol::protocol::InterAgentCommunication;
 
 use crate::ContextSection;
 use crate::ConversationTranscriptEntry;
@@ -142,10 +141,7 @@ pub fn collect_transcript(
                     "developer" if text.starts_with(MANUAL_APPROVAL_DEVELOPER_PREFIX) => {
                         ConversationTranscriptEntryKind::Developer
                     }
-                    "assistant"
-                        if matches!(phase, None | Some(MessagePhase::FinalAnswer))
-                            && !InterAgentCommunication::is_message_content(content) =>
-                    {
+                    "assistant" if matches!(phase, None | Some(MessagePhase::FinalAnswer)) => {
                         ConversationTranscriptEntryKind::ProtectedAssistant
                     }
                     "assistant" => ConversationTranscriptEntryKind::Assistant,

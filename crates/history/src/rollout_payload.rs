@@ -3,7 +3,6 @@ use std::borrow::Cow;
 use super::CodexHarnessMetadata;
 use super::CompactedItem;
 use super::EventMsg;
-use super::InterAgentCommunication;
 use super::McpResourceOriginCheckpoint;
 use super::RealtimeItem;
 use super::ResponseItem;
@@ -29,12 +28,6 @@ pub(super) enum RolloutItemWire<'a> {
         payload: Cow<'a, ResponseItem>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         metadata: Option<Cow<'a, CodexHarnessMetadata>>,
-    },
-    InterAgentCommunication {
-        payload: Cow<'a, InterAgentCommunication>,
-    },
-    InterAgentCommunicationMetadata {
-        payload: InterAgentCommunicationMetadataPayload,
     },
     Compacted {
         payload: Cow<'a, CompactedItem>,
@@ -72,16 +65,6 @@ impl<'a> From<&'a RolloutItem> for RolloutItemWire<'a> {
                 payload: Cow::Borrowed(&envelope.item),
                 metadata: envelope.metadata.as_ref().map(Cow::Borrowed),
             },
-            RolloutItem::InterAgentCommunication(payload) => Self::InterAgentCommunication {
-                payload: Cow::Borrowed(payload),
-            },
-            RolloutItem::InterAgentCommunicationMetadata { trigger_turn } => {
-                Self::InterAgentCommunicationMetadata {
-                    payload: InterAgentCommunicationMetadataPayload {
-                        trigger_turn: *trigger_turn,
-                    },
-                }
-            }
             RolloutItem::Compacted(payload) => Self::Compacted {
                 payload: Cow::Borrowed(payload),
             },
@@ -120,14 +103,6 @@ impl From<RolloutItemWire<'_>> for RolloutItem {
                     metadata: metadata.map(Cow::into_owned),
                 })
             }
-            RolloutItemWire::InterAgentCommunication { payload } => {
-                Self::InterAgentCommunication(payload.into_owned())
-            }
-            RolloutItemWire::InterAgentCommunicationMetadata { payload } => {
-                Self::InterAgentCommunicationMetadata {
-                    trigger_turn: payload.trigger_turn,
-                }
-            }
             RolloutItemWire::Compacted { payload } => Self::Compacted(payload.into_owned()),
             RolloutItemWire::TurnContext { payload } => Self::TurnContext(payload.into_owned()),
             RolloutItemWire::TokenUsageRecord { payload } => {
@@ -144,11 +119,6 @@ impl From<RolloutItemWire<'_>> for RolloutItem {
             RolloutItemWire::RealtimeItem { payload } => Self::RealtimeItem(payload.into_owned()),
         }
     }
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(super) struct InterAgentCommunicationMetadataPayload {
-    trigger_turn: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]

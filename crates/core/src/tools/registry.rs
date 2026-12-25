@@ -19,7 +19,6 @@ use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::control_tool_analytics::ControlToolCallGuard;
 use crate::tools::flat_tool_name;
-use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::lifecycle::notify_tool_finish;
 use crate::tools::lifecycle::notify_tool_start;
@@ -371,6 +370,18 @@ impl ToolRegistry {
         self.tools
             .shift_remove(&tool_name.clone().with_default_namespace())
             .map(|tool| tool.runtime)
+    }
+
+    pub(crate) fn apply_agent_tool_filter(&mut self, filter: &crate::agent::AgentToolFilter) {
+        self.tools.retain(|tool_name, _| {
+            let flat = flat_tool_name(tool_name);
+            if let Some(ns) = tool_name.namespace.as_deref() {
+                let dotted = format!("{ns}.{}", tool_name.name);
+                filter.allows_any(&[tool_name.name.as_str(), flat.as_ref(), dotted.as_str()])
+            } else {
+                filter.allows_any(&[tool_name.name.as_str(), flat.as_ref()])
+            }
+        });
     }
 
     pub(crate) fn entries(&self) -> impl Iterator<Item = &RegisteredTool> {
@@ -769,10 +780,7 @@ async fn handle_any_tool(
 }
 
 fn function_hook_tool_name(invocation: &ToolInvocation) -> HookToolName {
-    if invocation.tool_name.name == "spawn_agent"
-        && (invocation.tool_name.is_default_namespace()
-            || invocation.tool_name.namespace.as_deref() == Some(MULTI_AGENT_V1_NAMESPACE))
-    {
+    if invocation.tool_name.name == "agent" && invocation.tool_name.is_default_namespace() {
         return HookToolName::spawn_agent();
     }
 

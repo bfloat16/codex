@@ -7,7 +7,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
-use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ConfigurationReasoning;
@@ -30,7 +29,6 @@ use codex_protocol::openai_models::default_input_modalities;
 use codex_protocol::protocol::APPS_INSTRUCTIONS_OPEN_TAG;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ENVIRONMENTS_INSTRUCTIONS_OPEN_TAG;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::PLUGINS_INSTRUCTIONS_OPEN_TAG;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::TurnContextItem;
@@ -86,25 +84,6 @@ fn assistant_msg(text: &str) -> ResponseItem {
         role: "assistant".to_string(),
         content: vec![ContentItem::OutputText {
             text: text.to_string(),
-        }],
-        phase: None,
-        internal_chat_message_metadata_passthrough: Some(unknown_content_metadata()),
-    }
-}
-
-fn inter_agent_assistant_msg(text: &str) -> ResponseItem {
-    let communication = InterAgentCommunication::new(
-        AgentPath::root(),
-        AgentPath::root().join("worker").unwrap(),
-        Vec::new(),
-        text.to_string(),
-        /*trigger_turn*/ true,
-    );
-    ResponseItem::Message {
-        id: None,
-        role: "assistant".to_string(),
-        content: vec![ContentItem::OutputText {
-            text: serde_json::to_string(&communication).unwrap(),
         }],
         phase: None,
         internal_chat_message_metadata_passthrough: Some(unknown_content_metadata()),
@@ -379,8 +358,6 @@ fn reference_context_item() -> TurnContextItem {
         comp_hash: None,
         personality: None,
         collaboration_mode: None,
-        multi_agent_version: None,
-        multi_agent_mode: None,
         realtime_active: Some(false),
         cyber_access_program: None,
         effort: None,
@@ -596,22 +573,6 @@ fn items_after_last_model_generated_tokens_are_zero_without_model_generated_item
 }
 
 #[test]
-fn inter_agent_assistant_messages_are_turn_boundaries() {
-    let item = inter_agent_assistant_msg("continue");
-
-    assert!(is_user_turn_boundary(&item));
-}
-
-#[test]
-fn for_prompt_preserves_inter_agent_assistant_messages() {
-    let item = inter_agent_assistant_msg("continue");
-    let history = create_history_with_items(vec![item.clone()]);
-
-    assert_eq!(raw_items(&history), std::slice::from_ref(&item));
-    assert_eq!(history.for_prompt(&default_input_modalities()), vec![item]);
-}
-
-#[test]
 fn cloned_history_shares_items_until_mutated() {
     let first = assistant_msg(&"first ".repeat(1_024));
     let second = assistant_msg("second");
@@ -731,24 +692,6 @@ fn for_prompt_annotated_preserves_metadata_while_normalizing_item() {
     assert_eq!(normalized.len(), 1);
     assert_eq!(normalized[0].metadata, envelope.metadata);
     assert_ne!(normalized[0].item, envelope.item);
-}
-
-#[test]
-fn drop_last_n_user_turns_treats_inter_agent_assistant_messages_as_instruction_turns() {
-    let first_turn = user_input_text_msg("first");
-    let first_reply = assistant_msg("done");
-    let inter_agent_turn = inter_agent_assistant_msg("continue");
-    let inter_agent_reply = assistant_msg("worker reply");
-    let mut history = create_history_with_items(vec![
-        first_turn.clone(),
-        first_reply.clone(),
-        inter_agent_turn,
-        inter_agent_reply,
-    ]);
-
-    history.drop_last_n_user_turns(/*num_turns*/ 1);
-
-    assert_eq!(raw_items(&history), vec![first_turn, first_reply]);
 }
 
 #[test]
@@ -1332,7 +1275,7 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
         ),
         user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
         user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
+            "<task-notification>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-id>a</task-id>\n</task-notification>",
         ),
         user_input_text_msg("turn 1 user"),
         assistant_msg("turn 1 assistant"),
@@ -1354,7 +1297,7 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
         ),
         user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
         user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
+            "<task-notification>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-id>a</task-id>\n</task-notification>",
         ),
         user_input_text_msg("turn 1 user"),
         assistant_msg("turn 1 assistant"),
@@ -1375,7 +1318,7 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
         ),
         user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
         user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
+            "<task-notification>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-id>a</task-id>\n</task-notification>",
         ),
     ];
 
@@ -1389,7 +1332,7 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
         ),
         user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
         user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
+            "<task-notification>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-id>a</task-id>\n</task-notification>",
         ),
         user_input_text_msg("turn 1 user"),
         assistant_msg("turn 1 assistant"),
@@ -1409,7 +1352,7 @@ fn drop_last_n_user_turns_ignores_session_prefix_user_messages() {
         ),
         user_input_text_msg("<user_shell_command>echo 42</user_shell_command>"),
         user_input_text_msg(
-            "<subagent_notification>{\"agent_id\":\"a\",\"status\":\"completed\"}</subagent_notification>",
+            "<task-notification>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-id>a</task-id>\n</task-notification>",
         ),
         user_input_text_msg("turn 1 user"),
         assistant_msg("turn 1 assistant"),
@@ -2676,23 +2619,6 @@ fn encrypted_function_output_uses_plaintext_byte_estimate() {
         + estimate_encrypted_function_output_length(encrypted_content.len()) as i64;
 
     assert_eq!(estimated, expected);
-
-    let agent_message = InterAgentCommunication::new_encrypted(
-        AgentPath::root(),
-        AgentPath::root().join("worker").expect("valid worker path"),
-        Vec::new(),
-        encrypted_content.clone(),
-        /*trigger_turn*/ true,
-    )
-    .to_model_input_item();
-    let agent_raw_len = serde_json::to_string(&agent_message).unwrap().len() as i64;
-    let expected_agent = agent_raw_len - encrypted_content.len() as i64
-        + estimate_encrypted_function_output_length(encrypted_content.len()) as i64;
-
-    assert_eq!(
-        estimate_response_item_model_visible_bytes(&agent_message),
-        expected_agent
-    );
 }
 
 #[test]

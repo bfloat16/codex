@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent::control::SpawnAgentOptions;
 use crate::config::test_config;
 use crate::init_state_db;
 use crate::installation_id::INSTALLATION_ID_FILENAME;
@@ -139,29 +138,8 @@ async fn thread_id_generator_applies_to_roots_children_and_forks() {
         .start_thread(StartThreadOptions::new(config.clone()))
         .await
         .expect("start root thread");
-    let child = root
-        .thread
-        .session
-        .services
-        .agent_control
-        .spawn_agent_with_metadata(
-            config.clone(),
-            vec![UserInput::Text {
-                text: "child task".to_string(),
-                text_elements: Vec::new(),
-            }],
-            Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                parent_thread_id: root.thread_id,
-                depth: 1,
-                agent_path: None,
-                agent_nickname: None,
-                agent_role: None,
-            })),
-            SpawnAgentOptions {
-                parent_thread_id: Some(root.thread_id),
-                ..Default::default()
-            },
-        )
+    let child = manager
+        .spawn_subagent(root.thread_id, StartThreadOptions::new(config.clone()))
         .await
         .expect("spawn actual child agent");
     let fork = manager
@@ -1035,10 +1013,6 @@ async fn spawn_internal_session_preserves_parent_lineage_without_forking_history
         })
         .await
         .expect("start parent thread");
-    parent
-        .thread
-        .session
-        .set_multi_agent_version_if_unset(MultiAgentVersion::V2);
     assert_eq!(
         parent.thread.session.user_instructions().await,
         Some(parent_instructions)
@@ -1115,10 +1089,6 @@ async fn spawn_internal_session_preserves_parent_lineage_without_forking_history
     assert_eq!(reviewer_config.parent_thread_id, Some(parent.thread_id));
     assert_eq!(reviewer_config.forked_from_thread_id, None);
     assert_eq!(reviewer_config.originator, "codex_work_desktop");
-    assert_eq!(
-        reviewer.thread.multi_agent_version(),
-        Some(MultiAgentVersion::Disabled)
-    );
     assert_eq!(
         reviewer.session_configured.parent_thread_id,
         Some(parent.thread_id)
@@ -2057,32 +2027,6 @@ fn interrupted_snapshot_is_not_mid_turn() {
             active_turn_started_at: None,
             active_turn_start_index: None,
         },
-    );
-}
-
-#[test]
-fn multi_agent_v2_interrupted_marker_uses_developer_input_message() {
-    assert_eq!(
-        developer_interrupted_marker(),
-        ResponseItem::Message {
-            id: None,
-            role: "developer".to_string(),
-            content: vec![ContentItem::InputText {
-                text: format!(
-                    "<turn_aborted>\n{}\n</turn_aborted>",
-                    crate::context::TurnAborted::INTERRUPTED_DEVELOPER_GUIDANCE
-                ),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: Some(
-                InternalChatMessageMetadataPassthrough {
-                    content_item_kinds: Some(vec![ContentItemKind(
-                        "generic.turn_aborted".to_string()
-                    )]),
-                    ..Default::default()
-                }
-            ),
-        }
     );
 }
 

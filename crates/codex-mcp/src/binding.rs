@@ -1,5 +1,6 @@
 //! Immutable MCP catalog and execution handles.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
@@ -27,6 +28,17 @@ use crate::rmcp_client::ManagedClient;
 use crate::server::McpServerMetadata;
 use crate::tools::ToolInfo;
 
+/// Snapshot of non-tool MCP server states captured alongside a binding.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct McpBindingState {
+    /// Connected servers that provided non-empty `InitializeResult.instructions`.
+    pub server_instructions: BTreeMap<String, String>,
+    /// Enabled servers currently still starting up (not yet settled).
+    pub connecting_servers: Vec<String>,
+    /// Enabled servers that require user OAuth authentication before tools can be listed.
+    pub auth_required_servers: Vec<String>,
+}
+
 /// The exact tool catalog and execution handles shared by compatible sampling steps.
 pub struct McpBinding {
     connections: Arc<McpConnectionSet>,
@@ -35,6 +47,7 @@ pub struct McpBinding {
     plugins_available: bool,
     tools: Vec<ToolInfo>,
     calls: HashMap<(String, String), PreparedMcpCall>,
+    state: McpBindingState,
 }
 
 impl McpBinding {
@@ -65,11 +78,29 @@ impl McpBinding {
             plugins_available,
             tools,
             calls,
+            state: McpBindingState::default(),
         }
+    }
+
+    pub(crate) fn with_state(mut self, state: McpBindingState) -> Self {
+        self.state = state;
+        self
     }
 
     pub fn config(&self) -> &Arc<McpConfig> {
         &self.config
+    }
+
+    pub fn server_instructions(&self) -> &BTreeMap<String, String> {
+        &self.state.server_instructions
+    }
+
+    pub fn connecting_servers(&self) -> &[String] {
+        &self.state.connecting_servers
+    }
+
+    pub fn auth_required_servers(&self) -> &[String] {
+        &self.state.auth_required_servers
     }
 
     pub fn plugins_available(&self) -> bool {

@@ -67,9 +67,7 @@ impl SessionTask for ReviewTask {
         for item in input {
             match item {
                 TurnInput::UserInput { mut content, .. } => user_input.append(&mut content),
-                TurnInput::ResponseItem(_)
-                | TurnInput::FunctionCallOutput(_)
-                | TurnInput::InterAgentCommunication(_) => {}
+                TurnInput::ResponseItem(_) | TurnInput::FunctionCallOutput(_) => {}
             }
         }
 
@@ -113,7 +111,6 @@ async fn start_review_conversation(
         panic!("by construction Constrained<WebSearchMode> must always support Disabled: {err}");
     }
     let _ = sub_agent_config.features.disable(Feature::Collab);
-    let _ = sub_agent_config.features.disable(Feature::MultiAgentV2);
 
     // Set explicit review rubric for the sub-agent
     sub_agent_config.base_instructions = Some(crate::REVIEW_PROMPT.to_string());

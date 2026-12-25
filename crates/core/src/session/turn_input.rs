@@ -222,9 +222,9 @@ pub(super) async fn handle(
                 SubmittedTurnInput::UserInput { content, .. } if !content.is_empty() => {
                     TurnStartKind::User
                 }
-                SubmittedTurnInput::UserInput { .. }
-                | SubmittedTurnInput::ResponseItem(_)
-                | SubmittedTurnInput::InterAgentCommunication(_) => TurnStartKind::Automatic,
+                SubmittedTurnInput::UserInput { .. } | SubmittedTurnInput::ResponseItem(_) => {
+                    TurnStartKind::Automatic
+                }
             };
             start_if_idle(session, request, submission_id, kind).await
         }
@@ -337,11 +337,6 @@ async fn start_if_idle(
         responsesapi_client_metadata,
         ..
     } = request;
-    if session.input_queue.has_trigger_turn_mailbox_items().await {
-        return Ok(TurnInputSubmission::NotSubmitted {
-            reason: NotSubmittedReason::PendingTriggerTurn,
-        });
-    }
     // Preserve current-Plan rejection before reservation and settings errors.
     // The commit-time decision also checks the proposed mode.
     if kind == TurnStartKind::Automatic
@@ -362,14 +357,6 @@ async fn start_if_idle(
         let active_turn = active_turn.get_or_insert_with(ActiveTurn::default);
         Arc::clone(&active_turn.turn_state)
     };
-
-    if session.input_queue.has_trigger_turn_mailbox_items().await {
-        session.clear_reserved_idle_turn(&turn_state).await;
-        session.maybe_start_turn_for_pending_work().await;
-        return Ok(TurnInputSubmission::NotSubmitted {
-            reason: NotSubmittedReason::PendingTriggerTurn,
-        });
-    }
 
     let settings = match PreparedTurnInputSettings::prepare(session, thread_settings, start).await {
         Ok(settings) => settings,
@@ -608,7 +595,7 @@ impl Session {
         };
         pending_input.push(input);
         self.input_queue
-            .extend_pending_input_and_accept_mailbox_delivery_for_turn_state(
+            .extend_pending_input_for_turn_state_and_notify(
                 active_turn.turn_state.as_ref(),
                 pending_input,
             )
@@ -649,8 +636,5 @@ async fn pending_turn_input(session: &Session, input: SubmittedTurnInput) -> Tur
             TurnInput::FunctionCallOutput(item)
         }
         SubmittedTurnInput::ResponseItem(item) => TurnInput::ResponseItem(item.into()),
-        SubmittedTurnInput::InterAgentCommunication(communication) => {
-            TurnInput::InterAgentCommunication(communication)
-        }
     }
 }

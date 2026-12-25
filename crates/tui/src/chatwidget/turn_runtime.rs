@@ -26,22 +26,16 @@ impl ChatWidget {
         }
     }
 
-    /// Synchronize the bottom-pane "task running" indicator with the current lifecycles.
+    /// Synchronize the bottom-pane "task running" indicator with the active turn lifecycle.
     ///
-    /// The bottom pane only has one running flag, but this module treats it as a derived state of
-    /// both the agent turn lifecycle and MCP startup lifecycle.
+    /// Background MCP startup is tracked independently in `self.mcp_startup_status` so pressing
+    /// `Esc` while idle never interrupts MCP initialization or blocks backtrack/rewind.
     pub(super) fn update_task_running_state(&mut self) {
         self.bottom_pane.set_task_running(
             self.turn_lifecycle.agent_turn_running
                 || self.review.is_review_mode
-                || self.mcp_startup_status.is_some(),
+                || self.status_state.active_compaction.is_some(),
         );
-        if self.mcp_startup_status.is_some()
-            && !self.turn_lifecycle.agent_turn_running
-            && !self.review.is_review_mode
-        {
-            self.bottom_pane.hide_status_indicator();
-        }
         self.refresh_status_surfaces();
     }
 

@@ -136,13 +136,34 @@ impl WorldStateSection for CollaborationModeState {
                         ))
             }
         };
-        if unchanged {
+        let exiting_plan = matches!(
+            previous,
+            PreviousSectionState::Known(
+                CollaborationModeSnapshot::Current {
+                    mode: ModeKind::Plan,
+                    ..
+                } | CollaborationModeSnapshot::Legacy(ModeKind::Plan)
+            )
+        ) && matches!(
+            self.snapshot,
+            CollaborationModeSnapshot::Current {
+                mode: ModeKind::Default,
+                ..
+            } | CollaborationModeSnapshot::Legacy(ModeKind::Default)
+        );
+        if unchanged && !exiting_plan {
             return None;
         }
 
-        Some(Box::new(CollaborationModeInstructions {
-            instructions: self.instructions.clone().unwrap_or_default(),
-        }))
+        let instructions = match self.instructions.as_deref() {
+            Some(text) if !text.is_empty() => text.to_string(),
+            _ if exiting_plan => {
+                "You have exited plan mode. You can now make edits, run tools, and take actions."
+                    .to_string()
+            }
+            _ => String::new(),
+        };
+        Some(Box::new(CollaborationModeInstructions { instructions }))
     }
 }
 

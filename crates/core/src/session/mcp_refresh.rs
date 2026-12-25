@@ -38,6 +38,12 @@ impl McpRefresh {
         self.authority_pending.load(Ordering::Acquire)
     }
 
+    pub(super) fn is_dirty(&self) -> bool {
+        self.pending.load(Ordering::Acquire)
+            || self.authority_pending.load(Ordering::Acquire)
+            || self.gate.available_permits() == 0
+    }
+
     pub(super) fn claim(&self) -> bool {
         self.pending.swap(false, Ordering::AcqRel)
     }

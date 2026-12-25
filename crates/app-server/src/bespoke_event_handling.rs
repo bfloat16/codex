@@ -93,7 +93,6 @@ use codex_core::CodexThread;
 use codex_core::ThreadManager;
 use codex_features::Feature;
 use codex_protocol::ThreadId;
-use codex_protocol::items::CollabAgentTool as CoreCollabAgentTool;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::models::AdditionalPermissionProfile as CoreAdditionalPermissionProfile;
 use codex_protocol::plan_tool::UpdatePlanArgs;
@@ -104,7 +103,6 @@ use codex_protocol::protocol::ModelRequestProgressPhase as CoreModelRequestProgr
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::RealtimeEvent;
 use codex_protocol::protocol::ReviewDecision;
-use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::TokenCountEvent;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
@@ -985,17 +983,6 @@ pub(crate) async fn apply_bespoke_event_handling(
         }
         EventMsg::DynamicToolCallRequest(_)
         | EventMsg::DynamicToolCallResponse(_)
-        | EventMsg::CollabAgentSpawnBegin(_)
-        | EventMsg::CollabAgentSpawnEnd(_)
-        | EventMsg::CollabAgentInteractionBegin(_)
-        | EventMsg::CollabAgentInteractionEnd(_)
-        | EventMsg::CollabWaitingBegin(_)
-        | EventMsg::CollabWaitingEnd(_)
-        | EventMsg::CollabCloseBegin(_)
-        | EventMsg::CollabCloseEnd(_)
-        | EventMsg::CollabResumeBegin(_)
-        | EventMsg::CollabResumeEnd(_)
-        | EventMsg::SubAgentActivity(_)
         | EventMsg::ExecCommandBegin(_)
         | EventMsg::ExecCommandEnd(_)
         | EventMsg::EnteredReviewMode(_)
@@ -1014,7 +1001,9 @@ pub(crate) async fn apply_bespoke_event_handling(
         | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
-        | EventMsg::AgentReasoningSectionBreak(_)) => {
+        | EventMsg::AgentReasoningSectionBreak(_)
+        | EventMsg::SubagentToolCallProgress(_)
+        | EventMsg::SubagentTaskUpdated(_)) => {
             let notification = item_event_to_server_notification(
                 msg,
                 &conversation_id.to_string(),
@@ -1374,19 +1363,11 @@ async fn apply_canonical_item_completed_side_effects(
                 .command_execution_started
                 .remove(&item.id);
         }
-        CoreTurnItem::SubAgentActivity(activity)
-            if activity.kind == SubAgentActivityKind::Interrupted =>
+        CoreTurnItem::SubagentToolCall(item)
+            if item.tool == codex_protocol::items::SubagentToolKind::TaskStop =>
         {
-            remove_missing_thread_watch(
-                thread_manager,
-                thread_watch_manager,
-                activity.agent_thread_id,
-            )
-            .await;
-        }
-        CoreTurnItem::CollabAgentToolCall(item) if item.tool == CoreCollabAgentTool::CloseAgent => {
-            for thread_id in &item.receiver_thread_ids {
-                remove_missing_thread_watch(thread_manager, thread_watch_manager, *thread_id).await;
+            if let Some(agent_id) = item.agent_id {
+                remove_missing_thread_watch(thread_manager, thread_watch_manager, agent_id).await;
             }
         }
         _ => {}

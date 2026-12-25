@@ -1,0 +1,15 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/agents_view_tests.rs
+expression: "render_view(&view, 92)"
+---
+"                                                                                            "
+"  Role: security-reviewer (User TOML role)                                                  "
+"                                                                                            "
+"  Description: Custom TOML security audit role                                              "
+"  Model: gpt-5.4                                                                            "
+"  Tools: All tools except apply_patch                                                       "
+"  Execution: Background by default                                                          "
+"  Isolation: worktree                                                                       "
+"                                                                                            "
+"  ←/Esc back · q close                                                                      "
+"                                                                                            "

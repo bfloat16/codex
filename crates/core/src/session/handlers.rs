@@ -30,7 +30,6 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::GuardianAssessmentEvent;
 use codex_protocol::protocol::GuardianAssessmentStatus;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::RealtimeConversationListVoicesResponseEvent;
 use codex_protocol::protocol::RealtimeVoicesList;
@@ -72,20 +71,6 @@ pub async fn realtime_conversation_list_voices(sess: &Session, sub_id: String) {
         ),
     })
     .await;
-}
-
-/// Queues an inter-agent message, then lets the shared pending-work scheduler
-/// decide whether an idle session should start a regular turn.
-pub async fn inter_agent_communication(
-    sess: &Arc<Session>,
-    sub_id: String,
-    communication: InterAgentCommunication,
-    start_options: codex_protocol::turn_input::TurnStartOptions,
-) {
-    sess.services
-        .agent_control
-        .receive_inter_agent_communication(sess, sub_id, communication, start_options)
-        .await;
 }
 
 pub async fn run_user_shell_command(
@@ -305,6 +290,7 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
         .unified_exec_manager
         .terminate_all_processes()
         .await;
+    sess.services.agent_control.shutdown_all_agents().await;
     sess.input_queue.clear_background_notifications().await;
     sess.stop_mcp_prewarm_worker().await;
     {
@@ -520,14 +506,6 @@ pub(super) async fn submission_loop(
                 } => {
                     let outcome = sess.apply_turn_settings(&turn_id, update).await;
                     let _ = reply.send(outcome);
-                    false
-                }
-                Op::InterAgentCommunication {
-                    communication,
-                    start_options,
-                } => {
-                    inter_agent_communication(&sess, sub.id.clone(), communication, start_options)
-                        .await;
                     false
                 }
                 Op::ExecApproval {

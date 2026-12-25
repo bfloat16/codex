@@ -82,8 +82,6 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
         },
         RolloutItem::SessionMeta(_)
         | RolloutItem::ResponseItem(_)
-        | RolloutItem::InterAgentCommunication(_)
-        | RolloutItem::InterAgentCommunicationMetadata { .. }
         | RolloutItem::Compacted(_)
         | RolloutItem::TurnContext(_)
         | RolloutItem::TokenUsageRecord(_)

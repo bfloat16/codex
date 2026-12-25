@@ -140,9 +140,6 @@ fn startup_waiting_gate_is_only_for_fresh_or_exit_session_selection() {
         App::should_wait_for_initial_session(&SessionSelection::Exit),
         true
     );
-    assert!(!App::should_wait_for_initial_session(
-        &SessionSelection::AgentsOverview
-    ));
     assert_eq!(
         App::should_wait_for_initial_session(&SessionSelection::Resume(
             crate::resume_picker::SessionTarget {
@@ -992,16 +989,6 @@ async fn known_thread_started_preserves_session_without_reading_unmaterialized_r
     };
     assert_eq!(buffered, &notification);
     drop(store);
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: Some("Robie".to_string()),
-            agent_role: Some("explorer".to_string()),
-            agent_path: None,
-            is_running: false,
-            is_closed: false,
-        })
-    );
 }
 
 #[tokio::test]
@@ -1205,7 +1192,6 @@ async fn owned_subagent_approval_before_thread_started_is_preserved() -> Result<
             RolloutSessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id,
                 depth: 1,
-                agent_path: None,
                 agent_nickname: None,
                 agent_role: None,
             }),
@@ -1298,14 +1284,7 @@ fn stale_startup_thread_started_removes_local_routing_state() -> Result<()> {
                 stale_thread_id,
                 ThreadEventChannel::new(THREAD_EVENT_CHANNEL_CAPACITY),
             );
-            app.agent_navigation.upsert(
-                stale_thread_id,
-                /*agent_nickname*/ None,
-                /*agent_role*/ None,
-                /*is_closed*/ false,
-            );
             assert!(app.thread_event_channels.contains_key(&stale_thread_id));
-            assert!(app.agent_navigation.get(&stale_thread_id).is_some());
 
             app.handle_startup_thread_started(
                 &mut app_server,
@@ -1319,7 +1298,6 @@ fn stale_startup_thread_started_removes_local_routing_state() -> Result<()> {
             .await?;
 
             assert!(!app.thread_event_channels.contains_key(&stale_thread_id));
-            assert_eq!(app.agent_navigation.get(&stale_thread_id), None);
             assert_eq!(app.active_thread_id, Some(primary_thread_id));
             Ok(())
         })

@@ -34,20 +34,24 @@ pub(crate) fn is_background_tasks_disabled() -> bool {
         })
 }
 
-/// Runtime background-terminal presentation state surfaced in the composer footer.
+/// Runtime background-task presentation state surfaced in the composer footer.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct BackgroundTasksFooterState {
     /// Live background unified_exec terminals (excluding foreground commands
     /// still blocking the active tool call).
     pub(crate) background_terminal_count: usize,
-    /// True when at least one foreground unified_exec command is currently
-    /// blocking and can be moved to the background with `Ctrl+B`.
+    /// Live background subagents running in this session.
+    pub(crate) background_agent_count: usize,
+    /// True when at least one foreground unified_exec command or foreground
+    /// subagent is currently blocking and can be moved to the background with `Ctrl+B`.
     pub(crate) can_background_foreground: bool,
 }
 
 impl BackgroundTasksFooterState {
     pub(crate) fn is_empty(self) -> bool {
-        self.background_terminal_count == 0 && !self.can_background_foreground
+        self.background_terminal_count == 0
+            && self.background_agent_count == 0
+            && !self.can_background_foreground
     }
 }
 
@@ -236,7 +240,7 @@ fn try_fit_action_row(
     let badge = effective_badge(props, params.collaboration_mode_indicator);
     let bg = props.background_tasks;
     let primary_item_count = usize::from(badge.is_some())
-        + usize::from(bg.background_terminal_count > 0)
+        + usize::from(bg.background_terminal_count > 0 || bg.background_agent_count > 0)
         + usize::from(bg.can_background_foreground);
 
     // Mirror Claude Code: hide the `(shift+tab to cycle)` parenthetical once
@@ -325,20 +329,49 @@ fn render_action_row_candidate(
         ]);
     }
 
-    if props.background_tasks.background_terminal_count > 0 {
-        let count = props.background_tasks.background_terminal_count;
-        let label = if count == 1 {
-            "1 background terminal".to_string()
-        } else {
-            format!("{count} background terminals")
-        };
-        segments.push(vec![Span::from(label).cyan()]);
-        if options.show_ps_hint {
-            segments.push(vec!["/ps".dim()]);
+    let term_count = props.background_tasks.background_terminal_count;
+    let agent_count = props.background_tasks.background_agent_count;
+    match (term_count, agent_count) {
+        (t, a) if t > 0 && a > 0 => {
+            let total = t + a;
+            let term_noun = if t == 1 { "shell" } else { "shells" };
+            let agent_noun = if a == 1 { "agent" } else { "agents" };
+            segments.push(vec![
+                Span::from(format!(
+                    "{total} background tasks ({t} {term_noun}, {a} {agent_noun})"
+                ))
+                .cyan(),
+            ]);
+            if options.show_ps_hint {
+                segments.push(vec!["/agents · /ps".dim()]);
+            }
         }
-        if options.show_stop_hint && !props.is_task_running {
-            segments.push(vec![key_hint::plain(KeyCode::Esc).into(), " to stop".dim()]);
+        (0, a) if a > 0 => {
+            let label = if a == 1 {
+                "1 local agent".to_string()
+            } else {
+                format!("{a} local agents")
+            };
+            segments.push(vec![Span::from(label).cyan()]);
+            if options.show_ps_hint {
+                segments.push(vec!["/agents".dim()]);
+            }
         }
+        (t, 0) if t > 0 => {
+            let label = if t == 1 {
+                "1 background terminal".to_string()
+            } else {
+                format!("{t} background terminals")
+            };
+            segments.push(vec![Span::from(label).cyan()]);
+            if options.show_ps_hint {
+                segments.push(vec!["/ps".dim()]);
+            }
+            if options.show_stop_hint && !props.is_task_running {
+                segments.push(vec![key_hint::plain(KeyCode::Esc).into(), " to stop".dim()]);
+            }
+        }
+        _ => {}
     }
 
     match options.queue_mode {

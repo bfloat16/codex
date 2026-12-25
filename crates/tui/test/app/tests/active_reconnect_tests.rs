@@ -194,8 +194,6 @@ async fn reconnect_restores_history_permissions_and_keeps_old_input_paused() -> 
                     .recovered_queue
             );
         }
-        let stale_picker_refresh = app.agent_navigation.begin_picker_refresh(id).unwrap();
-        app.last_subagent_backfill_attempt = Some(id);
         app.rate_limit_refresh_state
             .start(
                 RateLimitRefreshOrigin::Recovery,
@@ -230,7 +228,6 @@ async fn reconnect_restores_history_permissions_and_keeps_old_input_paused() -> 
         assert!(app.pending_server_profiles.is_empty());
         assert!(!app.reconnect.offline);
         assert!(!app.thread_unavailable(id));
-        assert_eq!(app.last_subagent_backfill_attempt, None);
         assert!(
             app.rate_limit_refresh_state
                 .start(
@@ -238,11 +235,6 @@ async fn reconnect_restores_history_permissions_and_keeps_old_input_paused() -> 
                     &mut app.rate_limit_hard_stop_generation
                 )
                 .is_some()
-        );
-        assert!(app.agent_navigation.begin_picker_refresh(id).is_some());
-        assert!(
-            !app.agent_navigation
-                .finish_picker_refresh(id, stale_picker_refresh)
         );
         let mut deferred = Vec::new();
         tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
@@ -367,10 +359,6 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
             .set_session(session.clone(), Vec::new());
         if id == primary {
             app.primary_session_configured = Some(session);
-            app.upsert_agent_picker_thread(
-                id, /*agent_nickname*/ None, /*agent_role*/ None,
-                /*is_closed*/ false,
-            );
         } else {
             app.chat_widget.handle_thread_session(session);
         }

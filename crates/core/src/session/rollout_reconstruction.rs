@@ -212,17 +212,6 @@ impl Session {
                         truncation_policy,
                     );
                 }
-                RolloutItem::InterAgentCommunication(communication) => {
-                    next_turn_is_first = false;
-                    segment_gate.has_user_turn = true;
-                    segment_gate.try_commit(&mut history, &mut previous_turn_settings);
-                    if let Some(meta) = replay_turns.last_mut() {
-                        meta.has_user = true;
-                    }
-                    checkpoints.mark_last_as_user_turn();
-                    let response_item = communication.to_model_input_item();
-                    history.record_items(std::iter::once(&response_item), truncation_policy);
-                }
                 RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
                     if !in_explicit_turn {
                         let synthetic_id = format!("rollout-{item_index}");
@@ -435,8 +424,7 @@ impl Session {
                 RolloutItem::SessionMeta(_)
                 | RolloutItem::EventMsg(_)
                 | RolloutItem::RealtimeItem(_)
-                | RolloutItem::SecurityRiskScore(_)
-                | RolloutItem::InterAgentCommunicationMetadata { .. } => {}
+                | RolloutItem::SecurityRiskScore(_) => {}
             }
         }
 

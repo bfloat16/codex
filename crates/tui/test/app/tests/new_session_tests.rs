@@ -115,7 +115,7 @@ async fn replacement_uses_server_defaults_and_preserves_explicit_launch_settings
             › Ask Codex to do anything
 
               server-model high · <PROJECT>
-              Read Only
+              Read Only · ← for agents
             ");
         }
         server.shutdown().await?;

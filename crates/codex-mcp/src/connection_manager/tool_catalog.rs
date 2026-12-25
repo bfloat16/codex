@@ -246,56 +246,124 @@ impl McpConnectionSet {
             (server_name, view, None)
         }))
         .await;
-        let server_results = join_all(server_snapshots.into_iter().map(|(server_name, view, cached_tools)| async move {
-            let (client, server_tools) = if !view
-                .connection
-                .client
-                .startup_complete
-                .load(Ordering::Acquire)
-            {
-                (None, view.connection.client.cached_tools_or(cached_tools)?)
-            } else {
-                view.connection.client.reconnect_failed_startup().await;
-                let Ok(mut client) = view.connection.client().await else {
-                    trace!(server_name = %server_name, "omitting MCP server without an exact ready client");
-                    return None;
-                };
-                client.tool_timeout = view.tool_timeout;
-                let (revision, server_tools) = client
-                    .tool_catalog
-                    .read(|catalog| (catalog.revision, catalog.tools.clone()))
-                    .await;
-                (Some((Arc::new(client), revision)), server_tools)
-            };
-            let server_tools = filter_tools(server_tools, &view.tool_filter);
-            let server_tools = if server_name == CODEX_APPS_MCP_SERVER_NAME {
-                prepare_codex_apps_tools_for_model(server_tools, &self.tool_plugin_provenance)
-            } else {
-                crate::rmcp_client::prepare_regular_mcp_tools_for_model(
-                    server_tools,
-                    &self.tool_plugin_provenance,
-                )
-            };
-            let server_tools = server_tools
-                .into_iter()
-                .map(|mut tool| {
-                    if client.is_none()
-                        && let Some(annotations) = tool.tool.annotations.as_mut()
+        enum ServerCaptureOutcome {
+            Tools {
+                server_name: String,
+                client: Option<(Arc<ManagedClient>, u64)>,
+                tools: Vec<ToolInfo>,
+            },
+            Connecting(String),
+            AuthRequired(String),
+            Omitted,
+        }
+
+        let config_for_pass = Arc::clone(&config);
+        let server_results = join_all(server_snapshots.into_iter().map(|(server_name, view, cached_tools)| {
+            let config = Arc::clone(&config_for_pass);
+            async move {
+                if config.permission_profile_for_server(server_name).is_none() {
+                    return ServerCaptureOutcome::Omitted;
+                }
+                let (client, server_tools) = if !view
+                    .connection
+                    .client
+                    .startup_complete
+                    .load(Ordering::Acquire)
+                {
+                    if let Some(tools) = view.connection.client.cached_tools_or(cached_tools) {
+                        (None, tools)
+                    } else if !view.connection.startup_is_dormant()
+                        && view.connection.client.connection_status().await
+                            == codex_protocol::mcp::McpServerConnectionStatus::Starting
                     {
-                        annotations.read_only_hint = None;
+                        return ServerCaptureOutcome::Connecting(server_name.clone());
+                    } else {
+                        return ServerCaptureOutcome::Omitted;
                     }
-                    Self::with_server_metadata(tool, &view.metadata)
-                })
-                .collect::<Vec<_>>();
-            Some((server_name.clone(), client, server_tools))
+                } else {
+                    view.connection.client.reconnect_failed_startup().await;
+                    let Ok(mut client) = view.connection.client().await else {
+                        trace!(server_name = %server_name, "omitting MCP server without an exact ready client");
+                        return match view.connection.client.connection_status().await {
+                            codex_protocol::mcp::McpServerConnectionStatus::Starting => {
+                                ServerCaptureOutcome::Connecting(server_name.clone())
+                            }
+                            codex_protocol::mcp::McpServerConnectionStatus::AuthenticationRequired => {
+                                ServerCaptureOutcome::AuthRequired(server_name.clone())
+                            }
+                            _ => ServerCaptureOutcome::Omitted,
+                        };
+                    };
+                    client.tool_timeout = view.tool_timeout;
+                    let (revision, server_tools) = client
+                        .tool_catalog
+                        .read(|catalog| (catalog.revision, catalog.tools.clone()))
+                        .await;
+                    (Some((Arc::new(client), revision)), server_tools)
+                };
+                let server_tools = filter_tools(server_tools, &view.tool_filter);
+                let server_tools = if server_name == CODEX_APPS_MCP_SERVER_NAME {
+                    prepare_codex_apps_tools_for_model(server_tools, &self.tool_plugin_provenance)
+                } else {
+                    crate::rmcp_client::prepare_regular_mcp_tools_for_model(
+                        server_tools,
+                        &self.tool_plugin_provenance,
+                    )
+                };
+                let server_tools = server_tools
+                    .into_iter()
+                    .map(|mut tool| {
+                        if client.is_none()
+                            && let Some(annotations) = tool.tool.annotations.as_mut()
+                        {
+                            annotations.read_only_hint = None;
+                        }
+                        Self::with_server_metadata(tool, &view.metadata)
+                    })
+                    .collect::<Vec<_>>();
+                ServerCaptureOutcome::Tools {
+                    server_name: server_name.clone(),
+                    client,
+                    tools: server_tools,
+                }
+            }
         }))
         .await;
-        for (server_name, client, server_tools) in server_results.into_iter().flatten() {
-            if let Some((client, revision)) = client {
-                clients.insert(server_name, (client, revision));
+        let mut server_instructions = std::collections::BTreeMap::new();
+        let mut connecting_servers = Vec::new();
+        let mut auth_required_servers = Vec::new();
+        for outcome in server_results {
+            match outcome {
+                ServerCaptureOutcome::Tools {
+                    server_name,
+                    client,
+                    tools: server_tools,
+                } => {
+                    if let Some((client, revision)) = client {
+                        if let Some(instructions) = client
+                            .server_instructions
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                        {
+                            server_instructions
+                                .insert(server_name.clone(), instructions.to_string());
+                        }
+                        clients.insert(server_name, (client, revision));
+                    }
+                    listed_tools.extend(server_tools);
+                }
+                ServerCaptureOutcome::Connecting(server_name) => {
+                    connecting_servers.push(server_name);
+                }
+                ServerCaptureOutcome::AuthRequired(server_name) => {
+                    auth_required_servers.push(server_name);
+                }
+                ServerCaptureOutcome::Omitted => {}
             }
-            listed_tools.extend(server_tools);
         }
+        connecting_servers.sort();
+        auth_required_servers.sort();
         let listed_tools = normalize_tools_for_model_with_prefix(
             listed_tools,
             self.prefix_mcp_tool_names,
@@ -349,6 +417,11 @@ impl McpConnectionSet {
             tools,
             calls,
         )
+        .with_state(crate::binding::McpBindingState {
+            server_instructions,
+            connecting_servers,
+            auth_required_servers,
+        })
     }
 
     fn prepare_call(

@@ -26,12 +26,6 @@ async fn subagent_mcp_startup_settles_while_cached_servers_remain_deferred() {
     let root_thread_id = ThreadId::new();
     let subagent_thread_id = ThreadId::new();
     app.primary_thread_id = Some(root_thread_id);
-    app.upsert_agent_picker_thread(
-        subagent_thread_id,
-        /*agent_nickname*/ None,
-        /*agent_role*/ None,
-        /*is_closed*/ false,
-    );
     app.ensure_thread_channel(subagent_thread_id);
     app.activate_thread_channel(subagent_thread_id).await;
     app.replay_thread_snapshot(
@@ -48,7 +42,7 @@ async fn subagent_mcp_startup_settles_while_cached_servers_remain_deferred() {
     );
 
     let mut visible_startup_states = Vec::new();
-    for (name, status, task_running) in [
+    for (name, status, mcp_startup_active) in [
         ("eager", McpServerStartupState::Starting, true),
         ("eager", McpServerStartupState::Ready, false),
         ("deferred", McpServerStartupState::Starting, true),
@@ -75,7 +69,11 @@ async fn subagent_mcp_startup_settles_while_cached_servers_remain_deferred() {
             .expect("MCP startup update should reach the active subagent");
         app.handle_thread_event_now(event);
 
-        assert_eq!(app.chat_widget.is_task_running_for_test(), task_running);
+        assert!(!app.chat_widget.is_task_running_for_test());
+        assert_eq!(
+            app.chat_widget.is_mcp_startup_active_for_test(),
+            mcp_startup_active
+        );
         let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
         let visible_status = rendered
             .lines()
@@ -100,7 +98,7 @@ async fn resumed_subagent_mcp_startup_settles_while_cached_servers_remain_deferr
     let subagent_thread_id = ThreadId::new();
     app.primary_thread_id = Some(subagent_thread_id);
     app.active_thread_id = Some(subagent_thread_id);
-    app.agent_navigation.mark_parent_owned(subagent_thread_id);
+    app.mark_primary_thread_parent_owned(subagent_thread_id);
     app.refresh_mcp_startup_expected_servers_from_config();
 
     for status in [
@@ -120,6 +118,7 @@ async fn resumed_subagent_mcp_startup_settles_while_cached_servers_remain_deferr
     }
 
     assert!(!app.chat_widget.is_task_running_for_test());
+    assert!(!app.chat_widget.is_mcp_startup_active_for_test());
 }
 
 #[tokio::test]
@@ -150,5 +149,40 @@ async fn side_conversations_wait_for_every_configured_mcp_server() {
         );
     }
 
-    assert!(app.chat_widget.is_task_running_for_test());
+    assert!(!app.chat_widget.is_task_running_for_test());
+    assert!(app.chat_widget.is_mcp_startup_active_for_test());
+}
+
+#[tokio::test]
+async fn esc_during_mcp_startup_does_not_interrupt_or_cancel_mcp() {
+    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
+    configure_mcp_servers(&mut app);
+    let thread_id = ThreadId::new();
+    app.primary_thread_id = Some(thread_id);
+    app.active_thread_id = Some(thread_id);
+    app.refresh_mcp_startup_expected_servers_from_config();
+
+    app.chat_widget.handle_server_notification(
+        ServerNotification::McpServerStatusUpdated(McpServerStatusUpdatedNotification {
+            thread_id: Some(thread_id.to_string()),
+            name: "eager".to_string(),
+            status: McpServerStartupState::Starting,
+            error: None,
+            failure_reason: None,
+        }),
+        /*replay_kind*/ None,
+    );
+
+    assert!(app.chat_widget.is_mcp_startup_active_for_test());
+    assert!(!app.chat_widget.is_task_running_for_test());
+
+    app.chat_widget
+        .handle_key_event(KeyEvent::from(KeyCode::Esc));
+
+    while let Ok(event) = app_event_rx.try_recv() {
+        assert!(
+            !matches!(event, AppEvent::CodexOp(AppCommand::Interrupt)),
+            "pressing Esc during background MCP startup must never emit Interrupt"
+        );
+    }
 }

@@ -658,22 +658,26 @@ pub struct GoalsToml {
     pub max_goal_token_budget: Option<NonZeroU64>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentIsolationMode {
+    Worktree,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct AgentsToml {
-    /// Whether multi-agent tools are enabled. Defaults to true.
-    /// An enabled `features.multi_agent_v2` setting takes precedence.
+    /// Whether subagent tools (`agent`, `send_message`, `task_stop`) are enabled. Defaults to true.
     pub enabled: Option<bool>,
-    /// Maximum number of spawned agent threads that can be open concurrently per session.
-    /// When unset, the selected multi-agent backend uses its default.
+    /// Maximum number of spawned subagents that can run concurrently per session.
     #[serde(alias = "max_threads")]
     #[schemars(range(min = 1))]
     pub max_concurrent_threads_per_session: Option<usize>,
-    /// Maximum nesting depth for V1 agent threads. Ignored by V2.
+    /// Maximum nesting depth for spawned subagents (default: 1).
     pub max_depth: Option<i32>,
-    /// Default model for spawned subagents when the spawn call does not select one.
+    /// Default model for spawned subagents when the `agent` call does not select one.
     pub default_subagent_model: Option<String>,
-    /// Default reasoning effort for spawned subagents when the spawn call does not select one.
+    /// Default reasoning effort for spawned subagents when the `agent` call does not select one.
     pub default_subagent_reasoning_effort: Option<ReasoningEffort>,
     /// Removed agent-job setting retained as a no-op for compatibility.
     #[schemars(skip)]
@@ -689,7 +693,6 @@ pub struct AgentsToml {
     /// [agents.researcher]
     /// description = "Research-focused role."
     /// config_file = "./agents/researcher.toml"
-    /// nickname_candidates = ["Herodotus", "Ibn Battuta"]
     /// ```
     #[serde(default, flatten)]
     pub roles: BTreeMap<String, AgentRoleToml>,
@@ -698,7 +701,7 @@ pub struct AgentsToml {
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct AgentRoleToml {
-    /// Human-facing role documentation used in spawn tool guidance.
+    /// Human-facing role documentation used in `agent` tool guidance.
     /// Required unless supplied by the referenced agent role file.
     pub description: Option<String>,
 
@@ -706,8 +709,24 @@ pub struct AgentRoleToml {
     /// Relative paths are resolved relative to the `config.toml` that defines them.
     pub config_file: Option<AbsolutePathBuf>,
 
-    /// Candidate nicknames for agents spawned with this role.
+    /// Optional candidate display names for agents spawned with this role.
     pub nickname_candidates: Option<Vec<String>>,
+
+    /// Optional allowlist of tool names available to this role (`["*"]` means all tools).
+    pub tools: Option<Vec<String>>,
+
+    /// Optional denylist of tool names removed from this role.
+    pub disallowed_tools: Option<Vec<String>>,
+
+    /// Always launch this role in the background when spawned.
+    pub background: Option<bool>,
+
+    /// Optional execution isolation mode (for example `"worktree"`).
+    pub isolation: Option<AgentIsolationMode>,
+
+    /// Optional maximum number of agentic turns before stopping.
+    #[schemars(range(min = 1))]
+    pub max_turns: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]

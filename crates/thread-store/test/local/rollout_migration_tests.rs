@@ -10,7 +10,6 @@ use codex_app_server_protocol::build_turns_from_rollout_items;
 use codex_extension_items::ExtensionItem;
 use codex_extension_items::image_generation::ImageGenerationFailure;
 use codex_extension_items::image_generation::ImageGenerationItem;
-use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary;
@@ -26,7 +25,6 @@ use codex_protocol::protocol::AgentMessageEvent;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ImageGenerationEndEvent;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::SessionMeta;
@@ -712,25 +710,6 @@ async fn migration_rolls_back_response_and_inter_agent_user_boundaries() {
             user_message("replacement question"),
         ],
     );
-    let communication_thread_id = ThreadId::new();
-    let communication_path = write_rollout(
-        home.path(),
-        communication_thread_id,
-        SessionSource::Cli,
-        vec![
-            RolloutItem::InterAgentCommunication(InterAgentCommunication::new(
-                AgentPath::root(),
-                AgentPath::root().join("worker").expect("worker path"),
-                Vec::new(),
-                "remove communication boundary".to_string(),
-                /*trigger_turn*/ true,
-            )),
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
-                num_turns: 1,
-            })),
-            user_message("replacement question"),
-        ],
-    );
     let contextual_thread_id = ThreadId::new();
     let contextual_path = write_rollout(
         home.path(),
@@ -768,11 +747,6 @@ async fn migration_rolls_back_response_and_inter_agent_user_boundaries() {
         !read_rollout(&response_path)
             .iter()
             .any(|line| matches!(line.item, RolloutItem::ResponseItem(_)))
-    );
-    assert!(
-        !read_rollout(&communication_path)
-            .iter()
-            .any(|line| matches!(line.item, RolloutItem::InterAgentCommunication(_)))
     );
     assert_eq!(
         read_rollout(&contextual_path)
@@ -1007,46 +981,6 @@ async fn migration_keeps_late_completions_for_surviving_turns_across_rollback() 
             );
         }
     }
-}
-
-#[tokio::test]
-async fn migration_rolls_back_inter_agent_metadata_with_its_delivery() {
-    let home = TempDir::new().expect("create Codex home");
-    let thread_id = ThreadId::new();
-    let delivery = InterAgentCommunication::new(
-        AgentPath::root(),
-        AgentPath::root().join("worker").expect("worker path"),
-        Vec::new(),
-        "remove delivery".to_string(),
-        /*trigger_turn*/ true,
-    );
-    let path = write_rollout(
-        home.path(),
-        thread_id,
-        SessionSource::Cli,
-        vec![
-            RolloutItem::InterAgentCommunicationMetadata { trigger_turn: true },
-            rollout_response_item(delivery.to_model_input_item()),
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
-                num_turns: 1,
-            })),
-            user_message("replacement question"),
-        ],
-    );
-    let store = indexed_store(home.path()).await;
-
-    store
-        .migrate_rollouts(apply_options())
-        .await
-        .expect("migrate rolled-back inter-agent delivery");
-
-    assert!(!read_rollout(&path).iter().any(|line| match &line.item {
-        RolloutItem::InterAgentCommunicationMetadata { .. } => true,
-        RolloutItem::ResponseItem(response_item) => {
-            matches!(&response_item.item, ResponseItem::AgentMessage { .. })
-        }
-        _ => false,
-    }));
 }
 
 #[tokio::test]
@@ -1748,8 +1682,6 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
                 comp_hash: None,
                 personality: None,
                 collaboration_mode: None,
-                multi_agent_version: None,
-                multi_agent_mode: None,
                 realtime_active: None,
                 cyber_access_program: None,
                 effort: None,

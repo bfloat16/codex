@@ -1,7 +1,5 @@
 //! App-level orchestration tests for the TUI.
 
-#[path = "tests/background_task_defaults_tests.rs"]
-mod background_task_defaults_tests;
 #[path = "tests/disconnect_tests.rs"]
 mod disconnect;
 #[path = "tests/interrupt_race_tests.rs"]
@@ -51,8 +49,6 @@ use crate::history_cell::HistoryCell;
 use crate::history_cell::PlainHistoryCell;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::new_session_info;
-use crate::multi_agents::AgentPickerThreadEntry;
-use crate::multi_agents::SubAgentActivityDisplay;
 use assert_matches::assert_matches;
 
 use crate::app_command::AppCommand as Op;
@@ -87,7 +83,6 @@ use codex_app_server_protocol::RequestId as AppServerRequestId;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::Thread;
-use codex_app_server_protocol::ThreadArchivedNotification;
 use codex_app_server_protocol::ThreadClosedNotification;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadSettings;
@@ -124,8 +119,6 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::MAX_THREAD_GOAL_OBJECTIVE_CHARS;
-use codex_protocol::protocol::MultiAgentVersion;
-use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionSource as RolloutSessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TurnCompleteEvent;
@@ -452,9 +445,6 @@ async fn enqueue_primary_thread_session_replays_buffered_approval_after_attach()
             .note_server_request(&approval_request),
         None
     );
-    app.agents_overview
-        .dispatched_requests
-        .insert(thread_id, vec![approval_request.clone()]);
     app.enqueue_primary_thread_request(approval_request.clone())
         .await?;
     let (mut app_server, requests, proxy) = session_lifecycle_requests::start_recording_app_server(
@@ -475,7 +465,6 @@ async fn enqueue_primary_thread_session_replays_buffered_approval_after_attach()
         )),
     )
     .await;
-    assert_eq!(app.agents_overview.dispatched_requests[&thread_id].len(), 1);
     app.enqueue_primary_thread_session(
         test_thread_session(thread_id, test_path_buf("/tmp/project")),
         Vec::new(),
@@ -1790,671 +1779,6 @@ async fn replayed_interrupted_turn_restores_queued_input_to_composer() {
     );
 }
 
-#[tokio::test]
-async fn collab_receiver_notification_caches_thread_without_app_server_read() {
-    let mut app = make_test_app().await;
-    let receiver_thread_id =
-        ThreadId::from_string("00000000-0000-0000-0000-000000000123").expect("valid thread id");
-
-    app.handle_thread_event_now(ThreadBufferedEvent::Notification(Box::new(
-        ServerNotification::ItemStarted(ItemStartedNotification {
-            thread_id: ThreadId::new().to_string(),
-            turn_id: "turn-1".to_string(),
-            started_at_ms: 0,
-            item: ThreadItem::CollabAgentToolCall {
-                id: "wait-1".to_string(),
-                tool: codex_app_server_protocol::CollabAgentTool::Wait,
-                status: codex_app_server_protocol::CollabAgentToolCallStatus::InProgress,
-                sender_thread_id: ThreadId::new().to_string(),
-                receiver_thread_ids: vec![receiver_thread_id.to_string()],
-                prompt: None,
-                model: None,
-                reasoning_effort: None,
-                agents_states: HashMap::new(),
-            },
-        }),
-    )));
-
-    assert_eq!(
-        app.agent_navigation.get(&receiver_thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: None,
-            agent_role: None,
-            agent_path: None,
-            is_running: false,
-            is_closed: false,
-        })
-    );
-}
-
-#[tokio::test]
-async fn collab_receiver_notification_does_not_cache_not_found_thread() {
-    let mut app = make_test_app().await;
-    let receiver_thread_id =
-        ThreadId::from_string("00000000-0000-0000-0000-000000000124").expect("valid thread id");
-
-    app.handle_thread_event_now(ThreadBufferedEvent::Notification(Box::new(
-        ServerNotification::ItemCompleted(codex_app_server_protocol::ItemCompletedNotification {
-            thread_id: ThreadId::new().to_string(),
-            turn_id: "turn-1".to_string(),
-            completed_at_ms: 0,
-            item: ThreadItem::CollabAgentToolCall {
-                id: "send-1".to_string(),
-                tool: codex_app_server_protocol::CollabAgentTool::SendInput,
-                status: codex_app_server_protocol::CollabAgentToolCallStatus::Failed,
-                sender_thread_id: ThreadId::new().to_string(),
-                receiver_thread_ids: vec![receiver_thread_id.to_string()],
-                prompt: Some("hello".to_string()),
-                model: None,
-                reasoning_effort: None,
-                agents_states: HashMap::from([(
-                    receiver_thread_id.to_string(),
-                    codex_app_server_protocol::CollabAgentState {
-                        status: codex_app_server_protocol::CollabAgentStatus::NotFound,
-                        message: None,
-                    },
-                )]),
-            },
-        }),
-    )));
-
-    assert_eq!(app.agent_navigation.get(&receiver_thread_id), None);
-}
-
-#[tokio::test]
-async fn archived_untracked_threads_do_not_appear_in_agent_picker() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await?;
-    let primary_thread_id = ThreadId::new();
-    app.enqueue_primary_thread_session(
-        test_thread_session(primary_thread_id, test_path_buf("/tmp/project")),
-        Vec::new(),
-    )
-    .await?;
-
-    let archived_thread_id = ThreadId::new();
-    app.handle_app_server_event(
-        &app_server,
-        codex_app_server_client::AppServerEvent::ServerNotification(Box::new(
-            ServerNotification::ThreadArchived(ThreadArchivedNotification {
-                thread_id: archived_thread_id.to_string(),
-            }),
-        )),
-    )
-    .await;
-
-    assert!(!app.thread_event_channels.contains_key(&archived_thread_id));
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(
-        app.agent_navigation.ordered_thread_ids(),
-        vec![primary_thread_id]
-    );
-    assert_eq!(app.active_thread_id, Some(primary_thread_id));
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_keeps_missing_threads_for_replay() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(app.thread_event_channels.contains_key(&thread_id), true);
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: None,
-            agent_role: None,
-            agent_path: None,
-            is_running: false,
-            is_closed: true,
-        })
-    );
-    assert_eq!(app.agent_navigation.ordered_thread_ids(), vec![thread_id]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ true,
-    );
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(app.thread_event_channels.contains_key(&thread_id), true);
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: Some("Robie".to_string()),
-            agent_role: Some("explorer".to_string()),
-            agent_path: None,
-            is_running: false,
-            is_closed: true,
-        })
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_preserves_running_hints_until_observed_completion() -> Result<()> {
-    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 4));
-    app.agent_navigation
-        .record_sub_agent_activity(SubAgentActivityDisplay {
-            thread_id,
-            agent_path: "/root/child".to_string(),
-            is_running_hint: true,
-        });
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    let mut expected_entry = AgentPickerThreadEntry {
-        agent_nickname: None,
-        agent_role: None,
-        agent_path: Some("/root/child".to_string()),
-        is_running: true,
-        is_closed: false,
-    };
-    assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
-    let status = loop {
-        let event = app_event_rx.try_recv().expect("agent status history cell");
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
-            if rendered.contains("/subagents") {
-                break rendered;
-            }
-        }
-    };
-    assert_snapshot!(status, @r###"
-    /subagents
-    Sub-agents running
-
-      • `/root/child`
-        No recent activity yet.
-    "###);
-
-    app.enqueue_thread_notification(
-        thread_id,
-        turn_completed_notification(thread_id, "turn-older", TurnStatus::Completed),
-    )
-    .await?;
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
-    app.enqueue_thread_notification(thread_id, turn_started_notification(thread_id, "turn-1"))
-        .await?;
-    app.enqueue_thread_notification(
-        thread_id,
-        turn_completed_notification(thread_id, "turn-1", TurnStatus::Completed),
-    )
-    .await?;
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    expected_entry.is_running = false;
-    assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
-    app.agent_navigation
-        .record_sub_agent_activity(SubAgentActivityDisplay {
-            thread_id,
-            agent_path: "/root/child".to_string(),
-            is_running_hint: true,
-        });
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    expected_entry.is_running = false;
-    assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
-    app.enqueue_thread_notification(thread_id, turn_started_notification(thread_id, "turn-2"))
-        .await?;
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    expected_entry.is_running = true;
-    assert_eq!(app.agent_navigation.get(&thread_id), Some(&expected_entry));
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_clears_running_hint_from_completed_snapshot() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.thread_event_channels.insert(
-        thread_id,
-        ThreadEventChannel::new_with_session(
-            THREAD_EVENT_CHANNEL_CAPACITY,
-            test_thread_session(thread_id, test_path_buf("/tmp/project")),
-            vec![test_turn("turn-1", TurnStatus::Completed, Vec::new())],
-        ),
-    );
-    app.agent_navigation
-        .record_sub_agent_activity(SubAgentActivityDisplay {
-            thread_id,
-            agent_path: "/root/child".to_string(),
-            is_running_hint: true,
-        });
-    assert!(!app.agent_navigation.is_parent_owned(thread_id));
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: None,
-            agent_role: None,
-            agent_path: Some("/root/child".to_string()),
-            is_running: false,
-            is_closed: false,
-        })
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_selects_path_backed_agent() -> Result<()> {
-    let (mut app, mut app_event_rx, _op_rx) = Box::pin(make_test_app_with_channels()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id =
-        ThreadId::from_string("00000000-0000-0000-0000-000000000123").expect("valid thread id");
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-    app.agent_navigation
-        .record_sub_agent_activity(SubAgentActivityDisplay {
-            thread_id,
-            agent_path: "/root/worker".to_string(),
-            is_running_hint: true,
-        });
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_app_snapshot!(
-        "path_backed_agent_picker",
-        render_bottom_popup(&app.chat_widget, /*width*/ 80)
-    );
-    while app_event_rx.try_recv().is_ok() {}
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert_matches!(
-        app_event_rx.try_recv(),
-        Ok(AppEvent::SelectAgentThread(selected_thread_id)) if selected_thread_id == thread_id
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_refreshes_replay_only_path_backed_liveness() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    let mut channel = ThreadEventChannel::new(/*capacity*/ 4);
-    channel.mark_replay_only();
-    {
-        let mut store = channel.store.lock().await;
-        store.push_notification(turn_started_notification(thread_id, "turn-1"));
-    }
-    app.thread_event_channels.insert(thread_id, channel);
-    app.agent_navigation
-        .record_sub_agent_activity(SubAgentActivityDisplay {
-            thread_id,
-            agent_path: "/root/child".to_string(),
-            is_running_hint: true,
-        });
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: None,
-            agent_role: None,
-            agent_path: Some("/root/child".to_string()),
-            is_running: false,
-            is_closed: true,
-        })
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_prunes_terminal_metadata_only_threads() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Ghost".to_string()),
-        Some("worker".to_string()),
-        /*is_closed*/ false,
-    );
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(app.agent_navigation.get(&thread_id), None);
-    assert!(app.agent_navigation.is_empty());
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_marks_terminal_read_errors_closed() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ false,
-    );
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-    assert_eq!(
-        app.agent_navigation.get(&thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: Some("Robie".to_string()),
-            agent_role: Some("explorer".to_string()),
-            agent_path: None,
-            is_running: false,
-            is_closed: true,
-        })
-    );
-    Ok(())
-}
-
-#[test]
-fn open_agent_picker_marks_loaded_threads_open() -> Result<()> {
-    const WORKER_THREADS: usize = 1;
-    const TEST_STACK_SIZE_BYTES: usize = 8 * 1024 * 1024;
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(WORKER_THREADS)
-        .thread_stack_size(TEST_STACK_SIZE_BYTES)
-        .enable_all()
-        .build()?;
-
-    runtime.block_on(async {
-        let mut app = Box::pin(make_test_app()).await;
-        let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-            app.chat_widget.config_ref(),
-        ))
-        .await
-        .expect("embedded app server");
-        let started = app_server
-            .start_thread(app.chat_widget.config_ref())
-            .await?;
-        let thread_id = started.session.thread_id;
-        app.thread_event_channels
-            .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-
-        Box::pin(app.open_agent_picker(&mut app_server)).await;
-
-        assert_eq!(
-            app.agent_navigation.get(&thread_id),
-            Some(&AgentPickerThreadEntry {
-                agent_nickname: None,
-                agent_role: None,
-                agent_path: None,
-                is_running: false,
-                is_closed: false,
-            })
-        );
-        Ok(())
-    })
-}
-
-#[test]
-fn selected_and_resumed_threads_use_server_capability_for_v1_and_v2_children() -> Result<()> {
-    const WORKER_THREADS: usize = 1;
-    const TEST_STACK_SIZE_BYTES: usize = 8 * 1024 * 1024;
-
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(WORKER_THREADS)
-        .thread_stack_size(TEST_STACK_SIZE_BYTES)
-        .enable_all()
-        .build()?;
-
-    runtime.block_on(async {
-        let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
-        let root_thread_id = ThreadId::new();
-        let rollout_dir = app
-            .config
-            .codex_home
-            .join("sessions")
-            .join("2026")
-            .join("01")
-            .join("01");
-        std::fs::create_dir_all(&rollout_dir)?;
-        let root_session_meta = SessionMeta {
-            session_id: root_thread_id.into(),
-            id: root_thread_id,
-            timestamp: "2026-01-01T00:00:00Z".to_string(),
-            cwd: app.config.cwd.to_path_buf(),
-            originator: "codex-tui-test".to_string(),
-            cli_version: "0.0.0".to_string(),
-            source: RolloutSessionSource::Cli,
-            model_provider: Some(app.config.model_provider_id.clone()),
-            multi_agent_version: Some(MultiAgentVersion::V2),
-            ..SessionMeta::default()
-        };
-        let root_session_meta_line = serde_json::json!({
-            "timestamp": "2026-01-01T00:00:00Z",
-            "type": "session_meta",
-            "payload": serde_json::to_value(root_session_meta)?,
-        });
-        std::fs::write(
-            rollout_dir.join(format!(
-                "rollout-2026-01-01T00-00-00-{root_thread_id}.jsonl"
-            )),
-            format!("{root_session_meta_line}\n"),
-        )?;
-        let mut child_thread_ids = Vec::new();
-        for (index, multi_agent_version) in [MultiAgentVersion::V1, MultiAgentVersion::V2]
-            .into_iter()
-            .enumerate()
-        {
-            let child_thread_id = ThreadId::new();
-            let timestamp = format!("2026-01-01T00:00:0{index}Z");
-            let session_meta = SessionMeta {
-                session_id: root_thread_id.into(),
-                id: child_thread_id,
-                parent_thread_id: Some(root_thread_id),
-                timestamp: timestamp.clone(),
-                cwd: app.config.cwd.to_path_buf(),
-                originator: "codex-tui-test".to_string(),
-                cli_version: "0.0.0".to_string(),
-                source: RolloutSessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-                    parent_thread_id: root_thread_id,
-                    depth: 1,
-                    agent_path: None,
-                    agent_nickname: Some(format!("child-{index}")),
-                    agent_role: Some("worker".to_string()),
-                }),
-                model_provider: Some(app.config.model_provider_id.clone()),
-                multi_agent_version: Some(multi_agent_version),
-                ..SessionMeta::default()
-            };
-            let rollout_path = rollout_dir.join(format!(
-                "rollout-2026-01-01T00-00-0{index}-{child_thread_id}.jsonl"
-            ));
-            let session_meta_line = serde_json::json!({
-                "timestamp": timestamp,
-                "type": "session_meta",
-                "payload": serde_json::to_value(session_meta)?,
-            });
-            std::fs::write(rollout_path, format!("{session_meta_line}\n"))?;
-            child_thread_ids.push(child_thread_id);
-        }
-
-        // Cold-resume the persisted V2 root so its children are registered before selection.
-        let mut app_server =
-            crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref()).await?;
-        let root = app_server
-            .resume_thread(
-                &app.local_settings,
-                app.config.clone(),
-                root_thread_id,
-                crate::app_server_session::ResumeModelSettings::PreserveExistingThread,
-            )
-            .await?;
-        app.enqueue_primary_thread_session(root.session, root.turns)
-            .await?;
-        for (child_thread_id, multi_agent_version) in child_thread_ids
-            .iter()
-            .copied()
-            .zip([MultiAgentVersion::V1, MultiAgentVersion::V2])
-        {
-            assert!(
-                app.attach_live_thread_for_selection(&mut app_server, child_thread_id)
-                    .await?
-            );
-            assert_eq!(
-                app.agent_navigation.is_parent_owned(child_thread_id),
-                multi_agent_version == MultiAgentVersion::V2
-            );
-        }
-
-        app.agent_navigation
-            .record_sub_agent_activity(SubAgentActivityDisplay {
-                thread_id: child_thread_ids[0],
-                agent_path: "/root/child-0".to_string(),
-                is_running_hint: true,
-            });
-        app.thread_event_channels.remove(&child_thread_ids[1]);
-        let backfill = app.backfill_loaded_subagent_threads(&mut app_server).await;
-        assert!(backfill.completed);
-        assert_eq!(
-            backfill.refreshed_thread_ids,
-            [child_thread_ids[1]].into_iter().collect()
-        );
-        assert_eq!(
-            app.agent_navigation.get(&child_thread_ids[0]),
-            Some(&AgentPickerThreadEntry {
-                agent_nickname: Some("child-0".to_string()),
-                agent_role: Some("worker".to_string()),
-                agent_path: Some("/root/child-0".to_string()),
-                is_running: true,
-                is_closed: false,
-            })
-        );
-        assert!(!app.agent_navigation.is_parent_owned(child_thread_ids[0]));
-        assert!(app.agent_navigation.is_parent_owned(child_thread_ids[1]));
-
-        let mut tui = crate::tui::test_support::make_test_tui()?;
-        app.select_agent_thread(&mut tui, &mut app_server, child_thread_ids[0])
-            .await?;
-        while app_event_rx.try_recv().is_ok() {}
-        app.chat_widget
-            .restore_user_message_to_composer("v1 remains writable".into());
-        app.chat_widget
-            .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(
-            std::iter::from_fn(|| app_event_rx.try_recv().ok())
-                .any(|event| matches!(event, AppEvent::CodexOp(Op::UserTurn { .. })))
-        );
-
-        app.select_agent_thread(&mut tui, &mut app_server, child_thread_ids[1])
-            .await?;
-        while app_event_rx.try_recv().is_ok() {}
-        app.chat_widget
-            .restore_user_message_to_composer("v2 stays view-only".into());
-        let draft = app.chat_widget.composer_text_with_pending();
-        app.chat_widget
-            .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-        assert_eq!(app.chat_widget.composer_text_with_pending(), draft);
-        assert!(
-            !std::iter::from_fn(|| app_event_rx.try_recv().ok())
-                .any(|event| matches!(event, AppEvent::CodexOp(Op::UserTurn { .. })))
-        );
-
-        let resumed = app_server
-            .resume_thread(
-                &app.local_settings,
-                app.config.clone(),
-                child_thread_ids[1],
-                app.resume_model_settings(),
-            )
-            .await?;
-        assert!(resumed.blocks_direct_input);
-        app.replace_chat_widget_with_app_server_thread(
-            &mut tui,
-            resumed,
-            crate::app::session_lifecycle::ThreadAttachPresentation::SessionLineage,
-            /*initial_user_message*/ None,
-        )
-        .await?;
-        while app_event_rx.try_recv().is_ok() {}
-        app.chat_widget
-            .restore_user_message_to_composer("direct resume stays view-only".into());
-        let draft = app.chat_widget.composer_text_with_pending();
-        app.chat_widget
-            .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-        assert_eq!(app.chat_widget.composer_text_with_pending(), draft);
-        assert!(
-            !std::iter::from_fn(|| app_event_rx.try_recv().ok())
-                .any(|event| matches!(event, AppEvent::CodexOp(Op::UserTurn { .. })))
-        );
-        Ok(())
-    })
-}
-
 #[test]
 fn attach_live_thread_for_selection_rejects_empty_non_ephemeral_fallback_threads() -> Result<()> {
     const WORKER_THREADS: usize = 1;
@@ -2477,12 +1801,6 @@ fn attach_live_thread_for_selection_rejects_empty_non_ephemeral_fallback_threads
         let started = app_server.start_thread(&config).await?;
         let thread_id = started.session.thread_id;
         let mut app = make_test_app().await;
-        app.agent_navigation.upsert(
-            thread_id,
-            Some("Scout".to_string()),
-            Some("worker".to_string()),
-            /*is_closed*/ false,
-        );
 
         let err = app
             .attach_live_thread_for_selection(&mut app_server, thread_id)
@@ -2491,7 +1809,7 @@ fn attach_live_thread_for_selection_rejects_empty_non_ephemeral_fallback_threads
 
         assert_eq!(
             err.to_string(),
-            format!("Agent thread {thread_id} is not yet available for replay or live attach.")
+            format!("Thread {thread_id} is not yet available for replay or live attach.")
         );
         assert!(!app.thread_event_channels.contains_key(&thread_id));
         Ok(())
@@ -2517,12 +1835,6 @@ fn attach_live_thread_for_selection_rejects_unmaterialized_fallback_threads() ->
         ephemeral_config.ephemeral = true;
         let started = app_server.start_thread(&ephemeral_config).await?;
         let thread_id = started.session.thread_id;
-        app.agent_navigation.upsert(
-            thread_id,
-            Some("Scout".to_string()),
-            Some("worker".to_string()),
-            /*is_closed*/ false,
-        );
 
         let err = app
             .attach_live_thread_for_selection(&mut app_server, thread_id)
@@ -2531,62 +1843,11 @@ fn attach_live_thread_for_selection_rejects_unmaterialized_fallback_threads() ->
 
         assert_eq!(
             err.to_string(),
-            format!("Agent thread {thread_id} is not yet available for replay or live attach.")
+            format!("Thread {thread_id} is not yet available for replay or live attach.")
         );
         assert!(!app.thread_event_channels.contains_key(&thread_id));
         Ok(())
     })
-}
-
-#[tokio::test]
-async fn should_attach_live_thread_for_selection_skips_closed_metadata_only_threads() {
-    let mut app = make_test_app().await;
-    let thread_id = ThreadId::new();
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Ghost".to_string()),
-        Some("worker".to_string()),
-        /*is_closed*/ true,
-    );
-
-    assert!(!app.should_attach_live_thread_for_selection(thread_id));
-
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Ghost".to_string()),
-        Some("worker".to_string()),
-        /*is_closed*/ false,
-    );
-    assert!(app.should_attach_live_thread_for_selection(thread_id));
-
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-    assert!(!app.should_attach_live_thread_for_selection(thread_id));
-}
-
-#[tokio::test]
-async fn refresh_agent_picker_thread_liveness_prunes_closed_metadata_only_threads() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Ghost".to_string()),
-        Some("worker".to_string()),
-        /*is_closed*/ false,
-    );
-
-    let is_available =
-        Box::pin(app.refresh_agent_picker_thread_liveness(&mut app_server, thread_id)).await;
-
-    assert!(!is_available);
-    assert_eq!(app.agent_navigation.get(&thread_id), None);
-    assert!(!app.thread_event_channels.contains_key(&thread_id));
-    Ok(())
 }
 
 #[tokio::test]
@@ -2633,12 +1894,6 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
     assert_ne!(side_thread_id, parent_thread_id);
     assert!(app.side_threads.contains_key(&side_thread_id));
     assert!(app.thread_event_channels.contains_key(&side_thread_id));
-    assert!(
-        !app.agent_navigation
-            .get(&side_thread_id)
-            .expect("side start should seed navigation before thread/started")
-            .is_closed
-    );
 
     let mut saw_thread_started = false;
     for _ in 0..20 {
@@ -2660,46 +1915,6 @@ async fn handle_start_side_seeds_navigation_before_thread_started() -> Result<()
 
     assert!(saw_thread_started);
     app_server.shutdown().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn select_uncached_agent_thread_still_refreshes_liveness() -> Result<()> {
-    let mut app = Box::pin(make_test_app()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await?;
-    let thread_id = ThreadId::new();
-    app.agent_navigation.upsert(
-        thread_id,
-        Some("Ghost".to_string()),
-        Some("worker".to_string()),
-        /*is_closed*/ false,
-    );
-    let mut tui = crate::tui::test_support::make_test_tui()?;
-
-    Box::pin(app.select_agent_thread(&mut tui, &mut app_server, thread_id)).await?;
-
-    assert_eq!(app.active_thread_id, None);
-    assert_eq!(app.agent_navigation.get(&thread_id), None);
-    app_server.shutdown().await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn open_agent_picker_prompts_when_subagents_disabled() -> Result<()> {
-    let (mut app, mut app_event_rx, _op_rx) = Box::pin(make_test_app_with_channels()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let _ = app.config.features.disable(Feature::Collab);
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-    assert!(app.chat_widget.has_active_view());
-    assert!(app_event_rx.try_recv().is_err());
     Ok(())
 }
 
@@ -3297,29 +2512,6 @@ async fn update_feature_flags_disabling_guardian_clears_manual_review_policy_wit
 }
 
 #[tokio::test]
-async fn open_agent_picker_allows_existing_agent_threads_when_feature_is_disabled() -> Result<()> {
-    let (mut app, mut app_event_rx, _op_rx) = Box::pin(make_test_app_with_channels()).await;
-    let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(
-        app.chat_widget.config_ref(),
-    ))
-    .await
-    .expect("embedded app server");
-    let thread_id = ThreadId::new();
-    app.thread_event_channels
-        .insert(thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-
-    Box::pin(app.open_agent_picker(&mut app_server)).await;
-    app.chat_widget
-        .handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-
-    assert_matches!(
-        app_event_rx.try_recv(),
-        Ok(AppEvent::SelectAgentThread(selected_thread_id)) if selected_thread_id == thread_id
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn refresh_pending_thread_approvals_only_lists_inactive_threads() {
     let mut app = make_test_app().await;
     let main_thread_id =
@@ -3344,17 +2536,11 @@ async fn refresh_pending_thread_approvals_only_lists_inactive_threads() {
     }
     app.thread_event_channels
         .insert(agent_thread_id, agent_channel);
-    app.agent_navigation.upsert(
-        agent_thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ false,
-    );
 
     app.refresh_pending_thread_approvals().await;
     assert_eq!(
         app.chat_widget.pending_thread_approvals(),
-        &["Robie [explorer]".to_string()]
+        &["Thread (00000000)".to_string()]
     );
 
     app.active_thread_id = Some(agent_thread_id);
@@ -3387,13 +2573,6 @@ async fn inactive_thread_approval_bubbles_into_active_view() -> Result<()> {
             Vec::new(),
         ),
     );
-    app.agent_navigation.upsert(
-        agent_thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ false,
-    );
-
     app.enqueue_thread_request(
         agent_thread_id,
         exec_approval_request(
@@ -3408,7 +2587,7 @@ async fn inactive_thread_approval_bubbles_into_active_view() -> Result<()> {
     assert_eq!(app.chat_widget.has_active_view(), true);
     assert_eq!(
         app.chat_widget.pending_thread_approvals(),
-        &["Robie [explorer]".to_string()]
+        &["Thread (00000000)".to_string()]
     );
 
     Ok(())
@@ -3548,13 +2727,6 @@ async fn side_defers_subagent_approval_overlay_until_side_exits() -> Result<()> 
             Vec::new(),
         ),
     );
-    app.agent_navigation.upsert(
-        agent_thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ false,
-    );
-
     let pending_approval = exec_approval_request(
         agent_thread_id,
         "turn-approval",
@@ -3582,7 +2754,7 @@ async fn side_defers_subagent_approval_overlay_until_side_exits() -> Result<()> 
     assert_eq!(app.chat_widget.has_active_view(), false);
     assert_eq!(
         app.chat_widget.pending_thread_approvals(),
-        &["Robie [explorer]".to_string()]
+        &["Thread (00000000)".to_string()]
     );
 
     app.side_threads.remove(&side_thread_id);
@@ -4058,13 +3230,6 @@ async fn inactive_thread_approval_badge_clears_after_turn_completion_notificatio
             Vec::new(),
         ),
     );
-    app.agent_navigation.upsert(
-        agent_thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ false,
-    );
-
     app.enqueue_thread_request(
         agent_thread_id,
         exec_approval_request(
@@ -4077,7 +3242,7 @@ async fn inactive_thread_approval_badge_clears_after_turn_completion_notificatio
     .await?;
     assert_eq!(
         app.chat_widget.pending_thread_approvals(),
-        &["Robie [explorer]".to_string()]
+        &["Thread (00000000)".to_string()]
     );
 
     app.enqueue_thread_notification(
@@ -4186,16 +3351,6 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
         vec![test_path_buf("/tmp/agent").abs(), shared_root]
     );
     assert_eq!(session.rollout_path, Some(rollout_path));
-    assert_eq!(
-        app.agent_navigation.get(&agent_thread_id),
-        Some(&AgentPickerThreadEntry {
-            agent_nickname: Some("Robie".to_string()),
-            agent_role: Some("explorer".to_string()),
-            agent_path: None,
-            is_running: false,
-            is_closed: false,
-        })
-    );
 
     Ok(())
 }
@@ -4370,59 +3525,6 @@ async fn thread_read_session_state_does_not_reuse_primary_permission_profile() {
         .find(|line| line.contains("model:"))
         .expect("rendered model line");
     assert_app_snapshot!("thread_read_model_after_switch", model_line);
-}
-
-#[test]
-fn agent_picker_item_name_snapshot() {
-    let thread_id =
-        ThreadId::from_string("00000000-0000-0000-0000-000000000123").expect("valid thread id");
-    let snapshot = [
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(
-                Some("Robie"),
-                Some("explorer"),
-                /*is_primary*/ true
-            ),
-            thread_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(
-                Some("Robie"),
-                Some("explorer"),
-                /*is_primary*/ false
-            ),
-            thread_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(
-                Some("Robie"),
-                /*agent_role*/ None,
-                /*is_primary*/ false
-            ),
-            thread_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(
-                /*agent_nickname*/ None,
-                Some("explorer"),
-                /*is_primary*/ false
-            ),
-            thread_id
-        ),
-        format!(
-            "{} | {}",
-            format_agent_picker_item_name(
-                /*agent_nickname*/ None, /*agent_role*/ None, /*is_primary*/ false
-            ),
-            thread_id
-        ),
-    ]
-    .join("\n");
-    assert_app_snapshot!("agent_picker_item_name", snapshot);
 }
 
 #[tokio::test]
@@ -5139,37 +4241,6 @@ async fn side_discard_selection_keeps_current_side_thread() {
 }
 
 #[tokio::test]
-async fn discard_side_thread_removes_agent_navigation_entry() -> Result<()> {
-    Box::pin(async {
-        let mut app = make_test_app().await;
-        let mut app_server =
-            crate::start_embedded_app_server_for_picker(app.chat_widget.config_ref()).await?;
-        let mut side_config = app.chat_widget.config_ref().clone();
-        side_config.ephemeral = true;
-        let started = app_server.start_thread(&side_config).await?;
-        let side_thread_id = started.session.thread_id;
-        app.side_threads
-            .insert(side_thread_id, SideThreadState::new(ThreadId::new()));
-        app.agent_navigation.upsert(
-            side_thread_id,
-            Some("Side".to_string()),
-            Some("side".to_string()),
-            /*is_closed*/ false,
-        );
-
-        assert!(
-            app.discard_side_thread(&mut app_server, side_thread_id)
-                .await
-        );
-
-        assert_eq!(app.agent_navigation.get(&side_thread_id), None);
-        assert!(!app.side_threads.contains_key(&side_thread_id));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn discard_side_thread_keeps_local_state_when_server_close_fails() -> Result<()> {
     Box::pin(async {
         let mut app = make_test_app().await;
@@ -5180,12 +4251,6 @@ async fn discard_side_thread_keeps_local_state_when_server_close_fails() -> Resu
         app.active_thread_id = Some(side_thread_id);
         app.side_threads
             .insert(side_thread_id, SideThreadState::new(parent_thread_id));
-        app.agent_navigation.upsert(
-            side_thread_id,
-            Some("Side".to_string()),
-            Some("side".to_string()),
-            /*is_closed*/ false,
-        );
 
         assert!(
             !app.discard_side_thread(&mut app_server, side_thread_id)
@@ -5199,7 +4264,6 @@ async fn discard_side_thread_keeps_local_state_when_server_close_fails() -> Resu
                 .map(|state| state.parent_thread_id),
             Some(parent_thread_id)
         );
-        assert!(app.agent_navigation.get(&side_thread_id).is_some());
         Ok(())
     })
     .await
@@ -5217,12 +4281,6 @@ async fn background_side_cleanup_removes_local_state_and_ignores_late_events() -
         .insert(side_thread_id, SideThreadState::new(parent_thread_id));
     app.thread_event_channels
         .insert(side_thread_id, ThreadEventChannel::new(/*capacity*/ 4));
-    app.agent_navigation.upsert(
-        side_thread_id,
-        Some("Side".to_string()),
-        Some("side".to_string()),
-        /*is_closed*/ false,
-    );
     app.dynamic_tool_tasks.insert(
         AppServerRequestId::Integer(123),
         (
@@ -5241,7 +4299,6 @@ async fn background_side_cleanup_removes_local_state_and_ignores_late_events() -
     assert_eq!(app.active_thread_id, Some(parent_thread_id));
     assert!(!app.side_threads.contains_key(&side_thread_id));
     assert!(!app.thread_event_channels.contains_key(&side_thread_id));
-    assert_eq!(app.agent_navigation.get(&side_thread_id), None);
     assert!(app.abandoned_side_threads.contains(&side_thread_id));
 
     app.enqueue_thread_notification(
@@ -5286,19 +4343,12 @@ async fn discard_closed_side_thread_removes_local_state_without_server_rpc() {
         .insert(side_thread_id, SideThreadState::new(parent_thread_id));
     app.thread_event_channels
         .insert(side_thread_id, ThreadEventChannel::new(/*capacity*/ 4));
-    app.agent_navigation.upsert(
-        side_thread_id,
-        Some("Side".to_string()),
-        Some("side".to_string()),
-        /*is_closed*/ false,
-    );
 
     app.discard_closed_side_thread(side_thread_id).await;
 
     assert_eq!(app.active_thread_id, None);
     assert!(!app.side_threads.contains_key(&side_thread_id));
     assert!(!app.thread_event_channels.contains_key(&side_thread_id));
-    assert_eq!(app.agent_navigation.get(&side_thread_id), None);
 }
 
 #[tokio::test]
@@ -5610,15 +4660,12 @@ async fn make_test_app() -> App {
         temporary_structured_requests: HashMap::new(),
         pending_thread_titles: HashSet::new(),
         thread_event_listener_tasks: HashMap::new(),
-        agent_navigation: AgentNavigationState::default(),
         pending_server_profiles: HashMap::new(),
-        agents_overview: Default::default(),
         side_threads: HashMap::new(),
         abandoned_side_threads: HashSet::new(),
         active_thread_id: None,
         active_thread_rx: None,
         primary_thread_id: None,
-        last_subagent_backfill_attempt: None,
         primary_session_configured: None,
         pending_primary_events: VecDeque::new(),
         pending_app_server_requests: PendingAppServerRequests::default(),
@@ -5703,15 +4750,12 @@ pub(super) async fn make_test_app_with_channels() -> (
             temporary_structured_requests: HashMap::new(),
             pending_thread_titles: HashSet::new(),
             thread_event_listener_tasks: HashMap::new(),
-            agent_navigation: AgentNavigationState::default(),
             pending_server_profiles: HashMap::new(),
-            agents_overview: Default::default(),
             side_threads: HashMap::new(),
             abandoned_side_threads: HashSet::new(),
             active_thread_id: None,
             active_thread_rx: None,
             primary_thread_id: None,
-            last_subagent_backfill_attempt: None,
             primary_session_configured: None,
             pending_primary_events: VecDeque::new(),
             pending_app_server_requests: PendingAppServerRequests::default(),
@@ -8243,86 +7287,6 @@ async fn replay_thread_snapshot_replays_turn_history_in_order() {
 }
 
 #[tokio::test]
-async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
-    let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
-    let receiver_thread_id =
-        ThreadId::from_string("019cff70-2599-75e2-af72-b958ce5dc1cc").expect("valid thread");
-    app.agent_navigation.upsert(
-        receiver_thread_id,
-        Some("Robie".to_string()),
-        Some("explorer".to_string()),
-        /*is_closed*/ false,
-    );
-
-    let replacement = ChatWidget::new_with_app_event(ChatWidgetInit {
-        requires_openai_auth: true,
-        local_settings: crate::local_settings::LocalSettings::from(&app.config),
-        config: app.config.clone(),
-        frame_requester: crate::tui::FrameRequester::test_dummy(),
-        app_event_tx: app.app_event_tx.clone(),
-        workspace_command_runner: None,
-        initial_user_message: None,
-        enhanced_keys_supported: app.enhanced_keys_supported,
-        has_chatgpt_account: app.chat_widget.has_chatgpt_account(),
-        has_codex_backend_auth: app.chat_widget.has_codex_backend_auth(),
-        model_catalog: app.model_catalog.clone(),
-        feedback: app.feedback.clone(),
-        is_first_run: false,
-        status_account_display: app.chat_widget.status_account_display().cloned(),
-        initial_plan_type: app.chat_widget.current_plan_type(),
-        model: Some(app.chat_widget.current_model().to_string()),
-        startup_tooltip_override: None,
-        status_line_invalid_items_warned: app.status_line_invalid_items_warned.clone(),
-        terminal_title_invalid_items_warned: app.terminal_title_invalid_items_warned.clone(),
-        session_telemetry: app.session_telemetry.clone(),
-    });
-    app.replace_chat_widget(replacement);
-
-    app.replay_thread_snapshot(
-        ThreadEventSnapshot {
-            session: None,
-            turns: Vec::new(),
-            events: vec![ThreadBufferedEvent::Notification(Box::new(
-                ServerNotification::ItemStarted(
-                    codex_app_server_protocol::ItemStartedNotification {
-                        thread_id: "thread-1".to_string(),
-                        turn_id: "turn-1".to_string(),
-                        started_at_ms: 0,
-                        item: ThreadItem::CollabAgentToolCall {
-                            id: "wait-1".to_string(),
-                            tool: codex_app_server_protocol::CollabAgentTool::Wait,
-                            status:
-                                codex_app_server_protocol::CollabAgentToolCallStatus::InProgress,
-                            sender_thread_id: ThreadId::new().to_string(),
-                            receiver_thread_ids: vec![receiver_thread_id.to_string()],
-                            prompt: None,
-                            model: None,
-                            reasoning_effort: None,
-                            agents_states: HashMap::new(),
-                        },
-                    },
-                ),
-            ))],
-            input_state: None,
-        },
-        /*resume_restored_queue*/ false,
-    );
-
-    let mut saw_named_wait = false;
-    while let Ok(event) = app_event_rx.try_recv() {
-        if let AppEvent::InsertHistoryCell(cell) = event {
-            let transcript = lines_to_single_string(&cell.transcript_lines(/*width*/ 80));
-            saw_named_wait |= transcript.contains("Robie [explorer]");
-        }
-    }
-
-    assert!(
-        saw_named_wait,
-        "expected replayed wait item to keep agent name"
-    );
-}
-
-#[tokio::test]
 async fn refreshed_snapshot_session_persists_resumed_turns() {
     let mut app = make_test_app().await;
     let thread_id = ThreadId::new();
@@ -8373,7 +7337,6 @@ async fn refreshed_snapshot_session_persists_resumed_turns() {
     )
     .await;
 
-    assert!(app.agent_navigation.is_parent_owned(thread_id));
     assert_eq!(snapshot.session, Some(resumed_session.clone()));
     assert_eq!(snapshot.turns, resumed_turns);
 
@@ -8867,7 +7830,7 @@ async fn thread_setting_update_params_sync_model_and_default_reasoning() {
     let collaboration_mode = params
         .collaboration_mode
         .expect("collaboration mode should sync with reasoning");
-    assert_eq!(collaboration_mode.mode, ModeKind::Default);
+    assert_eq!(collaboration_mode.mode, ModeKind::Plan);
     assert_eq!(
         collaboration_mode.settings.reasoning_effort,
         Some(ReasoningEffortConfig::High)
@@ -8928,7 +7891,6 @@ async fn inactive_thread_settings_notification_updates_cached_collaboration_mode
             effort: collaboration_mode.settings.reasoning_effort.clone(),
             summary: None,
             collaboration_mode: collaboration_mode.clone(),
-            multi_agent_mode: Default::default(),
             personality: Some(Personality::Pragmatic),
         },
     };
@@ -9142,7 +8104,3 @@ async fn start_config_write_test_app_server(app: &App) -> Result<AppServerSessio
 
 #[path = "tests/active_reconnect_tests.rs"]
 mod active_reconnect;
-
-#[cfg(unix)]
-#[path = "tests/navigation_reconnect_tests.rs"]
-mod navigation_reconnect;

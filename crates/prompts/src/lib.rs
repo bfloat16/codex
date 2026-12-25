@@ -1,9 +1,16 @@
+mod agent;
 mod compact;
 mod permissions_instructions;
 mod realtime;
 mod review_exit;
 mod review_request;
 
+pub use agent::EXPLORE_AGENT_PROMPT;
+pub use agent::GENERAL_PURPOSE_AGENT_PROMPT;
+pub use agent::PLAN_AGENT_PROMPT;
+pub use agent::SEND_MESSAGE_TOOL_DESCRIPTION;
+pub use agent::TASK_STOP_TOOL_DESCRIPTION;
+pub use agent::build_agent_tool_description;
 pub use compact::PARTIAL_SUMMARIZATION_PROMPT;
 pub use compact::PARTIAL_SUMMARIZATION_TRAILER;
 pub use compact::PARTIAL_SUMMARY_SUFFIX;

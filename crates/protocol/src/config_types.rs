@@ -334,39 +334,6 @@ pub enum Personality {
     Pragmatic,
 }
 
-/// Controls the effective multi-agent delegation instructions for a turn. `custom` means the
-/// configured mode hint defines the policy instead of a built-in policy.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, Display, JsonSchema, TS, Default)]
-#[serde(rename_all = "camelCase", from = "MultiAgentModeWire")]
-#[ts(rename_all = "camelCase")]
-#[strum(serialize_all = "camelCase")]
-pub enum MultiAgentMode {
-    Custom(String),
-    #[default]
-    ExplicitRequestOnly,
-    Proactive,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum MultiAgentModeWire {
-    None,
-    Custom(String),
-    ExplicitRequestOnly,
-    Proactive,
-}
-
-impl From<MultiAgentModeWire> for MultiAgentMode {
-    fn from(value: MultiAgentModeWire) -> Self {
-        match value {
-            MultiAgentModeWire::None => Self::Custom(String::new()),
-            MultiAgentModeWire::Custom(hint_text) => Self::Custom(hint_text),
-            MultiAgentModeWire::ExplicitRequestOnly => Self::ExplicitRequestOnly,
-            MultiAgentModeWire::Proactive => Self::Proactive,
-        }
-    }
-}
-
 #[derive(
     Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Display, JsonSchema, TS, Default,
 )]

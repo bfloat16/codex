@@ -253,7 +253,10 @@ async fn root_and_spawned_subagent_receive_distinct_mcp_session_sources() -> Res
     const SPAWN_CALL_ID: &str = "mcp-session-source-spawn";
 
     let server = responses::start_mock_server().await;
-    let spawn_args = serde_json::to_string(&json!({ "message": CHILD_PROMPT }))?;
+    let spawn_args = serde_json::to_string(&json!({
+        "description": "Verify MCP session source",
+        "prompt": CHILD_PROMPT
+    }))?;
     mount_sse_once_match(
         &server,
         |request: &Request| {
@@ -262,12 +265,7 @@ async fn root_and_spawned_subagent_receive_distinct_mcp_session_sources() -> Res
         },
         sse(vec![
             ev_response_created("resp-parent-spawn"),
-            ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_function_call(SPAWN_CALL_ID, "agent", &spawn_args),
             ev_completed("resp-parent-spawn"),
         ]),
     )
@@ -555,42 +553,18 @@ startup_timeout_sec = 0.1
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deferred_tool_world_state_is_disabled_by_default() -> Result<()> {
+async fn deferred_tool_world_state_is_enabled_by_default() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
-    let apps_server = AppsTestServer::mount_searchable(&server).await?;
-    let response = responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-
-    let mut builder = search_capable_apps_builder(apps_server.chatgpt_base_url.clone());
-    let test = builder.build(&server).await?;
-    test.submit_turn("inspect deferred MCP tools").await?;
-
-    let request = response.single_request();
+    let test = core_test_support::test_codex::test_codex()
+        .build(&server)
+        .await?;
     assert!(
-        request
-            .message_input_texts("developer")
-            .into_iter()
-            .all(|text| !text.contains("<tools>")),
-        "deferred tool world state should not be injected unless its feature is enabled"
-    );
-    assert!(
-        request.body_json()["tools"]
-            .as_array()
-            .is_some_and(|tools| {
-                tools
-                    .iter()
-                    .any(|tool| tool.get("type").and_then(Value::as_str) == Some("tool_search"))
-            }),
-        "disabling tool world state must not disable deferred tool discovery"
+        test.config
+            .features
+            .enabled(Feature::DeferredToolWorldState),
+        "DeferredToolWorldState should be enabled by default so tool_search schema stays cache-stable"
     );
 
     Ok(())

@@ -129,25 +129,6 @@ fn mcp_inventory_maps_prefix_tool_names_by_server() {
     );
 }
 
-#[tokio::test]
-async fn mcp_inventory_omits_thread_id_for_closed_agent_thread() {
-    let mut app = make_test_app().await;
-    let thread_id = ThreadId::new();
-    app.active_thread_id = Some(thread_id);
-    app.agent_navigation.upsert(
-        thread_id, /*agent_nickname*/ None, /*agent_role*/ None, /*is_closed*/ false,
-    );
-
-    assert_eq!(
-        app.mcp_inventory_request_thread_id(Some(thread_id)),
-        Some(thread_id)
-    );
-
-    app.agent_navigation.mark_closed(thread_id);
-
-    assert_eq!(app.mcp_inventory_request_thread_id(Some(thread_id)), None);
-}
-
 #[test]
 fn build_feedback_upload_params_includes_thread_id_and_rollout_path() {
     let thread_id = ThreadId::new();

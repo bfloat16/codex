@@ -180,28 +180,9 @@ impl App {
             self.overlay = None;
             self.commit_animation = None;
             self.clear_recap_request(crate::app_event::RecapTrigger::Manual);
-            if let Some(task) = self.agents_overview.refresh_task.take() {
-                task.abort();
-            }
-            self.agents_overview.request_id = None;
-            self.agents_overview.refresh_pending = false;
-            self.agents_overview.refresh_notifications.clear();
-            self.agents_overview.activity.clear();
-            self.agents_overview.last_messages.clear();
-            self.reconnect.presentation = if self
-                .chat_widget
-                .selected_index_for_active_view(agents_overview::AGENTS_OVERVIEW_VIEW_ID)
-                .is_some()
-            {
-                if let Ok(mut state) = self.agents_overview.view_state.lock() {
-                    state.connection_notice = Some("Reconnecting — agent list is stale");
-                }
-                ReconnectPresentation::Overview
-            } else {
-                self.chat_widget
-                    .handle_disconnected_key(KeyEvent::new(KeyCode::Null, KeyModifiers::NONE));
-                ReconnectPresentation::Conversation
-            };
+            self.chat_widget
+                .handle_disconnected_key(KeyEvent::new(KeyCode::Null, KeyModifiers::NONE));
+            self.reconnect.presentation = ReconnectPresentation::Conversation;
             self.chat_widget.pause_for_disconnect();
             self.startup_pending_protected_request = false;
             self.abort_all_thread_event_listeners();
@@ -224,10 +205,6 @@ impl App {
             bootstrap,
             thread,
         } = connected;
-        let selected = self
-            .chat_widget
-            .selected_index_for_present_view(agents_overview::AGENTS_OVERVIEW_VIEW_ID)
-            .and_then(|index| self.agents_overview.visible_thread_ids.get(index).copied());
         let displayed = self.current_displayed_thread_id();
         let mut input = self.chat_widget.capture_thread_input_state();
         if let Some(input) = input.as_mut() {
@@ -239,8 +216,6 @@ impl App {
         let (tx, rx) = mpsc::unbounded_channel();
         self.app_event_tx = AppEventSender::new(tx);
         *app_event_rx = rx;
-        self.agent_navigation.picker_refresh = None;
-        self.last_subagent_backfill_attempt = None;
         self.rate_limit_refresh_state.invalidate_recovery();
         session.inherit_task_tool_capabilities(app_server);
         *app_server = session;
@@ -283,12 +258,6 @@ impl App {
         self.temporary_structured_requests.clear();
         self.pending_thread_titles.clear();
         self.sync_thread_title_progress();
-        self.agents_overview.dispatched_requests.clear();
-        self.agents_overview.request_id = None;
-        self.agents_overview.refresh_pending = false;
-        for input in self.agents_overview.input_states.values_mut() {
-            input.recovered_queue = true;
-        }
         self.pending_startup_thread_start = false;
         // Move cached UI state into fresh channels. Old producers retain the old sender/store,
         // so their late requests cannot leak into recovery. Background threads attach on selection.
@@ -315,12 +284,6 @@ impl App {
             *replacement.store.lock().await = store;
             *channel = replacement;
         }
-        if let Some(id) = self.current_displayed_thread_id()
-            && let Some(mut input) = input.clone()
-        {
-            input.recovered_queue = true;
-            self.agents_overview.input_states.insert(id, input);
-        }
         if let Some(mut started) = thread {
             let id = started.session.thread_id;
             if !pending_displayed_profile
@@ -329,21 +292,8 @@ impl App {
             {
                 self.restore_runtime_permissions(&mut started.session, cached);
             }
-            self.agents_overview.input_states.remove(&id);
-            if started
-                .turns
-                .iter()
-                .any(|turn| turn.status == TurnStatus::InProgress)
-            {
-                self.agent_navigation.mark_running(id);
-            } else {
-                self.agent_navigation.mark_stopped(id);
-            }
             if self.primary_thread_id == Some(id) {
                 self.primary_session_configured = Some(started.session.clone());
-            }
-            if started.blocks_direct_input {
-                self.agent_navigation.mark_parent_owned(id);
             }
             let channel = ThreadEventChannel::new(THREAD_EVENT_CHANNEL_CAPACITY);
             {
@@ -365,9 +315,8 @@ impl App {
             self.config = self.chat_widget.config_ref().clone();
             self.refresh_pending_thread_approvals().await;
             if self.thread_unavailable(id) && !self.chat_widget.is_external_writer_view() {
-                self.agent_navigation.mark_stopped(id);
                 self.chat_widget.pause_unavailable_thread();
-                self.chat_widget.add_info_message("This conversation is unavailable. Its cached transcript and draft remain here; input is paused. Open the agent picker or return to the parent to continue.".into(), /*hint*/ None);
+                self.chat_widget.add_info_message("This conversation is unavailable. Its cached transcript and draft remain here; input is paused.".into(), /*hint*/ None);
             } else {
                 self.schedule_recap_check(id, Instant::now());
             }
@@ -383,24 +332,6 @@ impl App {
             );
             self.replace_chat_widget(ChatWidget::new_with_app_event(init));
             self.chat_widget.restore_reconnected_input(input);
-        }
-        // Discover tasks whose notifications were missed, without clearing retained rows.
-        // A hidden overview performs this discovery when it is next opened.
-        self.agents_overview.initialized = false;
-        if self.reconnect.presentation == ReconnectPresentation::Overview {
-            if let Ok(mut state) = self.agents_overview.view_state.lock() {
-                state.connection_notice = None;
-            }
-            let threads = self
-                .agents_overview
-                .threads
-                .values()
-                .flatten()
-                .cloned()
-                .collect();
-            let view = self.agents_overview_view(threads, selected);
-            self.chat_widget.show_bottom_pane_view(Box::new(view));
-            self.refresh_agents_overview_threads(app_server);
         }
         // Only accept fresh task-tool calls once this connection and its event queue are adopted.
         if let ThreadToolTransport::Mcp(server) = app_server.thread_tool_transport() {

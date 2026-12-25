@@ -1181,12 +1181,11 @@ async fn read_head_summary(path: &Path, head_limit: usize) -> io::Result<HeadTai
                     summary.saw_session_meta = true;
                 }
             }
-            RolloutItem::ResponseItem(_) | RolloutItem::InterAgentCommunication(_) => {
+            RolloutItem::ResponseItem(_) => {
                 summary
                     .created_at
                     .get_or_insert_with(|| rollout_line.timestamp.clone());
             }
-            RolloutItem::InterAgentCommunicationMetadata { .. } => {}
             RolloutItem::TurnContext(_) => {
                 // Not included in `head`; skip.
             }
@@ -1262,13 +1261,7 @@ pub async fn read_head_for_summary(path: &Path) -> io::Result<Vec<serde_json::Va
                         head.push(value);
                     }
                 }
-                RolloutItem::InterAgentCommunication(communication) => {
-                    if let Ok(value) = serde_json::to_value(communication.to_model_input_item()) {
-                        head.push(value);
-                    }
-                }
-                RolloutItem::InterAgentCommunicationMetadata { .. }
-                | RolloutItem::Compacted(_)
+                RolloutItem::Compacted(_)
                 | RolloutItem::TurnContext(_)
                 | RolloutItem::TokenUsageRecord(_)
                 | RolloutItem::WorldState(_)
@@ -1317,14 +1310,13 @@ pub async fn read_session_meta_line(path: &Path) -> io::Result<SessionMetaLine> 
         };
         match rollout_line.item {
             RolloutItem::SessionMeta(session_meta_line) => return Ok(session_meta_line),
-            RolloutItem::ResponseItem(_) | RolloutItem::InterAgentCommunication(_) => {
+            RolloutItem::ResponseItem(_) => {
                 return Err(io::Error::other(format!(
                     "rollout at {} does not start with session metadata",
                     path.display()
                 )));
             }
-            RolloutItem::InterAgentCommunicationMetadata { .. }
-            | RolloutItem::Compacted(_)
+            RolloutItem::Compacted(_)
             | RolloutItem::TurnContext(_)
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::WorldState(_)

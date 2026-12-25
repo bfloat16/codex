@@ -19,7 +19,6 @@ use codex_extension_api::ToolContributor;
 use codex_extension_api::ToolExecutor;
 use codex_login::AuthManager;
 use codex_model_provider::create_model_provider;
-use codex_protocol::AgentPath;
 use codex_utils_output_truncation::TruncationPolicy;
 use serde_json::json;
 
@@ -71,9 +70,8 @@ impl ThreadLifecycleContributor<Config> for HistoryNotesExtension {
         Box::pin(async move {
             let agent_name = input
                 .session_source
-                .get_agent_path()
-                .unwrap_or_else(AgentPath::root)
-                .to_string();
+                .get_nickname()
+                .unwrap_or_else(|| "/root".to_string());
             input
                 .thread_store
                 .insert(HistoryNotesAgentIdentity { agent_name });

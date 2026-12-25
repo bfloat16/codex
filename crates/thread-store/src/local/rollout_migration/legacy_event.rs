@@ -22,7 +22,6 @@ use codex_protocol::items::FileChangeItem;
 use codex_protocol::items::McpToolCallError;
 use codex_protocol::items::McpToolCallItem;
 use codex_protocol::items::McpToolCallStatus;
-use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::items::WebSearchItem;
@@ -200,15 +199,6 @@ pub(super) fn completed_item(
                 review_output: event.review_output.clone(),
             }),
             event.turn_id.clone(),
-        )),
-        EventMsg::SubAgentActivity(event) => Some((
-            TurnItem::SubAgentActivity(SubAgentActivityItem {
-                id: event.event_id.clone(),
-                kind: event.kind,
-                agent_thread_id: event.agent_thread_id,
-                agent_path: event.agent_path.clone(),
-            }),
-            None,
         )),
         EventMsg::ExecCommandEnd(event) => Some((
             TurnItem::CommandExecution(CommandExecutionItem {

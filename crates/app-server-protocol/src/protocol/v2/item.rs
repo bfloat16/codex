@@ -27,11 +27,11 @@ use codex_protocol::approvals::GuardianCommandSource as CoreGuardianCommandSourc
 use codex_protocol::items::AgentMessageContent as CoreAgentMessageContent;
 pub use codex_protocol::items::AgentMessageDelivery;
 pub use codex_protocol::items::AsyncUserInputQuestion;
-use codex_protocol::items::CollabAgentTool as CoreCollabAgentTool;
-use codex_protocol::items::CollabAgentToolCallStatus as CoreCollabAgentToolCallStatus;
 use codex_protocol::items::CommandExecutionStatus as CoreCommandExecutionStatus;
 use codex_protocol::items::DynamicToolCallStatus as CoreDynamicToolCallStatus;
 use codex_protocol::items::McpToolCallStatus as CoreMcpToolCallStatus;
+use codex_protocol::items::SubagentToolCallStatus as CoreSubagentToolCallStatus;
+use codex_protocol::items::SubagentToolKind as CoreSubagentToolKind;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::memory_citation::MemoryCitation as CoreMemoryCitation;
 use codex_protocol::memory_citation::MemoryCitationEntry as CoreMemoryCitationEntry;
@@ -40,14 +40,14 @@ use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::parse_command::ParsedCommand as CoreParsedCommand;
-use codex_protocol::protocol::AgentStatus as CoreAgentStatus;
 use codex_protocol::protocol::ExecCommandSource as CoreExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus as CoreExecCommandStatus;
 use codex_protocol::protocol::GuardianRiskLevel as CoreGuardianRiskLevel;
 use codex_protocol::protocol::GuardianUserAuthorization as CoreGuardianUserAuthorization;
 use codex_protocol::protocol::PatchApplyStatus as CorePatchApplyStatus;
 use codex_protocol::protocol::ReviewDecision as CoreReviewDecision;
-use codex_protocol::protocol::SubAgentActivityKind as CoreSubAgentActivityKind;
+use codex_protocol::protocol::SubagentTaskSnapshot as CoreSubagentTaskSnapshot;
+use codex_protocol::protocol::SubagentTaskStatus as CoreSubagentTaskStatus;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::LegacyAppPathString;
 use serde::Deserialize;
@@ -359,34 +359,51 @@ pub enum ThreadItem {
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
-    CollabAgentToolCall {
-        /// Unique identifier for this collab tool call.
+    SubagentToolCall {
+        /// Unique identifier for this subagent tool call.
         id: String,
-        /// Name of the collab tool that was invoked.
-        tool: CollabAgentTool,
-        /// Current status of the collab tool call.
-        status: CollabAgentToolCallStatus,
-        /// Thread ID of the agent issuing the collab request.
-        sender_thread_id: String,
-        /// Thread ID of the receiving agent, when applicable. In case of spawn operation,
-        /// this corresponds to the newly spawned agent.
-        receiver_thread_ids: Vec<String>,
-        /// Prompt text sent as part of the collab tool call, when available.
+        /// Subagent tool that was invoked (`agent`, `sendMessage`, `taskStop`).
+        tool: SubagentToolKind,
+        /// Current lifecycle status of the tool call.
+        status: SubagentToolCallStatus,
+        /// Target or spawned subagent thread ID, when known.
+        agent_id: Option<String>,
+        /// Subagent role / type (e.g., `general-purpose`, `Explore`, `Plan`).
+        agent_type: Option<String>,
+        /// Optional human-readable name for the subagent.
+        agent_name: Option<String>,
+        /// Short 3-5 word task description.
+        description: Option<String>,
+        /// Task prompt or message text, when available.
         prompt: Option<String>,
-        /// Model requested for the spawned agent, when applicable.
+        /// Resolved or requested model override, when applicable.
         model: Option<String>,
-        /// Reasoning effort requested for the spawned agent, when applicable.
+        /// Resolved or requested reasoning effort, when applicable.
         reasoning_effort: Option<ReasoningEffort>,
-        /// Last known status of the target agents, when available.
-        agents_states: HashMap<String, CollabAgentState>,
-    },
-    #[serde(rename_all = "camelCase")]
-    #[ts(rename_all = "camelCase")]
-    SubAgentActivity {
-        id: String,
-        kind: SubAgentActivityKind,
-        agent_thread_id: String,
-        agent_path: String,
+        /// Whether this agent was launched or moved into the background.
+        run_in_background: bool,
+        /// Cumulative tool invocations observed for this subagent run.
+        tool_use_count: u32,
+        /// Cumulative tokens reported for this subagent run.
+        #[ts(type = "number")]
+        total_tokens: i64,
+        /// Elapsed wall-clock duration in milliseconds.
+        #[ts(type = "number")]
+        duration_ms: i64,
+        /// Latest human-readable tool activity description.
+        last_activity: Option<String>,
+        /// Recent tool activity descriptions (bounded).
+        recent_activities: Vec<String>,
+        /// Concise preview of the subagent's final output.
+        result_preview: Option<String>,
+        /// Error message when `status` is `failed`.
+        error: Option<String>,
+        /// Isolated git worktree path if retained after completion.
+        worktree_path: Option<String>,
+        /// Isolated git worktree branch if retained after completion.
+        worktree_branch: Option<String>,
+        /// Disk transcript output path for background runs.
+        output_file: Option<String>,
     },
     WebSearch(WebSearchItem),
     #[serde(rename_all = "camelCase")]
@@ -448,8 +465,7 @@ impl ThreadItem {
             | ThreadItem::FileChange { id, .. }
             | ThreadItem::McpToolCall { id, .. }
             | ThreadItem::DynamicToolCall { id, .. }
-            | ThreadItem::CollabAgentToolCall { id, .. }
-            | ThreadItem::SubAgentActivity { id, .. }
+            | ThreadItem::SubagentToolCall { id, .. }
             | ThreadItem::ImageView { id, .. }
             | ThreadItem::EnteredReviewMode { id, .. }
             | ThreadItem::ExitedReviewMode { id, .. }
@@ -944,30 +960,28 @@ impl From<CoreTurnItem> for ThreadItem {
                     .duration
                     .and_then(|duration| i64::try_from(duration.as_millis()).ok()),
             },
-            CoreTurnItem::CollabAgentToolCall(call) => ThreadItem::CollabAgentToolCall {
+            CoreTurnItem::SubagentToolCall(call) => ThreadItem::SubagentToolCall {
                 id: call.id,
                 tool: call.tool.into(),
                 status: call.status.into(),
-                sender_thread_id: call.sender_thread_id.to_string(),
-                receiver_thread_ids: call
-                    .receiver_thread_ids
-                    .into_iter()
-                    .map(String::from)
-                    .collect(),
+                agent_id: call.agent_id.map(|id| id.to_string()),
+                agent_type: call.agent_type,
+                agent_name: call.agent_name,
+                description: call.description,
                 prompt: call.prompt,
                 model: call.model,
                 reasoning_effort: call.reasoning_effort,
-                agents_states: call
-                    .agents_states
-                    .into_iter()
-                    .map(|(thread_id, status)| (thread_id.to_string(), status.into()))
-                    .collect(),
-            },
-            CoreTurnItem::SubAgentActivity(activity) => ThreadItem::SubAgentActivity {
-                id: activity.id,
-                kind: activity.kind.into(),
-                agent_thread_id: activity.agent_thread_id.to_string(),
-                agent_path: String::from(activity.agent_path),
+                run_in_background: call.run_in_background,
+                tool_use_count: call.tool_use_count,
+                total_tokens: i64::try_from(call.total_tokens).unwrap_or(i64::MAX),
+                duration_ms: i64::try_from(call.duration_ms).unwrap_or(i64::MAX),
+                last_activity: call.last_activity,
+                recent_activities: call.recent_activities,
+                result_preview: call.result_preview,
+                error: call.error,
+                worktree_path: call.worktree_path,
+                worktree_branch: call.worktree_branch,
+                output_file: call.output_file,
             },
             CoreTurnItem::WebSearch(search) => ThreadItem::WebSearch(WebSearchItem {
                 id: search.id,
@@ -1103,19 +1117,13 @@ v2_enum_from_core! {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum CollabAgentTool {
-    SpawnAgent,
-    SendInput,
-    ResumeAgent,
-    Wait,
-    CloseAgent,
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum SubagentToolKind {
+    Agent,
     SendMessage,
-    FollowupTask,
-    InterruptAgent,
-    ListAgents,
+    TaskStop,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -1201,118 +1209,137 @@ pub enum DynamicToolCallStatus {
     Failed,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum CollabAgentToolCallStatus {
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum SubagentToolCallStatus {
     InProgress,
+    AsyncLaunched,
     Completed,
     Failed,
-    Interrupted,
+    Killed,
 }
 
-impl From<CoreCollabAgentTool> for CollabAgentTool {
-    fn from(value: CoreCollabAgentTool) -> Self {
+impl From<CoreSubagentToolKind> for SubagentToolKind {
+    fn from(value: CoreSubagentToolKind) -> Self {
         match value {
-            CoreCollabAgentTool::SpawnAgent => Self::SpawnAgent,
-            CoreCollabAgentTool::SendInput => Self::SendInput,
-            CoreCollabAgentTool::ResumeAgent => Self::ResumeAgent,
-            CoreCollabAgentTool::Wait => Self::Wait,
-            CoreCollabAgentTool::CloseAgent => Self::CloseAgent,
-            CoreCollabAgentTool::SendMessage => Self::SendMessage,
-            CoreCollabAgentTool::FollowupTask => Self::FollowupTask,
-            CoreCollabAgentTool::InterruptAgent => Self::InterruptAgent,
-            CoreCollabAgentTool::ListAgents => Self::ListAgents,
+            CoreSubagentToolKind::Agent => Self::Agent,
+            CoreSubagentToolKind::SendMessage => Self::SendMessage,
+            CoreSubagentToolKind::TaskStop => Self::TaskStop,
         }
     }
 }
 
-impl From<CoreCollabAgentToolCallStatus> for CollabAgentToolCallStatus {
-    fn from(value: CoreCollabAgentToolCallStatus) -> Self {
+impl From<CoreSubagentToolCallStatus> for SubagentToolCallStatus {
+    fn from(value: CoreSubagentToolCallStatus) -> Self {
         match value {
-            CoreCollabAgentToolCallStatus::InProgress => Self::InProgress,
-            CoreCollabAgentToolCallStatus::Completed => Self::Completed,
-            CoreCollabAgentToolCallStatus::Failed => Self::Failed,
-            CoreCollabAgentToolCallStatus::Interrupted => Self::Interrupted,
+            CoreSubagentToolCallStatus::InProgress => Self::InProgress,
+            CoreSubagentToolCallStatus::AsyncLaunched => Self::AsyncLaunched,
+            CoreSubagentToolCallStatus::Completed => Self::Completed,
+            CoreSubagentToolCallStatus::Failed => Self::Failed,
+            CoreSubagentToolCallStatus::Killed => Self::Killed,
         }
     }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum SubAgentActivityKind {
-    Started,
-    Interacted,
-    Interrupted,
-    Completed,
-}
-
-impl From<CoreSubAgentActivityKind> for SubAgentActivityKind {
-    fn from(value: CoreSubAgentActivityKind) -> Self {
-        match value {
-            CoreSubAgentActivityKind::Started => SubAgentActivityKind::Started,
-            CoreSubAgentActivityKind::Interacted => SubAgentActivityKind::Interacted,
-            CoreSubAgentActivityKind::Interrupted => SubAgentActivityKind::Interrupted,
-            CoreSubAgentActivityKind::Completed => SubAgentActivityKind::Completed,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum CollabAgentStatus {
-    PendingInit,
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum SubagentTaskStatus {
     Running,
-    Interrupted,
     Completed,
-    Errored,
-    Shutdown,
-    NotFound,
+    Failed,
+    Killed,
+}
+
+impl From<CoreSubagentTaskStatus> for SubagentTaskStatus {
+    fn from(value: CoreSubagentTaskStatus) -> Self {
+        match value {
+            CoreSubagentTaskStatus::Running => Self::Running,
+            CoreSubagentTaskStatus::Completed => Self::Completed,
+            CoreSubagentTaskStatus::Failed => Self::Failed,
+            CoreSubagentTaskStatus::Killed => Self::Killed,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-pub struct CollabAgentState {
-    pub status: CollabAgentStatus,
-    pub message: Option<String>,
+pub struct SubagentTask {
+    pub agent_id: String,
+    pub tool_call_id: String,
+    pub agent_type: String,
+    pub name: Option<String>,
+    pub description: String,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub status: SubagentTaskStatus,
+    pub is_backgrounded: bool,
+    #[ts(type = "number")]
+    pub started_at_ms: i64,
+    #[ts(type = "number | null")]
+    pub ended_at_ms: Option<i64>,
+    pub tool_use_count: u32,
+    #[ts(type = "number")]
+    pub total_tokens: i64,
+    pub last_activity: Option<String>,
+    pub recent_activities: Vec<String>,
+    pub result_preview: Option<String>,
+    pub error: Option<String>,
+    pub worktree_path: Option<String>,
+    pub worktree_branch: Option<String>,
+    pub output_file: Option<String>,
 }
 
-impl From<CoreAgentStatus> for CollabAgentState {
-    fn from(value: CoreAgentStatus) -> Self {
-        match value {
-            CoreAgentStatus::PendingInit => Self {
-                status: CollabAgentStatus::PendingInit,
-                message: None,
-            },
-            CoreAgentStatus::Running => Self {
-                status: CollabAgentStatus::Running,
-                message: None,
-            },
-            CoreAgentStatus::Interrupted => Self {
-                status: CollabAgentStatus::Interrupted,
-                message: None,
-            },
-            CoreAgentStatus::Completed(message) => Self {
-                status: CollabAgentStatus::Completed,
-                message,
-            },
-            CoreAgentStatus::Errored(message) => Self {
-                status: CollabAgentStatus::Errored,
-                message: Some(message),
-            },
-            CoreAgentStatus::Shutdown => Self {
-                status: CollabAgentStatus::Shutdown,
-                message: None,
-            },
-            CoreAgentStatus::NotFound => Self {
-                status: CollabAgentStatus::NotFound,
-                message: None,
-            },
+impl From<CoreSubagentTaskSnapshot> for SubagentTask {
+    fn from(value: CoreSubagentTaskSnapshot) -> Self {
+        Self {
+            agent_id: value.agent_id.to_string(),
+            tool_call_id: value.tool_call_id,
+            agent_type: value.agent_type,
+            name: value.name,
+            description: value.description,
+            prompt: value.prompt,
+            model: value.model,
+            status: value.status.into(),
+            is_backgrounded: value.is_backgrounded,
+            started_at_ms: value.started_at_ms,
+            ended_at_ms: value.ended_at_ms,
+            tool_use_count: value.tool_use_count,
+            total_tokens: i64::try_from(value.total_tokens).unwrap_or(i64::MAX),
+            last_activity: value.last_activity,
+            recent_activities: value.recent_activities,
+            result_preview: value.result_preview,
+            error: value.error,
+            worktree_path: value.worktree_path,
+            worktree_branch: value.worktree_branch,
+            output_file: value.output_file,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct SubagentToolCallProgressNotification {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub item_id: String,
+    pub agent_id: String,
+    pub tool_use_count: u32,
+    #[ts(type = "number")]
+    pub total_tokens: i64,
+    pub last_activity: Option<String>,
+    pub recent_activities: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct SubagentTaskUpdatedNotification {
+    pub thread_id: String,
+    pub task: SubagentTask,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

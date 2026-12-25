@@ -7,7 +7,6 @@ use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use crate::tasks::SessionTask;
 use crate::tasks::SessionTaskResult;
-use codex_protocol::AgentPath;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
@@ -18,7 +17,6 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::turn_input::TurnInput as SubmittedTurnInput;
@@ -800,46 +798,6 @@ async fn start_only_rejects_empty_user_input_in_plan_mode() {
         submission
     );
     assert!(session.active_turn.lock().await.is_none());
-}
-
-#[tokio::test]
-async fn start_only_rejects_pending_trigger_turn_without_injecting() {
-    let (session, _turn_context, _rx) = make_session_and_context_with_rx().await;
-    {
-        let mut state = session.state.lock().await;
-        Arc::make_mut(&mut state.session_configuration.step_settings)
-            .collaboration_mode
-            .mode = ModeKind::Plan;
-    }
-    session
-        .input_queue
-        .enqueue_mailbox_communication(
-            InterAgentCommunication::new(
-                AgentPath::root(),
-                AgentPath::root(),
-                Vec::new(),
-                "pending trigger".to_string(),
-                /*trigger_turn*/ true,
-            ),
-            Default::default(),
-        )
-        .await;
-
-    let submission = submit_start_only(
-        &session,
-        SubmittedTurnInput::ResponseItem(user_message("synthetic idle input")),
-    )
-    .await;
-
-    assert_eq!(
-        TurnInputSubmission::NotSubmitted {
-            reason: NotSubmittedReason::PendingTriggerTurn,
-        },
-        submission
-    );
-    assert!(session.active_turn.lock().await.is_none());
-    assert!(session.input_queue.has_trigger_turn_mailbox_items().await);
-    assert_eq!(session.collaboration_mode().await.mode, ModeKind::Plan);
 }
 
 #[tokio::test]

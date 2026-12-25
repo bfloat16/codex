@@ -12,9 +12,8 @@ use crate::context::world_state::ContextWindowGuidanceState;
 use crate::context::world_state::EnvironmentsInstructionsState;
 use crate::context::world_state::EnvironmentsState;
 use crate::context::world_state::ManagedDeveloperInstructionsState;
+use crate::context::world_state::McpState;
 use crate::context::world_state::ModelInstructionsState;
-use crate::context::world_state::MultiAgentModeState;
-use crate::context::world_state::MultiAgentUsageHintState;
 use crate::context::world_state::PermissionsState;
 use crate::context::world_state::PersistentModeState;
 use crate::context::world_state::PersonalityState;
@@ -77,17 +76,6 @@ impl Session {
         };
         let personality_is_baked = turn_context.model_info().supports_personality()
             && base_instructions == model_instructions;
-        let environment_subagents = if turn_context.config.include_environment_context {
-            self.services
-                .agent_control
-                .format_environment_context_subagents(
-                    self.thread_id,
-                    turn_context.multi_agent_version,
-                )
-                .await
-        } else {
-            String::new()
-        };
         let mut world_state = WorldState::default();
         world_state.add_section(ModelInstructionsState::new(
             &turn_context.model_info().slug,
@@ -125,11 +113,12 @@ impl Session {
                 .is_some();
         if token_budget_enabled {
             let window_ids = self.state.lock().await.auto_compact_window_ids();
+            let agent_name = turn_context
+                .session_source
+                .get_nickname()
+                .unwrap_or_else(|| "/root".to_string());
             world_state.add_section(TokenBudgetContext::new(
-                turn_context
-                    .session_source
-                    .get_agent_path()
-                    .unwrap_or_else(codex_protocol::AgentPath::root),
+                agent_name,
                 window_ids.first_window_id,
                 window_ids.previous_window_id,
                 window_ids.window_id,
@@ -195,9 +184,10 @@ impl Session {
         }
         if turn_context.config.include_collaboration_mode_instructions {
             world_state.add_section(CollaborationModeState::from_collaboration_mode(
-                &turn_context.collaboration_mode(),
-                turn_context
-                    .model_info()
+                &step_context.settings.collaboration_mode_with_model(),
+                step_context
+                    .settings
+                    .model_info
                     .model_messages
                     .as_ref()
                     .and_then(|messages| messages.collaboration_modes.as_ref()),
@@ -241,8 +231,7 @@ impl Session {
                     &step_context.environments,
                     Some(current_date),
                 )
-                .await
-                .with_subagents(environment_subagents),
+                .await,
             );
         }
         world_state.add_section(EnvironmentsInstructionsState::new(
@@ -262,6 +251,9 @@ impl Session {
             world_state.add_section(ToolsState::new(
                 step_context.tool_router.deferred_tool_namespaces(),
             ));
+        }
+        if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
+            world_state.add_section(McpState::from_binding(step_context.mcp.as_ref()));
         }
         let environments = step_context.environments.to_selections();
         let ready_selected_capability_roots = step_context
@@ -292,17 +284,6 @@ impl Session {
                 world_state.add_extension_section(section);
             }
         }
-        let mut multi_agent_mode = MultiAgentModeState::new(
-            super::multi_agents::effective_multi_agent_mode(turn_context),
-        );
-        if let Some(usage_hint_text) =
-            super::multi_agents::usage_hint_text(turn_context, &turn_context.session_source)
-        {
-            let usage_hint = MultiAgentUsageHintState::new(usage_hint_text);
-            multi_agent_mode = multi_agent_mode.with_usage_hint(&usage_hint);
-            world_state.add_section(usage_hint);
-        }
-        world_state.add_section(multi_agent_mode);
         if !crate::guardian::is_basic_session_source(&turn_context.session_source) {
             world_state.add_section(ManagedDeveloperInstructionsState::new(
                 turn_context

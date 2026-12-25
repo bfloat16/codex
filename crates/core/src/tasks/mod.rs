@@ -50,7 +50,6 @@ use codex_otel::TURN_TOOL_CALL_METRIC;
 use codex_otel::TURN_UNIFIED_EXEC_RUNNING_PROCESSES_METRIC;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
@@ -82,18 +81,11 @@ pub(crate) enum InterruptedTurnHistoryMarker {
 }
 
 impl InterruptedTurnHistoryMarker {
-    pub(crate) fn from_config_and_version(
-        config: &Config,
-        multi_agent_version: MultiAgentVersion,
-    ) -> Self {
+    pub(crate) fn from_config(config: &Config) -> Self {
         if !config.agent_interrupt_message_enabled {
             return Self::Disabled;
         }
-        if multi_agent_version == MultiAgentVersion::V2 {
-            Self::Developer
-        } else {
-            Self::ContextualUser
-        }
+        Self::ContextualUser
     }
 }
 
@@ -316,12 +308,10 @@ impl Session {
             .await
             .clear_turn(&turn_context.sub_id);
 
-        let (mut pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
-        pending_items.extend(
-            self.input_queue
-                .drain_background_notifications(NotificationPriority::Later)
-                .await,
-        );
+        let pending_items = self
+            .input_queue
+            .drain_background_notifications(NotificationPriority::Later)
+            .await;
         self.services
             .unified_exec_manager
             .purge_exited_notified_processes()
@@ -348,10 +338,6 @@ impl Session {
         let mut active = self.active_turn.lock().await;
         let turn = active.get_or_insert_with(ActiveTurn::default);
         debug_assert!(turn.task.is_none());
-        let agent_execution_guard = self.services.agent_control.execution_guard(
-            turn_context.multi_agent_version,
-            &turn_context.session_source,
-        );
         let done_clone = Arc::clone(&done);
         let session = Arc::clone(self);
         let ctx = Arc::clone(&turn_context);
@@ -421,7 +407,6 @@ impl Session {
             task,
             cancellation_token,
             turn_context: Arc::clone(&turn_context),
-            _agent_execution_guard: agent_execution_guard,
             _diagnostics_guard: ACTIVE_TURNS.track(),
             _timer: timer,
         };
@@ -455,27 +440,18 @@ impl Session {
     /// Starts a regular turn with the provided sub-id when pending work should wake an idle
     /// session.
     ///
-    /// The turn is created only when the session is idle and either mailbox mail requests a
-    /// turn (or can wake an outstanding durable sleep) or a background command notification
-    /// arrived for a non-interrupted session.
+    /// The turn is created only when the session is idle and a background command or subagent
+    /// notification arrived for a non-interrupted session.
     pub(crate) async fn maybe_start_turn_for_pending_work_with_sub_id(
         self: &Arc<Self>,
         sub_id: String,
     ) {
-        let has_mailbox_trigger = self.input_queue.has_pending_mailbox_items().await
-            && !self
-                .services
-                .agent_control
-                .has_pending_v2_children(self.thread_id)
-                .await
-            && (self.input_queue.has_trigger_turn_mailbox_items().await
-                || self.has_outstanding_durable_sleep());
         let has_bg_trigger = !self.is_interrupted()
             && self
                 .input_queue
                 .has_trigger_turn_background_notifications()
                 .await;
-        if !has_mailbox_trigger && !has_bg_trigger {
+        if !has_bg_trigger {
             return;
         }
 
@@ -488,23 +464,14 @@ impl Session {
             Arc::clone(&active_turn.turn_state)
         };
 
-        let (input, mut start_options) = if has_mailbox_trigger {
-            self.input_queue.get_pending_input(&self.active_turn).await
-        } else {
-            let options = codex_protocol::turn_input::TurnStartOptions {
-                final_output_json_schema: self
-                    .input_queue
-                    .take_background_followup_output_schema()
-                    .await,
-                ..Default::default()
-            };
-            (
-                self.input_queue
-                    .drain_background_notifications(NotificationPriority::Later)
-                    .await,
-                options,
-            )
-        };
+        let input = self
+            .input_queue
+            .drain_background_notifications(NotificationPriority::Later)
+            .await;
+        let final_output_json_schema = self
+            .input_queue
+            .take_background_followup_output_schema()
+            .await;
         if input.is_empty() {
             let mut active = self.active_turn.lock().await;
             if active
@@ -519,46 +486,23 @@ impl Session {
             .unified_exec_manager
             .purge_exited_notified_processes()
             .await;
-        if !input.iter().any(
-            |item| matches!(item, TurnInput::InterAgentCommunication(mail) if mail.trigger_turn),
-        ) {
-            // Queue-only mail or background notifications wake the session without
-            // overriding the thread's cyber_access_program.
-            start_options.cyber_access_program = self
-                .reference_context_item()
-                .await
-                .and_then(|context| context.cyber_access_program);
-        }
+        // Background notifications wake the session without overriding cyber_access_program.
+        let cyber_access_program = self
+            .reference_context_item()
+            .await
+            .and_then(|context| context.cyber_access_program);
         let turn_context = self
             .new_turn_with_default_settings(
                 sub_id,
                 NewTurnContextOptions {
-                    final_output_json_schema: start_options.final_output_json_schema,
-                    cyber_access_program: start_options.cyber_access_program,
+                    final_output_json_schema,
+                    cyber_access_program,
                 },
             )
             .await;
-        if let Some(id) = start_options.parent_turn_id {
-            if let Some(initiating_agent_path) = input.iter().find_map(|item| {
-                let TurnInput::InterAgentCommunication(communication) = item else {
-                    return None;
-                };
-                communication
-                    .trigger_turn
-                    .then(|| communication.author.clone())
-            }) {
-                turn_context
-                    .turn_metadata_state
-                    .set_initiating_agent_path(initiating_agent_path);
-            }
-            turn_context.turn_metadata_state.set_parent_turn_id(id);
-        }
-        if let Some(id) = start_options.root_turn_id {
-            turn_context.turn_metadata_state.set_root_turn_id(id);
-        }
         self.maybe_emit_model_warnings_for_turn(turn_context.as_ref())
             .await;
-        // Task completion must still save this mail if pre-turn compaction fails.
+        // Task completion must still save this input if pre-turn compaction fails.
         self.input_queue
             .extend_pending_input_for_turn_state(turn_state.as_ref(), input)
             .await;
@@ -584,10 +528,11 @@ impl Session {
         }
 
         if reason == TurnAbortReason::Interrupted && !aborted_turn {
-            // Mark interrupted and terminate processes BEFORE clearing notifications
+            // Mark interrupted and terminate processes/subagents BEFORE clearing notifications
             // so racing exit/stall watchers cannot enqueue or auto-wake during teardown.
             self.mark_interrupted();
             self.close_unified_exec_processes().await;
+            self.services.agent_control.stop_all_agents_silent().await;
             self.input_queue.clear_background_notifications().await;
         }
         if let Some(turn_context) = turn_context.as_deref() {
@@ -646,8 +591,11 @@ impl Session {
         if !aborted_turn {
             self.mark_interrupted();
             self.close_unified_exec_processes().await;
-            self.input_queue.clear_background_notifications().await;
         }
+        // Always stop any running background subagents during live rewind and discard
+        // pending notifications so pre-rewind subagent output cannot leak into post-rewind turns.
+        self.services.agent_control.stop_all_agents_silent().await;
+        self.input_queue.clear_background_notifications().await;
         if let Some(turn_context) = turn_context.as_deref() {
             self.emit_turn_abort_lifecycle(
                 TurnAbortReason::Interrupted,
@@ -958,6 +906,7 @@ impl Session {
         };
         let has_pending_bg = matches!(event, EventMsg::TurnComplete(_))
             && (!self.list_background_terminals().await.is_empty()
+                || self.services.agent_control.has_running_agents().await
                 || self
                     .input_queue
                     .has_trigger_turn_background_notifications()
@@ -995,8 +944,6 @@ impl Session {
             warn!("failed to flush rollout after emitting terminal turn event: {err}");
         }
         if cleared_active_turn {
-            self.maybe_notify_parent_of_terminal_turn(turn_context.as_ref(), &event)
-                .await;
             self.maybe_start_turn_for_pending_work().await;
         }
     }
@@ -1034,10 +981,17 @@ impl Session {
     }
 
     pub(crate) async fn background_foreground_terminals(&self) -> usize {
-        self.services
+        let terminals = self
+            .services
             .unified_exec_manager
             .background_foreground_processes()
-            .await
+            .await;
+        let agents = self
+            .services
+            .agent_control
+            .background_foreground_agents()
+            .await;
+        terminals + agents
     }
 
     async fn handle_task_abort(
@@ -1089,10 +1043,7 @@ impl Session {
 
         if reason == TurnAbortReason::Interrupted
             && let Some(marker) = interrupted_turn_history_marker(
-                InterruptedTurnHistoryMarker::from_config_and_version(
-                    task.turn_context.config.as_ref(),
-                    task.turn_context.multi_agent_version,
-                ),
+                InterruptedTurnHistoryMarker::from_config(task.turn_context.config.as_ref()),
             )
         {
             self.record_conversation_items(
@@ -1146,8 +1097,6 @@ impl Session {
         if let Err(err) = self.flush_rollout().await {
             warn!("failed to flush rollout after emitting terminal turn event: {err}");
         }
-        self.maybe_notify_parent_of_terminal_turn(task.turn_context.as_ref(), &event)
-            .await;
     }
 }
 

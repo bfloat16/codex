@@ -245,14 +245,6 @@ impl App {
         } else {
             false
         };
-        if matches!(&session_selection, SessionSelection::AgentsOverview) {
-            apply_managed_new_thread_defaults(
-                &mut config,
-                app_server.managed_new_thread_defaults(),
-                &cli_kv_overrides,
-                &harness_overrides,
-            );
-        }
         let mut model = startup_model(&config, &bootstrap, server_defaults_read);
         let available_models = bootstrap.available_models;
         let remote_connection = crate::status::remote_connection::remote_connection_status_value(
@@ -359,40 +351,30 @@ impl App {
             &session_selection,
             SessionSelection::StartFresh | SessionSelection::Exit
         );
-        let start_in_agents_overview =
-            matches!(&session_selection, SessionSelection::AgentsOverview);
         let mut read_only_thread = false;
         let (mut chat_widget, initial_started_thread) = match session_selection {
-            SessionSelection::StartFresh
-            | SessionSelection::Exit
-            | SessionSelection::AgentsOverview => {
-                if !start_in_agents_overview {
-                    spawn_startup_thread_start(
-                        &app_server,
-                        local_settings.clone(),
-                        config.clone(),
-                        app_event_tx.clone(),
-                        managed_worktree.clone(),
-                    );
-                }
+            SessionSelection::StartFresh | SessionSelection::Exit => {
+                spawn_startup_thread_start(
+                    &app_server,
+                    local_settings.clone(),
+                    config.clone(),
+                    app_event_tx.clone(),
+                    managed_worktree.clone(),
+                );
                 // Count a startup tooltip once the initial chat widget can render it.
-                let startup_tooltip_override = if start_in_agents_overview {
-                    None
-                } else {
-                    match startup_draft
-                        .run_until(
-                            tui,
-                            prepare_startup_tooltip_override(
-                                &mut local_settings,
-                                &available_models,
-                                is_first_run,
-                            ),
-                        )
-                        .await
-                    {
-                        Ok(tooltip_override) => tooltip_override,
-                        Err(err) => return shutdown_on_startup_error(app_server, err).await,
-                    }
+                let startup_tooltip_override = match startup_draft
+                    .run_until(
+                        tui,
+                        prepare_startup_tooltip_override(
+                            &mut local_settings,
+                            &available_models,
+                            is_first_run,
+                        ),
+                    )
+                    .await
+                {
+                    Ok(tooltip_override) => tooltip_override,
+                    Err(err) => return shutdown_on_startup_error(app_server, err).await,
                 };
                 let init = crate::chatwidget::ChatWidgetInit {
                     local_settings: local_settings.clone(),
@@ -423,9 +405,7 @@ impl App {
                     session_telemetry: session_telemetry.clone(),
                 };
                 let mut chat_widget = ChatWidget::new_with_app_event(init);
-                chat_widget.set_queue_submissions_until_session_configured(
-                    /*queue*/ !start_in_agents_overview,
-                );
+                chat_widget.set_queue_submissions_until_session_configured(/*queue*/ true);
                 (chat_widget, None)
             }
             SessionSelection::Resume(target_session) => {
@@ -642,10 +622,7 @@ impl App {
             &app_server_target,
             environment_manager.as_ref(),
         ));
-        chat_widget.set_agents_navigation_enabled(matches!(
-            app_server_target,
-            AppServerTarget::LocalDaemon { .. }
-        ));
+        chat_widget.set_agents_navigation_enabled(/*enabled*/ true);
         let thread_and_widget_ms = thread_and_widget_started_at.elapsed().as_millis();
         chat_widget
             .maybe_prompt_windows_sandbox_enable(should_prompt_windows_sandbox_nux_at_startup);
@@ -715,14 +692,11 @@ See the Codex keymap documentation for supported actions and examples."
             temporary_structured_requests: HashMap::new(),
             pending_thread_titles: HashSet::new(),
             thread_event_listener_tasks: HashMap::new(),
-            agent_navigation: AgentNavigationState::default(),
-            agents_overview: Default::default(),
             side_threads: HashMap::new(),
             abandoned_side_threads: HashSet::new(),
             active_thread_id: None,
             active_thread_rx: None,
             primary_thread_id: None,
-            last_subagent_backfill_attempt: None,
             primary_session_configured: None,
             pending_primary_events: VecDeque::new(),
             pending_app_server_requests: PendingAppServerRequests::default(),
@@ -746,11 +720,6 @@ See the Codex keymap documentation for supported actions and examples."
         if !tui.is_terminal_focused() {
             app.recap.note_focus_lost(Instant::now());
         }
-        if start_in_agents_overview {
-            app.open_agents_overview(&app_server);
-        } else if !matches!(app.app_server_target, AppServerTarget::Embedded) {
-            app.refresh_agents_overview_threads(&app_server);
-        }
         if let Some(entry) = startup_hooks_browser {
             app.chat_widget.open_hooks_browser(entry);
         }
@@ -760,9 +729,6 @@ See the Codex keymap documentation for supported actions and examples."
             let thread_id = started.session.thread_id;
             app.chat_widget
                 .set_task_mentions_enabled(started.task_tools_available);
-            if started.blocks_direct_input {
-                app.mark_primary_thread_parent_owned(thread_id);
-            }
             if read_only_thread {
                 app.chat_widget.show_external_writer_thread();
             }
@@ -1071,9 +1037,6 @@ See the Codex keymap documentation for supported actions and examples."
                                 app.reconnect.failed = true;
                                 app.chat_widget.reconnect_failed();
                                 app.chat_widget.add_error_message(error.to_string());
-                                if let Ok(mut state) = app.agents_overview.view_state.lock() {
-                                    state.connection_notice = Some("Reconnect failed — agent list is stale; relaunch to retry");
-                                }
                             }
                         }
                         AppRunControl::Continue

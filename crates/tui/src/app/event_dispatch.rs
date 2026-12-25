@@ -62,7 +62,6 @@ impl App {
                                 store.truncate_before_turn(&turn_id);
                             }
                             app_server.clear_thread_history_pagination(thread_id);
-                            self.agent_navigation.mark_stopped(thread_id);
                             self.discard_reverted_thread_events(thread_id);
                             // An automatic Esc restore removes this turn only. A rewind picker
                             // opened in the meantime must not override its transcript boundary.
@@ -114,7 +113,8 @@ impl App {
                 }
             }
             AppEvent::ManagedWorktreesLoaded { request, result } => {
-                self.chat_widget.on_managed_worktrees_loaded(request, result);
+                self.chat_widget
+                    .on_managed_worktrees_loaded(request, result);
             }
             AppEvent::ManagedWorktreeAction { request, action } => {
                 if let Some(event) = self.chat_widget.managed_worktree_action(&request, action) {
@@ -122,7 +122,8 @@ impl App {
                 }
             }
             AppEvent::ShowManagedWorktreeActions { request, entry } => {
-                self.chat_widget.show_managed_worktree_actions(request, entry);
+                self.chat_widget
+                    .show_managed_worktree_actions(request, entry);
             }
             AppEvent::ChangeWorkingDirectory {
                 thread_id,
@@ -177,10 +178,6 @@ impl App {
                 task_tools_available,
                 registered,
             } => {
-                self.agents_overview
-                    .dispatched_requests
-                    .entry(thread_id)
-                    .or_default();
                 if task_tools_available {
                     app_server.remember_task_tool_thread(thread_id);
                 }
@@ -267,7 +264,11 @@ impl App {
                     self.chat_widget.maybe_send_next_queued_input();
                 }
             }
-            AppEvent::CopySelection { text, label, format } => {
+            AppEvent::CopySelection {
+                text,
+                label,
+                format,
+            } => {
                 self.chat_widget.copy_selection(text, label, format);
             }
             AppEvent::ClearUi { name } => {
@@ -369,15 +370,18 @@ impl App {
                     fork_config.model_reasoning_effort =
                         self.chat_widget.current_reasoning_effort();
                     let selected_profile = self.confirmed_server_profile(thread_id);
-                    match app_server.fork_thread_at(
-                        &self.local_settings,
-                        fork_config,
-                        thread_id,
-                        /*last_turn_id*/ None,
-                        /*before_turn_id*/ None,
-                        ForkGoalContinuation::StartIfIdle,
-                        selected_profile.as_ref(),
-                    ).await {
+                    match app_server
+                        .fork_thread_at(
+                            &self.local_settings,
+                            fork_config,
+                            thread_id,
+                            /*last_turn_id*/ None,
+                            /*before_turn_id*/ None,
+                            ForkGoalContinuation::StartIfIdle,
+                            selected_profile.as_ref(),
+                        )
+                        .await
+                    {
                         Ok(mut forked) => {
                             let name_error = if let Some(name) = name {
                                 match app_server
@@ -510,8 +514,8 @@ impl App {
             }
             AppEvent::EndInitialHistoryReplayBuffer => {
                 let thread_id = self.chat_widget.thread_id();
-                self.scrollback_has_older_history = thread_id
-                    .is_some_and(|thread_id| app_server.has_older_history(thread_id));
+                self.scrollback_has_older_history =
+                    thread_id.is_some_and(|thread_id| app_server.has_older_history(thread_id));
                 self.finish_initial_history_replay_buffer(tui);
                 if self.has_owned_screen()
                     && self.scrollback_has_older_history
@@ -590,7 +594,10 @@ impl App {
                 self.commit_animation = None;
             }
             AppEvent::Exit(mode) => {
-                if matches!(mode, ExitMode::ShutdownFirst | ExitMode::ShutdownAfterInterrupt) {
+                if matches!(
+                    mode,
+                    ExitMode::ShutdownFirst | ExitMode::ShutdownAfterInterrupt
+                ) {
                     self.show_shutdown_feedback(tui)?;
                 }
                 return Ok(self.handle_exit_mode(app_server, mode).await);
@@ -699,8 +706,7 @@ impl App {
                 }
                 self.chat_widget.prepare_local_op_submission(&op);
                 if let Err(err) = self.submit_active_thread_op(app_server, op).await {
-                    if self.recover_transport_error(&err)
-                    {
+                    if self.recover_transport_error(&err) {
                         return Ok(AppRunControl::Continue);
                     }
                     let unsupported_permissions = err
@@ -913,23 +919,23 @@ impl App {
                     }
                 };
                 match result {
-                Ok(response) => {
-                    let rate_limit_reset_credits = response.rate_limit_reset_credits.clone();
-                    let snapshots = if accepted {
-                        app_server_rate_limit_snapshots(response)
-                    } else {
-                        Vec::new()
-                    };
-                    match origin {
-                        RateLimitRefreshOrigin::Recovery | RateLimitRefreshOrigin::Periodic => {
-                            for snapshot in snapshots {
-                                self.chat_widget.on_rate_limit_snapshot(Some(snapshot));
+                    Ok(response) => {
+                        let rate_limit_reset_credits = response.rate_limit_reset_credits.clone();
+                        let snapshots = if accepted {
+                            app_server_rate_limit_snapshots(response)
+                        } else {
+                            Vec::new()
+                        };
+                        match origin {
+                            RateLimitRefreshOrigin::Recovery | RateLimitRefreshOrigin::Periodic => {
+                                for snapshot in snapshots {
+                                    self.chat_widget.on_rate_limit_snapshot(Some(snapshot));
+                                }
                             }
-                        }
-                        RateLimitRefreshOrigin::StartupPrefetch {
-                            reset_hint_request_id,
-                        } => {
-                            if self.chat_widget.finish_rate_limit_reset_hint_refresh(
+                            RateLimitRefreshOrigin::StartupPrefetch {
+                                reset_hint_request_id,
+                            } => {
+                                if self.chat_widget.finish_rate_limit_reset_hint_refresh(
                                 reset_hint_request_id,
                                 snapshots,
                                 rate_limit_reset_credits.ok_or_else(|| {
@@ -939,10 +945,10 @@ impl App {
                             ) {
                                 self.insert_pending_usage_output_if_ready(tui);
                             }
-                            tui.frame_requester().schedule_frame();
-                        }
-                        RateLimitRefreshOrigin::ResetConsume { request_id } => {
-                            self.chat_widget.finish_post_consume_reset_credits_refresh(
+                                tui.frame_requester().schedule_frame();
+                            }
+                            RateLimitRefreshOrigin::ResetConsume { request_id } => {
+                                self.chat_widget.finish_post_consume_reset_credits_refresh(
                                 request_id,
                                 snapshots,
                                 rate_limit_reset_credits.ok_or_else(|| {
@@ -950,14 +956,14 @@ impl App {
                                         .to_string()
                                 }),
                             );
-                            tui.frame_requester().schedule_frame();
-                        }
-                        RateLimitRefreshOrigin::StatusCommand { request_id } => {
-                            self.chat_widget
-                                .finish_status_rate_limit_refresh(request_id, snapshots);
-                        }
-                        RateLimitRefreshOrigin::UsageMenu { request_id } => {
-                            self.chat_widget.finish_usage_menu_rate_limit_refresh(
+                                tui.frame_requester().schedule_frame();
+                            }
+                            RateLimitRefreshOrigin::StatusCommand { request_id } => {
+                                self.chat_widget
+                                    .finish_status_rate_limit_refresh(request_id, snapshots);
+                            }
+                            RateLimitRefreshOrigin::UsageMenu { request_id } => {
+                                self.chat_widget.finish_usage_menu_rate_limit_refresh(
                                 request_id,
                                 snapshots,
                                 rate_limit_reset_credits.ok_or_else(|| {
@@ -965,9 +971,9 @@ impl App {
                                     .to_string()
                                 }),
                             );
-                        }
-                        RateLimitRefreshOrigin::ResetPicker { request_id } => {
-                            self.chat_widget.finish_rate_limit_reset_credits_refresh(
+                            }
+                            RateLimitRefreshOrigin::ResetPicker { request_id } => {
+                                self.chat_widget.finish_rate_limit_reset_credits_refresh(
                                 request_id,
                                 snapshots,
                                 rate_limit_reset_credits.ok_or_else(|| {
@@ -975,63 +981,66 @@ impl App {
                                         .to_string()
                                 }),
                             );
+                            }
                         }
                     }
-                }
-                Err(err) => {
-                    // A failed read is not authoritative recovery. Keep the last valid banner.
-                    tracing::warn!("account/rateLimits/read failed during TUI refresh: {err}");
-                    match origin {
-                        RateLimitRefreshOrigin::Recovery | RateLimitRefreshOrigin::Periodic => {
-                            // Re-evaluate snapshot age even when the backend cannot refresh it.
-                            // This updates display freshness without authorizing model recovery.
-                            self.chat_widget.refresh_status_surfaces();
-                        },
-                        RateLimitRefreshOrigin::StartupPrefetch {
-                            reset_hint_request_id,
-                        } => {
-                            self.chat_widget.finish_rate_limit_reset_hint_refresh(
+                    Err(err) => {
+                        // A failed read is not authoritative recovery. Keep the last valid banner.
+                        tracing::warn!("account/rateLimits/read failed during TUI refresh: {err}");
+                        match origin {
+                            RateLimitRefreshOrigin::Recovery | RateLimitRefreshOrigin::Periodic => {
+                                // Re-evaluate snapshot age even when the backend cannot refresh it.
+                                // This updates display freshness without authorizing model recovery.
+                                self.chat_widget.refresh_status_surfaces();
+                            }
+                            RateLimitRefreshOrigin::StartupPrefetch {
                                 reset_hint_request_id,
-                                Vec::new(),
-                                Err(err),
-                            );
-                        }
-                        RateLimitRefreshOrigin::ResetConsume { request_id } => {
-                            self.chat_widget.finish_post_consume_reset_credits_refresh(
-                                request_id,
-                                Vec::new(),
-                                Err(err),
-                            );
-                        }
-                        RateLimitRefreshOrigin::StatusCommand { request_id } => {
-                            self.chat_widget
-                                .finish_status_rate_limit_refresh(request_id, Vec::new());
-                        }
-                        RateLimitRefreshOrigin::UsageMenu { request_id } => {
-                            self.chat_widget.finish_usage_menu_rate_limit_refresh(
-                                request_id,
-                                Vec::new(),
-                                Err(err),
-                            );
-                        }
-                        RateLimitRefreshOrigin::ResetPicker { request_id } => {
-                            self.chat_widget.finish_rate_limit_reset_credits_refresh(
-                                request_id,
-                                Vec::new(),
-                                Err(err),
-                            );
+                            } => {
+                                self.chat_widget.finish_rate_limit_reset_hint_refresh(
+                                    reset_hint_request_id,
+                                    Vec::new(),
+                                    Err(err),
+                                );
+                            }
+                            RateLimitRefreshOrigin::ResetConsume { request_id } => {
+                                self.chat_widget.finish_post_consume_reset_credits_refresh(
+                                    request_id,
+                                    Vec::new(),
+                                    Err(err),
+                                );
+                            }
+                            RateLimitRefreshOrigin::StatusCommand { request_id } => {
+                                self.chat_widget
+                                    .finish_status_rate_limit_refresh(request_id, Vec::new());
+                            }
+                            RateLimitRefreshOrigin::UsageMenu { request_id } => {
+                                self.chat_widget.finish_usage_menu_rate_limit_refresh(
+                                    request_id,
+                                    Vec::new(),
+                                    Err(err),
+                                );
+                            }
+                            RateLimitRefreshOrigin::ResetPicker { request_id } => {
+                                self.chat_widget.finish_rate_limit_reset_credits_refresh(
+                                    request_id,
+                                    Vec::new(),
+                                    Err(err),
+                                );
+                            }
                         }
                     }
                 }
-                }
-                if (accepted || matches!(
-                    origin,
-                    RateLimitRefreshOrigin::Recovery | RateLimitRefreshOrigin::ResetConsume { .. }
-                )) && !self.rate_limit_refresh_state.has_pending_recovery()
+                if (accepted
+                    || matches!(
+                        origin,
+                        RateLimitRefreshOrigin::Recovery
+                            | RateLimitRefreshOrigin::ResetConsume { .. }
+                    ))
+                    && !self.rate_limit_refresh_state.has_pending_recovery()
                 {
                     self.chat_widget.finish_rate_limit_recovery();
                 }
-            },
+            }
             AppEvent::OpenTokenActivity => {
                 self.chat_widget
                     .add_token_activity_output(crate::chatwidget::TokenActivityView::Daily);
@@ -1169,10 +1178,9 @@ impl App {
             }
             AppEvent::SettingsSelectionSettled => {
                 if self.chat_widget.no_modal_or_popup_active()
-                    && !self
-                        .chat_widget
-                        .thread_id()
-                        .is_some_and(|thread_id| self.pending_server_profiles.contains_key(&thread_id))
+                    && !self.chat_widget.thread_id().is_some_and(|thread_id| {
+                        self.pending_server_profiles.contains_key(&thread_id)
+                    })
                 {
                     let config = self.chat_widget.config_ref();
                     let permissions_override = Self::turn_permissions_override_from_config(
@@ -1191,8 +1199,14 @@ impl App {
                     }
                 }
             }
-            AppEvent::FetchPermissionProfiles { request_id, thread_cwd } => {
-                if self.chat_widget.permission_popup_request_is_current(request_id) {
+            AppEvent::FetchPermissionProfiles {
+                request_id,
+                thread_cwd,
+            } => {
+                if self
+                    .chat_widget
+                    .permission_popup_request_is_current(request_id)
+                {
                     crate::permission_discovery::fetch(
                         app_server,
                         request_id,
@@ -1203,7 +1217,8 @@ impl App {
                 }
             }
             AppEvent::PermissionProfilesLoaded { request_id, result } => {
-                self.chat_widget.on_permission_profiles_loaded(request_id, result);
+                self.chat_widget
+                    .on_permission_profiles_loaded(request_id, result);
             }
             AppEvent::FetchModels { request_id } => {
                 if self.chat_widget.model_popup_request_is_current(request_id) {
@@ -1214,7 +1229,8 @@ impl App {
                 if self.chat_widget.on_models_loaded(request_id, result) {
                     self.model_catalog = self.chat_widget.model_catalog();
                     app_server.set_available_models(self.model_catalog.try_list_models()?);
-                    self.sync_active_thread_service_tier_to_cached_session().await;
+                    self.sync_active_thread_service_tier_to_cached_session()
+                        .await;
                 }
             }
             AppEvent::OpenReasoningPopup { model } => {
@@ -1253,15 +1269,16 @@ impl App {
                     .await;
 
                 if let Some(default_effort) = default_effort.as_ref()
-                    && let Err(err) = self.persist_model_defaults(
-                        app_server.request_handle(),
-                        crate::config_update::build_model_selection_edits(
-                            model.as_str(),
-                            Some(default_effort),
-                        ),
-                        "default model and reasoning effort",
-                    )
-                    .await
+                    && let Err(err) = self
+                        .persist_model_defaults(
+                            app_server.request_handle(),
+                            crate::config_update::build_model_selection_edits(
+                                model.as_str(),
+                                Some(default_effort),
+                            ),
+                            "default model and reasoning effort",
+                        )
+                        .await
                 {
                     let error = format_config_error(&err);
                     tracing::error!(error = %error, "failed to persist conversation model");
@@ -1298,7 +1315,8 @@ impl App {
                 category,
                 include_logs,
             } => {
-                self.chat_widget.open_feedback_note(category, include_logs, self.feedback_audience);
+                self.chat_widget
+                    .open_feedback_note(category, include_logs, self.feedback_audience);
             }
             AppEvent::OpenFeedbackConsent { category } => {
                 self.chat_widget.open_feedback_consent(category);
@@ -1763,15 +1781,16 @@ impl App {
                 }
             }
             AppEvent::PersistModelSelection { model, effort } => {
-                match self.persist_model_defaults(
-                    app_server.request_handle(),
-                    crate::config_update::build_model_selection_edits(
-                        model.as_str(),
-                        effort.as_ref(),
-                    ),
-                    "default model and reasoning effort",
-                )
-                .await
+                match self
+                    .persist_model_defaults(
+                        app_server.request_handle(),
+                        crate::config_update::build_model_selection_edits(
+                            model.as_str(),
+                            effort.as_ref(),
+                        ),
+                        "default model and reasoning effort",
+                    )
+                    .await
                 {
                     Ok(()) => {
                         let effort_label = effort
@@ -1825,7 +1844,12 @@ impl App {
                 let edits = crate::config_update::build_service_tier_selection_edits(
                     service_tier.as_deref(),
                 );
-                match self.persist_model_defaults(app_server.request_handle(), edits, "default service tier")
+                match self
+                    .persist_model_defaults(
+                        app_server.request_handle(),
+                        edits,
+                        "default service tier",
+                    )
                     .await
                 {
                     Ok(()) => {
@@ -1959,10 +1983,17 @@ impl App {
                 self.sync_active_thread_permission_settings_to_cached_session()
                     .await;
             }
-            AppEvent::FetchExperimentalFeatures { thread_id, response_tx } => {
+            AppEvent::FetchExperimentalFeatures {
+                thread_id,
+                response_tx,
+            } => {
                 self.fetch_experimental_features(app_server, thread_id, response_tx);
             }
-            AppEvent::SaveExperimentalFeatures { thread_id, updates, response_tx } => {
+            AppEvent::SaveExperimentalFeatures {
+                thread_id,
+                updates,
+                response_tx,
+            } => {
                 self.save_experimental_features(app_server, thread_id, updates, response_tx);
             }
             AppEvent::EnableFeatureForNewThreads(feature) => {
@@ -2003,10 +2034,12 @@ impl App {
             }
             AppEvent::PersistWorldWritableWarningAcknowledged => {
                 self.local_settings.notices.hide_world_writable_warning = Some(true);
-                if let Err(err) = ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                    .set_hide_world_writable_warning(/*acknowledged*/ true)
-                    .apply()
-                    .await
+                if let Err(err) = ConfigEditsBuilder::for_config_path(
+                    self.local_settings.user_config_path.as_path(),
+                )
+                .set_hide_world_writable_warning(/*acknowledged*/ true)
+                .apply()
+                .await
                 {
                     tracing::error!(
                         error = %err,
@@ -2019,10 +2052,12 @@ impl App {
             }
             AppEvent::PersistRateLimitSwitchPromptHidden => {
                 self.local_settings.notices.hide_rate_limit_model_nudge = Some(true);
-                if let Err(err) = ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                    .set_hide_rate_limit_model_nudge(/*acknowledged*/ true)
-                    .apply()
-                    .await
+                if let Err(err) = ConfigEditsBuilder::for_config_path(
+                    self.local_settings.user_config_path.as_path(),
+                )
+                .set_hide_rate_limit_model_nudge(/*acknowledged*/ true)
+                .apply()
+                .await
                 {
                     tracing::error!(
                         error = %err,
@@ -2043,12 +2078,13 @@ impl App {
                 } else {
                     crate::config_update::clear_config_value(key_path)
                 };
-                if let Err(err) = self.persist_model_defaults(
-                    app_server.request_handle(),
-                    vec![edit],
-                    "Plan mode reasoning effort",
-                )
-                .await
+                if let Err(err) = self
+                    .persist_model_defaults(
+                        app_server.request_handle(),
+                        vec![edit],
+                        "Plan mode reasoning effort",
+                    )
+                    .await
                 {
                     tracing::error!(
                         error = %err,
@@ -2063,10 +2099,12 @@ impl App {
                 from_model,
                 to_model,
             } => {
-                if let Err(err) = ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                    .record_model_migration_seen(from_model.as_str(), to_model.as_str())
-                    .apply()
-                    .await
+                if let Err(err) = ConfigEditsBuilder::for_config_path(
+                    self.local_settings.user_config_path.as_path(),
+                )
+                .record_model_migration_seen(from_model.as_str(), to_model.as_str())
+                .apply()
+                .await
                 {
                     tracing::error!(
                         error = %err,
@@ -2077,38 +2115,184 @@ impl App {
                     ));
                 }
             }
-            AppEvent::OpenAgentsOverview => {
-                self.open_agents_overview(app_server);
+            AppEvent::OpenAgentsView => {
+                let cached = self.chat_widget.cached_subagent_tasks();
+                self.chat_widget.show_agents_view(cached, Vec::new());
+                self.app_event_tx.send(AppEvent::RefreshSubagents);
             }
-            AppEvent::AgentsOverviewThreadsLoaded { request_id, result } => {
-                self.apply_agents_overview_thread_refresh(app_server, request_id, result);
-            }
-            AppEvent::SelectAgentsOverviewThread { thread_id } => {
-                match self
-                    .select_agents_overview_thread(tui, app_server, thread_id)
-                    .await?
+            AppEvent::RefreshSubagents => {
+                if let Some(thread_id) = self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
                 {
-                    AppRunControl::Continue if self.primary_thread_id.is_none() => {
-                        self.open_agents_overview(app_server);
-                    }
-                    AppRunControl::Continue => {}
-                    AppRunControl::Exit(reason) => return Ok(AppRunControl::Exit(reason)),
+                    let request_handle = app_server.request_handle();
+                    let request_id = app_server.next_request_id();
+                    let app_event_tx = self.app_event_tx.clone();
+                    tokio::spawn(async move {
+                        let req = codex_app_server_protocol::ClientRequest::ThreadSubagentList {
+                            request_id,
+                            params: codex_app_server_protocol::ThreadSubagentListParams {
+                                thread_id: thread_id.to_string(),
+                            },
+                        };
+                        let result = match tokio::time::timeout(
+                            std::time::Duration::from_secs(/*secs*/ 10),
+                            request_handle.request_typed(req),
+                        )
+                        .await
+                        {
+                            Ok(Ok(resp)) => Ok(resp),
+                            Ok(Err(err)) => Err(err.to_string()),
+                            Err(_) => Err("Timed out listing subagents".to_string()),
+                        };
+                        app_event_tx.send(AppEvent::SubagentsListLoaded { thread_id, result });
+                    });
                 }
             }
-            AppEvent::DispatchAgentsOverviewTask { prompt, cwd } => {
-                self.dispatch_agents_overview_task(app_server, prompt, cwd)
-                    .await;
-            }
-            AppEvent::RenameAgentsOverviewThread { thread_id, name } => {
-                match app_server.thread_set_name(thread_id, name.clone()).await {
-                    Ok(()) => self.chat_widget.expect_manual_thread_name(thread_id, name),
-                    Err(error) => {
-                        if let Ok(mut state) = self.agents_overview.view_state.lock() {
-                            state.input = name;
-                            state.renaming = true;
-                        }
+            AppEvent::SubagentsListLoaded { thread_id, result } => {
+                if self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
+                    != Some(thread_id)
+                {
+                    return Ok(AppRunControl::Continue);
+                }
+                match result {
+                    Ok(response) => {
                         self.chat_widget
-                            .add_error_message(format!("Failed to rename task: {error}"));
+                            .update_agents_view_list(response.tasks, response.available_agents);
+                    }
+                    Err(err) => {
+                        if self.chat_widget.has_active_agents_view() {
+                            self.chat_widget
+                                .add_error_message(format!("Failed to list subagents: {err}"));
+                        }
+                    }
+                }
+            }
+            AppEvent::ReadSubagentDetail { agent_id } => {
+                let Some(thread_id) = self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
+                else {
+                    self.chat_widget.update_agents_view_detail_error(
+                        &agent_id,
+                        "No active session attached.".to_string(),
+                    );
+                    return Ok(AppRunControl::Continue);
+                };
+                let request_handle = app_server.request_handle();
+                let request_id = app_server.next_request_id();
+                let app_event_tx = self.app_event_tx.clone();
+                tokio::spawn(async move {
+                    let req = codex_app_server_protocol::ClientRequest::ThreadSubagentRead {
+                        request_id,
+                        params: codex_app_server_protocol::ThreadSubagentReadParams {
+                            thread_id: thread_id.to_string(),
+                            agent_id: agent_id.clone(),
+                        },
+                    };
+                    let result = match tokio::time::timeout(
+                        std::time::Duration::from_secs(/*secs*/ 10),
+                        request_handle.request_typed(req),
+                    )
+                    .await
+                    {
+                        Ok(Ok(resp)) => Ok(resp),
+                        Ok(Err(err)) => Err(err.to_string()),
+                        Err(_) => Err("Timed out reading subagent transcript".to_string()),
+                    };
+                    app_event_tx.send(AppEvent::SubagentDetailLoaded {
+                        thread_id,
+                        agent_id,
+                        result,
+                    });
+                });
+            }
+            AppEvent::SubagentDetailLoaded {
+                thread_id,
+                agent_id,
+                result,
+            } => {
+                if self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
+                    != Some(thread_id)
+                {
+                    return Ok(AppRunControl::Continue);
+                }
+                match result {
+                    Ok(response) => {
+                        self.chat_widget
+                            .update_agents_view_detail(response.task, response.transcript);
+                    }
+                    Err(err) => {
+                        self.chat_widget
+                            .update_agents_view_detail_error(&agent_id, err);
+                    }
+                }
+            }
+            AppEvent::StopSubagent { agent_id } => {
+                if let Some(thread_id) = self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
+                {
+                    let request_handle = app_server.request_handle();
+                    let request_id = app_server.next_request_id();
+                    let app_event_tx = self.app_event_tx.clone();
+                    tokio::spawn(async move {
+                        let req = codex_app_server_protocol::ClientRequest::ThreadSubagentStop {
+                            request_id,
+                            params: codex_app_server_protocol::ThreadSubagentStopParams {
+                                thread_id: thread_id.to_string(),
+                                agent_id: agent_id.clone(),
+                            },
+                        };
+                        let result = match tokio::time::timeout(
+                            std::time::Duration::from_secs(/*secs*/ 10),
+                            request_handle.request_typed::<codex_app_server_protocol::ThreadSubagentStopResponse>(req),
+                        )
+                        .await
+                        {
+                            Ok(Ok(resp)) => Ok(resp.stopped),
+                            Ok(Err(err)) => Err(err.to_string()),
+                            Err(_) => Err("Timed out stopping subagent".to_string()),
+                        };
+                        app_event_tx.send(AppEvent::SubagentStopped {
+                            thread_id,
+                            agent_id,
+                            result,
+                        });
+                    });
+                }
+            }
+            AppEvent::SubagentStopped {
+                thread_id,
+                agent_id,
+                result,
+            } => {
+                if self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
+                    != Some(thread_id)
+                {
+                    return Ok(AppRunControl::Continue);
+                }
+                match result {
+                    Ok(true) => {
+                        self.app_event_tx.send(AppEvent::RefreshSubagents);
+                    }
+                    Ok(false) => {
+                        self.chat_widget.add_info_message(
+                            format!("Subagent {agent_id} is no longer running."),
+                            /*hint*/ None,
+                        );
+                        self.app_event_tx.send(AppEvent::RefreshSubagents);
+                    }
+                    Err(err) => {
+                        self.chat_widget.add_error_message(format!(
+                            "Failed to stop subagent {agent_id}: {err}"
+                        ));
                     }
                 }
             }
@@ -2165,9 +2349,9 @@ impl App {
                         }
                     }
                     ThreadTitleDestination::RenameSuggestion { request_id } => {
-                        let suggestion = result
-                            .ok()
-                            .and_then(|response| super::thread_title::parse_thread_title(&response));
+                        let suggestion = result.ok().and_then(|response| {
+                            super::thread_title::parse_thread_title(&response)
+                        });
 
                         self.chat_widget.apply_thread_name_suggestion(
                             thread_id,
@@ -2176,39 +2360,6 @@ impl App {
                         );
                     }
                 }
-            }
-            AppEvent::StopAgentsOverviewThread { thread_id } => {
-                self.stop_agents_overview_thread(app_server, thread_id)
-                    .await;
-            }
-            #[cfg(any(unix, windows))]
-            AppEvent::StartAgentsDaemon => {
-                self.start_agents_daemon();
-            }
-            #[cfg(any(unix, windows))]
-            AppEvent::AgentsDaemonStarted { result } => match result {
-                Ok(()) => self.chat_widget.add_info_message(
-                    "Background server started. Run `codex agents` in another terminal; this session remains unchanged."
-                        .to_string(),
-                    /*hint*/ None,
-                ),
-                Err(error) => self
-                    .chat_widget
-                    .add_error_message(format!("Failed to start the background server: {error}")),
-            },
-            AppEvent::OpenAgentPicker => {
-                self.open_agent_picker(app_server).await;
-            }
-            AppEvent::AgentPickerThreadsLoaded {
-                primary_thread_id,
-                request_id,
-                result,
-            } => {
-                self.apply_agent_picker_thread_refresh(primary_thread_id, request_id, result);
-            }
-            AppEvent::SelectAgentThread(thread_id) => {
-                self.select_agent_thread_and_discard_side(tui, app_server, thread_id)
-                    .await?;
             }
             AppEvent::StartSide {
                 parent_thread_id,
@@ -2414,10 +2565,12 @@ impl App {
                 let items_edit = crate::legacy_core::config::edit::status_line_items_edit(&ids);
                 let colors_edit =
                     crate::legacy_core::config::edit::status_line_use_colors_edit(use_theme_colors);
-                let apply_result = ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                    .with_edits([items_edit, colors_edit])
-                    .apply()
-                    .await;
+                let apply_result = ConfigEditsBuilder::for_config_path(
+                    self.local_settings.user_config_path.as_path(),
+                )
+                .with_edits([items_edit, colors_edit])
+                .apply()
+                .await;
                 match apply_result {
                     Ok(()) => {
                         self.local_settings.tui.status_line = Some(ids.clone());
@@ -2455,10 +2608,12 @@ impl App {
             AppEvent::TerminalTitleSetup { items } => {
                 let ids = items.iter().map(ToString::to_string).collect::<Vec<_>>();
                 let edit = crate::legacy_core::config::edit::terminal_title_items_edit(&ids);
-                let apply_result = ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                    .with_edits([edit])
-                    .apply()
-                    .await;
+                let apply_result = ConfigEditsBuilder::for_config_path(
+                    self.local_settings.user_config_path.as_path(),
+                )
+                .with_edits([edit])
+                .apply()
+                .await;
                 match apply_result {
                     Ok(()) => {
                         self.local_settings.tui.terminal_title = Some(ids.clone());
@@ -2481,10 +2636,12 @@ impl App {
             }
             AppEvent::SyntaxThemeSelected { name } => {
                 let edit = crate::legacy_core::config::edit::syntax_theme_edit(&name);
-                let apply_result = ConfigEditsBuilder::for_config_path(self.local_settings.user_config_path.as_path())
-                    .with_edits([edit])
-                    .apply()
-                    .await;
+                let apply_result = ConfigEditsBuilder::for_config_path(
+                    self.local_settings.user_config_path.as_path(),
+                )
+                .with_edits([edit])
+                .apply()
+                .await;
                 match apply_result {
                     Ok(()) => {
                         // Ensure the selected theme is active in the current
@@ -2557,7 +2714,8 @@ impl App {
                 if self.current_displayed_thread_id() == Some(thread_id) {
                     if self.chat_widget.is_user_turn_pending_or_running() {
                         self.chat_widget.add_error_message(
-                            "Wait for the current task to finish before running /recap.".to_string(),
+                            "Wait for the current task to finish before running /recap."
+                                .to_string(),
                         );
                     } else {
                         self.request_recap(app_server, thread_id, RecapTrigger::Manual);
@@ -2603,7 +2761,8 @@ impl App {
                 turn_revision,
                 result,
             } => {
-                self.temporary_structured_requests.remove(&temporary_thread_id);
+                self.temporary_structured_requests
+                    .remove(&temporary_thread_id);
                 if let Some(cell) = self.handle_generated_recap(
                     recap::RecapRequest {
                         thread_id,

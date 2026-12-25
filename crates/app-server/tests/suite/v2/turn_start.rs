@@ -63,7 +63,6 @@ use codex_features::Feature;
 use codex_login::AuthCredentialsStoreMode;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::Settings;
@@ -2189,146 +2188,6 @@ async fn turn_start_accepts_personality_override_v2() -> Result<()> {
 }
 
 #[tokio::test]
-async fn turn_start_ignores_deprecated_multi_agent_mode() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_assistant_message("msg-1", "Done"),
-        responses::ev_completed("resp-1"),
-    ]);
-    let response_mock = responses::mount_sse_once(&server, body).await;
-
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .enable_feature(Feature::MultiAgentV2)
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            ..Default::default()
-        })
-        .await?;
-
-    let _: TurnStartResponse = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id,
-                input: vec![V2UserInput::Text {
-                    text: "Hello".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                multi_agent_mode: Some(MultiAgentMode::Proactive),
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let developer_texts = response_mock
-        .single_request()
-        .message_input_texts("developer");
-    assert!(developer_texts.iter().any(|text| {
-        text.contains(
-            "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents",
-        )
-    }));
-    assert!(
-        !developer_texts
-            .iter()
-            .any(|text| text.contains("Proactive multi-agent delegation is active."))
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_start_ignores_deprecated_multi_agent_mode() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_assistant_message("msg-1", "Done"),
-        responses::ev_completed("resp-1"),
-    ]);
-    let response_mock = responses::mount_sse_once(&server, body).await;
-
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .enable_feature(Feature::MultiAgentV2)
-        .write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse {
-        thread,
-        multi_agent_mode,
-        ..
-    } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            multi_agent_mode: Some(MultiAgentMode::Proactive),
-            ..Default::default()
-        })
-        .await?;
-    assert_eq!(multi_agent_mode, MultiAgentMode::ExplicitRequestOnly);
-
-    let _: TurnStartResponse = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id,
-                input: vec![V2UserInput::Text {
-                    text: "Hello".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let developer_texts = response_mock
-        .single_request()
-        .message_input_texts("developer");
-    assert!(developer_texts.iter().any(|text| {
-        text.contains(MULTI_AGENT_MODE_OPEN_TAG)
-            && text.contains(
-                "Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents",
-            )
-    }));
-    assert!(
-        !developer_texts
-            .iter()
-            .any(|text| text.contains("Proactive multi-agent delegation is active."))
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn turn_start_change_personality_mid_thread_v2() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -2951,7 +2810,6 @@ async fn turn_start_explicit_local_environment_updates_legacy_cwd_between_turns(
                 personality: None,
                 output_schema: None,
                 collaboration_mode: None,
-                multi_agent_mode: None,
                 cyber_access_program: None,
             },
         })
@@ -2998,7 +2856,6 @@ async fn turn_start_explicit_local_environment_updates_legacy_cwd_between_turns(
                 personality: None,
                 output_schema: None,
                 collaboration_mode: None,
-                multi_agent_mode: None,
                 cyber_access_program: None,
             },
         })

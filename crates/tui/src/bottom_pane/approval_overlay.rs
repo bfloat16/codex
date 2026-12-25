@@ -546,16 +546,6 @@ impl ApprovalOverlay {
             return true;
         }
 
-        if key_event.kind == KeyEventKind::Press
-            && self.approval_keymap.open_thread.is_pressed(*key_event)
-            && let Some(request) = self.current_request.as_ref()
-            && request.thread_label().is_some()
-        {
-            self.app_event_tx
-                .send(AppEvent::SelectAgentThread(request.thread_id()));
-            return true;
-        }
-
         if self.list_keymap.cancel.is_pressed(*key_event) {
             self.cancel_current_request();
             return true;

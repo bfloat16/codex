@@ -1,16 +1,63 @@
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-use codex_protocol::protocol::CollabAgentInteractionBeginEvent;
-use codex_protocol::protocol::CollabAgentInteractionEndEvent;
-use codex_protocol::protocol::CollabAgentSpawnEndEvent;
-use codex_protocol::protocol::CollabCloseBeginEvent;
-use codex_protocol::protocol::CollabCloseEndEvent;
-use codex_protocol::protocol::InterAgentCommunication;
-use codex_protocol::protocol::SubAgentActivityEvent;
-use codex_protocol::protocol::SubAgentActivityKind;
+use codex_protocol::ThreadId;
 use serde::Deserialize;
 use serde_json::Value;
+
+#[derive(Deserialize)]
+struct CollabAgentInteractionBeginEvent {
+    receiver_thread_id: ThreadId,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct CollabAgentInteractionEndEvent {
+    receiver_thread_id: ThreadId,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct CollabAgentSpawnEndEvent {
+    sender_thread_id: ThreadId,
+    new_thread_id: Option<ThreadId>,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct CollabCloseBeginEvent {
+    receiver_thread_id: ThreadId,
+}
+
+#[derive(Deserialize)]
+struct CollabCloseEndEvent {
+    receiver_thread_id: ThreadId,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SubAgentActivityKind {
+    Started,
+    Interacted,
+    Interrupted,
+    Completed,
+}
+
+#[derive(Deserialize)]
+struct SubAgentActivityEvent {
+    agent_thread_id: ThreadId,
+    kind: SubAgentActivityKind,
+}
+
+#[derive(Deserialize)]
+struct InterAgentCommunication {
+    author: String,
+    recipient: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    encrypted_content: Option<String>,
+}
 
 use super::super::TraceReducer;
 use crate::model::ConversationItem;

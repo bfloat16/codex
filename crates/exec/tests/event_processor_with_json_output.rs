@@ -1,7 +1,3 @@
-use codex_app_server_protocol::CollabAgentState as ApiCollabAgentState;
-use codex_app_server_protocol::CollabAgentStatus as ApiCollabAgentStatus;
-use codex_app_server_protocol::CollabAgentTool;
-use codex_app_server_protocol::CollabAgentToolCallStatus as ApiCollabAgentToolCallStatus;
 use codex_app_server_protocol::CommandAction;
 use codex_app_server_protocol::CommandExecutionSource;
 use codex_app_server_protocol::CommandExecutionStatus as ApiCommandExecutionStatus;
@@ -15,6 +11,8 @@ use codex_app_server_protocol::McpToolCallStatus as ApiMcpToolCallStatus;
 use codex_app_server_protocol::PatchApplyStatus as ApiPatchApplyStatus;
 use codex_app_server_protocol::PatchChangeKind as ApiPatchChangeKind;
 use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::SubagentToolCallStatus as ApiSubagentToolCallStatus;
+use codex_app_server_protocol::SubagentToolKind as ApiSubagentToolKind;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadTokenUsage;
 use codex_app_server_protocol::TokenUsageBreakdown;
@@ -41,11 +39,6 @@ use serde_json::json;
 
 use codex_exec::AgentMessageItem;
 use codex_exec::CodexStatus;
-use codex_exec::CollabAgentState;
-use codex_exec::CollabAgentStatus;
-use codex_exec::CollabTool;
-use codex_exec::CollabToolCallItem;
-use codex_exec::CollabToolCallStatus;
 use codex_exec::CollectedThreadEvents;
 use codex_exec::CommandExecutionItem;
 use codex_exec::CommandExecutionStatus;
@@ -64,6 +57,9 @@ use codex_exec::McpToolCallStatus;
 use codex_exec::PatchApplyStatus;
 use codex_exec::PatchChangeKind;
 use codex_exec::ReasoningItem;
+use codex_exec::SubagentToolCallItem;
+use codex_exec::SubagentToolCallStatus;
+use codex_exec::SubagentToolKind;
 use codex_exec::ThreadErrorEvent;
 use codex_exec::ThreadEvent;
 use codex_exec::ThreadItemDetails;
@@ -722,21 +718,33 @@ fn mcp_tool_call_defaults_arguments_and_preserves_structured_content() {
 }
 
 #[test]
-fn collab_spawn_begin_and_end_emit_item_events() {
+fn subagent_tool_call_begin_and_end_emit_item_events() {
     let mut processor = EventProcessorWithJsonOutput::new(/*last_message_path*/ None);
 
     let started =
         processor.collect_thread_events(ServerNotification::ItemStarted(ItemStartedNotification {
-            item: ThreadItem::CollabAgentToolCall {
-                id: "collab-1".to_string(),
-                tool: CollabAgentTool::SpawnAgent,
-                status: ApiCollabAgentToolCallStatus::InProgress,
-                sender_thread_id: "thread-parent".to_string(),
-                receiver_thread_ids: Vec::new(),
+            item: ThreadItem::SubagentToolCall {
+                id: "agent-1".to_string(),
+                tool: ApiSubagentToolKind::Agent,
+                status: ApiSubagentToolCallStatus::InProgress,
+                agent_id: None,
+                agent_type: Some("Explore".to_string()),
+                agent_name: None,
+                description: Some("Inspect repo".to_string()),
                 prompt: Some("draft a plan".to_string()),
                 model: Some("gpt-5".to_string()),
                 reasoning_effort: None,
-                agents_states: std::collections::HashMap::new(),
+                run_in_background: false,
+                tool_use_count: 0,
+                total_tokens: 0,
+                duration_ms: 0,
+                last_activity: None,
+                recent_activities: Vec::new(),
+                result_preview: None,
+                error: None,
+                worktree_path: None,
+                worktree_branch: None,
+                output_file: None,
             },
             thread_id: "thread-parent".to_string(),
             turn_id: "turn-1".to_string(),
@@ -744,22 +752,28 @@ fn collab_spawn_begin_and_end_emit_item_events() {
         }));
     let completed = processor.collect_thread_events(ServerNotification::ItemCompleted(
         ItemCompletedNotification {
-            item: ThreadItem::CollabAgentToolCall {
-                id: "collab-1".to_string(),
-                tool: CollabAgentTool::SpawnAgent,
-                status: ApiCollabAgentToolCallStatus::Completed,
-                sender_thread_id: "thread-parent".to_string(),
-                receiver_thread_ids: vec!["thread-child".to_string()],
+            item: ThreadItem::SubagentToolCall {
+                id: "agent-1".to_string(),
+                tool: ApiSubagentToolKind::Agent,
+                status: ApiSubagentToolCallStatus::Completed,
+                agent_id: Some("thread-child".to_string()),
+                agent_type: Some("Explore".to_string()),
+                agent_name: None,
+                description: Some("Inspect repo".to_string()),
                 prompt: Some("draft a plan".to_string()),
                 model: Some("gpt-5".to_string()),
                 reasoning_effort: None,
-                agents_states: std::collections::HashMap::from([(
-                    "thread-child".to_string(),
-                    ApiCollabAgentState {
-                        status: ApiCollabAgentStatus::Running,
-                        message: None,
-                    },
-                )]),
+                run_in_background: false,
+                tool_use_count: 2,
+                total_tokens: 500,
+                duration_ms: 1200,
+                last_activity: None,
+                recent_activities: Vec::new(),
+                result_preview: Some("done".to_string()),
+                error: None,
+                worktree_path: None,
+                worktree_branch: None,
+                output_file: None,
             },
             thread_id: "thread-parent".to_string(),
             turn_id: "turn-1".to_string(),
@@ -773,14 +787,18 @@ fn collab_spawn_begin_and_end_emit_item_events() {
             events: vec![ThreadEvent::ItemStarted(ItemStartedEvent {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
-                    details: ThreadItemDetails::CollabToolCall(CollabToolCallItem {
-                        tool: CollabTool::SpawnAgent,
-                        sender_thread_id: "thread-parent".to_string(),
-                        receiver_thread_ids: Vec::new(),
-                        prompt: Some("draft a plan".to_string()),
-                        agents_states: std::collections::HashMap::new(),
-                        status: CollabToolCallStatus::InProgress,
-                    },),
+                    details: ThreadItemDetails::SubagentToolCall(SubagentToolCallItem {
+                        tool: SubagentToolKind::Agent,
+                        agent_id: None,
+                        agent_type: Some("Explore".to_string()),
+                        description: Some("Inspect repo".to_string()),
+                        tool_use_count: Some(0),
+                        total_tokens: Some(0),
+                        duration_ms: Some(0),
+                        result_preview: None,
+                        error: None,
+                        status: SubagentToolCallStatus::InProgress,
+                    }),
                 },
             })],
             status: CodexStatus::Running,
@@ -792,20 +810,18 @@ fn collab_spawn_begin_and_end_emit_item_events() {
             events: vec![ThreadEvent::ItemCompleted(ItemCompletedEvent {
                 item: ExecThreadItem {
                     id: "item_0".to_string(),
-                    details: ThreadItemDetails::CollabToolCall(CollabToolCallItem {
-                        tool: CollabTool::SpawnAgent,
-                        sender_thread_id: "thread-parent".to_string(),
-                        receiver_thread_ids: vec!["thread-child".to_string()],
-                        prompt: Some("draft a plan".to_string()),
-                        agents_states: std::collections::HashMap::from([(
-                            "thread-child".to_string(),
-                            CollabAgentState {
-                                status: CollabAgentStatus::Running,
-                                message: None,
-                            },
-                        )]),
-                        status: CollabToolCallStatus::Completed,
-                    },),
+                    details: ThreadItemDetails::SubagentToolCall(SubagentToolCallItem {
+                        tool: SubagentToolKind::Agent,
+                        agent_id: Some("thread-child".to_string()),
+                        agent_type: Some("Explore".to_string()),
+                        description: Some("Inspect repo".to_string()),
+                        tool_use_count: Some(2),
+                        total_tokens: Some(500),
+                        duration_ms: Some(1200),
+                        result_preview: Some("done".to_string()),
+                        error: None,
+                        status: SubagentToolCallStatus::Completed,
+                    }),
                 },
             })],
             status: CodexStatus::Running,

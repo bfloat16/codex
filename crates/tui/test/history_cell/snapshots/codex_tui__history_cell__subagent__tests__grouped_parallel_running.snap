@@ -1,0 +1,9 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&cell, 90)"
+---
+"● 1 of 2 agents running…                                                                  "
+"  ├─ Explore(Audit core tools) · 4 tool uses · 9.5k tokens                                "
+"  │  └ Shell: rg -n "AgentTool" crates/core                                               "
+"  └─ Plan(Review TUI layout) · Done (2 tool uses · 4.1k tokens · 2.8s)                    "
+"  ctrl+b to background                                                                    "

@@ -128,19 +128,18 @@ pub(super) async fn run_main_inner(
     }
 
     let reuse_implicit_local_daemon = !cli.shared.worktree
-        && (cli.agents_overview
-            || can_reuse_implicit_local_daemon(
-                &cli_kv_overrides,
-                &launch_loader_overrides,
-                strict_config,
-                cli.bypass_hook_trust,
-            ));
+        && can_reuse_implicit_local_daemon(
+            &cli_kv_overrides,
+            &launch_loader_overrides,
+            strict_config,
+            cli.bypass_hook_trust,
+        );
     let search_only_config_override = cli.web_search
         && startup_preflight::has_only_search_config_override(&cli_kv_overrides)
         && loader_overrides_are_default(&launch_loader_overrides)
         && !strict_config
         && !cli.bypass_hook_trust;
-    let initial_screen = if cli.resume_picker || cli.fork_picker || cli.agents_overview {
+    let initial_screen = if cli.resume_picker || cli.fork_picker {
         startup_draft::StartupDraftInitialScreen::SessionPicker
     } else if explicit_remote_endpoint.is_none()
         && (reuse_implicit_local_daemon || search_only_config_override)

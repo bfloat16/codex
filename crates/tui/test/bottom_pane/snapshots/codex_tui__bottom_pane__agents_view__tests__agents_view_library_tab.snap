@@ -1,0 +1,13 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/agents_view_tests.rs
+expression: "render_view(&view, 92)"
+---
+"                                                                                            "
+"  Agents  Running (1)  [Library (3)]                                                        "
+"                                                                                            "
+"  › general-purpose (built-in) · General-purpose coding and research agent                  "
+"    Explore (built-in) ● 1 running · gpt-5.4-mini · Fast read-only codebase exploration a…  "
+"    security-reviewer (custom) · gpt-5.4 · Custom TOML security audit role                  "
+"                                                                                            "
+"  Tab switch tab · Enter details · Esc close                                                "
+"                                                                                            "

@@ -14,7 +14,6 @@ use codex_protocol::error::Result as CodexResult;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::InterAgentCommunication;
 
 pub(crate) fn initial_history_has_prior_user_turns(conversation_history: &InitialHistory) -> bool {
     conversation_history.scan_rollout_items(rollout_item_is_user_turn_boundary)
@@ -23,7 +22,6 @@ pub(crate) fn initial_history_has_prior_user_turns(conversation_history: &Initia
 fn rollout_item_is_user_turn_boundary(item: &RolloutItem) -> bool {
     match item {
         RolloutItem::ResponseItem(item) => is_user_turn_boundary(item),
-        RolloutItem::InterAgentCommunication(_) => true,
         _ => false,
     }
 }
@@ -88,29 +86,10 @@ pub(crate) fn fork_turn_positions_in_rollout(items: &[RolloutItem]) -> Vec<usize
     for (idx, item) in items.iter().enumerate() {
         match item {
             RolloutItem::ResponseItem(item) => {
-                let has_delivery_metadata = matches!(&item.item, ResponseItem::AgentMessage { .. })
-                    && idx.checked_sub(1).is_some_and(|previous_idx| {
-                        matches!(
-                            items.get(previous_idx),
-                            Some(RolloutItem::InterAgentCommunicationMetadata { .. })
-                        )
-                    });
-                if is_user_turn_boundary(item) && !has_delivery_metadata {
+                if is_user_turn_boundary(item) {
                     rollback_turn_positions.push(idx);
                 }
-                if is_real_user_message_boundary(item) || is_trigger_turn_boundary(item) {
-                    fork_turn_positions.push(idx);
-                }
-            }
-            RolloutItem::InterAgentCommunication(communication) => {
-                rollback_turn_positions.push(idx);
-                if communication.trigger_turn {
-                    fork_turn_positions.push(idx);
-                }
-            }
-            RolloutItem::InterAgentCommunicationMetadata { trigger_turn } => {
-                rollback_turn_positions.push(idx);
-                if *trigger_turn {
+                if is_real_user_message_boundary(item) {
                     fork_turn_positions.push(idx);
                 }
             }
@@ -308,16 +287,6 @@ fn is_real_user_message_boundary(item: &ResponseItem) -> bool {
         event_mapping::parse_turn_item(item),
         Some(TurnItem::UserMessage(_))
     )
-}
-
-fn is_trigger_turn_boundary(item: &ResponseItem) -> bool {
-    let ResponseItem::Message { role, content, .. } = item else {
-        return false;
-    };
-
-    role == "assistant"
-        && InterAgentCommunication::from_message_content(content)
-            .is_some_and(|communication| communication.trigger_turn)
 }
 
 #[cfg(test)]

@@ -60,8 +60,6 @@ use crate::legacy_core::config::PermissionProfileSnapshot;
 use crate::mention_codec::LinkedMention;
 use crate::mention_codec::encode_history_mentions_at_elements;
 use crate::model_catalog::ModelCatalog;
-use crate::multi_agents;
-use crate::multi_agents::AgentMetadata;
 use crate::session_state::SessionNetworkProxyRuntime;
 use crate::session_state::ThreadSessionState;
 use crate::status::RateLimitWindowDisplay;
@@ -81,8 +79,6 @@ use crate::version::CODEX_CLI_VERSION;
 use codex_app_server_protocol::AddCreditsNudgeCreditType;
 use codex_app_server_protocol::AddCreditsNudgeEmailStatus;
 use codex_app_server_protocol::CodexErrorInfo as AppServerCodexErrorInfo;
-use codex_app_server_protocol::CollabAgentTool;
-use codex_app_server_protocol::CollabAgentToolCallStatus;
 use codex_app_server_protocol::CommandExecutionRequestApprovalParams;
 use codex_app_server_protocol::CommandExecutionSource as ExecCommandSource;
 use codex_app_server_protocol::CreditsSnapshot;
@@ -532,6 +528,12 @@ pub(crate) struct ChatWidget {
     current_collaboration_mode: CollaborationMode,
     /// The currently active collaboration mask, if any.
     active_collaboration_mask: Option<CollaborationModeMask>,
+    /// True when the user explicitly selected a collaboration mode before `SessionConfigured`.
+    pending_user_collaboration_mask: bool,
+    /// Permission mode stashed when entering Plan Mode via `/plan`, restored on plan exit.
+    pre_plan_permission_selection: Option<PermissionProfileSelection>,
+    /// True when the active Plan Mode session was entered via `/plan` (rather than Shift+Tab cycling).
+    entered_plan_via_slash: bool,
     has_chatgpt_account: bool,
     pub(crate) requires_openai_auth: bool,
     has_codex_backend_auth: bool,
@@ -581,8 +583,8 @@ pub(crate) struct ChatWidget {
     clipboard_lease: Option<crate::clipboard_copy::ClipboardLease>,
     copy_last_response_binding: Vec<KeyBinding>,
     running_commands: HashMap<String, RunningCommand>,
-    collab_agent_metadata: HashMap<ThreadId, AgentMetadata>,
-    pending_collab_spawn_requests: HashMap<String, multi_agents::SpawnRequestSummary>,
+    subagent_tasks: HashMap<String, codex_app_server_protocol::SubagentTask>,
+    foreground_subagent_calls: HashSet<String>,
     suppressed_exec_calls: HashSet<String>,
     interrupted_unified_exec_calls: HashSet<String>,
     skills_all: Vec<SkillMetadata>,
@@ -918,33 +920,59 @@ fn token_usage_info_from_app_server(token_usage: ThreadTokenUsage) -> TokenUsage
 }
 
 impl ChatWidget {
-    /// Stores or overwrites the cached nickname and role for a collab agent thread.
-    ///
-    /// Called by `App::upsert_agent_picker_thread` and `App::replace_chat_widget` to keep the
-    /// rendering metadata in sync with the navigation cache. Must be called before any
-    /// notification referencing this thread is processed, otherwise the rendered item will fall
-    /// back to showing the raw thread id.
-    pub(crate) fn set_collab_agent_metadata(
+    pub(crate) fn show_agents_view(
         &mut self,
-        thread_id: ThreadId,
-        agent_nickname: Option<String>,
-        agent_role: Option<String>,
+        tasks: Vec<codex_app_server_protocol::SubagentTask>,
+        available_agents: Vec<codex_app_server_protocol::SubagentDefinitionSummary>,
     ) {
-        self.collab_agent_metadata.insert(
-            thread_id,
-            AgentMetadata {
-                agent_nickname,
-                agent_role,
-            },
-        );
+        for task in &tasks {
+            self.subagent_tasks
+                .insert(task.agent_id.clone(), task.clone());
+        }
+        self.sync_background_tasks_footer_state();
+        self.bottom_pane.show_agents_view(tasks, available_agents);
+        self.request_redraw();
     }
 
-    /// Returns the cached metadata for a thread, defaulting to empty if none has been registered.
-    fn collab_agent_metadata(&self, thread_id: ThreadId) -> AgentMetadata {
-        self.collab_agent_metadata
-            .get(&thread_id)
-            .cloned()
-            .unwrap_or_default()
+    pub(crate) fn update_agents_view_list(
+        &mut self,
+        tasks: Vec<codex_app_server_protocol::SubagentTask>,
+        available_agents: Vec<codex_app_server_protocol::SubagentDefinitionSummary>,
+    ) {
+        self.subagent_tasks.clear();
+        for task in &tasks {
+            self.subagent_tasks
+                .insert(task.agent_id.clone(), task.clone());
+        }
+        self.sync_background_tasks_footer_state();
+        self.bottom_pane
+            .update_agents_view_list(tasks, available_agents);
+        self.request_redraw();
+    }
+
+    pub(crate) fn update_agents_view_detail(
+        &mut self,
+        task: codex_app_server_protocol::SubagentTask,
+        transcript: Vec<codex_app_server_protocol::SubagentTranscriptEntry>,
+    ) {
+        self.subagent_tasks
+            .insert(task.agent_id.clone(), task.clone());
+        self.bottom_pane.update_agents_view_detail(task, transcript);
+        self.request_redraw();
+    }
+
+    pub(crate) fn update_agents_view_detail_error(&mut self, agent_id: &str, message: String) {
+        self.bottom_pane
+            .update_agents_view_detail_error(agent_id, message);
+        self.request_redraw();
+    }
+
+    pub(crate) fn cached_subagent_tasks(&self) -> Vec<codex_app_server_protocol::SubagentTask> {
+        self.subagent_tasks.values().cloned().collect()
+    }
+
+    pub(crate) fn has_active_agents_view(&self) -> bool {
+        self.bottom_pane.has_active_agents_view()
     }
 
     fn restore_retry_status_header_if_present(&mut self) {
@@ -1390,6 +1418,11 @@ impl ChatWidget {
                 exec.mark_failed();
             } else if let Some(tool) = cell.as_any_mut().downcast_mut::<McpToolCallCell>() {
                 tool.mark_failed();
+            } else if let Some(subagent) = cell
+                .as_any_mut()
+                .downcast_mut::<history_cell::SubagentCell>()
+            {
+                subagent.mark_failed();
             }
             let cell = self.retain_running_tool(cell);
             self.add_boxed_history(cell);
@@ -1683,6 +1716,11 @@ impl ChatWidget {
     #[cfg(test)]
     pub(crate) fn is_task_running_for_test(&self) -> bool {
         self.bottom_pane.is_task_running()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_mcp_startup_active_for_test(&self) -> bool {
+        self.mcp_startup_status.is_some()
     }
 
     pub(crate) fn toggle_vim_mode_and_notify(&mut self) {

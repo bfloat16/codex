@@ -161,7 +161,6 @@ pub(super) async fn spawn_review_thread(
         timezone: parent_turn_context.timezone.clone(),
         app_server_client_name: parent_turn_context.app_server_client_name.clone(),
         developer_instructions: None,
-        multi_agent_version: MultiAgentVersion::Disabled,
         runtime_permissions: Arc::clone(&parent_turn_context.runtime_permissions),
         #[allow(deprecated)]
         cwd: parent_turn_context.cwd.clone(),

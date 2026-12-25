@@ -38,7 +38,6 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::Event;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::SessionConfiguredEvent;
@@ -354,11 +353,6 @@ impl CodexThread {
         &self,
         request: RecoverTurnRequest,
     ) -> CodexResult<StartIfIdleSubmission> {
-        self.session
-            .services
-            .agent_control
-            .ensure_execution_capacity_for_turn_start(self)
-            .await?;
         let RecoverTurnRequest {
             turn_id,
             thread_settings,
@@ -459,13 +453,6 @@ impl CodexThread {
         request: TurnInputRequest,
         mode: TurnInputMode,
     ) -> CodexResult<TurnInputSubmission> {
-        if !matches!(mode, TurnInputMode::Steer { .. }) {
-            self.session
-                .services
-                .agent_control
-                .ensure_execution_capacity_for_turn_start(self)
-                .await?;
-        }
         self.io.submit_turn_input(request, mode).await
     }
 
@@ -605,6 +592,11 @@ impl CodexThread {
 
     pub async fn next_event(&self) -> CodexResult<Event> {
         self.io.next_event().await
+    }
+
+    /// Drains any buffered events currently waiting in this thread's event channel.
+    pub(crate) fn drain_pending_events(&self) {
+        while self.io.rx_event.try_recv().is_ok() {}
     }
 
     pub async fn agent_status(&self) -> AgentStatus {
@@ -842,8 +834,53 @@ impl CodexThread {
         (Arc::new(mcp_config), runtime_context)
     }
 
-    pub fn multi_agent_version(&self) -> Option<MultiAgentVersion> {
-        self.session.multi_agent_version()
+    /// Lists tracked subagents and available built-in/custom agent roles for this session.
+    pub async fn list_subagents(
+        &self,
+    ) -> (
+        Vec<codex_protocol::protocol::SubagentTaskSnapshot>,
+        Vec<crate::agent::ResolvedAgentDefinition>,
+    ) {
+        let tasks = self.session.services.agent_control.list_tasks().await;
+        let config = self.session.get_config().await;
+        let available_roles = crate::agent::list_available_agents(&config);
+        (tasks, available_roles)
+    }
+
+    /// Reads detailed snapshot and bounded transcript for a subagent by ID or name.
+    pub async fn read_subagent(
+        &self,
+        agent_id: &str,
+    ) -> Result<crate::agent::SubagentTaskDetail, String> {
+        self.session
+            .services
+            .agent_control
+            .read_task_detail(agent_id)
+            .await
+    }
+
+    /// Stops a running subagent by ID or name.
+    pub async fn stop_subagent(&self, agent_id: &str) -> Result<bool, String> {
+        match self
+            .session
+            .services
+            .agent_control
+            .stop_agent(agent_id)
+            .await
+        {
+            crate::agent::StopAgentOutcome::Stopped(_) => Ok(true),
+            crate::agent::StopAgentOutcome::NotFound
+            | crate::agent::StopAgentOutcome::NotRunning => Ok(false),
+        }
+    }
+
+    /// Returns `true` if any background subagent belonging to this session is still running.
+    pub async fn has_running_subagents(&self) -> bool {
+        self.session
+            .services
+            .agent_control
+            .has_running_agents()
+            .await
     }
 
     /// Shares an immutable view of the live parent model context and retained host facts.

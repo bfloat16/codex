@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-use codex_app_server_protocol::CollabAgentTool;
-use codex_app_server_protocol::CollabAgentToolCallStatus;
 use codex_app_server_protocol::CommandExecutionStatus;
 use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::PatchApplyStatus;
 use codex_app_server_protocol::PatchChangeKind;
 use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::SubagentToolCallStatus as ApiSubagentToolCallStatus;
+use codex_app_server_protocol::SubagentToolKind as ApiSubagentToolKind;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadTokenUsage;
 use codex_app_server_protocol::TurnStatus;
@@ -22,11 +22,6 @@ pub use crate::event_processor::CodexStatus;
 use crate::event_processor::EventProcessor;
 use crate::event_processor::handle_last_message;
 use crate::exec_events::AgentMessageItem;
-use crate::exec_events::CollabAgentState;
-use crate::exec_events::CollabAgentStatus;
-use crate::exec_events::CollabTool;
-use crate::exec_events::CollabToolCallItem;
-use crate::exec_events::CollabToolCallStatus;
 use crate::exec_events::CommandExecutionItem;
 use crate::exec_events::CommandExecutionStatus as ExecCommandExecutionStatus;
 use crate::exec_events::ErrorItem;
@@ -42,6 +37,9 @@ use crate::exec_events::McpToolCallStatus as ExecMcpToolCallStatus;
 use crate::exec_events::PatchApplyStatus as ExecPatchApplyStatus;
 use crate::exec_events::PatchChangeKind as ExecPatchChangeKind;
 use crate::exec_events::ReasoningItem;
+use crate::exec_events::SubagentToolCallItem;
+use crate::exec_events::SubagentToolCallStatus;
+use crate::exec_events::SubagentToolKind;
 use crate::exec_events::ThreadErrorEvent;
 use crate::exec_events::ThreadEvent;
 use crate::exec_events::ThreadItem as ExecThreadItem;
@@ -171,7 +169,9 @@ impl EventProcessorWithJsonOutput {
                     aggregated_output: aggregated_output.unwrap_or_default(),
                     exit_code,
                     status: match status {
-                        CommandExecutionStatus::InProgress => ExecCommandExecutionStatus::InProgress,
+                        CommandExecutionStatus::InProgress => {
+                            ExecCommandExecutionStatus::InProgress
+                        }
                         CommandExecutionStatus::Completed => ExecCommandExecutionStatus::Completed,
                         CommandExecutionStatus::Failed => ExecCommandExecutionStatus::Failed,
                         CommandExecutionStatus::Declined => ExecCommandExecutionStatus::Declined,
@@ -232,71 +232,43 @@ impl EventProcessorWithJsonOutput {
                     }),
                 }),
             }),
-            ThreadItem::CollabAgentToolCall {
+            ThreadItem::SubagentToolCall {
                 tool,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                agents_states,
+                agent_id,
+                agent_type,
+                description,
                 status,
+                result_preview,
+                error,
+                tool_use_count,
+                total_tokens,
+                duration_ms,
                 ..
             } => Some(ExecThreadItem {
                 id: make_id(),
-                details: ThreadItemDetails::CollabToolCall(CollabToolCallItem {
+                details: ThreadItemDetails::SubagentToolCall(SubagentToolCallItem {
                     tool: match tool {
-                        CollabAgentTool::SendMessage
-                        | CollabAgentTool::FollowupTask
-                        | CollabAgentTool::InterruptAgent
-                        | CollabAgentTool::ListAgents => return None,
-                        CollabAgentTool::SpawnAgent => CollabTool::SpawnAgent,
-                        CollabAgentTool::SendInput => CollabTool::SendInput,
-                        CollabAgentTool::ResumeAgent => CollabTool::Wait,
-                        CollabAgentTool::Wait => CollabTool::Wait,
-                        CollabAgentTool::CloseAgent => CollabTool::CloseAgent,
+                        ApiSubagentToolKind::Agent => SubagentToolKind::Agent,
+                        ApiSubagentToolKind::SendMessage => SubagentToolKind::SendMessage,
+                        ApiSubagentToolKind::TaskStop => SubagentToolKind::TaskStop,
                     },
-                    sender_thread_id,
-                    receiver_thread_ids,
-                    prompt,
-                    agents_states: agents_states
-                        .into_iter()
-                        .map(|(thread_id, state)| {
-                            (
-                                thread_id,
-                                CollabAgentState {
-                                    status: match state.status {
-                                        codex_app_server_protocol::CollabAgentStatus::PendingInit => {
-                                            CollabAgentStatus::PendingInit
-                                        }
-                                        codex_app_server_protocol::CollabAgentStatus::Running => {
-                                            CollabAgentStatus::Running
-                                        }
-                                        codex_app_server_protocol::CollabAgentStatus::Interrupted => {
-                                            CollabAgentStatus::Interrupted
-                                        }
-                                        codex_app_server_protocol::CollabAgentStatus::Completed => {
-                                            CollabAgentStatus::Completed
-                                        }
-                                        codex_app_server_protocol::CollabAgentStatus::Errored => {
-                                            CollabAgentStatus::Errored
-                                        }
-                                        codex_app_server_protocol::CollabAgentStatus::Shutdown => {
-                                            CollabAgentStatus::Shutdown
-                                        }
-                                        codex_app_server_protocol::CollabAgentStatus::NotFound => {
-                                            CollabAgentStatus::NotFound
-                                        }
-                                    },
-                                    message: state.message,
-                                },
-                            )
-                        })
-                        .collect(),
+                    agent_id,
+                    agent_type,
+                    description,
                     status: match status {
-                        CollabAgentToolCallStatus::InProgress => CollabToolCallStatus::InProgress,
-                        CollabAgentToolCallStatus::Completed => CollabToolCallStatus::Completed,
-                        CollabAgentToolCallStatus::Failed => CollabToolCallStatus::Failed,
-                        CollabAgentToolCallStatus::Interrupted => return None,
+                        ApiSubagentToolCallStatus::InProgress => SubagentToolCallStatus::InProgress,
+                        ApiSubagentToolCallStatus::AsyncLaunched => {
+                            SubagentToolCallStatus::AsyncLaunched
+                        }
+                        ApiSubagentToolCallStatus::Completed => SubagentToolCallStatus::Completed,
+                        ApiSubagentToolCallStatus::Failed => SubagentToolCallStatus::Failed,
+                        ApiSubagentToolCallStatus::Killed => SubagentToolCallStatus::Killed,
                     },
+                    result_preview,
+                    error,
+                    tool_use_count: Some(u64::from(tool_use_count)),
+                    total_tokens: u64::try_from(total_tokens).ok(),
+                    duration_ms: u64::try_from(duration_ms).ok(),
                 }),
             }),
             ThreadItem::WebSearch(item) => Some(ExecThreadItem {

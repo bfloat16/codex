@@ -645,10 +645,6 @@ pub(crate) async fn inspect_pending_input(
             should_stop: false,
             additional_contexts: Vec::new(),
         },
-        TurnInput::InterAgentCommunication(_) => HookRuntimeOutcome {
-            should_stop: false,
-            additional_contexts: Vec::new(),
-        },
     }
 }
 
@@ -699,10 +695,6 @@ pub(crate) async fn record_pending_input(
                 sess.emit_turn_item_completed(turn_context, item).await;
             }
             sess.ensure_rollout_materialized(persist_context).await;
-        }
-        TurnInput::InterAgentCommunication(communication) => {
-            sess.record_inter_agent_communication(turn_context, communication)
-                .await;
         }
     }
     record_additional_contexts(sess, turn_context, additional_contexts).await;

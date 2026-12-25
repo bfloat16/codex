@@ -14,8 +14,6 @@ use std::time::Duration;
 
 use strum_macros::EnumIter;
 
-use crate::AgentPath;
-use crate::ResponseItemId;
 use crate::SanitizedGitUrl;
 use crate::SessionId;
 use crate::ThreadId;
@@ -24,7 +22,6 @@ use crate::capabilities::SelectedCapabilityRoot;
 use crate::config_types::ApprovalsReviewer;
 use crate::config_types::CollaborationMode;
 use crate::config_types::ModeKind;
-use crate::config_types::MultiAgentMode;
 use crate::config_types::Personality;
 use crate::config_types::ReasoningSummary as ReasoningSummaryConfig;
 use crate::config_types::WindowsSandboxLevel;
@@ -40,14 +37,10 @@ use crate::mcp::CallToolResult;
 use crate::mcp::RequestId;
 use crate::memory_citation::MemoryCitation;
 use crate::models::ActivePermissionProfile;
-use crate::models::AgentMessageInputContent;
 use crate::models::BaseInstructions;
-use crate::models::ContentItem;
 use crate::models::ImageDetail;
-use crate::models::InternalChatMessageMetadataPassthrough;
 use crate::models::MessagePhase;
 use crate::models::PermissionProfile;
-use crate::models::ResponseInputItem;
 use crate::models::ResponseItem;
 use crate::models::SandboxEnforcement;
 use crate::models::WebSearchAction;
@@ -128,6 +121,8 @@ pub const PLUGINS_INSTRUCTIONS_OPEN_TAG: &str = "<plugins_instructions>";
 pub const PLUGINS_INSTRUCTIONS_CLOSE_TAG: &str = "</plugins_instructions>";
 pub const TOOLS_OPEN_TAG: &str = "<tools>";
 pub const TOOLS_CLOSE_TAG: &str = "</tools>";
+pub const MCP_SERVERS_OPEN_TAG: &str = "<mcp_servers>";
+pub const MCP_SERVERS_CLOSE_TAG: &str = "</mcp_servers>";
 pub const COLLABORATION_MODE_OPEN_TAG: &str = "<collaboration_mode>";
 pub const COLLABORATION_MODE_CLOSE_TAG: &str = "</collaboration_mode>";
 pub const MULTI_AGENT_MODE_OPEN_TAG: &str = "<multi_agent_mode>";
@@ -655,13 +650,6 @@ pub enum Op {
         reply: oneshot::Sender<TurnSettingsUpdateOutcome>,
     },
 
-    /// Inter-agent communication that should be recorded as agent-message history
-    /// while still using the normal thread submission lifecycle.
-    InterAgentCommunication {
-        communication: InterAgentCommunication,
-        start_options: TurnStartOptions,
-    },
-
     /// Approve a command execution
     ExecApproval {
         /// The id of the submission we are approving
@@ -818,133 +806,6 @@ impl FromStr for ThreadHistoryMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-pub struct InterAgentCommunication {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub id: Option<ResponseItemId>,
-    pub author: AgentPath,
-    pub recipient: AgentPath,
-    #[serde(default)]
-    pub other_recipients: Vec<AgentPath>,
-    pub content: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub encrypted_content: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub internal_chat_message_metadata_passthrough: Option<InternalChatMessageMetadataPassthrough>,
-    pub trigger_turn: bool,
-}
-
-impl InterAgentCommunication {
-    pub fn new(
-        author: AgentPath,
-        recipient: AgentPath,
-        other_recipients: Vec<AgentPath>,
-        content: String,
-        trigger_turn: bool,
-    ) -> Self {
-        Self {
-            id: None,
-            author,
-            recipient,
-            other_recipients,
-            content,
-            encrypted_content: None,
-            internal_chat_message_metadata_passthrough: None,
-            trigger_turn,
-        }
-    }
-
-    pub fn new_encrypted(
-        author: AgentPath,
-        recipient: AgentPath,
-        other_recipients: Vec<AgentPath>,
-        encrypted_content: String,
-        trigger_turn: bool,
-    ) -> Self {
-        Self {
-            id: None,
-            author,
-            recipient,
-            other_recipients,
-            content: String::new(),
-            encrypted_content: Some(encrypted_content),
-            internal_chat_message_metadata_passthrough: None,
-            trigger_turn,
-        }
-    }
-
-    pub fn set_turn_id_if_missing(&mut self, turn_id: &str) {
-        InternalChatMessageMetadataPassthrough::set_turn_id_if_missing(
-            &mut self.internal_chat_message_metadata_passthrough,
-            turn_id,
-        );
-    }
-
-    pub fn to_response_input_item(&self) -> ResponseInputItem {
-        let mut communication = self.clone();
-        communication.id = None;
-        communication.internal_chat_message_metadata_passthrough = None;
-        ResponseInputItem::Message {
-            role: "assistant".to_string(),
-            content: vec![ContentItem::OutputText {
-                text: serde_json::to_string(&communication).unwrap_or_default(),
-            }],
-            phase: Some(MessagePhase::Commentary),
-        }
-    }
-
-    pub fn to_model_input_item(&self) -> ResponseItem {
-        let content = match &self.encrypted_content {
-            Some(encrypted_content) => {
-                let message_type = if self.trigger_turn {
-                    "NEW_TASK"
-                } else {
-                    "MESSAGE"
-                };
-                vec![
-                    AgentMessageInputContent::InputText {
-                        text: format!(
-                            "Message Type: {message_type}\nTask name: {}\nSender: {}\nPayload:\n",
-                            self.recipient, self.author
-                        ),
-                    },
-                    AgentMessageInputContent::EncryptedContent {
-                        encrypted_content: encrypted_content.clone(),
-                    },
-                ]
-            }
-            None => vec![AgentMessageInputContent::InputText {
-                text: self.content.clone(),
-            }],
-        };
-        ResponseItem::AgentMessage {
-            id: self.id.clone(),
-            author: self.author.to_string(),
-            recipient: self.recipient.to_string(),
-            content,
-            internal_chat_message_metadata_passthrough: self
-                .internal_chat_message_metadata_passthrough
-                .clone(),
-        }
-    }
-
-    pub fn is_message_content(content: &[ContentItem]) -> bool {
-        Self::from_message_content(content).is_some()
-    }
-
-    pub fn from_message_content(content: &[ContentItem]) -> Option<Self> {
-        match content {
-            [ContentItem::InputText { text }] | [ContentItem::OutputText { text }] => {
-                serde_json::from_str(text).ok()
-            }
-            _ => None,
-        }
-    }
-}
-
 impl Op {
     pub fn kind(&self) -> &'static str {
         match self {
@@ -961,7 +822,6 @@ impl Op {
             Self::SuspendTurnAndShutdown { .. } => "suspend_turn_and_shutdown",
             Self::ThreadSettings { .. } => "thread_settings",
             Self::TurnSettings { .. } => "turn_settings",
-            Self::InterAgentCommunication { .. } => "inter_agent_communication",
             Self::ExecApproval { .. } => "exec_approval",
             Self::PatchApproval { .. } => "patch_approval",
             Self::ResolveElicitation { .. } => "resolve_elicitation",
@@ -1571,29 +1431,10 @@ pub enum EventMsg {
     ReasoningContentDelta(ReasoningContentDeltaEvent),
     ReasoningRawContentDelta(ReasoningRawContentDeltaEvent),
 
-    /// Collab interaction: agent spawn begin.
-    CollabAgentSpawnBegin(CollabAgentSpawnBeginEvent),
-    /// Collab interaction: agent spawn end.
-    CollabAgentSpawnEnd(CollabAgentSpawnEndEvent),
-    /// Collab interaction: agent interaction begin.
-    CollabAgentInteractionBegin(CollabAgentInteractionBeginEvent),
-    /// Collab interaction: agent interaction end.
-    CollabAgentInteractionEnd(CollabAgentInteractionEndEvent),
-    /// Collab interaction: waiting begin.
-    CollabWaitingBegin(CollabWaitingBeginEvent),
-    /// Collab interaction: waiting end.
-    CollabWaitingEnd(CollabWaitingEndEvent),
-    /// Collab interaction: close begin.
-    CollabCloseBegin(CollabCloseBeginEvent),
-    /// Collab interaction: close end.
-    CollabCloseEnd(CollabCloseEndEvent),
-    /// Collab interaction: resume begin.
-    CollabResumeBegin(CollabResumeBeginEvent),
-    /// Collab interaction: resume end.
-    CollabResumeEnd(CollabResumeEndEvent),
-
-    /// Path-based v2 sub-agent activity.
-    SubAgentActivity(SubAgentActivityEvent),
+    /// Live progress update for an in-flight foreground subagent tool call.
+    SubagentToolCallProgress(SubagentToolCallProgressEvent),
+    /// Live state update for a tracked subagent task (foreground or background).
+    SubagentTaskUpdated(SubagentTaskUpdatedEvent),
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS, EnumIter)]
@@ -1772,73 +1613,7 @@ pub struct RealtimeConversationSdpEvent {
     pub sdp: String,
 }
 
-impl From<CollabAgentSpawnBeginEvent> for EventMsg {
-    fn from(event: CollabAgentSpawnBeginEvent) -> Self {
-        EventMsg::CollabAgentSpawnBegin(event)
-    }
-}
-
-impl From<CollabAgentSpawnEndEvent> for EventMsg {
-    fn from(event: CollabAgentSpawnEndEvent) -> Self {
-        EventMsg::CollabAgentSpawnEnd(event)
-    }
-}
-
-impl From<CollabAgentInteractionBeginEvent> for EventMsg {
-    fn from(event: CollabAgentInteractionBeginEvent) -> Self {
-        EventMsg::CollabAgentInteractionBegin(event)
-    }
-}
-
-impl From<CollabAgentInteractionEndEvent> for EventMsg {
-    fn from(event: CollabAgentInteractionEndEvent) -> Self {
-        EventMsg::CollabAgentInteractionEnd(event)
-    }
-}
-
-impl From<CollabWaitingBeginEvent> for EventMsg {
-    fn from(event: CollabWaitingBeginEvent) -> Self {
-        EventMsg::CollabWaitingBegin(event)
-    }
-}
-
-impl From<CollabWaitingEndEvent> for EventMsg {
-    fn from(event: CollabWaitingEndEvent) -> Self {
-        EventMsg::CollabWaitingEnd(event)
-    }
-}
-
-impl From<CollabCloseBeginEvent> for EventMsg {
-    fn from(event: CollabCloseBeginEvent) -> Self {
-        EventMsg::CollabCloseBegin(event)
-    }
-}
-
-impl From<CollabCloseEndEvent> for EventMsg {
-    fn from(event: CollabCloseEndEvent) -> Self {
-        EventMsg::CollabCloseEnd(event)
-    }
-}
-
-impl From<CollabResumeBeginEvent> for EventMsg {
-    fn from(event: CollabResumeBeginEvent) -> Self {
-        EventMsg::CollabResumeBegin(event)
-    }
-}
-
-impl From<CollabResumeEndEvent> for EventMsg {
-    fn from(event: CollabResumeEndEvent) -> Self {
-        EventMsg::CollabResumeEnd(event)
-    }
-}
-
-impl From<SubAgentActivityEvent> for EventMsg {
-    fn from(event: SubAgentActivityEvent) -> Self {
-        EventMsg::SubAgentActivity(event)
-    }
-}
-
-/// Agent lifecycle status, derived from emitted events.
+/// Thread lifecycle status, derived from emitted events.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS, Default)]
 #[serde(rename_all = "snake_case")]
 #[ts(rename_all = "snake_case")]
@@ -1858,6 +1633,90 @@ pub enum AgentStatus {
     Shutdown,
     /// Agent is not found.
     NotFound,
+}
+
+/// Subagent task lifecycle status.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS, Default)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename_all = "snake_case")]
+pub enum SubagentTaskStatus {
+    #[default]
+    Running,
+    Completed,
+    Failed,
+    Killed,
+}
+
+impl SubagentTaskStatus {
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, Self::Running)
+    }
+}
+
+/// Live snapshot of a tracked subagent task (foreground or background).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct SubagentTaskSnapshot {
+    pub agent_id: ThreadId,
+    pub tool_call_id: String,
+    pub agent_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    pub description: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    pub status: SubagentTaskStatus,
+    pub is_backgrounded: bool,
+    pub started_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_at_ms: Option<i64>,
+    #[serde(default)]
+    pub tool_use_count: u32,
+    #[serde(default)]
+    pub total_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_activity: Option<String>,
+    #[serde(default)]
+    pub recent_activities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_file: Option<String>,
+}
+
+/// Live progress update for an in-flight `agent` tool call.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct SubagentToolCallProgressEvent {
+    pub call_id: String,
+    pub agent_id: ThreadId,
+    pub tool_use_count: u32,
+    pub total_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_activity: Option<String>,
+    #[serde(default)]
+    pub recent_activities: Vec<String>,
+}
+
+/// Live notification emitted whenever a tracked subagent task is created or updated.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct SubagentTaskUpdatedEvent {
+    pub task: SubagentTaskSnapshot,
 }
 
 /// Turn kinds that reject same-turn steering.
@@ -2869,8 +2728,6 @@ pub enum SubAgentSource {
         parent_thread_id: ThreadId,
         depth: i32,
         #[serde(default)]
-        agent_path: Option<AgentPath>,
-        #[serde(default)]
         agent_nickname: Option<String>,
         #[serde(default, alias = "agent_type")]
         agent_role: Option<String>,
@@ -2936,15 +2793,6 @@ impl SessionSource {
         match self {
             SessionSource::SubAgent(SubAgentSource::ThreadSpawn { agent_role, .. }) => {
                 agent_role.clone()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn get_agent_path(&self) -> Option<AgentPath> {
-        match self {
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { agent_path, .. }) => {
-                agent_path.clone()
             }
             _ => None,
         }
@@ -3034,15 +2882,6 @@ impl fmt::Display for InternalSessionSource {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(rename_all = "snake_case")]
-pub enum MultiAgentVersion {
-    Disabled,
-    V1,
-    V2,
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema, TS)]
 pub struct SessionContextWindow {
     /// UUIDv7 identity of this context window.
@@ -3099,15 +2938,12 @@ pub struct SessionMeta {
     /// Optional analytics source classification for this thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_source: Option<ThreadSource>,
-    /// Optional random unique nickname assigned to an AgentControl-spawned sub-agent.
+    /// Optional name assigned to a spawned sub-agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_nickname: Option<String>,
-    /// Optional role (agent_role) assigned to an AgentControl-spawned sub-agent.
+    /// Optional role (`subagent_type`) assigned to a spawned sub-agent.
     #[serde(default, alias = "agent_type", skip_serializing_if = "Option::is_none")]
     pub agent_role: Option<String>,
-    /// Optional canonical agent path assigned to an AgentControl-spawned sub-agent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_path: Option<String>,
     pub model_provider: Option<String>,
     /// base_instructions for the session. This *should* always be present when creating a new session,
     /// but may be missing for older sessions. If not present, fall back to rendering the base_instructions
@@ -3135,8 +2971,6 @@ pub struct SessionMeta {
     /// turn/item projection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_history_start_ordinal: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub multi_agent_version: Option<MultiAgentVersion>,
     /// Initial context-window identity for consumers that tail rollout JSONL before compaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<SessionContextWindow>,
@@ -3159,7 +2993,6 @@ impl Default for SessionMeta {
             thread_source: None,
             agent_nickname: None,
             agent_role: None,
-            agent_path: None,
             model_provider: None,
             base_instructions: None,
             dynamic_tools: None,
@@ -3168,7 +3001,6 @@ impl Default for SessionMeta {
             history_mode: ThreadHistoryMode::default(),
             history_base: None,
             subagent_history_start_ordinal: None,
-            multi_agent_version: None,
             context_window: None,
         }
     }
@@ -3277,11 +3109,6 @@ pub struct TurnContextItem {
     pub personality: Option<Personality>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collaboration_mode: Option<CollaborationMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multi_agent_version: Option<MultiAgentVersion>,
-    /// Legacy effective model-visible mode retained to deserialize older rollouts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multi_agent_mode: Option<MultiAgentMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realtime_active: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4225,234 +4052,4 @@ pub enum TurnAbortReason {
     Replaced,
     ReviewEnded,
     BudgetLimited,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabAgentSpawnBeginEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub started_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Initial prompt sent to the agent. Can be empty to prevent CoT leaking at the
-    /// beginning.
-    pub prompt: String,
-    pub model: String,
-    pub reasoning_effort: ReasoningEffortConfig,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
-pub struct CollabAgentRef {
-    /// Thread ID of the receiver/new agent.
-    pub thread_id: ThreadId,
-    /// Optional nickname assigned to an AgentControl-spawned sub-agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_nickname: Option<String>,
-    /// Optional role (agent_role) assigned to an AgentControl-spawned sub-agent.
-    #[serde(default, alias = "agent_type", skip_serializing_if = "Option::is_none")]
-    pub agent_role: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
-pub struct CollabAgentStatusEntry {
-    /// Thread ID of the receiver/new agent.
-    pub thread_id: ThreadId,
-    /// Optional nickname assigned to an AgentControl-spawned sub-agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_nickname: Option<String>,
-    /// Optional role (agent_role) assigned to an AgentControl-spawned sub-agent.
-    #[serde(default, alias = "agent_type", skip_serializing_if = "Option::is_none")]
-    pub agent_role: Option<String>,
-    /// Last known status of the agent.
-    pub status: AgentStatus,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabAgentSpawnEndEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub completed_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the newly spawned agent, if it was created.
-    pub new_thread_id: Option<ThreadId>,
-    /// Optional nickname assigned to the new agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_agent_nickname: Option<String>,
-    /// Optional role assigned to the new agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_agent_role: Option<String>,
-    /// Initial prompt sent to the agent. Can be empty to prevent CoT leaking at the
-    /// beginning.
-    pub prompt: String,
-    /// Effective model used by the spawned agent after inheritance and role overrides.
-    pub model: String,
-    /// Effective reasoning effort used by the spawned agent after inheritance and role overrides.
-    pub reasoning_effort: ReasoningEffortConfig,
-    /// Last known status of the new agent reported to the sender agent.
-    pub status: AgentStatus,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabAgentInteractionBeginEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub started_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receiver.
-    pub receiver_thread_id: ThreadId,
-    /// Prompt sent from the sender to the receiver. Can be empty to prevent CoT
-    /// leaking at the beginning.
-    pub prompt: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabAgentInteractionEndEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub completed_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receiver.
-    pub receiver_thread_id: ThreadId,
-    /// Optional nickname assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_nickname: Option<String>,
-    /// Optional role assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_role: Option<String>,
-    /// Prompt sent from the sender to the receiver. Can be empty to prevent CoT
-    /// leaking at the beginning.
-    pub prompt: String,
-    /// Last known status of the receiver agent reported to the sender agent.
-    pub status: AgentStatus,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(rename_all = "snake_case")]
-pub enum SubAgentActivityKind {
-    Started,
-    Interacted,
-    Interrupted,
-    Completed,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
-pub struct SubAgentActivityEvent {
-    pub event_id: String,
-    #[serde(default)]
-    pub occurred_at_ms: i64,
-    /// Thread ID of the affected sub-agent.
-    pub agent_thread_id: ThreadId,
-    /// Canonical v2 path of the affected sub-agent.
-    pub agent_path: AgentPath,
-    pub kind: SubAgentActivityKind,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabWaitingBeginEvent {
-    #[serde(default)]
-    pub started_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receivers.
-    pub receiver_thread_ids: Vec<ThreadId>,
-    /// Optional nicknames/roles for receivers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub receiver_agents: Vec<CollabAgentRef>,
-    /// ID of the waiting call.
-    pub call_id: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabWaitingEndEvent {
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// ID of the waiting call.
-    pub call_id: String,
-    #[serde(default)]
-    pub completed_at_ms: i64,
-    /// Optional receiver metadata paired with final statuses.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub agent_statuses: Vec<CollabAgentStatusEntry>,
-    /// Last known status of the receiver agents reported to the sender agent.
-    pub statuses: HashMap<ThreadId, AgentStatus>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabCloseBeginEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub started_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receiver.
-    pub receiver_thread_id: ThreadId,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabCloseEndEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub completed_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receiver.
-    pub receiver_thread_id: ThreadId,
-    /// Optional nickname assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_nickname: Option<String>,
-    /// Optional role assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_role: Option<String>,
-    /// Last known status of the receiver agent reported to the sender agent before
-    /// the close.
-    pub status: AgentStatus,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabResumeBeginEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub started_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receiver.
-    pub receiver_thread_id: ThreadId,
-    /// Optional nickname assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_nickname: Option<String>,
-    /// Optional role assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_role: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
-pub struct CollabResumeEndEvent {
-    /// Identifier for the collab tool call.
-    pub call_id: String,
-    #[serde(default)]
-    pub completed_at_ms: i64,
-    /// Thread ID of the sender.
-    pub sender_thread_id: ThreadId,
-    /// Thread ID of the receiver.
-    pub receiver_thread_id: ThreadId,
-    /// Optional nickname assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_nickname: Option<String>,
-    /// Optional role assigned to the receiver agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receiver_agent_role: Option<String>,
-    /// Last known status of the receiver agent reported to the sender agent after
-    /// resume.
-    pub status: AgentStatus,
 }

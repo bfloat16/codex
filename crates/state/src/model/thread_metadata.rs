@@ -297,10 +297,7 @@ impl ThreadMetadataBuilder {
             thread_source: self.thread_source.clone(),
             agent_nickname: self.agent_nickname.clone(),
             agent_role: self.agent_role.clone(),
-            agent_path: self
-                .agent_path
-                .clone()
-                .or_else(|| self.source.get_agent_path().map(Into::into)),
+            agent_path: self.agent_path.clone(),
             model_provider: self
                 .model_provider
                 .clone()

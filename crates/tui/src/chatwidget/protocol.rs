@@ -220,6 +220,12 @@ impl ChatWidget {
             ServerNotification::McpServerStatusUpdated(notification) => {
                 self.on_mcp_server_status_updated(notification)
             }
+            ServerNotification::SubagentToolCallProgress(notification) => {
+                self.on_subagent_tool_call_progress(notification);
+            }
+            ServerNotification::SubagentTaskUpdated(notification) => {
+                self.on_subagent_task_updated(notification);
+            }
             ServerNotification::ItemGuardianApprovalReviewStarted(notification) => {
                 self.on_guardian_review_notification(
                     notification.review_id,
@@ -433,27 +439,7 @@ impl ChatWidget {
             ThreadItem::Sleep(_) if replay_kind.is_none() && self.bottom_pane.is_task_running() => {
                 self.restore_status_indicator_after_modal();
             }
-            ThreadItem::CollabAgentToolCall {
-                id,
-                tool,
-                status,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                model,
-                reasoning_effort,
-                agents_states,
-            } => self.on_collab_agent_tool_call(ThreadItem::CollabAgentToolCall {
-                id,
-                tool,
-                status,
-                sender_thread_id,
-                receiver_thread_ids,
-                prompt,
-                model,
-                reasoning_effort,
-                agents_states,
-            }),
+            item @ ThreadItem::SubagentToolCall { .. } => self.on_subagent_tool_call_started(item),
             ThreadItem::EnteredReviewMode { review, .. } if replay_kind.is_none() => {
                 self.enter_review_mode_with_hint(review, /*from_replay*/ false);
             }
@@ -517,8 +503,7 @@ fn thread_item_has_effective_model_output(item: &ThreadItem) -> bool {
         | ThreadItem::FileChange { .. }
         | ThreadItem::McpToolCall { .. }
         | ThreadItem::DynamicToolCall { .. }
-        | ThreadItem::CollabAgentToolCall { .. }
-        | ThreadItem::SubAgentActivity { .. }
+        | ThreadItem::SubagentToolCall { .. }
         | ThreadItem::WebSearch(_)
         | ThreadItem::ImageView { .. }
         | ThreadItem::Sleep(_)

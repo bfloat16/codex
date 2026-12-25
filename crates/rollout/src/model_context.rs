@@ -3,7 +3,6 @@ use crate::RolloutItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::SessionMetaLine;
 
 /// Whether a reverse model-context scan needs more rollout items.
@@ -146,9 +145,6 @@ impl ModelContextScan {
                 self.active_segment.has_user_turn |=
                     response_item_counts_as_user_turn(response_item);
             }
-            RolloutItem::InterAgentCommunication(_) => {
-                self.active_segment.has_user_turn = true;
-            }
             RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
                 self.active_segment.has_user_turn = true;
             }
@@ -158,7 +154,6 @@ impl ModelContextScan {
             }
             RolloutItem::EventMsg(_)
             | RolloutItem::SessionMeta(_)
-            | RolloutItem::InterAgentCommunicationMetadata { .. }
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::RetainedContext(_)
             | RolloutItem::SecurityRiskScore(_)
@@ -201,11 +196,5 @@ fn turn_ids_are_compatible(active_turn_id: Option<&str>, item_turn_id: Option<&s
 }
 
 fn response_item_counts_as_user_turn(response_item: &ResponseItemEnvelope) -> bool {
-    match &response_item.item {
-        ResponseItem::AgentMessage { .. } => true,
-        ResponseItem::Message { role, content, .. } => {
-            role == "assistant" && InterAgentCommunication::is_message_content(content)
-        }
-        _ => false,
-    }
+    matches!(&response_item.item, ResponseItem::AgentMessage { .. })
 }

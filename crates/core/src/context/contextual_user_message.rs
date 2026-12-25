@@ -10,7 +10,6 @@ use super::InternalModelContextFragment;
 use super::LegacyApplyPatchExecCommandWarning;
 use super::LegacyModelMismatchWarning;
 use super::LegacyUnifiedExecProcessLimitWarning;
-use super::SubagentNotification;
 use super::TurnAborted;
 use super::UserInstructions;
 use super::UserShellCommand;
@@ -23,7 +22,6 @@ const CONTEXTUAL_USER_FRAGMENT_MATCHERS: &[fn(&str) -> bool] = &[
     codex_skills_extension::is_skill_prompt_fragment,
     UserShellCommand::matches_text,
     TurnAborted::matches_text,
-    SubagentNotification::matches_text,
     BackgroundTaskNotification::matches_text,
     InternalModelContextFragment::matches_text,
     LegacyUnifiedExecProcessLimitWarning::matches_text,

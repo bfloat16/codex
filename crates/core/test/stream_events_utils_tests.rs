@@ -1,6 +1,5 @@
 use super::HandleOutputCtx;
 use super::TurnItemContributorPolicy;
-use super::completed_item_defers_mailbox_delivery_to_next_turn;
 use super::finalize_non_tool_response_item;
 use super::handle_non_tool_response_item;
 use super::handle_output_item_done;
@@ -306,6 +305,7 @@ async fn handle_output_item_done_returns_contributed_last_agent_message() {
         turn_store: Arc::new(ExtensionData::new(turn_context.sub_id.clone())),
         tool_runtime,
         cancellation_token: CancellationToken::new(),
+        plan_mode: false,
     };
 
     let output = handle_output_item_done(&mut ctx, item, /*previously_active_item*/ None)
@@ -340,7 +340,6 @@ async fn finalized_turn_item_defers_mailbox_for_contributed_visible_text() {
         finalized.facts.last_agent_message.as_deref(),
         Some("contributed assistant text")
     );
-    assert!(finalized.facts.defers_mailbox_delivery_to_next_turn);
 }
 
 #[tokio::test]
@@ -365,7 +364,6 @@ async fn finalized_turn_item_keeps_mailbox_open_for_commentary_text() {
         finalized.facts.last_agent_message.as_deref(),
         Some("contributed assistant text")
     );
-    assert!(!finalized.facts.defers_mailbox_delivery_to_next_turn);
 }
 
 #[test]
@@ -398,22 +396,4 @@ fn last_assistant_message_from_item_returns_none_for_plan_only_hidden_message() 
         last_assistant_message_from_item(&item, /*plan_mode*/ true),
         None
     );
-}
-
-#[test]
-fn completed_item_defers_mailbox_delivery_for_unknown_phase_messages() {
-    let item = assistant_output_text("final answer");
-
-    assert!(completed_item_defers_mailbox_delivery_to_next_turn(
-        &item, /*plan_mode*/ false,
-    ));
-}
-
-#[test]
-fn completed_item_keeps_mailbox_delivery_open_for_commentary_messages() {
-    let item = assistant_output_text_with_phase("still working", Some(MessagePhase::Commentary));
-
-    assert!(!completed_item_defers_mailbox_delivery_to_next_turn(
-        &item, /*plan_mode*/ false,
-    ));
 }

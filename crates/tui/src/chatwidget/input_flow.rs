@@ -270,16 +270,24 @@ impl ChatWidget {
             });
             return;
         }
-        collaboration_mode.reasoning_effort = Some(self.effective_reasoning_effort());
-        if self.turn_lifecycle.agent_turn_running
-            && self.active_collaboration_mask.as_ref() != Some(&collaboration_mode)
-        {
-            self.add_error_message(
-                "Cannot switch collaboration mode while a turn is running.".to_string(),
-            );
-            return;
+        if collaboration_mode.model.is_none() {
+            let current_model = self.current_model().to_string();
+            if !current_model.is_empty() {
+                collaboration_mode.model = Some(current_model);
+            }
         }
-        self.set_collaboration_mask_from_user_action(collaboration_mode);
+        collaboration_mode.reasoning_effort = Some(self.effective_reasoning_effort());
+        let exiting_plan = self.active_mode_kind() == ModeKind::Plan
+            && collaboration_mode.mode != Some(ModeKind::Plan);
+        self.set_collaboration_mask_locally_from_user_action(collaboration_mode);
+        let synced_with_permissions = exiting_plan
+            && self.thread_id.is_some()
+            && self.restore_pre_plan_permission_selection_with_mode(Some(
+                self.effective_collaboration_mode(),
+            ));
+        if !synced_with_permissions && self.thread_id.is_some() {
+            self.sync_active_collaboration_mode_to_thread();
+        }
         let should_queue = self.is_plan_streaming_in_tui();
         let user_message = UserMessage {
             text,

@@ -199,7 +199,6 @@ impl App {
                         store.truncate_before_turn(&before_turn_id);
                     }
                     app_server.clear_thread_history_pagination(thread_id);
-                    self.agent_navigation.mark_stopped(thread_id);
                     self.discard_reverted_thread_events(thread_id);
                     if matches!(
                         mode,

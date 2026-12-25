@@ -139,29 +139,12 @@ impl App {
     }
 
     pub(super) fn thread_label(&self, thread_id: ThreadId) -> String {
-        let is_primary = self.primary_thread_id == Some(thread_id);
-        let fallback_label = if is_primary {
-            "Main [default]".to_string()
+        if self.primary_thread_id == Some(thread_id) {
+            "Main".to_string()
         } else {
             let thread_id = thread_id.to_string();
             let short_id: String = thread_id.chars().take(8).collect();
-            format!("Agent ({short_id})")
-        };
-        if let Some(entry) = self.agent_navigation.get(&thread_id) {
-            let label = format_agent_picker_item_name(
-                entry.agent_nickname.as_deref(),
-                entry.agent_role.as_deref(),
-                is_primary,
-            );
-            if label == "Agent" {
-                let thread_id = thread_id.to_string();
-                let short_id: String = thread_id.chars().take(8).collect();
-                format!("{label} ({short_id})")
-            } else {
-                label
-            }
-        } else {
-            fallback_label
+            format!("Thread ({short_id})")
         }
     }
 
@@ -195,17 +178,9 @@ impl App {
         true
     }
 
-    /// Mirrors the visible thread into the contextual footer row.
-    ///
-    /// The footer sometimes shows ambient context instead of an instructional hint. In multi-agent
-    /// sessions, that contextual row includes the currently viewed agent label. The label is
-    /// intentionally hidden until there is more than one known thread so single-thread sessions do
-    /// not spend footer space restating that the user is already on the main conversation.
+    /// Synchronizes active side-thread footer state.
     pub(super) fn sync_active_agent_label(&mut self) {
-        let label = self
-            .agent_navigation
-            .active_agent_label(self.current_displayed_thread_id(), self.primary_thread_id);
-        self.chat_widget.set_active_agent_label(label);
+        self.chat_widget.set_active_agent_label(/*label*/ None);
         self.sync_side_thread_ui();
     }
 
@@ -1092,11 +1067,10 @@ impl App {
                 return Ok(());
             }
         }
-        if let Some(before_turn_id) = external_rewound_before_turn_id {
-            self.agent_navigation.mark_stopped(thread_id);
-            if self.current_displayed_thread_id() == Some(thread_id) {
-                self.apply_external_thread_rewound(&before_turn_id);
-            }
+        if let Some(before_turn_id) = external_rewound_before_turn_id
+            && self.current_displayed_thread_id() == Some(thread_id)
+        {
+            self.apply_external_thread_rewound(&before_turn_id);
         }
         if self.current_displayed_thread_id() == Some(thread_id) {
             match &notification {
@@ -1157,13 +1131,6 @@ impl App {
         let inferred_session = if let ServerNotification::ThreadStarted(started) = &notification
             && self.primary_session_configured.is_some()
         {
-            self.upsert_agent_picker_thread(
-                thread_id,
-                started.thread.agent_nickname.clone(),
-                started.thread.agent_role.clone(),
-                /*is_closed*/ false,
-            );
-
             // Lifecycle responses already contain authoritative session state. Their rollout may
             // not exist until the first turn, so inferring it again can wait through reader retries.
             let already_has_session = match self.thread_event_channels.get(&thread_id) {
@@ -1180,14 +1147,12 @@ impl App {
         } else {
             None
         };
-        let is_turn_started = matches!(notification, ServerNotification::TurnStarted(_));
-        let is_thread_closed = matches!(notification, ServerNotification::ThreadClosed(_));
         let notification_status_change = SideParentStatusChange::for_notification(&notification);
         let (sender, store) = {
             let channel = self.ensure_thread_channel(thread_id);
             (channel.sender.clone(), Arc::clone(&channel.store))
         };
-        let (mut notification, previous_pending_status, pending_status, turn_stopped) = {
+        let (mut notification, previous_pending_status, pending_status) = {
             let mut guard = store.lock().await;
             if guard.session.is_none()
                 && let Some(session) = inferred_session
@@ -1195,12 +1160,6 @@ impl App {
                 guard.session = Some(session);
             }
             let previous_pending_status = guard.side_parent_pending_status();
-            let turn_stopped = match &notification {
-                ServerNotification::TurnCompleted(notification) => {
-                    guard.active_turn_id() == Some(notification.turn.id.as_str())
-                }
-                _ => false,
-            };
             let notification = if guard.active {
                 guard.push_notification_ref(&notification);
                 Some(notification)
@@ -1212,16 +1171,8 @@ impl App {
                 notification,
                 previous_pending_status,
                 guard.side_parent_pending_status(),
-                turn_stopped,
             )
         };
-        if is_turn_started {
-            self.agent_navigation.mark_running(thread_id);
-        } else if is_thread_closed {
-            self.mark_agent_picker_thread_closed(thread_id);
-        } else if turn_stopped {
-            self.agent_navigation.mark_stopped(thread_id);
-        }
 
         // Settings snapshots do not belong in the transcript queue: apply them in receive order.
         if let Some(ServerNotification::ThreadSettingsUpdated(settings)) = notification.as_ref()
@@ -1260,52 +1211,6 @@ impl App {
         }
         self.refresh_pending_thread_approvals().await;
         Ok(())
-    }
-
-    /// Locally remembers receiver threads referenced by a collab notification.
-    ///
-    /// This intentionally avoids app-server reads on the active-thread rendering path. During large
-    /// fan-outs the app-server can be saturated with spawn work, and blocking here would freeze the
-    /// TUI event loop. Metadata from `ThreadStarted` or explicit picker refreshes still fills in
-    /// names and roles later; until then, rendering falls back to the thread id.
-    pub(super) fn cache_collab_receiver_threads_for_notification(
-        &mut self,
-        notification: &ServerNotification,
-    ) {
-        if let Some(activity) =
-            sub_agent_activity_item(notification).and_then(sub_agent_activity_display)
-        {
-            self.agent_navigation.record_sub_agent_activity(activity);
-            self.sync_active_agent_label();
-            return;
-        }
-
-        let Some(receiver_thread_ids) = collab_receiver_thread_ids(notification) else {
-            return;
-        };
-
-        for receiver_thread_id in receiver_thread_ids {
-            if collab_receiver_is_not_found(notification, receiver_thread_id) {
-                continue;
-            }
-
-            let Ok(thread_id) = ThreadId::from_string(receiver_thread_id) else {
-                tracing::warn!(
-                    thread_id = receiver_thread_id,
-                    "ignoring collab receiver with invalid thread id during local caching"
-                );
-                continue;
-            };
-
-            if self.agent_navigation.get(&thread_id).is_some() {
-                continue;
-            }
-
-            self.upsert_agent_picker_thread(
-                thread_id, /*agent_nickname*/ None, /*agent_role*/ None,
-                /*is_closed*/ false,
-            );
-        }
     }
 
     async fn infer_session_for_started_thread(
@@ -1473,12 +1378,7 @@ impl App {
             self.recap.reset_for_new_thread(Instant::now());
         }
         self.primary_thread_id = Some(thread_id);
-        self.agents_overview.threads.entry(thread_id).or_default();
         self.primary_session_configured = Some(session.clone());
-        self.upsert_agent_picker_thread(
-            thread_id, /*agent_nickname*/ None, /*agent_role*/ None,
-            /*is_closed*/ false,
-        );
         let channel = self.ensure_thread_channel(thread_id);
         {
             let mut store = channel.store.lock().await;
@@ -1623,9 +1523,6 @@ impl App {
         started: AppServerStartedThread,
         snapshot: &mut ThreadEventSnapshot,
     ) {
-        if started.blocks_direct_input {
-            self.agent_navigation.mark_parent_owned(thread_id);
-        }
         let AppServerStartedThread { session, turns, .. } = started;
         if let Some(channel) = self.thread_event_channels.get(&thread_id) {
             let mut store = channel.store.lock().await;
@@ -1639,12 +1536,6 @@ impl App {
             .retain_mut(ThreadEventStore::event_survives_session_refresh);
     }
 
-    /// Opens the `/subagents` picker after refreshing cached labels for known threads.
-    ///
-    /// The picker state is derived from long-lived thread channels plus best-effort metadata
-    /// refreshes from the backend. Refresh failures are treated as "thread is only inspectable by
-    /// historical id now" and converted into closed picker entries instead of deleting them, so
-    /// the stable traversal order remains intact for review and keyboard navigation.
     pub(super) async fn drain_active_thread_events(&mut self, tui: &mut tui::Tui) -> Result<()> {
         let frame_deadline = Instant::now() + tui::TARGET_FRAME_INTERVAL;
         self.drain_active_thread_events_until(tui, frame_deadline)
@@ -1901,7 +1792,6 @@ impl App {
         );
         match event {
             ThreadBufferedEvent::Notification(notification) => {
-                self.cache_collab_receiver_threads_for_notification(notification.as_ref());
                 self.chat_widget
                     .handle_server_notification(*notification, /*replay_kind*/ None);
             }
@@ -1992,7 +1882,6 @@ impl App {
             && let Some((closed_thread_id, primary_thread_id)) =
                 self.active_non_primary_shutdown_target(notification.as_ref())
         {
-            self.mark_agent_picker_thread_closed(closed_thread_id);
             if self.side_threads.contains_key(&closed_thread_id) {
                 self.discard_closed_side_thread(closed_thread_id).await;
                 self.select_agent_thread(tui, app_server, primary_thread_id)

@@ -1,0 +1,141 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "SubagentTask": {
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "agentType": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "endedAtMs": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isBackgrounded": {
+          "type": "boolean"
+        },
+        "lastActivity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outputFile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "recentActivities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resultPreview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedAtMs": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/SubagentTaskStatus"
+        },
+        "toolCallId": {
+          "type": "string"
+        },
+        "toolUseCount": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "totalTokens": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "worktreeBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktreePath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agentId",
+        "agentType",
+        "description",
+        "isBackgrounded",
+        "prompt",
+        "recentActivities",
+        "startedAtMs",
+        "status",
+        "toolCallId",
+        "toolUseCount",
+        "totalTokens"
+      ],
+      "type": "object"
+    },
+    "SubagentTaskStatus": {
+      "enum": [
+        "running",
+        "completed",
+        "failed",
+        "killed"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "task": {
+      "$ref": "#/definitions/SubagentTask"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "task",
+    "threadId"
+  ],
+  "title": "SubagentTaskUpdatedNotification",
+  "type": "object"
+}

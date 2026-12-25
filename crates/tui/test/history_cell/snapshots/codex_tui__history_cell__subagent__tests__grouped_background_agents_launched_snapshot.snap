@@ -1,0 +1,7 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&cell, 90)"
+---
+"• 2 background agents launched                                                            "
+"  ├─ Explore(Scan protocol types) · Backgrounded agent · /agents to manage                "
+"  └─ general-purpose(Check docs) · Backgrounded agent · /agents to manage                 "

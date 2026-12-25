@@ -52,7 +52,6 @@ fn model_from_preset(preset: &ModelPreset) -> Model {
         input_modalities: preset.input_modalities.clone(),
         // The local fixture replaces personality placeholders with plain base instructions.
         supports_personality: false,
-        multi_agent_version: preset.multi_agent_version.map(Into::into),
         additional_speed_tiers: preset.additional_speed_tiers.clone(),
         service_tiers: preset
             .service_tiers

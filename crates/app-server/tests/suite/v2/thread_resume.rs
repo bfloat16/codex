@@ -93,7 +93,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ImageGenerationEndEvent;
 use codex_protocol::protocol::McpInvocation;
 use codex_protocol::protocol::McpToolCallEndEvent;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource as RolloutSessionSource;
@@ -1607,121 +1606,6 @@ async fn thread_goal_get_rejects_unmaterialized_thread() -> Result<()> {
         goal_err.error.message
     );
 
-    Ok(())
-}
-
-#[tokio::test]
-async fn unloaded_thread_goal_mutations_respect_parent_ownership() -> Result<()> {
-    const TIMESTAMP: &str = "2026-08-20T12-00-00";
-    let server = responses::start_mock_server().await;
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .enable_feature(Feature::Goals)
-        .enable_feature(Feature::Sqlite)
-        .write(codex_home.path())?;
-    let child_source = RolloutSessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-        parent_thread_id: ThreadId::new(),
-        depth: 1,
-        agent_path: None,
-        agent_nickname: None,
-        agent_role: None,
-    });
-    let mut app = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    for (source, version) in [
-        (child_source.clone(), Some(MultiAgentVersion::V2)),
-        (child_source.clone(), Some(MultiAgentVersion::V1)),
-        (child_source, None),
-        (RolloutSessionSource::Cli, Some(MultiAgentVersion::V2)),
-    ] {
-        let rejects_mutation = matches!(source, RolloutSessionSource::SubAgent(_))
-            && version == Some(MultiAgentVersion::V2);
-        let thread_id = create_fake_rollout_with_source(
-            codex_home.path(),
-            TIMESTAMP,
-            "2026-08-20T12:00:00Z",
-            "Saved task",
-            Some("mock_provider"),
-            /*git_info*/ None,
-            source,
-        )?;
-        let path = rollout_path(codex_home.path(), TIMESTAMP, &thread_id);
-        let params = json!({
-            "threadId": thread_id,
-            "objective": "Original goal",
-            "status": "paused",
-        });
-        let request_id = app
-            .send_raw_request("thread/goal/set", Some(params))
-            .await?;
-        let original: ThreadGoalSetResponse =
-            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
-
-        // The initial header has no version, as in older rollouts. Later metadata
-        // must take precedence, just as it does when the thread resumes.
-        let mut meta = read_session_meta_line(&path).await?;
-        meta.meta.multi_agent_version = version;
-        append_rollout_item_to_path(&path, &RolloutItem::SessionMeta(meta)).await?;
-
-        for (method, params) in [
-            (
-                "thread/goal/set",
-                json!({"threadId": thread_id, "objective": "Replacement goal", "status": "paused"}),
-            ),
-            ("thread/goal/clear", json!({"threadId": thread_id})),
-        ] {
-            let request_id = app.send_raw_request(method, Some(params)).await?;
-            if rejects_mutation {
-                let error = timeout(
-                    DEFAULT_READ_TIMEOUT,
-                    app.read_stream_until_error_message(RequestId::Integer(request_id)),
-                )
-                .await??;
-                assert_eq!(
-                    error.error,
-                    JSONRPCErrorError {
-                        code: -32600,
-                        message:
-                            "direct app-server input is not allowed for multi-agent v2 sub-agents"
-                                .to_string(),
-                        data: None,
-                    },
-                );
-                let retained: ThreadGoalGetResponse = app
-                    .request(|request_id| ClientRequest::ThreadGoalGet {
-                        request_id,
-                        params: ThreadGoalGetParams {
-                            thread_id: thread_id.clone(),
-                        },
-                    })
-                    .await?;
-                assert_eq!(
-                    retained,
-                    ThreadGoalGetResponse {
-                        goal: Some(original.goal.clone()),
-                    },
-                );
-            } else if method == "thread/goal/set" {
-                let _: ThreadGoalSetResponse =
-                    timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
-            } else {
-                let cleared: ThreadGoalClearResponse =
-                    timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
-                assert_eq!(cleared, ThreadGoalClearResponse { cleared: true });
-            }
-        }
-    }
-
-    let loaded: ThreadLoadedListResponse = app
-        .request(|request_id| ClientRequest::ThreadLoadedList {
-            request_id,
-            params: ThreadLoadedListParams::default(),
-        })
-        .await?;
-    assert_eq!(loaded.data, Vec::<String>::new());
     Ok(())
 }
 
@@ -4094,7 +3978,6 @@ async fn thread_resume_prefers_persisted_git_metadata_for_local_threads() -> Res
         history_mode: Default::default(),
         history_base: None,
         subagent_history_start_ordinal: None,
-        multi_agent_version: None,
         context_window: None,
     };
     std::fs::write(
@@ -5693,7 +5576,6 @@ async fn setup_rollout_fixture(codex_home: &Path, server_uri: &str) -> Result<Ro
     )?;
     let rollout_file_path = rollout_path(codex_home, filename_ts, &conversation_id);
     let mut session_meta = read_session_meta_line(&rollout_file_path).await?;
-    session_meta.meta.multi_agent_version = Some(MultiAgentVersion::V1);
     append_rollout_item_to_path(&rollout_file_path, &RolloutItem::SessionMeta(session_meta))
         .await?;
     set_rollout_mtime(rollout_file_path.as_path(), expected_updated_at_rfc3339)?;

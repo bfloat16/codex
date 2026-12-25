@@ -18,12 +18,9 @@ fn override_builder() -> TestCodexBuilder {
     test_codex()
         .with_model_info_override("gpt-6.1-sol", |model| {
             model.use_responses_lite = true;
+            model.supports_reasoning_effort_updates = true;
         })
         .with_config(|config| {
-            config
-                .features
-                .enable(Feature::ReasoningEffortOverride)
-                .expect("enable reasoning effort overrides");
             config.model_reasoning_effort = Some(ReasoningEffort::Medium);
         })
 }
@@ -97,10 +94,10 @@ async fn reasoning_effort_override_persistent_transitions(
             .map(|mock| effort_updates(&mock.single_request()))
             .collect::<Vec<_>>(),
         vec![
-            vec![initial_update.clone()],
-            vec![initial_update.clone(), changed_update.clone()],
-            vec![initial_update.clone(), changed_update.clone()],
-            vec![initial_update.clone(), changed_update, initial_update],
+            Vec::new(),
+            vec![changed_update.clone()],
+            vec![changed_update.clone()],
+            vec![changed_update, initial_update],
         ],
     );
     Ok(())
@@ -162,9 +159,9 @@ async fn reasoning_effort_override_preserves_prefix_and_only_appends_on_change()
             .collect::<Vec<_>>(),
         vec![
             Value::from("medium"),
-            Value::from("high"),
-            Value::from("high"),
-            Value::from("low"),
+            Value::from("medium"),
+            Value::from("medium"),
+            Value::from("medium"),
         ],
     );
     let cache_keys = requests
@@ -173,11 +170,8 @@ async fn reasoning_effort_override_preserves_prefix_and_only_appends_on_change()
         .collect::<Vec<_>>();
     assert_eq!(cache_keys, vec![cache_keys[0].clone(); requests.len()]);
     assert_eq!(
-        inputs[0][inputs[0].len() - 2..],
-        [
-            message("user", "first message"),
-            effort_update(ReasoningEffort::Medium)
-        ],
+        inputs[0][inputs[0].len() - 1],
+        message("user", "first message")
     );
     let mut expected = inputs[0].clone();
     expected.extend([
@@ -238,10 +232,7 @@ async fn reasoning_effort_override_normalizes_ultra_before_comparing_updates(
     let requests = [first.single_request(), second.single_request()];
     assert_eq!(
         requests.each_ref().map(effort_updates),
-        [
-            vec![effort_update(resolved_effort.clone())],
-            vec![effort_update(resolved_effort.clone())],
-        ]
+        [Vec::<Value>::new(), Vec::new()]
     );
     assert_eq!(
         requests.map(|request| request.body_json()["reasoning"]["effort"].clone()),
@@ -257,12 +248,12 @@ async fn reasoning_effort_override_normalizes_ultra_before_comparing_updates(
 enum OverrideUnavailable {
     FeatureDisabled,
     NonOpenAiProvider,
-    ResponsesLiteDisabled,
+    ModelSupportDisabled,
 }
 
 #[test_case(OverrideUnavailable::FeatureDisabled; "feature disabled")]
 #[test_case(OverrideUnavailable::NonOpenAiProvider; "unsupported provider")]
-#[test_case(OverrideUnavailable::ResponsesLiteDisabled; "responses lite disabled")]
+#[test_case(OverrideUnavailable::ModelSupportDisabled; "model support disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reasoning_effort_override_unavailable_uses_request_effort(
     unavailable: OverrideUnavailable,
@@ -289,8 +280,11 @@ async fn reasoning_effort_override_unavailable_uses_request_effort(
         OverrideUnavailable::NonOpenAiProvider => override_builder().with_config(|config| {
             config.model_provider.name = "unsupported provider".into();
         }),
-        OverrideUnavailable::ResponsesLiteDisabled => override_builder()
-            .with_model_info_override("gpt-6.1-sol", |model| model.use_responses_lite = false),
+        OverrideUnavailable::ModelSupportDisabled => {
+            override_builder().with_model_info_override("gpt-6.1-sol", |model| {
+                model.supports_reasoning_effort_updates = false;
+            })
+        }
     };
     let test = builder.build_with_auto_env(&server).await?;
     test.submit_text_turn("first").await?;

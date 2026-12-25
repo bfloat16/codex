@@ -76,7 +76,6 @@ fn model_with_collaboration_messages(
         collaboration_modes: None,
         auto_review: None,
         permissions: None,
-        multi_agent: None,
         token_budget: None,
         confirmation_policies: None,
         guardian_v2: None,

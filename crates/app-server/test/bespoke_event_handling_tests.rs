@@ -14,12 +14,10 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::TurnPlanStepStatus;
 use codex_login::CodexAuth;
-use codex_protocol::AgentPath;
 use codex_protocol::items::AgentMessageContent as CoreAgentMessageContent;
 use codex_protocol::items::AgentMessageItem as CoreAgentMessageItem;
 use codex_protocol::items::DynamicToolCallItem;
 use codex_protocol::items::DynamicToolCallStatus as CoreDynamicToolCallStatus;
-use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::models::FileSystemPermissions as CoreFileSystemPermissions;
 use codex_protocol::models::NetworkPermissions as CoreNetworkPermissions;
@@ -82,87 +80,6 @@ async fn recv_broadcast_notification(
         bail!("unexpected message: {message:?}");
     };
     Ok(envelope.notification)
-}
-
-#[test]
-fn rollback_response_rebuilds_pathless_thread_from_stored_history() -> Result<()> {
-    let thread_id = ThreadId::from_string("00000000-0000-0000-0000-000000000789")?;
-    let created_at = Utc::now();
-    let history_items = vec![
-        RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
-            client_id: None,
-            message: "before rollback".to_string(),
-            images: None,
-            local_images: Vec::new(),
-            text_elements: Vec::new(),
-            ..Default::default()
-        })),
-        RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
-            message: "after rollback".to_string(),
-            phase: None,
-            memory_citation: None,
-            delivery: None,
-            questions: None,
-        })),
-    ];
-    let stored_thread = StoredThread {
-        originator: None,
-        thread_id,
-        extra_config: None,
-        rollout_path: None,
-        forked_from_id: None,
-        parent_thread_id: None,
-        preview: "fallback preview".to_string(),
-        name: Some("Rollback thread".to_string()),
-        model_provider: "openai".to_string(),
-        model: None,
-        reasoning_effort: None,
-        created_at,
-        updated_at: created_at,
-        recency_at: created_at,
-        archived_at: None,
-        section: None,
-        section_position: None,
-        section_entered_at: None,
-        project_id: None,
-        daybreak_enabled: None,
-        cwd: test_path_buf("/tmp").abs().into(),
-        cli_version: "0.0.0".to_string(),
-        source: SessionSource::Cli,
-        history_mode: Default::default(),
-        thread_source: None,
-        agent_nickname: None,
-        agent_role: None,
-        agent_path: None,
-        git_info: None,
-        approval_mode: AskForApproval::OnRequest,
-        permission_profile: PermissionProfile::read_only(),
-        token_usage: None,
-        first_user_message: Some("before rollback".to_string()),
-        history: Some(StoredThreadHistory {
-            thread_id,
-            items: history_items,
-        }),
-    };
-    let fallback_cwd = test_path_buf("/tmp").abs();
-
-    let response = thread_rollback_response_from_stored_thread(
-        stored_thread,
-        thread_id.to_string(),
-        "fallback-provider",
-        &fallback_cwd,
-        ThreadStatus::NotLoaded,
-    )
-    .expect("rollback response should rebuild from stored history");
-
-    assert_eq!(response.thread.id, thread_id.to_string());
-    assert_eq!(response.thread.path, None);
-    assert_eq!(response.thread.preview, "fallback preview");
-    assert_eq!(response.thread.name.as_deref(), Some("Rollback thread"));
-    assert_eq!(response.thread.status, ThreadStatus::NotLoaded);
-    assert_eq!(response.thread.turns.len(), 1);
-    assert_eq!(response.thread.turns[0].items.len(), 2);
-    Ok(())
 }
 
 fn turn_complete_event(turn_id: &str) -> TurnCompleteEvent {
@@ -270,8 +187,6 @@ impl GuardianAssessmentTestContext {
             self.outgoing.clone(),
             self.thread_state.clone(),
             self.thread_watch_manager.clone(),
-            Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
-            "test-provider".to_string(),
         )
         .await;
     }
@@ -1098,8 +1013,6 @@ async fn turn_started_omits_active_snapshot_items() -> Result<()> {
         outgoing.clone(),
         Arc::clone(&thread_state),
         thread_watch_manager.clone(),
-        Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
-        "test-provider".to_string(),
     )
     .await;
 
@@ -1140,8 +1053,6 @@ async fn turn_started_omits_active_snapshot_items() -> Result<()> {
             outgoing.clone(),
             Arc::clone(&thread_state),
             thread_watch_manager.clone(),
-            Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
-            "test-provider".to_string(),
         )
         .await;
 
@@ -1158,96 +1069,6 @@ async fn turn_started_omits_active_snapshot_items() -> Result<()> {
             })
         );
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn interrupted_subagent_activity_removes_missing_thread_watch() -> Result<()> {
-    let codex_home = TempDir::new()?;
-    let config = load_default_config_for_test(&codex_home).await;
-    let thread_manager = Arc::new(
-        codex_core::test_support::thread_manager_with_models_provider_and_home(
-            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-            config.model_provider.clone(),
-            config.codex_home.to_path_buf(),
-            Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
-        ),
-    );
-    let codex_core::NewThread {
-        thread_id: conversation_id,
-        thread: conversation,
-        ..
-    } = thread_manager
-        .start_thread(codex_core::StartThreadOptions::new(config))
-        .await?;
-    let child_thread_id = ThreadId::new();
-    let child_thread_id_string = child_thread_id.to_string();
-    let thread_watch_manager = ThreadWatchManager::new();
-    thread_watch_manager
-        .note_turn_started(&child_thread_id_string)
-        .await;
-    assert_eq!(thread_watch_manager.running_turn_count().await, 1);
-    let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
-    let outgoing = Arc::new(OutgoingMessageSender::new(
-        tx,
-        codex_analytics::AnalyticsEventsClient::disabled(),
-    ));
-    let outgoing =
-        ThreadScopedOutgoingMessageSender::new(outgoing, vec![ConnectionId(1)], conversation_id);
-
-    apply_bespoke_event_handling(
-        Event {
-            id: "turn-1".to_string(),
-            msg: EventMsg::ItemCompleted(ItemCompletedEvent {
-                thread_id: conversation_id,
-                turn_id: "turn-1".to_string(),
-                item: CoreTurnItem::SubAgentActivity(SubAgentActivityItem {
-                    id: "activity-1".to_string(),
-                    kind: SubAgentActivityKind::Interrupted,
-                    agent_thread_id: child_thread_id,
-                    agent_path: AgentPath::try_from("/root/worker")
-                        .expect("agent path should parse"),
-                }),
-                started_at_ms: Some(42),
-                completed_at_ms: 42,
-            }),
-        },
-        conversation_id,
-        conversation,
-        thread_manager,
-        outgoing,
-        new_thread_state(),
-        thread_watch_manager.clone(),
-        Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
-        "test-provider".to_string(),
-    )
-    .await;
-
-    assert_eq!(
-        thread_watch_manager
-            .loaded_status_for_thread(&child_thread_id_string)
-            .await,
-        ThreadStatus::NotLoaded
-    );
-    assert_eq!(thread_watch_manager.running_turn_count().await, 0);
-    let message = recv_broadcast_notification(&mut rx).await?;
-    let ServerNotification::ItemCompleted(payload) = message else {
-        bail!("unexpected message: {message:?}");
-    };
-    assert_eq!(
-        payload,
-        ItemCompletedNotification {
-            item: ThreadItem::SubAgentActivity {
-                id: "activity-1".to_string(),
-                kind: codex_app_server_protocol::SubAgentActivityKind::Interrupted,
-                agent_thread_id: child_thread_id_string,
-                agent_path: "/root/worker".to_string(),
-            },
-            thread_id: conversation_id.to_string(),
-            turn_id: "turn-1".to_string(),
-            completed_at_ms: 42,
-        }
-    );
     Ok(())
 }
 
@@ -1304,8 +1125,6 @@ async fn canonical_dynamic_tool_start_emits_item_and_requests_client() -> Result
         outgoing,
         new_thread_state(),
         ThreadWatchManager::new(),
-        Arc::new(tokio::sync::Semaphore::new(/*permits*/ 1)),
-        "test-provider".to_string(),
     )
     .await;
 

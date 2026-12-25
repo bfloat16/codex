@@ -113,6 +113,7 @@ mod search;
 mod separators;
 mod session;
 mod startup_warnings;
+mod subagent;
 
 pub(crate) use approvals::*;
 pub(crate) use base::*;
@@ -134,6 +135,7 @@ pub(crate) use search::*;
 pub(crate) use separators::*;
 pub(crate) use session::*;
 pub(crate) use startup_warnings::StartupWarningsCell;
+pub(crate) use subagent::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryRenderMode {

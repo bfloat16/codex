@@ -87,8 +87,17 @@ impl EventProcessorWithHumanOutput {
             ThreadItem::FileChange { .. } => {
                 eprintln!("{}", "apply patch".style(self.bold));
             }
-            ThreadItem::CollabAgentToolCall { tool, .. } => {
-                eprintln!("{} {:?}", "collab:".style(self.bold), tool);
+            ThreadItem::SubagentToolCall {
+                tool,
+                agent_type,
+                description,
+                ..
+            } => {
+                let label = description
+                    .as_deref()
+                    .or(agent_type.as_deref())
+                    .unwrap_or("subagent");
+                eprintln!("{} {:?} {}", "agent:".style(self.bold), tool, label);
             }
             _ => {}
         }
@@ -201,6 +210,55 @@ impl EventProcessorWithHumanOutput {
             }
             ThreadItem::ContextCompaction { .. } => {
                 eprintln!("{}", "context compacted".style(self.dimmed));
+            }
+            ThreadItem::SubagentToolCall {
+                tool,
+                status,
+                agent_type,
+                description,
+                error,
+                tool_use_count,
+                duration_ms,
+                ..
+            } => {
+                let label = description
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(agent_type.as_deref())
+                    .unwrap_or("subagent");
+                let status_text = match status {
+                    codex_app_server_protocol::SubagentToolCallStatus::Completed => {
+                        "completed".style(self.green)
+                    }
+                    codex_app_server_protocol::SubagentToolCallStatus::AsyncLaunched => {
+                        "running in background".style(self.cyan)
+                    }
+                    codex_app_server_protocol::SubagentToolCallStatus::Failed => {
+                        "failed".style(self.red)
+                    }
+                    codex_app_server_protocol::SubagentToolCallStatus::Killed => {
+                        "stopped".style(self.yellow)
+                    }
+                    codex_app_server_protocol::SubagentToolCallStatus::InProgress => {
+                        "in progress".style(self.dimmed)
+                    }
+                };
+                let stats = if duration_ms > 0 || tool_use_count > 0 {
+                    format!(" ({tool_use_count} tools, {duration_ms}ms)")
+                } else {
+                    String::new()
+                };
+                eprintln!(
+                    "{} {:?} {} — {}{}",
+                    "agent:".style(self.bold),
+                    tool,
+                    label,
+                    status_text,
+                    stats.style(self.dimmed)
+                );
+                if let Some(err) = error {
+                    eprintln!("{}", err.style(self.red));
+                }
             }
             _ => {}
         }

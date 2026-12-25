@@ -1,7 +1,7 @@
-//! Model-visible `<task-notification>` fragment for background command events.
+//! Model-visible `<task-notification>` fragment for background command and subagent events.
 //!
-//! All fields are bounded so injected notifications stay small (well under 1 KiB)
-//! and never bloat conversation history; full logs stay in `<output-file>`.
+//! All fields are bounded so injected notifications stay small and never bloat
+//! conversation history; full logs/transcripts stay in `<output-file>`.
 
 use codex_protocol::models::ContentItemKind;
 use codex_utils_string::truncate_middle_chars;
@@ -13,8 +13,9 @@ use super::ContextualUserFragment;
 const MAX_COMMAND_CHARS: usize = 200;
 const MAX_SUMMARY_CHARS: usize = 300;
 pub(crate) const MAX_TAIL_PREVIEW_CHARS: usize = 512;
+const MAX_SUBAGENT_RESULT_CHARS: usize = 8_000;
 
-/// Terminal status for a background command notification.
+/// Terminal status for a background task notification.
 ///
 /// Omitted (`None`) for non-terminal warnings such as interactive-prompt stalls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,8 +36,23 @@ impl BackgroundTaskNotificationStatus {
     }
 }
 
+/// Usage metrics reported in a background subagent `<task-notification>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SubagentNotificationUsage {
+    pub(crate) total_tokens: u64,
+    pub(crate) tool_uses: u32,
+    pub(crate) duration_ms: u64,
+}
+
+/// Retained worktree info reported in a background subagent `<task-notification>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SubagentNotificationWorktree {
+    pub(crate) path: String,
+    pub(crate) branch: Option<String>,
+}
+
 /// Compact XML notification injected into model context when a background
-/// command finishes or stalls on an interactive prompt.
+/// command or subagent finishes, fails, is stopped, or stalls on an interactive prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BackgroundTaskNotification {
     pub(crate) task_id: String,
@@ -48,6 +64,9 @@ pub(crate) struct BackgroundTaskNotification {
     pub(crate) summary: String,
     pub(crate) tail_preview: Option<String>,
     pub(crate) action_hint: Option<String>,
+    pub(crate) result: Option<String>,
+    pub(crate) usage: Option<SubagentNotificationUsage>,
+    pub(crate) worktree: Option<SubagentNotificationWorktree>,
 }
 
 impl BackgroundTaskNotification {
@@ -87,6 +106,9 @@ impl BackgroundTaskNotification {
             summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
             tail_preview: None,
             action_hint: None,
+            result: None,
+            usage: None,
+            worktree: None,
         }
     }
 
@@ -120,6 +142,57 @@ impl BackgroundTaskNotification {
                 MAX_TAIL_PREVIEW_CHARS,
             )),
             action_hint: Some(action_hint.to_string()),
+            result: None,
+            usage: None,
+            worktree: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn subagent(
+        agent_id: String,
+        call_id: String,
+        description: &str,
+        output_file: Option<String>,
+        status: BackgroundTaskNotificationStatus,
+        error: Option<&str>,
+        final_message: Option<&str>,
+        usage: Option<SubagentNotificationUsage>,
+        worktree: Option<SubagentNotificationWorktree>,
+    ) -> Self {
+        let bounded_desc = truncate_middle_chars(description.trim(), MAX_COMMAND_CHARS);
+        let summary = match status {
+            BackgroundTaskNotificationStatus::Completed => {
+                format!("Agent \"{bounded_desc}\" completed")
+            }
+            BackgroundTaskNotificationStatus::Failed => {
+                let err = error
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Unknown error");
+                format!("Agent \"{bounded_desc}\" failed: {err}")
+            }
+            BackgroundTaskNotificationStatus::Killed => {
+                format!("Agent \"{bounded_desc}\" was stopped")
+            }
+        };
+        let result = final_message
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|text| truncate_middle_chars(text, MAX_SUBAGENT_RESULT_CHARS));
+        Self {
+            task_id: agent_id,
+            call_id,
+            command: bounded_desc,
+            output_file,
+            status: Some(status),
+            exit_code: None,
+            summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            tail_preview: None,
+            action_hint: None,
+            result,
+            usage,
+            worktree,
         }
     }
 }
@@ -160,6 +233,28 @@ impl ContextualUserFragment for BackgroundTaskNotification {
             lines.push(format!("<exit-code>{exit_code}</exit-code>"));
         }
         lines.push(format!("<summary>{}</summary>", escape_xml(&self.summary)));
+        if let Some(result) = &self.result
+            && !result.is_empty()
+        {
+            lines.push(format!("<result>{}</result>", escape_xml(result)));
+        }
+        if let Some(usage) = &self.usage {
+            lines.push(format!(
+                "<usage><total_tokens>{}</total_tokens><tool_uses>{}</tool_uses><duration_ms>{}</duration_ms></usage>",
+                usage.total_tokens, usage.tool_uses, usage.duration_ms
+            ));
+        }
+        if let Some(worktree) = &self.worktree {
+            let branch_xml = worktree
+                .branch
+                .as_deref()
+                .map(|branch| format!("<worktree_branch>{}</worktree_branch>", escape_xml(branch)))
+                .unwrap_or_default();
+            lines.push(format!(
+                "<worktree><worktree_path>{}</worktree_path>{branch_xml}</worktree>",
+                escape_xml(&worktree.path)
+            ));
+        }
         if let Some(tail) = &self.tail_preview
             && !tail.is_empty()
         {

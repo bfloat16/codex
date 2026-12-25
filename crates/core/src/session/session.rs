@@ -29,7 +29,6 @@ use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::HookCompletedEvent;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnEnvironmentSelections;
@@ -61,7 +60,6 @@ pub(crate) struct Session {
     pub(crate) guardian_context_mode: GuardianContextMode,
     pub(crate) windows_sandbox_proxy_settings_mode:
         codex_sandboxing::WindowsSandboxProxySettingsMode,
-    pub(super) multi_agent_version: OnceLock<MultiAgentVersion>,
     /// Owns invalidation and serializes refreshes without blocking captured calls.
     pub(super) mcp_refresh: McpRefresh,
     pub(super) mcp_elicitation_reviewer_handle: OnceLock<codex_mcp::ElicitationReviewerHandle>,
@@ -705,7 +703,6 @@ impl Session {
         thread_store: Arc<dyn ThreadStore>,
         parent_rollout_thread_trace: ThreadTraceContext,
         external_time_provider: Option<Arc<dyn TimeProvider>>,
-        multi_agent_version: Option<MultiAgentVersion>,
         git_enrichment_policy: GitEnrichmentPolicy,
         windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
     ) -> anyhow::Result<Arc<Self>> {
@@ -790,8 +787,6 @@ impl Session {
         if let InitialHistory::Forked(items) = &mut initial_history {
             Self::assign_missing_rollout_response_item_ids(items);
         }
-        let multi_agent_version = multi_agent_version.map(OnceLock::from).unwrap_or_default();
-        let initial_multi_agent_version = multi_agent_version.get().copied();
 
         let thread_id = match (&initial_history, reserved_thread_id) {
             (
@@ -845,12 +840,17 @@ impl Session {
                 }
             }
         }
-        let agent_control = agent_control.with_session_id(
-            session_id,
-            config
-                .effective_agent_max_threads(MultiAgentVersion::V2)
-                .unwrap_or(usize::MAX),
-        );
+        let agent_control = if session_configuration.session_source.is_non_root_agent() {
+            agent_control
+        } else {
+            agent_control.with_session_id(
+                session_id,
+                config
+                    .agent_max_threads
+                    .or(crate::config::DEFAULT_AGENT_MAX_THREADS)
+                    .unwrap_or(usize::MAX),
+            )
+        };
         let time_provider = crate::current_time::resolve_time_provider(
             config.current_time_reminder.as_ref(),
             external_time_provider,
@@ -908,7 +908,6 @@ impl Session {
                             },
                             dynamic_tools: session_configuration.dynamic_tools.clone(),
                             selected_capability_roots: selected_capability_roots.clone(),
-                            multi_agent_version: initial_multi_agent_version,
                             history_mode: session_configuration.history_mode,
                             history_base: match &fork_persistence {
                                 ForkPersistence::Copied => None,
@@ -1042,17 +1041,15 @@ impl Session {
             } else {
                 None
             };
-            let trace_agent_path = session_configuration
-                .session_source
-                .get_agent_path()
-                .unwrap_or_else(codex_protocol::AgentPath::root);
-            let trace_task_name =
-                (!trace_agent_path.is_root()).then(|| trace_agent_path.name().to_string());
+            let trace_nickname = session_configuration.session_source.get_nickname();
+            let trace_agent_path = trace_nickname
+                .clone()
+                .unwrap_or_else(|| "/root".to_string());
             let trace_metadata = ThreadStartedTraceMetadata {
                 thread_id: thread_id.to_string(),
-                agent_path: trace_agent_path.to_string(),
-                task_name: trace_task_name,
-                nickname: session_configuration.session_source.get_nickname(),
+                agent_path: trace_agent_path,
+                task_name: trace_nickname.clone(),
+                nickname: trace_nickname,
                 agent_role: session_configuration.session_source.get_agent_role(),
                 session_source: session_configuration.session_source.clone(),
                 cwd: session_configuration.cwd().to_path_buf(),
@@ -1292,6 +1289,16 @@ impl Session {
                 ),
             );
             state.base_instructions_provenance = base_instructions_provenance.clone();
+            // Restore a provided effort baseline before startup prewarm can establish a new one.
+            if let Some(pin) = thread_extension_data.remove::<crate::state::ReasoningEffortPin>() {
+                state.reasoning_effort_pin = pin.as_ref().clone();
+            } else if matches!(initial_history, InitialHistory::New | InitialHistory::Cleared)
+                || (matches!(initial_history, InitialHistory::Forked(_))
+                    && (session_configuration.session_source.parent_thread_id().is_some()
+                        || session_configuration.parent_thread_id.is_some()))
+            {
+                state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
+            }
             let managed_network_requirements_configured = config
                 .config_layer_stack
                 .requirements_toml()
@@ -1392,8 +1399,6 @@ impl Session {
                     RolloutItem::EventMsg(event) => mcp_runtime.observe_event(event),
                     RolloutItem::SessionMeta(_)
                     | RolloutItem::ResponseItem(_)
-                    | RolloutItem::InterAgentCommunication(_)
-                    | RolloutItem::InterAgentCommunicationMetadata { .. }
                     | RolloutItem::TurnContext(_)
                     | RolloutItem::WorldState(_)
                     | RolloutItem::RealtimeItem(_)
@@ -1454,6 +1459,15 @@ impl Session {
             } else {
                 None
             };
+            // Ephemeral title requests use request-level effort even when overrides are enabled.
+            let title_request = config.ephemeral
+                && matches!(
+                    session_configuration.thread_source.as_ref(),
+                    Some(codex_protocol::protocol::ThreadSource::Feature(feature))
+                        if feature == "thread_title"
+                );
+            let reasoning_effort_override_enabled =
+                config.features.enabled(Feature::ReasoningEffortOverride) && !title_request;
             let services = SessionServices {
                 // Start with an empty connection set. The initialized set is
                 // published after SessionConfigured so MCP events follow it.
@@ -1520,6 +1534,7 @@ impl Session {
                     config.http_client_factory(),
                 )
                 .with_free_guardian_enabled(config.free_guardian_enabled())
+                .with_reasoning_effort_override_enabled(reasoning_effort_override_enabled)
                 .with_session_context(
                     crate::guardian::prompt_cache_key_override_for_review_session(
                         &session_configuration.session_source,
@@ -1544,7 +1559,6 @@ impl Session {
                 features: config.features.clone(),
                 guardian_context_mode,
                 windows_sandbox_proxy_settings_mode,
-                multi_agent_version,
                 mcp_refresh: McpRefresh::new(),
                 mcp_elicitation_reviewer_handle: OnceLock::new(),
                 mcp_elicitation_lifecycle_handle: OnceLock::new(),

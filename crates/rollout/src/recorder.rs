@@ -64,7 +64,6 @@ use codex_git_utils::collect_git_info;
 use codex_git_utils::get_git_repo_root;
 use codex_protocol::protocol::GitInfo as ProtocolGitInfo;
 use codex_protocol::protocol::HistoryPosition;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionContextWindow;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
@@ -110,7 +109,6 @@ pub enum RolloutRecorderParams {
         base_instructions: BaseInstructions,
         dynamic_tools: Vec<DynamicToolSpec>,
         selected_capability_roots: Vec<SelectedCapabilityRoot>,
-        multi_agent_version: Option<MultiAgentVersion>,
         history_mode: ThreadHistoryMode,
         history_base: Option<HistoryPosition>,
         subagent_history_start_ordinal: Option<u64>,
@@ -207,7 +205,6 @@ impl RolloutRecorderParams {
             base_instructions,
             dynamic_tools,
             selected_capability_roots: Vec::new(),
-            multi_agent_version: None,
             history_mode: Default::default(),
             history_base: None,
             subagent_history_start_ordinal: None,
@@ -247,20 +244,6 @@ impl RolloutRecorderParams {
         } = &mut self
         {
             *roots = selected_capability_roots;
-        }
-        self
-    }
-
-    pub fn with_multi_agent_version(
-        mut self,
-        multi_agent_version: Option<MultiAgentVersion>,
-    ) -> Self {
-        if let Self::Create {
-            multi_agent_version: version,
-            ..
-        } = &mut self
-        {
-            *version = multi_agent_version;
         }
         self
     }
@@ -852,7 +835,6 @@ impl RolloutRecorder {
                 base_instructions,
                 dynamic_tools,
                 selected_capability_roots,
-                multi_agent_version,
                 history_mode,
                 history_base,
                 subagent_history_start_ordinal,
@@ -884,7 +866,6 @@ impl RolloutRecorder {
                     cli_version: env!("CARGO_PKG_VERSION").to_string(),
                     agent_nickname: source.get_nickname(),
                     agent_role: source.get_agent_role(),
-                    agent_path: source.get_agent_path().map(Into::into),
                     source: *source,
                     thread_source,
                     model_provider: Some(config.model_provider_id().to_string()),
@@ -899,7 +880,6 @@ impl RolloutRecorder {
                     history_mode,
                     history_base,
                     subagent_history_start_ordinal,
-                    multi_agent_version,
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
@@ -2102,8 +2082,6 @@ async fn resume_candidate_matches_cwd(
             RolloutItem::TurnContext(turn_context) => Some(&turn_context.cwd),
             RolloutItem::SessionMeta(_)
             | RolloutItem::ResponseItem(_)
-            | RolloutItem::InterAgentCommunication(_)
-            | RolloutItem::InterAgentCommunicationMetadata { .. }
             | RolloutItem::Compacted(_)
             | RolloutItem::WorldState(_)
             | RolloutItem::RealtimeItem(_)

@@ -1,0 +1,6 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&failed_cell, 90)"
+---
+"• general-purpose(Run migration check)                                                    "
+"  └ Failed: Worktree creation failed: dirty index                                         "

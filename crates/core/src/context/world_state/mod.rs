@@ -6,9 +6,8 @@ mod context_window_guidance;
 mod environment;
 mod environments_instructions;
 mod managed_developer_instructions;
+mod mcp;
 mod model;
-mod multi_agent_mode;
-mod multi_agent_usage_hint;
 mod permissions;
 mod persistent_mode;
 mod personality;
@@ -47,9 +46,8 @@ pub(crate) use environments_instructions::EnvironmentsInstructionsState;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructions;
 pub(crate) use managed_developer_instructions::ManagedDeveloperInstructionsState;
 pub(crate) use managed_developer_instructions::validate_managed_developer_instructions;
+pub(crate) use mcp::McpState;
 pub(crate) use model::ModelInstructionsState;
-pub(crate) use multi_agent_mode::MultiAgentModeState;
-pub(crate) use multi_agent_usage_hint::MultiAgentUsageHintState;
 pub(crate) use permissions::PermissionsState;
 pub(crate) use persistent_mode::PersistentModeState;
 pub(crate) use personality::PersonalityState;
@@ -273,6 +271,13 @@ impl WorldStateHash {
         hasher.update(b"codex-world-state-fragment-v1\0");
         hash_component(&mut hasher, fragment.role());
         hash_component(&mut hasher, &fragment.render());
+        Self(format!("{:x}", hasher.finalize()))
+    }
+
+    pub(crate) fn from_text(text: &str) -> Self {
+        let mut hasher = Sha1::new();
+        hasher.update(b"codex-world-state-text-v1\0");
+        hash_component(&mut hasher, text);
         Self(format!("{:x}", hasher.finalize()))
     }
 }

@@ -53,14 +53,9 @@ async fn first_request_item_types_roles_and_content_annotations() -> Result<()> 
                 sampling_token_weight: 1.0,
                 prefill_token_weight: 1.0,
             });
-            config.multi_agent_v2.root_agent_usage_hint_text =
-                Some("Coordinate available subagents.".into());
-            config.multi_agent_v2.multi_agent_mode_hint_text =
-                Some("Delegate independent work.".into());
             for feature in [
                 Feature::CurrentTimeReminder,
                 Feature::DeferredExecutor,
-                Feature::MultiAgentV2,
                 Feature::TokenBudget,
             ] {
                 config

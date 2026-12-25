@@ -123,6 +123,27 @@ impl ChatWidget {
         choices
     }
 
+    pub(super) fn current_permission_shortcut_selection(
+        &self,
+    ) -> Option<PermissionProfileSelection> {
+        self.permission_shortcut_choices()
+            .into_iter()
+            .find_map(|(is_current, selection)| is_current.then_some(selection))
+    }
+
+    pub(super) fn restore_pre_plan_permission_selection_with_mode(
+        &mut self,
+        collaboration_mode: Option<CollaborationMode>,
+    ) -> bool {
+        self.entered_plan_via_slash = false;
+        if let Some(selection) = self.pre_plan_permission_selection.take() {
+            self.apply_permission_shortcut_selection_with_mode(selection, collaboration_mode);
+            true
+        } else {
+            false
+        }
+    }
+
     fn handle_collaboration_mode_shift_tab(&mut self) -> bool {
         if !self.bottom_pane.no_modal_or_popup_active() {
             return false;
@@ -137,9 +158,28 @@ impl ChatWidget {
         }
         let choices = self.permission_shortcut_choices();
         if self.active_mode_kind() == ModeKind::Plan {
-            self.cycle_collaboration_mode_preserving_model();
-            if let Some((_, selection)) = choices.first() {
-                self.apply_permission_shortcut_selection(selection.clone());
+            let entered_via_slash = std::mem::take(&mut self.entered_plan_via_slash);
+            let stashed = self.pre_plan_permission_selection.take();
+            if let Some(next_mask) = collaboration_modes::next_mask(
+                self.model_catalog.as_ref(),
+                self.active_collaboration_mask.as_ref(),
+            ) {
+                let current_model = self.current_model().to_string();
+                self.set_collaboration_mask_locally_from_user_action(CollaborationModeMask {
+                    model: Some(current_model),
+                    ..next_mask
+                });
+            }
+            let effective_mode = self.effective_collaboration_mode();
+            if let Some(restored) = stashed {
+                self.apply_permission_shortcut_selection_with_mode(restored, Some(effective_mode));
+            } else if !entered_via_slash && let Some((_, selection)) = choices.first() {
+                self.apply_permission_shortcut_selection_with_mode(
+                    selection.clone(),
+                    Some(effective_mode),
+                );
+            } else {
+                self.sync_active_collaboration_mode_to_thread();
             }
             return true;
         }
@@ -157,6 +197,17 @@ impl ChatWidget {
     }
 
     fn apply_permission_shortcut_selection(&mut self, selection: PermissionProfileSelection) {
+        self.pre_plan_permission_selection = None;
+        self.apply_permission_shortcut_selection_with_mode(
+            selection, /*collaboration_mode*/ None,
+        );
+    }
+
+    fn apply_permission_shortcut_selection_with_mode(
+        &mut self,
+        selection: PermissionProfileSelection,
+        collaboration_mode: Option<CollaborationMode>,
+    ) {
         let Some(preset) = builtin_approval_presets()
             .into_iter()
             .find(|preset| preset.active_permission_profile.id == selection.profile_id)
@@ -194,7 +245,7 @@ impl ChatWidget {
                 /*effort*/ None,
                 /*summary*/ None,
                 /*service_tier*/ None,
-                /*collaboration_mode*/ None,
+                collaboration_mode,
                 /*personality*/ None,
             )));
         self.app_event_tx

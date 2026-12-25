@@ -23,7 +23,6 @@ pub(super) async fn revert(
     let RevertThreadParams {
         thread_id,
         before_turn_id,
-        multi_agent_version,
     } = params;
     let state_db = store
         .state_db()
@@ -49,7 +48,7 @@ pub(super) async fn revert(
         .await?
         .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
     let source_path = current_rollout.path;
-    let mut source_meta_line = codex_rollout::read_session_meta_line(source_path.as_path())
+    let source_meta_line = codex_rollout::read_session_meta_line(source_path.as_path())
         .await
         .map_err(|err| ThreadStoreError::Internal {
             message: format!(
@@ -57,10 +56,6 @@ pub(super) async fn revert(
                 source_path.display()
             ),
         })?;
-    let should_update_multi_agent_version = multi_agent_version.is_some()
-        && multi_agent_version != source_meta_line.meta.multi_agent_version;
-    source_meta_line.meta.multi_agent_version =
-        multi_agent_version.or(source_meta_line.meta.multi_agent_version);
     let source_meta = source_meta_line.meta.clone();
     if source_meta.id != current_rollout.thread_id {
         return Err(ThreadStoreError::InvalidRequest {
@@ -105,51 +100,22 @@ pub(super) async fn revert(
         })?;
     let mut projection_truncated = false;
     if target.rollout_id == current_rollout.rollout_id {
-        if should_update_multi_agent_version {
-            let mut retained_bytes = tokio::fs::read(source_path.as_path())
-                .await
-                .map_err(thread_store_io_error)?;
-            let truncate_at =
-                usize::try_from(truncate_at).map_err(|_| ThreadStoreError::Internal {
-                    message: format!("turn {before_turn_id} has an invalid byte offset"),
-                })?;
-            retained_bytes.truncate(truncate_at);
-            let first_line_end = retained_bytes
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map(|index| index + 1)
-                .ok_or_else(|| ThreadStoreError::Internal {
-                    message: "rollout is missing its session metadata line".to_string(),
-                })?;
-            let metadata = RolloutLine {
-                timestamp: source_meta.timestamp.clone(),
-                ordinal: Some(0),
-                item: RolloutItem::SessionMeta(source_meta_line),
-            };
-            let mut bytes = serde_json::to_vec(&metadata).map_err(serde_store_error)?;
-            bytes.push(b'\n');
-            bytes.extend_from_slice(&retained_bytes[first_line_end..]);
-            tokio::fs::write(source_path.as_path(), bytes)
-                .await
-                .map_err(thread_store_io_error)?;
-        } else {
-            projection_truncated = thread_history::truncate_projection(
-                store,
-                current_rollout.rollout_id,
-                truncate_at,
-                target.rollout_ordinal,
-            )
-            .await?;
-            let file = tokio::fs::OpenOptions::new()
-                .write(true)
-                .open(source_path.as_path())
-                .await
-                .map_err(thread_store_io_error)?;
-            file.set_len(truncate_at)
-                .await
-                .map_err(thread_store_io_error)?;
-            drop(file);
-        }
+        projection_truncated = thread_history::truncate_projection(
+            store,
+            current_rollout.rollout_id,
+            truncate_at,
+            target.rollout_ordinal,
+        )
+        .await?;
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(source_path.as_path())
+            .await
+            .map_err(thread_store_io_error)?;
+        file.set_len(truncate_at)
+            .await
+            .map_err(thread_store_io_error)?;
+        drop(file);
     } else {
         let retained = retained.ok_or_else(|| ThreadStoreError::Internal {
             message: "missing retained rollout lines for inherited rollback".to_string(),

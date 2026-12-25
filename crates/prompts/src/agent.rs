@@ -1,0 +1,60 @@
+pub const GENERAL_PURPOSE_AGENT_PROMPT: &str =
+    include_str!("../templates/agent/general_purpose.md");
+pub const EXPLORE_AGENT_PROMPT: &str = include_str!("../templates/agent/explore.md");
+pub const PLAN_AGENT_PROMPT: &str = include_str!("../templates/agent/plan.md");
+
+/// Builds the Claude Code-aligned tool description for the `agent` tool.
+pub fn build_agent_tool_description(
+    agent_lines: &[String],
+    background_tasks_enabled: bool,
+) -> String {
+    let available_agents = agent_lines.join("\n");
+    let background_guidance = if background_tasks_enabled {
+        "\n- You can optionally run agents in the background using the `run_in_background` parameter. When an agent runs in the background, you will be automatically notified via `<task-notification>` when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.\n- **Foreground vs background**: Use foreground (default) when you need the agent's results before you can proceed — e.g., research agents whose findings inform your next steps. Use background when you have genuinely independent work to do in parallel."
+    } else {
+        ""
+    };
+
+    format!(
+        r#"Launch a new agent to handle complex, multi-step tasks. Each agent type has specific capabilities and tools available to it.
+
+Available agent types and the tools they have access to:
+{available_agents}
+
+When using the `agent` tool, specify a `subagent_type` parameter to select which agent type to use. If omitted, the `general-purpose` agent is used.
+
+## When not to use
+
+If the target is already known, use direct tools (read a known file path or search for a specific symbol directly). Reserve this tool for open-ended questions that span the codebase, or tasks that match an available agent type.
+
+## Usage notes
+
+- Always include a short `description` (3-5 words) summarizing what the agent will do.
+- When you launch multiple agents for independent work, send them in a single message with multiple `agent` tool calls so they run concurrently.
+- When a foreground agent finishes, it returns a single message back to you. The result returned by the agent is not visible to the user — relay a concise summary of the findings or work back to the user.
+- Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting the work as done.{background_guidance}
+- To continue a previously spawned agent, use `send_message` with the agent's ID or `name` as the `to` field — that delivers to a running agent at its next tool round, or automatically resumes a finished agent with full context. A new `agent` call starts a fresh agent with no memory of prior runs (unless `fork_context: true` is set), so the prompt must be self-contained.
+- Clearly tell the agent whether you expect it to write code or just do research, since it is not aware of the user's intent.
+- With `isolation: "worktree"`, the agent runs in an isolated git worktree. The worktree is automatically cleaned up if the agent makes no changes; otherwise its path and branch are returned in the result.
+
+## Writing the prompt
+
+Brief a fresh agent like a smart colleague who just walked into the room — it hasn't seen this conversation, doesn't know what you've tried, and doesn't understand why this task matters:
+- Explain what you're trying to accomplish and why.
+- Describe what you've already learned or ruled out.
+- Give enough context about the surrounding problem that the agent can make judgment calls rather than just following a narrow instruction.
+- If you need a short response, say so ("report in under 200 words").
+- **Never delegate understanding.** Don't write "based on your findings, fix the bug." Include specific file paths, symbols, and what to change."#
+    )
+}
+
+pub const SEND_MESSAGE_TOOL_DESCRIPTION: &str = r#"Send a message to a spawned subagent by its `name` or `agent_id`.
+
+- If the target subagent is currently running, the message is queued and delivered at its next tool-round boundary.
+- If the target subagent has already completed, failed, or been stopped, it is automatically resumed in the background with your message and full prior conversation context; you will receive a `<task-notification>` when it finishes.
+- Your plain text output is NOT visible to subagents — to communicate with a subagent, you MUST call this tool."#;
+
+pub const TASK_STOP_TOOL_DESCRIPTION: &str = r#"Stop a running background task (either a background subagent or a background shell terminal) by its `task_id` (or subagent `name`).
+
+- For a running background subagent, aborts its execution and delivers a `<task-notification>` with any partial progress.
+- For a running background shell terminal, terminates the process cleanly."#;

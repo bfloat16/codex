@@ -246,6 +246,7 @@ pub struct ModelClient {
     state: Arc<ModelClientState>,
     prompt_cache_key_override: Option<String>,
     free_guardian_enabled: bool,
+    reasoning_effort_override_enabled: bool,
     event_sender: Option<Sender<ProtocolEvent>>,
     http_client_factory: HttpClientFactory,
 }
@@ -461,6 +462,7 @@ impl ModelClient {
             }),
             prompt_cache_key_override: None,
             free_guardian_enabled: false,
+            reasoning_effort_override_enabled: false,
             event_sender: None,
             http_client_factory,
         }
@@ -469,6 +471,29 @@ impl ModelClient {
     pub(crate) fn with_free_guardian_enabled(mut self, free_guardian_enabled: bool) -> Self {
         self.free_guardian_enabled = free_guardian_enabled;
         self
+    }
+
+    pub(crate) fn with_reasoning_effort_override_enabled(mut self, enabled: bool) -> Self {
+        // Fixed-effort workers use request-level effort even when managed requirements
+        // pin the feature on. Share this decision with update injection and pinning.
+        let memory_consolidation = matches!(
+            &self.state.session_source,
+            SessionSource::Internal(
+                codex_protocol::protocol::InternalSessionSource::MemoryConsolidation
+            ) | SessionSource::SubAgent(
+                codex_protocol::protocol::SubAgentSource::MemoryConsolidation
+            )
+        );
+        self.reasoning_effort_override_enabled = enabled
+            && !crate::guardian::is_basic_session_source(&self.state.session_source)
+            && !memory_consolidation;
+        self
+    }
+
+    pub(crate) fn reasoning_effort_override_enabled(&self, model_info: &ModelInfo) -> bool {
+        self.reasoning_effort_override_enabled
+            && self.provider().info().is_openai()
+            && model_info.supports_reasoning_effort_updates
     }
 
     pub(crate) fn with_session_context(
@@ -895,6 +920,23 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
     ) -> Result<ResponsesApiRequest> {
         let mut input = prompt.get_formatted_input_for_request(model_info.use_responses_lite);
+        if !self.reasoning_effort_override_enabled(model_info) {
+            // Unsupported models and disabled overrides must also accept saved history.
+            // Filter only the request copy; persisted history remains unchanged.
+            input.retain(|item| !matches!(item, ResponseItem::ConfigurationUpdate { .. }));
+        } else {
+            input.dedup_by(|next, previous| {
+                if matches!(next, ResponseItem::ConfigurationUpdate { .. })
+                    && matches!(previous, ResponseItem::ConfigurationUpdate { .. })
+                {
+                    // Keep the latest update; dedup_by removes `next`.
+                    std::mem::swap(previous, next);
+                    true
+                } else {
+                    false
+                }
+            });
+        }
         let provider = self.provider();
         let is_openai = provider.info().is_openai();
         let (instructions, tools) = if model_info.use_responses_lite {

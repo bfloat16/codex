@@ -1,5 +1,4 @@
 use super::*;
-use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
@@ -8,7 +7,9 @@ use codex_protocol::items::DynamicToolCallStatus;
 use codex_protocol::items::ImageGenerationItem;
 use codex_protocol::items::McpToolCallItem;
 use codex_protocol::items::McpToolCallStatus;
-use codex_protocol::items::SubAgentActivityItem;
+use codex_protocol::items::SubagentToolCallItem;
+use codex_protocol::items::SubagentToolCallStatus;
+use codex_protocol::items::SubagentToolKind;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::protocol::AgentMessageContentDeltaEvent;
 use codex_protocol::protocol::ItemCompletedEvent;
@@ -17,7 +18,6 @@ use codex_protocol::protocol::RealtimeConversationClosedEvent;
 use codex_protocol::protocol::RealtimeConversationRealtimeEvent;
 use codex_protocol::protocol::RealtimeConversationStartedEvent;
 use codex_protocol::protocol::RealtimeConversationVersion;
-use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use pretty_assertions::assert_eq;
@@ -248,11 +248,28 @@ fn promotes_backing_agent_artifacts_once_without_a_client_request() {
         }),
         started_at_ms: 0,
     });
-    let subagent = completed_item(TurnItem::SubAgentActivity(SubAgentActivityItem {
+    let subagent = completed_item(TurnItem::SubagentToolCall(SubagentToolCallItem {
         id: "subagent-1".to_string(),
-        kind: SubAgentActivityKind::Started,
-        agent_thread_id: ThreadId::new(),
-        agent_path: AgentPath::root(),
+        tool: SubagentToolKind::Agent,
+        status: SubagentToolCallStatus::Completed,
+        agent_id: Some(ThreadId::new()),
+        agent_type: Some("Explore".to_string()),
+        agent_name: None,
+        description: Some("Inspect".to_string()),
+        prompt: None,
+        model: None,
+        reasoning_effort: None,
+        run_in_background: false,
+        tool_use_count: 1,
+        total_tokens: 100,
+        duration_ms: 50,
+        last_activity: None,
+        recent_activities: Vec::new(),
+        result_preview: Some("done".to_string()),
+        error: None,
+        worktree_path: None,
+        worktree_branch: None,
+        output_file: None,
     }));
     for (event, item_id) in [(image, "image-1"), (subagent, "subagent-1")] {
         assert_eq!(

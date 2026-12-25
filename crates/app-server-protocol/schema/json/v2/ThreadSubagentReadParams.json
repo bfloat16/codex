@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "agentId": {
+      "type": "string"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "agentId",
+    "threadId"
+  ],
+  "title": "ThreadSubagentReadParams",
+  "type": "object"
+}

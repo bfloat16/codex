@@ -9,6 +9,7 @@ use codex_models_manager::manager::ModelsManager;
 use codex_otel::SessionTelemetry;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
+use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
@@ -103,8 +104,45 @@ impl ResolvedStepSettings {
         &self.selected
     }
 
+    pub(crate) fn mode(&self) -> ModeKind {
+        self.selected.collaboration_mode.mode
+    }
+
     pub(super) fn selected_collaboration_mode(&self) -> &CollaborationMode {
         &self.selected.collaboration_mode
+    }
+
+    pub(super) fn collaboration_mode_with_model(&self) -> CollaborationMode {
+        CollaborationMode {
+            mode: self.selected.collaboration_mode.mode,
+            settings: codex_protocol::config_types::Settings {
+                model: self.model_info.slug.clone(),
+                reasoning_effort: self.reasoning_effort().cloned(),
+                developer_instructions: self
+                    .selected
+                    .collaboration_mode
+                    .settings
+                    .developer_instructions
+                    .clone(),
+            },
+        }
+    }
+
+    pub(super) fn with_collaboration_mode_switch(
+        &self,
+        mode: ModeKind,
+        developer_instructions: Option<String>,
+    ) -> Self {
+        let mut selected = (*self.selected).clone();
+        selected.collaboration_mode.mode = mode;
+        selected.collaboration_mode.settings.developer_instructions = developer_instructions;
+        Self {
+            selected: Arc::new(selected),
+            model_info: Arc::clone(&self.model_info),
+            reasoning_summary: self.reasoning_summary,
+            service_tier: self.service_tier.clone(),
+            mcp_approvals_reviewer_override: self.mcp_approvals_reviewer_override,
+        }
     }
 
     pub(super) fn personality(&self) -> Option<Personality> {

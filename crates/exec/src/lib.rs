@@ -113,11 +113,6 @@ pub use event_processor_with_jsonl_output::CodexStatus;
 pub use event_processor_with_jsonl_output::CollectedThreadEvents;
 pub use event_processor_with_jsonl_output::EventProcessorWithJsonOutput;
 pub use exec_events::AgentMessageItem;
-pub use exec_events::CollabAgentState;
-pub use exec_events::CollabAgentStatus;
-pub use exec_events::CollabTool;
-pub use exec_events::CollabToolCallItem;
-pub use exec_events::CollabToolCallStatus;
 pub use exec_events::CommandExecutionItem;
 pub use exec_events::CommandExecutionStatus;
 pub use exec_events::ErrorItem;
@@ -133,6 +128,9 @@ pub use exec_events::McpToolCallStatus;
 pub use exec_events::PatchApplyStatus;
 pub use exec_events::PatchChangeKind;
 pub use exec_events::ReasoningItem;
+pub use exec_events::SubagentToolCallItem;
+pub use exec_events::SubagentToolCallStatus;
+pub use exec_events::SubagentToolKind;
 pub use exec_events::ThreadErrorEvent;
 pub use exec_events::ThreadEvent;
 pub use exec_events::ThreadItem as ExecThreadItem;
@@ -1068,7 +1066,6 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                         personality: None,
                         output_schema,
                         collaboration_mode: None,
-                        multi_agent_mode: None,
                         cyber_access_program: None,
                     },
                 },
@@ -1621,6 +1618,27 @@ async fn has_pending_background_work(
     .await;
     if let Ok(response) = terminals
         && !response.data.is_empty()
+    {
+        return true;
+    }
+
+    let subagents =
+        send_request_with_response::<codex_app_server_protocol::ThreadSubagentListResponse>(
+            client,
+            ClientRequest::ThreadSubagentList {
+                request_id: request_ids.next(),
+                params: codex_app_server_protocol::ThreadSubagentListParams {
+                    thread_id: thread_id.to_string(),
+                },
+            },
+            "thread/subagent/list",
+        )
+        .await;
+    if let Ok(response) = subagents
+        && response
+            .tasks
+            .iter()
+            .any(|task| task.status == codex_app_server_protocol::SubagentTaskStatus::Running)
     {
         return true;
     }

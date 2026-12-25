@@ -13,7 +13,6 @@ use std::time::UNIX_EPOCH;
 use crate::agent::AgentControl;
 use crate::agent::AgentStatus;
 use crate::agent::agent_status_from_event;
-use crate::agent::status::is_final;
 use crate::compact;
 use crate::compact::CompactedHistoryMetadata;
 use crate::config::ManagedFeatures;
@@ -23,7 +22,6 @@ use crate::context::DeveloperInstructions;
 use crate::context::GuardianPolicy;
 use crate::context::ManagedDeveloperInstructions;
 use crate::context::ModelSwitchInstructions;
-use crate::context::MultiAgentRoleInstructions;
 use crate::context::NetworkRuleSaved;
 use crate::context::world_state::WorldState;
 use crate::current_time::TimeProvider;
@@ -42,7 +40,6 @@ use crate::session::step_context::StepContext;
 use crate::session::step_settings::ResolvedStepSettings;
 use crate::session::step_settings::StepSettings;
 use crate::session::turn_context::TurnEnvironment;
-use crate::session_prefix::format_inter_agent_completion_message;
 use crate::skills_load_input_from_config;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::turn_metadata::TurnMetadataState;
@@ -102,7 +99,6 @@ use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::dynamic_tools::DynamicToolResponse;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::items::EnteredReviewModeItem;
-use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::ActivePermissionProfile;
@@ -123,14 +119,10 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::FileChange;
 use codex_protocol::protocol::HasLegacyEvent;
 use codex_protocol::protocol::HistoryPosition;
-use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ItemStartedEvent;
-use codex_protocol::protocol::MULTI_AGENT_MODE_OPEN_TAG;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::RawResponseItemEvent;
 use codex_protocol::protocol::SessionSource;
-use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
@@ -151,7 +143,6 @@ use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_rmcp_client::ElicitationResponse;
 use codex_rollout::state_db;
-use codex_rollout_trace::AgentResultTracePayload;
 use codex_rollout_trace::ThreadStartedTraceMetadata;
 use codex_rollout_trace::ThreadTraceContext;
 use codex_sandboxing::policy_transforms::intersect_permission_profiles_with_context;
@@ -225,9 +216,9 @@ mod mcp;
 mod mcp_prewarm;
 mod mcp_refresh;
 mod mcp_runtime;
-pub(crate) mod multi_agents;
 mod realtime_history;
 mod reasoning_effort;
+pub(crate) use reasoning_effort::RequestEffortUsage;
 mod retained_context;
 mod review;
 pub(crate) mod rewind;
@@ -295,6 +286,7 @@ use crate::state::AcceptedUserInputResponse;
 use crate::state::AutoCompactWindowIds;
 use crate::state::AutoCompactWindowSnapshot;
 use crate::state::PendingRequestPermissions;
+use crate::state::ReasoningEffortPin;
 use crate::state::SessionServices;
 use crate::state::SessionState;
 #[cfg(test)]
@@ -450,28 +442,9 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) analytics_events_client: Option<AnalyticsEventsClient>,
     pub(crate) thread_store: Arc<dyn ThreadStore>,
     pub(crate) external_time_provider: Option<Arc<dyn TimeProvider>>,
-    pub(crate) inherited_multi_agent_version: Option<MultiAgentVersion>,
     pub(crate) git_enrichment_policy: GitEnrichmentPolicy,
     pub(crate) windows_sandbox_proxy_settings_mode:
         codex_sandboxing::WindowsSandboxProxySettingsMode,
-}
-
-pub(crate) fn resolve_multi_agent_version(
-    conversation_history: &InitialHistory,
-    inherited_multi_agent_version: Option<MultiAgentVersion>,
-) -> Option<MultiAgentVersion> {
-    if inherited_multi_agent_version == Some(MultiAgentVersion::Disabled) {
-        return Some(MultiAgentVersion::Disabled);
-    }
-
-    conversation_history
-        .get_multi_agent_version()
-        .or(inherited_multi_agent_version)
-        .or(match conversation_history {
-            InitialHistory::New | InitialHistory::Cleared => None,
-            // Threads created before runtime metadata existed keep the legacy V1 tool surface.
-            InitialHistory::Resumed(_) | InitialHistory::Forked(_) => Some(MultiAgentVersion::V1),
-        })
 }
 
 pub(crate) const INITIAL_SUBMIT_ID: &str = "";
@@ -547,7 +520,6 @@ impl Session {
             analytics_events_client,
             thread_store,
             external_time_provider,
-            inherited_multi_agent_version,
             git_enrichment_policy,
             windows_sandbox_proxy_settings_mode,
         } = args;
@@ -697,9 +669,6 @@ impl Session {
             token_budget::apply_model_defaults(Arc::make_mut(&mut config), &model_info);
         }
         let configured_config = Arc::clone(&config);
-        let multi_agent_version = config.multi_agent_version_override().or_else(|| {
-            resolve_multi_agent_version(&conversation_history, inherited_multi_agent_version)
-        });
         let history_mode = conversation_history.get_history_mode(
             requested_history_mode.unwrap_or_else(|| thread_store.default_history_mode()),
         );
@@ -817,7 +786,6 @@ impl Session {
             thread_store,
             parent_rollout_thread_trace,
             external_time_provider,
-            multi_agent_version,
             git_enrichment_policy,
             windows_sandbox_proxy_settings_mode,
         ))
@@ -1622,9 +1590,17 @@ impl Session {
             }
             state.set_next_turn_is_first(next_turn_is_first);
             if let Some(mode) = collaboration_mode {
-                Arc::make_mut(&mut state.session_configuration.step_settings)
-                    .collaboration_mode
-                    .mode = mode;
+                let collab = &mut Arc::make_mut(&mut state.session_configuration.step_settings)
+                    .collaboration_mode;
+                collab.mode = mode;
+                if collab.settings.developer_instructions.is_none() {
+                    collab.settings.developer_instructions =
+                        codex_models_manager::collaboration_mode_presets::builtin_collaboration_mode_presets()
+                            .into_iter()
+                            .find(|preset| preset.mode == Some(mode))
+                            .and_then(|preset| preset.developer_instructions)
+                            .flatten();
+                }
             }
         }
         let prefix_tokens = if matches!(
@@ -1718,6 +1694,7 @@ impl Session {
             previous_config,
             new_config,
             permission_profile_changed,
+            collaboration_mode_changed,
             mcp_connection_inputs_changed,
             mcp_execution_authority_changed,
         ) = {
@@ -1741,6 +1718,23 @@ impl Session {
             let updated_permission_profile = updated.permission_profile();
             let permission_profile_changed =
                 previous_permission_profile != updated_permission_profile;
+            let collaboration_mode_changed = state
+                .session_configuration
+                .step_settings
+                .collaboration_mode
+                .mode
+                != updated.step_settings.collaboration_mode.mode
+                || state
+                    .session_configuration
+                    .step_settings
+                    .collaboration_mode
+                    .settings
+                    .developer_instructions
+                    != updated
+                        .step_settings
+                        .collaboration_mode
+                        .settings
+                        .developer_instructions;
             let mcp_connection_inputs_changed =
                 self.mcp_connection_inputs_differ(&state.session_configuration, &updated, &updates);
             let mcp_execution_authority_changed =
@@ -1794,6 +1788,7 @@ impl Session {
                 previous_config,
                 new_config,
                 permission_profile_changed,
+                collaboration_mode_changed,
                 mcp_connection_inputs_changed,
                 mcp_execution_authority_changed,
             )
@@ -1807,6 +1802,9 @@ impl Session {
             self.schedule_mcp_prewarm();
         }
         self.refresh_active_turn_runtime_permissions().await;
+        if collaboration_mode_changed {
+            self.refresh_active_turn_collaboration_mode().await;
+        }
         Ok(Some(commit))
     }
 
@@ -2238,172 +2236,6 @@ impl Session {
                 msg: legacy,
             };
             self.send_event_raw(legacy_event).await;
-        }
-    }
-
-    /// Forwards terminal turn events from spawned MultiAgentV2 children to their direct parent.
-    pub(crate) async fn maybe_notify_parent_of_terminal_turn(
-        &self,
-        turn_context: &TurnContext,
-        msg: &EventMsg,
-    ) {
-        if turn_context.multi_agent_version != MultiAgentVersion::V2 {
-            return;
-        }
-
-        if !matches!(msg, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)) {
-            return;
-        }
-
-        let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-            parent_thread_id,
-            agent_path: Some(child_agent_path),
-            ..
-        }) = &turn_context.session_source
-        else {
-            return;
-        };
-
-        let status = match turn_context.terminal_error.lock().await.take() {
-            Some(error) => {
-                let status = AgentStatus::Errored(error.message);
-                self.agent_status.send_replace(status.clone());
-                status
-            }
-            None => {
-                let Some(status) = agent_status_from_event(msg) else {
-                    return;
-                };
-                status
-            }
-        };
-        if !is_final(&status) && status != AgentStatus::Interrupted {
-            return;
-        }
-
-        self.forward_child_completion_to_parent(
-            turn_context,
-            *parent_thread_id,
-            child_agent_path,
-            status,
-        )
-        .await;
-    }
-
-    /// Sends the standard completion envelope from a spawned MultiAgentV2 child to its parent.
-    async fn forward_child_completion_to_parent(
-        &self,
-        turn_context: &TurnContext,
-        parent_thread_id: ThreadId,
-        child_agent_path: &codex_protocol::AgentPath,
-        status: AgentStatus,
-    ) {
-        let Some(parent_agent_path) = child_agent_path
-            .as_str()
-            .rsplit_once('/')
-            .and_then(|(parent, _)| codex_protocol::AgentPath::try_from(parent).ok())
-        else {
-            return;
-        };
-
-        if matches!(status, AgentStatus::Completed(_))
-            && let Some(parent_turn_id) = turn_context.turn_metadata_state.parent_turn_id()
-        {
-            let initiating_thread_id = match turn_context
-                .turn_metadata_state
-                .initiating_agent_path()
-            {
-                Some(initiating_agent_path) if initiating_agent_path != &parent_agent_path => self
-                    .services
-                    .agent_control
-                    .resolve_agent_reference(
-                        self.thread_id,
-                        &turn_context.session_source,
-                        initiating_agent_path.as_str(),
-                    )
-                    .await
-                    .inspect_err(|err| {
-                        debug!(
-                            "failed to resolve completed activity initiator {initiating_agent_path}: {err}"
-                        );
-                    })
-                    .ok(),
-                _ => Some(parent_thread_id),
-            };
-            if let Some(initiating_thread_id) = initiating_thread_id
-                && let Err(err) = self
-                    .services
-                    .agent_control
-                    .emit_sub_agent_activity(
-                        initiating_thread_id,
-                        parent_turn_id,
-                        SubAgentActivityItem {
-                            id: format!("subagent-completed-{}", turn_context.sub_id),
-                            kind: SubAgentActivityKind::Completed,
-                            agent_thread_id: self.thread_id,
-                            agent_path: child_agent_path.clone(),
-                        },
-                    )
-                    .await
-            {
-                debug!(
-                    "failed to emit completed activity to initiating thread {initiating_thread_id}: {err}"
-                );
-            }
-        }
-
-        let Some(message) = format_inter_agent_completion_message(
-            parent_agent_path.clone(),
-            child_agent_path.clone(),
-            &status,
-        ) else {
-            return;
-        };
-        // `communication` owns the message. Keep a second copy only when the
-        // recorder will actually need it after parent delivery succeeds.
-        let trace_message = self
-            .services
-            .rollout_thread_trace
-            .is_enabled()
-            .then(|| message.clone());
-        let communication = InterAgentCommunication::new(
-            child_agent_path.clone(),
-            parent_agent_path,
-            Vec::new(),
-            message,
-            /*trigger_turn*/ false,
-        );
-        if let Err(err) = self
-            .services
-            .agent_control
-            .deliver_v2_completion(
-                self.thread_id,
-                parent_thread_id,
-                &status,
-                communication,
-                (*turn_context.config).clone(),
-                TurnStartOptions {
-                    root_turn_id: turn_context.turn_metadata_state.root_turn_id(),
-                    ..Default::default()
-                },
-            )
-            .await
-        {
-            debug!("failed to notify parent thread {parent_thread_id}: {err}");
-            return;
-        }
-        if let Some(message) = trace_message {
-            self.services
-                .rollout_thread_trace
-                .record_agent_result_interaction(
-                    turn_context.sub_id.as_str(),
-                    parent_thread_id,
-                    &AgentResultTracePayload {
-                        child_agent_path: child_agent_path.as_str(),
-                        message: &message,
-                        status: &status,
-                    },
-                );
         }
     }
 
@@ -3753,36 +3585,6 @@ impl Session {
         }))
     }
 
-    pub(crate) async fn record_inter_agent_communication(
-        &self,
-        turn_context: &TurnContext,
-        communication: InterAgentCommunication,
-    ) {
-        let response_item = communication.to_model_input_item();
-        let (items, _) = self.prepare_conversation_items_for_history(
-            turn_context,
-            std::slice::from_ref(&response_item),
-        );
-        let items = items.as_ref();
-        let response_item = items[0].clone();
-        {
-            let mut state = self.state.lock().await;
-            state.current_time_reminder.note_recorded_items(items);
-            state.record_items(
-                items.iter(),
-                turn_context.model_info().truncation_policy.into(),
-            );
-        }
-        self.persist_rollout_items(&[
-            RolloutItem::InterAgentCommunicationMetadata {
-                trigger_turn: communication.trigger_turn,
-            },
-            RolloutItem::ResponseItem(response_item.into()),
-        ])
-        .await;
-        self.send_raw_response_items(turn_context, items).await;
-    }
-
     async fn maybe_warn_on_server_model_mismatch(
         self: &Arc<Self>,
         step_context: &StepContext,
@@ -3907,6 +3709,7 @@ impl Session {
             );
             compacted_item.guardian_history = state.history.guardian_history_checkpoint();
             compacted_item.retained_context = Some(state.history.retained_context().clone());
+            state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
             if let Some(world_state) = world_state_baseline {
                 let snapshot = world_state.snapshot();
                 world_state_item = Some(WorldStateItem::full(snapshot.clone().into_object()));
@@ -3948,31 +3751,6 @@ impl Session {
             .step_settings
             .collaboration_mode
             .clone()
-    }
-
-    pub(crate) fn multi_agent_version(&self) -> Option<MultiAgentVersion> {
-        self.multi_agent_version.get().copied()
-    }
-
-    pub(crate) fn set_multi_agent_version_if_unset(
-        &self,
-        multi_agent_version: MultiAgentVersion,
-    ) -> MultiAgentVersion {
-        *self.multi_agent_version.get_or_init(|| multi_agent_version)
-    }
-
-    pub(crate) fn resolve_multi_agent_version_for_model(
-        &self,
-        model_info: &ModelInfo,
-        config: &Config,
-    ) -> MultiAgentVersion {
-        if let Some(multi_agent_version) = self.multi_agent_version() {
-            return config.multi_agent_version_for_model(Some(multi_agent_version));
-        }
-
-        let selected = config.multi_agent_version_for_model(model_info.multi_agent_version);
-
-        self.set_multi_agent_version_if_unset(selected)
     }
 
     #[tracing::instrument(level = "trace", skip_all, fields(item_count = items.len()))]
@@ -4121,8 +3899,8 @@ impl Session {
             separate_developer_sections.push(
                 crate::context::TokenBudgetContext::new(
                     session_source
-                        .get_agent_path()
-                        .unwrap_or_else(codex_protocol::AgentPath::root),
+                        .get_nickname()
+                        .unwrap_or_else(|| "/root".to_string()),
                     auto_compact_window_ids.first_window_id,
                     auto_compact_window_ids.previous_window_id,
                     auto_compact_window_ids.window_id,
@@ -4131,8 +3909,6 @@ impl Session {
                 .render_fragment(),
             );
         }
-        // Render the active mode after the usage hint so it can override that hint.
-        let mut initial_multi_agent_mode = None;
         let mut managed_developer_instructions = None;
         for fragment in world_state.render_full() {
             match fragment.role() {
@@ -4142,18 +3918,10 @@ impl Session {
                     // New-model instructions must precede the rest of the developer context.
                     developer_sections.insert(0, fragment.render_fragment());
                 }
-                "developer" if fragment.markers().0 == MULTI_AGENT_MODE_OPEN_TAG => {
-                    initial_multi_agent_mode = Some(fragment);
-                }
                 "developer"
                     if fragment.markers().0 == ManagedDeveloperInstructions::type_markers().0 =>
                 {
                     managed_developer_instructions = Some(fragment);
-                }
-                "developer"
-                    if fragment.markers().0 == MultiAgentRoleInstructions::type_markers().0 =>
-                {
-                    separate_developer_sections.push(fragment.render_fragment());
                 }
                 "developer"
                     if fragment.requires_separate_message() && fragment.markers().0.is_empty() =>
@@ -4178,13 +3946,6 @@ impl Session {
             {
                 items.push(developer_message);
             }
-        }
-        if let Some(initial_multi_agent_mode) = initial_multi_agent_mode
-            && let Some(message) = crate::context_manager::updates::build_rendered_message(vec![
-                initial_multi_agent_mode.render_fragment(),
-            ])
-        {
-            items.push(message);
         }
         if let Some(contextual_user_message) =
             crate::context_manager::updates::build_rendered_message(contextual_user_sections)
@@ -4670,11 +4431,7 @@ impl Session {
 
     pub async fn interrupt_task(self: &Arc<Self>) {
         info!("interrupt received: abort current task, if any");
-        let had_active_turn = self.active_turn.lock().await.is_some();
         self.abort_all_tasks(TurnAbortReason::Interrupted).await;
-        if !had_active_turn {
-            self.cancel_mcp_startup();
-        }
     }
 
     pub(crate) fn hooks(&self) -> Arc<Hooks> {

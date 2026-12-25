@@ -333,7 +333,6 @@ async fn cached_http_mcp_starts_lazily_for_subagents(
             session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: fixture.session_configured.thread_id,
                 depth: 1,
-                agent_path: None,
                 agent_nickname: None,
                 agent_role: None,
             })),
@@ -521,7 +520,6 @@ async fn cached_mcp_startup_is_eager_for_root_and_lazy_for_subagents() -> anyhow
             session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: fixture.session_configured.thread_id,
                 depth: 1,
-                agent_path: None,
                 agent_nickname: None,
                 agent_role: None,
             })),

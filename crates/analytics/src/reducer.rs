@@ -110,9 +110,6 @@ use crate::usize_to_u64;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ClientResponse;
 use codex_app_server_protocol::CodexErrorInfo;
-use codex_app_server_protocol::CollabAgentStatus;
-use codex_app_server_protocol::CollabAgentTool;
-use codex_app_server_protocol::CollabAgentToolCallStatus;
 use codex_app_server_protocol::CommandAction;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionApprovalKind;
@@ -133,7 +130,8 @@ use codex_app_server_protocol::RequestPermissionProfile;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerResponse;
-use codex_app_server_protocol::SubAgentActivityKind;
+use codex_app_server_protocol::SubagentToolCallStatus;
+use codex_app_server_protocol::SubagentToolKind;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput;
@@ -468,12 +466,7 @@ impl TurnToolCounts {
             ThreadItem::FileChange { .. } => self.file_change += 1,
             ThreadItem::McpToolCall { .. } => self.mcp_tool_call += 1,
             ThreadItem::DynamicToolCall { .. } => self.dynamic_tool_call += 1,
-            ThreadItem::SubAgentActivity {
-                kind: SubAgentActivityKind::Completed,
-                ..
-            } => return,
-            ThreadItem::CollabAgentToolCall { id, .. }
-            | ThreadItem::SubAgentActivity { id, .. } => {
+            ThreadItem::SubagentToolCall { id, .. } => {
                 if !self.subagent_tool_call_ids.insert(id.clone()) {
                     return;
                 }
@@ -1812,18 +1805,6 @@ impl AnalyticsReducer {
                 );
             }
             ServerNotification::ItemCompleted(notification) => {
-                if matches!(notification.item, ThreadItem::SubAgentActivity { .. }) {
-                    let Some(turn_state) = self.turns.get_mut(&notification.turn_id) else {
-                        tracing::warn!(
-                            thread_id = %notification.thread_id,
-                            turn_id = %notification.turn_id,
-                            "dropping sub-agent activity tool count update: missing turn state"
-                        );
-                        return;
-                    };
-                    turn_state.tool_counts.record(&notification.item);
-                    return;
-                }
                 let Some(item_id) = tracked_tool_item_id(&notification.item) else {
                     return;
                 };
@@ -1879,7 +1860,7 @@ impl AnalyticsReducer {
                     // Fast collaborator tools can complete before their sampling response.
                     // Keep the event until that response can supply its originating ID.
                     let emission =
-                        if matches!(&notification.item, ThreadItem::CollabAgentToolCall { .. }) {
+                        if matches!(&notification.item, ThreadItem::SubagentToolCall { .. }) {
                             ToolEventEmission::AwaitResponse
                         } else {
                             ToolEventEmission::ImmediateUnlessCorrelated
@@ -2422,7 +2403,7 @@ pub(crate) fn tracked_tool_item_id(item: &ThreadItem) -> Option<&str> {
         | ThreadItem::FileChange { id, .. }
         | ThreadItem::McpToolCall { id, .. }
         | ThreadItem::DynamicToolCall { id, .. }
-        | ThreadItem::CollabAgentToolCall { id, .. } => Some(id),
+        | ThreadItem::SubagentToolCall { id, .. } => Some(id),
         ThreadItem::WebSearch(item) => Some(&item.id),
         ThreadItem::ImageGeneration(item) => Some(&item.id),
         ThreadItem::UserMessage { .. }
@@ -2431,7 +2412,6 @@ pub(crate) fn tracked_tool_item_id(item: &ThreadItem) -> Option<&str> {
         | ThreadItem::FunctionCallOutput { .. }
         | ThreadItem::Plan { .. }
         | ThreadItem::Reasoning { .. }
-        | ThreadItem::SubAgentActivity { .. }
         | ThreadItem::ImageView { .. }
         | ThreadItem::Sleep(_)
         | ThreadItem::EnteredReviewMode { .. }
@@ -2709,23 +2689,21 @@ fn tool_item_event(input: ToolItemEventInput<'_>) -> Option<TrackEventRequest> {
                 },
             ))
         }
-        ThreadItem::CollabAgentToolCall {
+        ThreadItem::SubagentToolCall {
             id,
             tool,
             status,
-            sender_thread_id,
-            receiver_thread_ids,
+            agent_id,
             model,
             reasoning_effort,
-            agents_states,
             ..
         } => {
-            let (terminal_status, failure_kind) = collab_tool_call_outcome(status)?;
+            let (terminal_status, failure_kind) = subagent_tool_call_outcome(status)?;
             let base = tool_item_base(
                 thread_id,
                 turn_id,
                 id.clone(),
-                collab_agent_tool_name(tool).to_string(),
+                subagent_tool_name(tool).to_string(),
                 ToolItemOutcome {
                     terminal_status,
                     failure_kind,
@@ -2740,38 +2718,28 @@ fn tool_item_event(input: ToolItemEventInput<'_>) -> Option<TrackEventRequest> {
                     review_summary,
                 },
             );
+            let receiver_thread_ids: Vec<String> = agent_id.iter().cloned().collect();
+            let completed_agent_count =
+                u64::from(matches!(status, SubagentToolCallStatus::Completed));
+            let failed_agent_count = u64::from(matches!(
+                status,
+                SubagentToolCallStatus::Failed | SubagentToolCallStatus::Killed
+            ));
             Some(TrackEventRequest::CollabAgentToolCall(
                 CodexCollabAgentToolCallEventRequest {
                     event_type: "codex_collab_agent_tool_call_event",
                     event_params: CodexCollabAgentToolCallEventParams {
                         base,
-                        sender_thread_id: sender_thread_id.clone(),
+                        sender_thread_id: thread_id.to_string(),
                         receiver_thread_count: usize_to_u64(receiver_thread_ids.len()),
-                        receiver_thread_ids: Some(receiver_thread_ids.clone()),
+                        receiver_thread_ids: Some(receiver_thread_ids),
                         requested_model: model.clone(),
                         requested_reasoning_effort: reasoning_effort
                             .as_ref()
                             .and_then(serialize_enum_as_string),
-                        agent_state_count: Some(usize_to_u64(agents_states.len())),
-                        completed_agent_count: Some(usize_to_u64(
-                            agents_states
-                                .values()
-                                .filter(|state| state.status == CollabAgentStatus::Completed)
-                                .count(),
-                        )),
-                        failed_agent_count: Some(usize_to_u64(
-                            agents_states
-                                .values()
-                                .filter(|state| {
-                                    matches!(
-                                        state.status,
-                                        CollabAgentStatus::Errored
-                                            | CollabAgentStatus::Shutdown
-                                            | CollabAgentStatus::NotFound
-                                    )
-                                })
-                                .count(),
-                        )),
+                        agent_state_count: Some(u64::from(agent_id.is_some())),
+                        completed_agent_count: Some(completed_agent_count),
+                        failed_agent_count: Some(failed_agent_count),
                     },
                 },
             ))
@@ -3210,14 +3178,16 @@ fn dynamic_tool_call_outcome(
     }
 }
 
-fn collab_tool_call_outcome(
-    status: &CollabAgentToolCallStatus,
+fn subagent_tool_call_outcome(
+    status: &SubagentToolCallStatus,
 ) -> Option<(ToolItemTerminalStatus, Option<ToolItemFailureKind>)> {
     match status {
-        CollabAgentToolCallStatus::InProgress => None,
-        CollabAgentToolCallStatus::Completed => Some((ToolItemTerminalStatus::Completed, None)),
-        CollabAgentToolCallStatus::Interrupted => Some((ToolItemTerminalStatus::Interrupted, None)),
-        CollabAgentToolCallStatus::Failed => Some((
+        SubagentToolCallStatus::InProgress => None,
+        SubagentToolCallStatus::AsyncLaunched | SubagentToolCallStatus::Completed => {
+            Some((ToolItemTerminalStatus::Completed, None))
+        }
+        SubagentToolCallStatus::Killed => Some((ToolItemTerminalStatus::Interrupted, None)),
+        SubagentToolCallStatus::Failed => Some((
             ToolItemTerminalStatus::Failed,
             Some(ToolItemFailureKind::ToolError),
         )),
@@ -3234,17 +3204,11 @@ fn image_generation_outcome(status: &str) -> (ToolItemTerminalStatus, Option<Too
     }
 }
 
-fn collab_agent_tool_name(tool: &CollabAgentTool) -> &'static str {
+fn subagent_tool_name(tool: &SubagentToolKind) -> &'static str {
     match tool {
-        CollabAgentTool::SpawnAgent => "spawn_agent",
-        CollabAgentTool::SendInput => "send_input",
-        CollabAgentTool::ResumeAgent => "resume_agent",
-        CollabAgentTool::Wait => "wait_agent",
-        CollabAgentTool::CloseAgent => "close_agent",
-        CollabAgentTool::SendMessage => "send_message",
-        CollabAgentTool::FollowupTask => "followup_task",
-        CollabAgentTool::InterruptAgent => "interrupt_agent",
-        CollabAgentTool::ListAgents => "list_agents",
+        SubagentToolKind::Agent => "agent",
+        SubagentToolKind::SendMessage => "send_message",
+        SubagentToolKind::TaskStop => "task_stop",
     }
 }
 

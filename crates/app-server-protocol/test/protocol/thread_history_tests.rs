@@ -12,7 +12,9 @@ use codex_protocol::items::EnteredReviewModeItem as CoreEnteredReviewModeItem;
 use codex_protocol::items::ExitedReviewModeItem as CoreExitedReviewModeItem;
 use codex_protocol::items::FileChangeItem as CoreFileChangeItem;
 use codex_protocol::items::HookPromptFragment as CoreHookPromptFragment;
-use codex_protocol::items::SubAgentActivityItem as CoreSubAgentActivityItem;
+use codex_protocol::items::SubagentToolCallItem as CoreSubagentToolCallItem;
+use codex_protocol::items::SubagentToolCallStatus as CoreSubagentToolCallStatus;
+use codex_protocol::items::SubagentToolKind as CoreSubagentToolKind;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::items::UserMessageItem as CoreUserMessageItem;
 use codex_protocol::items::build_hook_prompt_message;
@@ -36,7 +38,6 @@ use codex_protocol::protocol::McpInvocation;
 use codex_protocol::protocol::McpToolCallEndEvent;
 use codex_protocol::protocol::PatchApplyBeginEvent;
 use codex_protocol::protocol::ReviewTarget;
-use codex_protocol::protocol::SubAgentActivityKind as CoreSubAgentActivityKind;
 use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
@@ -2533,189 +2534,84 @@ fn preserves_compaction_only_turn() {
 }
 
 #[test]
-fn reconstructs_collab_resume_end_item() {
-    let events = vec![
-        EventMsg::UserMessage(UserMessageEvent {
-            client_id: None,
-            message: "resume agent".into(),
-            images: None,
-            text_elements: Vec::new(),
-            local_images: Vec::new(),
-            ..Default::default()
-        }),
-        EventMsg::CollabResumeEnd(codex_protocol::protocol::CollabResumeEndEvent {
-            call_id: "resume-1".into(),
-            completed_at_ms: 0,
-            sender_thread_id: ThreadId::try_from("00000000-0000-0000-0000-000000000001")
-                .expect("valid sender thread id"),
-            receiver_thread_id: ThreadId::try_from("00000000-0000-0000-0000-000000000002")
-                .expect("valid receiver thread id"),
-            receiver_agent_nickname: None,
-            receiver_agent_role: None,
-            status: AgentStatus::Completed(None),
-        }),
+fn reconstructs_subagent_tool_call_item() {
+    let agent_id =
+        ThreadId::try_from("00000000-0000-0000-0000-000000000002").expect("valid agent thread id");
+    let items = vec![
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "turn-a".into(),
+            trace_id: None,
+            started_at: None,
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+        RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+            thread_id: ThreadId::new(),
+            turn_id: "turn-a".into(),
+            item: CoreTurnItem::SubagentToolCall(CoreSubagentToolCallItem {
+                id: "call-agent-1".into(),
+                tool: CoreSubagentToolKind::Agent,
+                status: CoreSubagentToolCallStatus::Completed,
+                agent_id: Some(agent_id),
+                agent_type: Some("Explore".into()),
+                agent_name: None,
+                description: Some("Inspect codebase".into()),
+                prompt: Some("Find all handlers".into()),
+                model: Some("gpt-5.4-mini".into()),
+                reasoning_effort: None,
+                run_in_background: false,
+                tool_use_count: 3,
+                total_tokens: 1200,
+                duration_ms: 4500,
+                last_activity: None,
+                recent_activities: Vec::new(),
+                result_preview: Some("Found 4 handlers".into()),
+                error: None,
+                worktree_path: None,
+                worktree_branch: None,
+                output_file: None,
+            }),
+            started_at_ms: Some(100),
+            completed_at_ms: 4600,
+        })),
+        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: "turn-a".into(),
+            started_at: None,
+            last_agent_message: None,
+            error: None,
+            completed_at: None,
+            duration_ms: None,
+            time_to_first_token_ms: None,
+        })),
     ];
 
-    let items = events
-        .into_iter()
-        .map(RolloutItem::EventMsg)
-        .collect::<Vec<_>>();
     let turns = build_turns_from_rollout_items(&items);
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].items.len(), 2);
     assert_eq!(
-        turns[0].items[1],
-        ThreadItem::CollabAgentToolCall {
-            id: "resume-1".into(),
-            tool: CollabAgentTool::ResumeAgent,
-            status: CollabAgentToolCallStatus::Completed,
-            sender_thread_id: "00000000-0000-0000-0000-000000000001".into(),
-            receiver_thread_ids: vec!["00000000-0000-0000-0000-000000000002".into()],
-            prompt: None,
-            model: None,
-            reasoning_effort: None,
-            agents_states: [(
-                "00000000-0000-0000-0000-000000000002".into(),
-                CollabAgentState {
-                    status: crate::protocol::v2::CollabAgentStatus::Completed,
-                    message: None,
-                },
-            )]
-            .into_iter()
-            .collect(),
-        }
-    );
-}
-
-#[test]
-fn reconstructs_collab_spawn_end_item_with_model_metadata() {
-    let sender_thread_id =
-        ThreadId::try_from("00000000-0000-0000-0000-000000000001").expect("valid sender thread id");
-    let spawned_thread_id = ThreadId::try_from("00000000-0000-0000-0000-000000000002")
-        .expect("valid receiver thread id");
-    let events = vec![
-        EventMsg::UserMessage(UserMessageEvent {
-            client_id: None,
-            message: "spawn agent".into(),
-            images: None,
-            text_elements: Vec::new(),
-            local_images: Vec::new(),
-            ..Default::default()
-        }),
-        EventMsg::CollabAgentSpawnEnd(codex_protocol::protocol::CollabAgentSpawnEndEvent {
-            call_id: "spawn-1".into(),
-            completed_at_ms: 0,
-            sender_thread_id,
-            new_thread_id: Some(spawned_thread_id),
-            new_agent_nickname: Some("Scout".into()),
-            new_agent_role: Some("explorer".into()),
-            prompt: "inspect the repo".into(),
-            model: "gpt-5.4-mini".into(),
-            reasoning_effort: codex_protocol::openai_models::ReasoningEffort::Medium,
-            status: AgentStatus::Running,
-        }),
-    ];
-
-    let items = events
-        .into_iter()
-        .map(RolloutItem::EventMsg)
-        .collect::<Vec<_>>();
-    let turns = build_turns_from_rollout_items(&items);
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].items.len(), 2);
-    assert_eq!(
-        turns[0].items[1],
-        ThreadItem::CollabAgentToolCall {
-            id: "spawn-1".into(),
-            tool: CollabAgentTool::SpawnAgent,
-            status: CollabAgentToolCallStatus::Completed,
-            sender_thread_id: "00000000-0000-0000-0000-000000000001".into(),
-            receiver_thread_ids: vec!["00000000-0000-0000-0000-000000000002".into()],
-            prompt: Some("inspect the repo".into()),
+        turns[0].items,
+        vec![ThreadItem::SubagentToolCall {
+            id: "call-agent-1".into(),
+            tool: crate::protocol::v2::SubagentToolKind::Agent,
+            status: crate::protocol::v2::SubagentToolCallStatus::Completed,
+            agent_id: Some(agent_id.to_string()),
+            agent_type: Some("Explore".into()),
+            agent_name: None,
+            description: Some("Inspect codebase".into()),
+            prompt: Some("Find all handlers".into()),
             model: Some("gpt-5.4-mini".into()),
-            reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Medium),
-            agents_states: [(
-                "00000000-0000-0000-0000-000000000002".into(),
-                CollabAgentState {
-                    status: crate::protocol::v2::CollabAgentStatus::Running,
-                    message: None,
-                },
-            )]
-            .into_iter()
-            .collect(),
-        }
-    );
-}
-
-#[test]
-fn reconstructs_interrupted_send_input_as_completed_collab_call() {
-    // `send_input(interrupt=true)` first stops the child's active turn, then redirects it with
-    // new input. The transient interrupted status should remain visible in agent state, but the
-    // collab tool call itself is still a successful redirect rather than a failed operation.
-    let sender =
-        ThreadId::try_from("00000000-0000-0000-0000-000000000001").expect("valid sender thread id");
-    let receiver = ThreadId::try_from("00000000-0000-0000-0000-000000000002")
-        .expect("valid receiver thread id");
-    let events = vec![
-        EventMsg::UserMessage(UserMessageEvent {
-            client_id: None,
-            message: "redirect".into(),
-            images: None,
-            text_elements: Vec::new(),
-            local_images: Vec::new(),
-            ..Default::default()
-        }),
-        EventMsg::CollabAgentInteractionBegin(
-            codex_protocol::protocol::CollabAgentInteractionBeginEvent {
-                call_id: "send-1".into(),
-                started_at_ms: 0,
-                sender_thread_id: sender,
-                receiver_thread_id: receiver,
-                prompt: "new task".into(),
-            },
-        ),
-        EventMsg::CollabAgentInteractionEnd(
-            codex_protocol::protocol::CollabAgentInteractionEndEvent {
-                call_id: "send-1".into(),
-                completed_at_ms: 0,
-                sender_thread_id: sender,
-                receiver_thread_id: receiver,
-                receiver_agent_nickname: None,
-                receiver_agent_role: None,
-                prompt: "new task".into(),
-                status: AgentStatus::Interrupted,
-            },
-        ),
-    ];
-
-    let items = events
-        .into_iter()
-        .map(RolloutItem::EventMsg)
-        .collect::<Vec<_>>();
-    let turns = build_turns_from_rollout_items(&items);
-    assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].items.len(), 2);
-    assert_eq!(
-        turns[0].items[1],
-        ThreadItem::CollabAgentToolCall {
-            id: "send-1".into(),
-            tool: CollabAgentTool::SendInput,
-            status: CollabAgentToolCallStatus::Completed,
-            sender_thread_id: sender.to_string(),
-            receiver_thread_ids: vec![receiver.to_string()],
-            prompt: Some("new task".into()),
-            model: None,
             reasoning_effort: None,
-            agents_states: [(
-                receiver.to_string(),
-                CollabAgentState {
-                    status: crate::protocol::v2::CollabAgentStatus::Interrupted,
-                    message: None,
-                },
-            )]
-            .into_iter()
-            .collect(),
-        }
+            run_in_background: false,
+            tool_use_count: 3,
+            total_tokens: 1200,
+            duration_ms: 4500,
+            last_activity: None,
+            recent_activities: Vec::new(),
+            result_preview: Some("Found 4 handlers".into()),
+            error: None,
+            worktree_path: None,
+            worktree_branch: None,
+            output_file: None,
+        }]
     );
 }
 
@@ -3026,57 +2922,6 @@ fn canonical_hook_prompt_completion_updates_turn_history() {
     assert_eq!(
         builder.active_turn_snapshot().expect("active turn").items,
         vec![expected_item]
-    );
-}
-
-#[test]
-fn completed_sub_agent_activity_updates_completed_parent_turn() {
-    let child_thread_id = ThreadId::new();
-    let child_path = codex_protocol::AgentPath::root()
-        .join("worker")
-        .expect("worker path");
-    let items = vec![
-        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
-            turn_id: "turn-a".into(),
-            trace_id: None,
-            started_at: None,
-            model_context_window: None,
-            collaboration_mode_kind: Default::default(),
-        })),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
-            turn_id: "turn-a".into(),
-            started_at: None,
-            last_agent_message: None,
-            error: None,
-            completed_at: None,
-            duration_ms: None,
-            time_to_first_token_ms: None,
-        })),
-        RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
-            thread_id: ThreadId::new(),
-            turn_id: "turn-a".into(),
-            item: CoreTurnItem::SubAgentActivity(CoreSubAgentActivityItem {
-                id: "child-turn-completed".into(),
-                kind: CoreSubAgentActivityKind::Completed,
-                agent_thread_id: child_thread_id,
-                agent_path: child_path,
-            }),
-            started_at_ms: None,
-            completed_at_ms: 0,
-        })),
-    ];
-
-    let turns = build_turns_from_rollout_items(&items);
-
-    assert_eq!(turns.len(), 1);
-    assert_eq!(
-        turns[0].items,
-        vec![ThreadItem::SubAgentActivity {
-            id: "child-turn-completed".into(),
-            kind: crate::protocol::v2::SubAgentActivityKind::Completed,
-            agent_thread_id: child_thread_id.to_string(),
-            agent_path: "/root/worker".into(),
-        }]
     );
 }
 

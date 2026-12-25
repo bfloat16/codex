@@ -171,8 +171,16 @@ impl App {
         let thread_id = self.active_thread_id?;
         Some(ThreadSettingsUpdateParams {
             thread_id: thread_id.to_string(),
-            effort,
-            collaboration_mode: Some(self.chat_widget.current_collaboration_mode().clone()),
+            effort: effort.clone(),
+            collaboration_mode: Some(
+                self.chat_widget
+                    .effective_collaboration_mode()
+                    .with_updates(
+                        /*model*/ None,
+                        Some(effort),
+                        /*developer_instructions*/ None,
+                    ),
+            ),
             ..ThreadSettingsUpdateParams::default()
         })
     }

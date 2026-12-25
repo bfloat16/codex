@@ -15,6 +15,7 @@ use crate::client::ModelClientSession;
 use crate::guardian::routes_approval_to_guardian;
 use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::session::INITIAL_SUBMIT_ID;
+use crate::session::RequestEffortUsage;
 use crate::session::session::Session;
 use crate::session::turn::build_prompt;
 use codex_otel::STARTUP_PREWARM_AGE_AT_FIRST_TURN_METRIC;
@@ -306,17 +307,31 @@ async fn schedule_startup_prewarm_inner(
         .await;
     let mut client_session = session.services.model_client.new_session();
     let websocket_warmup_started_at = Instant::now();
+    // Resolve candidate effort without committing the pin until prewarm actually succeeds.
+    let prewarm_effort = session
+        .reasoning_effort_for_request(&step_context.settings, RequestEffortUsage::Compaction)
+        .await;
     client_session
         .prewarm_websocket(
             &startup_prompt,
             &step_context.settings.model_info,
             &step_context.session_telemetry,
-            step_context.settings.reasoning_effort().cloned(),
+            prewarm_effort.clone(),
             step_context.settings.reasoning_summary,
             step_context.settings.service_tier.clone(),
             &responses_metadata,
         )
         .await?;
+    if let Some(effort) = prewarm_effort
+        && session
+            .services
+            .model_client
+            .reasoning_effort_override_enabled(&step_context.settings.model_info)
+    {
+        session
+            .commit_prewarm_reasoning_effort_pin(&step_context.settings.model_info.slug, effort)
+            .await;
+    }
     startup_turn_context.session_telemetry.record_startup_phase(
         "startup_prewarm_websocket_warmup",
         websocket_warmup_started_at.elapsed(),

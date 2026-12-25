@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "agentId": {
+      "type": "string"
+    },
+    "itemId": {
+      "type": "string"
+    },
+    "lastActivity": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "recentActivities": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "threadId": {
+      "type": "string"
+    },
+    "toolUseCount": {
+      "format": "uint32",
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "totalTokens": {
+      "format": "int64",
+      "type": "integer"
+    },
+    "turnId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "agentId",
+    "itemId",
+    "recentActivities",
+    "threadId",
+    "toolUseCount",
+    "totalTokens",
+    "turnId"
+  ],
+  "title": "SubagentToolCallProgressNotification",
+  "type": "object"
+}
