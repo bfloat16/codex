@@ -31,7 +31,6 @@ use codex_config::NetworkDomainPermissionToml;
 use codex_config::NetworkDomainPermissionsToml;
 use codex_config::RequirementSource;
 use codex_config::Sourced;
-use codex_config::loader::project_trust_key;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
 use codex_config::types::ToolSuggestDisabledTool;
@@ -55,7 +54,6 @@ use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::config_types::ServiceTier;
-use codex_protocol::config_types::TrustLevel;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::FileSystemPermissions;
@@ -104,7 +102,6 @@ use crate::tools::registry::ToolExecutor;
 use crate::tools::router::ToolCallSource;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_config::config_toml::ConfigToml;
-use codex_config::config_toml::ProjectConfig;
 use codex_config::permissions_toml::FilesystemPermissionToml;
 use codex_config::permissions_toml::FilesystemPermissionsToml;
 use codex_config::permissions_toml::NetworkToml;
@@ -169,7 +166,6 @@ use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::responses::strip_metadata_from_items;
 use core_test_support::responses::strip_response_item_ids;
-use core_test_support::responses::strip_response_item_ids_from_json;
 use core_test_support::test_codex::local;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_path_buf;
@@ -763,86 +759,6 @@ fn user_input_texts(items: &[ResponseItem]) -> Vec<&str> {
         .collect()
 }
 
-fn write_project_hooks(dot_codex: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dot_codex)?;
-    std::fs::write(
-        dot_codex.join("hooks.json"),
-        r#"{
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo hello from hook"
-          }
-        ]
-      }
-    ]
-  }
-}"#,
-    )
-}
-
-async fn write_project_trust_config(
-    codex_home: &Path,
-    trusted_projects: &[(&Path, TrustLevel)],
-) -> std::io::Result<()> {
-    tokio::fs::write(
-        codex_home.join(codex_config::CONFIG_TOML_FILE),
-        toml::to_string(&ConfigToml {
-            projects: Some(
-                trusted_projects
-                    .iter()
-                    .map(|(project, trust_level)| {
-                        (
-                            project_trust_key(project),
-                            ProjectConfig {
-                                trust_level: Some(*trust_level),
-                            },
-                        )
-                    })
-                    .collect::<std::collections::HashMap<_, _>>(),
-            ),
-            ..Default::default()
-        })
-        .expect("serialize config"),
-    )
-    .await
-}
-
-async fn preview_session_start_hooks(
-    config: &crate::config::Config,
-) -> std::io::Result<Vec<codex_protocol::protocol::HookRunSummary>> {
-    let thread_id = ThreadId::new();
-    let (hooks, _result_receiver) = Hooks::new(
-        HooksConfig {
-            feature_enabled: true,
-            config_layer_stack: Some(config.config_layer_stack.clone()),
-            ..HooksConfig::default()
-        },
-        thread_id,
-        Arc::new(CoreHookMcpExecutor {
-            runtime: Arc::new(McpRuntime::empty(config.prefix_mcp_tool_names())),
-            thread_id,
-        }),
-    )
-    .expect("initialize hooks for session-start preview");
-
-    Ok(
-        hooks.preview_session_start(&codex_hooks::SessionStartRequest {
-            session_id: thread_id,
-            cwd: config.cwd.clone(),
-            transcript_path: None,
-            model: "gpt-5.2".to_string(),
-            permission_mode: "default".to_string(),
-            target: codex_hooks::StartHookTarget::SessionStart {
-                source: codex_hooks::SessionStartSource::Startup,
-            },
-        }),
-    )
-}
-
 pub(crate) fn tool_registry_for_test_step(
     step_context: &StepContext,
 ) -> (ToolRegistry, Vec<ToolSpec>) {
@@ -862,21 +778,6 @@ pub(crate) fn tool_registry_for_test_step(
         &step_context.turn.dynamic_tools,
     );
     (registry, hosted_specs)
-}
-
-fn test_tool_runtime(session: Arc<Session>, turn_context: Arc<TurnContext>) -> ToolCallRuntime {
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let (registry, hosted_specs) = tool_registry_for_test_step(step_context.as_ref());
-    let router = Arc::new(ToolRouter::from_registry(
-        step_context.turn.as_ref(),
-        step_context.turn.model_info(),
-        registry,
-        hosted_specs,
-        &Default::default(),
-    ));
-    let step_context = step_context.with_tool_router_for_test(router);
-    let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
-    ToolCallRuntime::new(session, step_context, tracker)
 }
 
 #[test]
@@ -2333,17 +2234,6 @@ async fn record_initial_history_new_defers_initial_context_until_first_turn() {
     assert_eq!(raw_history_items(&history), Vec::<ResponseItem>::new());
     assert!(session.reference_context_item().await.is_none());
     assert_eq!(session.previous_turn_settings().await, None);
-}
-
-fn session_meta_item(thread_id: ThreadId) -> RolloutItem {
-    RolloutItem::SessionMeta(SessionMetaLine {
-        meta: SessionMeta {
-            session_id: thread_id.into(),
-            id: thread_id,
-            ..SessionMeta::default()
-        },
-        git: None,
-    })
 }
 
 #[tokio::test]

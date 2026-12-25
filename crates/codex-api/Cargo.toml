@@ -40,3 +40,15 @@ workspace = true
 
 [lib]
 doctest = false
+
+[[test]]
+name = "clients"
+path = "test/clients.rs"
+
+[[test]]
+name = "models_integration"
+path = "test/models_integration.rs"
+
+[[test]]
+name = "sse_end_to_end"
+path = "test/sse_end_to_end.rs"

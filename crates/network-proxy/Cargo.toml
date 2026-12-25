@@ -63,3 +63,7 @@ windows-sys = { version = "0.52", features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 codex-windows-sandbox = { path = "../windows-sandbox-rs" }
+
+[[test]]
+name = "windows_stable_ingress"
+path = "test/windows_stable_ingress.rs"

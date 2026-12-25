@@ -40,11 +40,6 @@ pub(crate) struct InlineVisualizationContext {
 }
 
 impl InlineVisualizationContext {
-    #[cfg(test)]
-    pub(crate) fn new(codex_home: &Path, thread_id: ThreadId) -> Option<Self> {
-        Self::new_with_writable_roots(codex_home, thread_id, std::iter::empty())
-    }
-
     pub(crate) fn from_config(
         config: &crate::legacy_core::config::Config,
         thread_id: ThreadId,

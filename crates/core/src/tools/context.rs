@@ -43,6 +43,7 @@ pub type SharedTurnDiffTracker = Arc<Mutex<TurnDiffTracker>>;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ToolCallSource {
     Direct,
+    #[cfg_attr(not(test), allow(dead_code))]
     DirectPlaintextMessage,
     #[cfg_attr(not(test), allow(dead_code))]
     CodeMode {

@@ -5612,6 +5612,7 @@ pub(crate) fn thread_from_stored_thread(
     (thread, history)
 }
 
+#[cfg(test)]
 fn summary_from_stored_thread(
     thread: StoredThread,
     fallback_provider: &str,

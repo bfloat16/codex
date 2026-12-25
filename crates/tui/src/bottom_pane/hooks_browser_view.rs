@@ -58,25 +58,6 @@ pub(crate) struct HooksBrowserView {
 }
 
 impl HooksBrowserView {
-    #[cfg(test)]
-    pub(crate) fn new(
-        hooks: Vec<HookMetadata>,
-        warnings: Vec<String>,
-        errors: Vec<codex_app_server_protocol::HookErrorInfo>,
-        app_event_tx: AppEventSender,
-    ) -> Self {
-        Self::from_entry(
-            HooksListEntry {
-                cwd: std::path::PathBuf::new(),
-                hooks,
-                warnings,
-                errors,
-            },
-            app_event_tx,
-            crate::keymap::RuntimeKeymap::defaults().list,
-        )
-    }
-
     pub(crate) fn from_entry(
         mut entry: HooksListEntry,
         app_event_tx: AppEventSender,

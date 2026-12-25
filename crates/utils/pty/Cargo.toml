@@ -38,3 +38,7 @@ libc = { workspace = true }
 
 [lib]
 doctest = false
+
+[[test]]
+name = "conpty_search_path"
+path = "test/conpty_search_path.rs"

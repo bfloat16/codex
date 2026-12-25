@@ -175,6 +175,7 @@ impl GuardianReviewEvidence {
         self.user_input_snapshot(history).authorization_version
     }
 
+    #[cfg(test)]
     pub(crate) fn user_input_for_call(
         &self,
         history: &dyn ConversationHistorySnapshot,

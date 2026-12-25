@@ -55,24 +55,6 @@ pub(crate) fn append_markdown(
 /// Render an agent message to styled ratatui lines.
 ///
 /// Before rendering, the source is passed through [`unwrap_markdown_fences`] so that tables
-/// wrapped in `` ```md `` fences are rendered as native tables rather than code blocks.
-/// Non-markdown fences (e.g. `rust`, `sh`) are left
-/// intact.
-#[cfg(test)]
-pub(crate) fn append_markdown_agent(
-    markdown_source: &str,
-    width: Option<usize>,
-    lines: &mut Vec<Line<'static>>,
-) {
-    let normalized = unwrap_markdown_fences(markdown_source);
-    let rendered = crate::markdown_render::render_markdown_text_with_width_and_cwd(
-        &normalized,
-        width,
-        /*cwd*/ None,
-    );
-    crate::render::line_utils::push_owned_lines(&rendered.lines, lines);
-}
-
 pub(crate) fn render_markdown_agent_with_links_and_cwd(
     markdown_source: &str,
     width: Option<usize>,

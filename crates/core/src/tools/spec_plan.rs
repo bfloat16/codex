@@ -298,6 +298,7 @@ pub(crate) fn extension_tool_executors<'a>(
         })
 }
 
+#[cfg(test)]
 #[instrument(level = "trace", skip_all)]
 pub(crate) fn finalize_tool_router(
     turn_context: &TurnContext,

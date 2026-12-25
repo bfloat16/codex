@@ -22,3 +22,11 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
+
+[[test]]
+name = "settings"
+path = "test/settings.rs"
+
+[[test]]
+name = "worktree"
+path = "test/worktree.rs"

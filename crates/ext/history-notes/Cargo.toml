@@ -34,3 +34,11 @@ pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 wiremock = { workspace = true }
+
+[[test]]
+name = "history_notes_extension"
+path = "test/history_notes_extension.rs"
+
+[[test]]
+name = "image_model_input"
+path = "test/image_model_input.rs"

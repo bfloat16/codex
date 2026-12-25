@@ -84,41 +84,6 @@ impl HistoryEntry {
             pending_pastes: Vec::new(),
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn with_pending(
-        text: String,
-        text_elements: Vec<TextElement>,
-        local_image_paths: Vec<PathBuf>,
-        pending_pastes: Vec<(String, String)>,
-    ) -> Self {
-        Self {
-            text,
-            text_elements,
-            local_image_paths,
-            remote_image_urls: Vec::new(),
-            mention_bindings: Vec::new(),
-            pending_pastes,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_pending_and_remote(
-        text: String,
-        text_elements: Vec<TextElement>,
-        local_image_paths: Vec<PathBuf>,
-        pending_pastes: Vec<(String, String)>,
-        remote_image_urls: Vec<String>,
-    ) -> Self {
-        Self {
-            text,
-            text_elements,
-            local_image_paths,
-            remote_image_urls,
-            mention_bindings: Vec::new(),
-            pending_pastes,
-        }
-    }
 }
 
 /// State machine that manages shell-style history navigation (Up/Down) inside

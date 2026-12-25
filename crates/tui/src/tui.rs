@@ -592,11 +592,6 @@ impl Tui {
         self.frame_requester.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn subscribe_draws_for_test(&self) -> broadcast::Receiver<()> {
-        self.draw_tx.subscribe()
-    }
-
     pub fn enhanced_keys_supported(&self) -> bool {
         self.enhanced_keys_supported
     }
@@ -801,11 +796,6 @@ impl Tui {
 
     pub fn clear_pending_history_lines(&mut self) {
         self.pending_history_lines.clear();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_pending_history_lines(&self) -> bool {
-        !self.pending_history_lines.is_empty()
     }
 
     /// Resize the inline viewport for the resize-reflow path.

@@ -28,3 +28,15 @@ serde_json = { workspace = true }
 [dev-dependencies]
 pretty_assertions = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "capabilities"
+path = "test/capabilities.rs"
+
+[[test]]
+name = "registry"
+path = "test/registry.rs"
+
+[[test]]
+name = "state"
+path = "test/state.rs"

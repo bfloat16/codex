@@ -117,14 +117,6 @@ impl AttachmentState {
             .retain(|image| image_placeholders.contains(image.placeholder.as_str()));
     }
 
-    #[cfg(test)]
-    pub(super) fn take_recent_submission_images(&mut self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.local_images)
-            .into_iter()
-            .map(|image| image.path)
-            .collect()
-    }
-
     pub(super) fn take_recent_submission_images_with_placeholders(
         &mut self,
     ) -> Vec<LocalImageAttachment> {

@@ -35,3 +35,15 @@ codex-utils-absolute-path = { workspace = true }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "accounting"
+path = "test/accounting.rs"
+
+[[test]]
+name = "goal_extension_backend"
+path = "test/goal_extension_backend.rs"
+
+[[test]]
+name = "steering"
+path = "test/steering.rs"

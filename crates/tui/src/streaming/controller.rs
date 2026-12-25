@@ -476,21 +476,6 @@ pub(crate) struct StreamController {
 }
 
 impl StreamController {
-    /// Create a controller whose markdown renderer shortens local file links relative to `cwd`.
-    ///
-    /// `width` is the content width available to markdown rendering, not necessarily the full
-    /// terminal width. Passing a stale width after resize will keep queued live output wrapped for
-    /// the old viewport until app-level reflow repairs the finalized transcript.
-    #[cfg(test)]
-    pub(crate) fn new(width: Option<usize>, cwd: &Path, render_mode: HistoryRenderMode) -> Self {
-        Self::new_with_inline_visualizations(
-            width,
-            cwd,
-            render_mode,
-            /*inline_visualization_context*/ None,
-        )
-    }
-
     pub(crate) fn new_with_inline_visualizations(
         width: Option<usize>,
         cwd: &Path,

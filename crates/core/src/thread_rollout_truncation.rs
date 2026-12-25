@@ -80,6 +80,7 @@ pub(crate) fn user_message_positions_in_rollout(items: &[RolloutItem]) -> Vec<us
 /// reflects the effective post-rollback history. Rollback counts instruction turns, so a rollback
 /// removes the stale suffix starting at the earliest rolled-back instruction-turn boundary instead
 /// of simply truncating the mixed fork-boundary list.
+#[cfg(test)]
 pub(crate) fn fork_turn_positions_in_rollout(items: &[RolloutItem]) -> Vec<usize> {
     let mut rollback_turn_positions = Vec::new();
     let mut fork_turn_positions = Vec::new();
@@ -262,6 +263,7 @@ pub fn truncate_rollout_before_turn_id(
 ///
 /// If fewer than or equal to `n_from_end` fork turns exist, this keeps from the first fork-turn
 /// boundary and still drops pre-turn startup context.
+#[cfg(test)]
 pub(crate) fn truncate_rollout_to_last_n_fork_turns(
     mut items: Vec<RolloutItem>,
     n_from_end: usize,
@@ -282,6 +284,7 @@ pub(crate) fn truncate_rollout_to_last_n_fork_turns(
     items.split_off(keep_idx)
 }
 
+#[cfg(test)]
 fn is_real_user_message_boundary(item: &ResponseItem) -> bool {
     matches!(
         event_mapping::parse_turn_item(item),

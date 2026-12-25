@@ -46,3 +46,7 @@ tracing-subscriber = { workspace = true }
 
 [lib]
 doctest = false
+
+[[test]]
+name = "ca_env"
+path = "test/ca_env.rs"

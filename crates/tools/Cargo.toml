@@ -35,3 +35,7 @@ pretty_assertions = { workspace = true }
 
 [lib]
 doctest = false
+
+[[test]]
+name = "json_schema_policy_fixtures"
+path = "test/json_schema_policy_fixtures.rs"

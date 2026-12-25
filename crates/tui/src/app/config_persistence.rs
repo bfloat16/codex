@@ -396,7 +396,7 @@ impl App {
         let mut config = self
             .rebuild_config_for_cwd(self.chat_widget.config_ref().cwd.to_path_buf())
             .await?;
-        self.apply_runtime_policy_overrides(&mut config, RuntimePolicyOverrideScope::All);
+        self.apply_runtime_policy_overrides(&mut config);
         self.local_settings = crate::local_settings::LocalSettings::from(&config);
         // Other preferences have runtime caches and are adopted when the widget is replaced.
         self.chat_widget
@@ -467,14 +467,8 @@ impl App {
         }
     }
 
-    pub(super) fn apply_runtime_policy_overrides(
-        &mut self,
-        config: &mut Config,
-        scope: RuntimePolicyOverrideScope,
-    ) {
+    pub(super) fn apply_runtime_policy_overrides(&mut self, config: &mut Config) {
         if let Some(policy) = self.runtime_approval_policy_override
-            && (scope == RuntimePolicyOverrideScope::All
-                || matches!(policy, RuntimeApprovalPolicyOverride::Explicit(_)))
             && let Err(err) = config
                 .permissions
                 .approval_policy
@@ -485,11 +479,7 @@ impl App {
                 "Failed to carry forward approval policy override: {err}"
             ));
         }
-        if let Some(profile_override) = self.runtime_permission_profile_override.as_ref()
-            && (scope == RuntimePolicyOverrideScope::All
-                || profile_override.turn_override
-                    == RuntimePermissionProfileTurnOverride::LegacySandbox)
-        {
+        if let Some(profile_override) = self.runtime_permission_profile_override.as_ref() {
             match config
                 .config_layer_stack
                 .requirements()

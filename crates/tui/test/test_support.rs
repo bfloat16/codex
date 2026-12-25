@@ -29,20 +29,6 @@ where
     from_app_server_wire(codex_app_server_protocol::SessionSource::Cli)
 }
 
-pub(crate) fn skill_scope_user<T>() -> T
-where
-    T: DeserializeOwned,
-{
-    from_app_server_wire(codex_app_server_protocol::SkillScope::User)
-}
-
-pub(crate) fn skill_scope_repo<T>() -> T
-where
-    T: DeserializeOwned,
-{
-    from_app_server_wire(codex_app_server_protocol::SkillScope::Repo)
-}
-
 fn from_app_server_wire<T>(value: impl Serialize) -> T
 where
     T: DeserializeOwned,

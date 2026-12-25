@@ -242,15 +242,6 @@ pub(crate) struct AppLinkView {
 }
 
 impl AppLinkView {
-    #[cfg(test)]
-    pub(crate) fn new(params: AppLinkViewParams, app_event_tx: AppEventSender) -> Self {
-        Self::new_with_keymap(
-            params,
-            app_event_tx,
-            crate::keymap::RuntimeKeymap::defaults().list,
-        )
-    }
-
     pub(crate) fn new_with_keymap(
         params: AppLinkViewParams,
         app_event_tx: AppEventSender,

@@ -46,3 +46,7 @@ tokio = { workspace = true, features = [
     "rt-multi-thread",
     "signal",
 ] }
+
+[[test]]
+name = "all"
+path = "test/all.rs"

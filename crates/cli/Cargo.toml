@@ -116,3 +116,51 @@ sqlx = { workspace = true }
 tokio-tungstenite = { workspace = true }
 wiremock = { workspace = true }
 zstd = { workspace = true }
+
+[[test]]
+name = "debug_clear_memories"
+path = "test/debug_clear_memories.rs"
+
+[[test]]
+name = "debug_models"
+path = "test/debug_models.rs"
+
+[[test]]
+name = "delete"
+path = "test/delete.rs"
+
+[[test]]
+name = "doctor_path_safety"
+path = "test/doctor_path_safety.rs"
+
+[[test]]
+name = "execpolicy"
+path = "test/execpolicy.rs"
+
+[[test]]
+name = "features"
+path = "test/features.rs"
+
+[[test]]
+name = "login"
+path = "test/login.rs"
+
+[[test]]
+name = "mcp_add_remove"
+path = "test/mcp_add_remove.rs"
+
+[[test]]
+name = "mcp_list"
+path = "test/mcp_list.rs"
+
+[[test]]
+name = "queue"
+path = "test/queue.rs"
+
+[[test]]
+name = "sandbox_network_proxy"
+path = "test/sandbox_network_proxy.rs"
+
+[[test]]
+name = "sandbox_tty"
+path = "test/sandbox_tty.rs"

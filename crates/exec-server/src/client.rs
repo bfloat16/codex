@@ -132,7 +132,7 @@ pub(crate) mod accepted;
 pub(crate) mod http_client;
 mod network_policy_audit;
 #[cfg(test)]
-#[path = "../tests/unit/client_provisioning_tests.rs"]
+#[path = "../test/unit/client_provisioning_tests.rs"]
 mod provisioning_tests;
 #[path = "client_recovery.rs"]
 mod recovery;

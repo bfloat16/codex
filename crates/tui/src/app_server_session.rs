@@ -85,8 +85,6 @@ use codex_app_server_protocol::ThreadInjectItemsParams;
 use codex_app_server_protocol::ThreadInjectItemsResponse;
 use codex_app_server_protocol::ThreadListParams;
 use codex_app_server_protocol::ThreadListResponse;
-use codex_app_server_protocol::ThreadLoadedListParams;
-use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadMemoryMode;
 use codex_app_server_protocol::ThreadMemoryModeSetParams;
 use codex_app_server_protocol::ThreadMemoryModeSetResponse;
@@ -653,10 +651,6 @@ impl AppServerSession {
         self.managed_new_thread_defaults.as_ref()
     }
 
-    pub(crate) fn supports_paginated_history(&self) -> bool {
-        self.history_support == ThreadHistorySupport::Paginated
-    }
-
     /// Fetches the current account info without refreshing the auth token.
     ///
     /// Used by both `bootstrap` (to populate the initial UI) and `get_login_status`
@@ -1011,22 +1005,6 @@ impl AppServerSession {
                 None
             }
         }
-    }
-
-    /// Lists thread ids that the app server currently holds in memory.
-    ///
-    /// Used by `App::backfill_loaded_subagent_threads` to discover subagent threads that were
-    /// spawned before the TUI connected. The caller then fetches full metadata per thread via
-    /// `thread_read` and walks the spawn tree.
-    pub(crate) async fn thread_loaded_list(
-        &mut self,
-        params: ThreadLoadedListParams,
-    ) -> Result<ThreadLoadedListResponse> {
-        let request_id = self.next_request_id();
-        self.client
-            .request_typed(ClientRequest::ThreadLoadedList { request_id, params })
-            .await
-            .wrap_err("failed to list loaded threads from app server")
     }
 
     pub(crate) async fn thread_read(

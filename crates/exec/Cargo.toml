@@ -16,7 +16,7 @@ doctest = false
 
 [[test]]
 name = "all"
-path = "tests/all.rs"
+path = "test/all.rs"
 
 [lints]
 workspace = true

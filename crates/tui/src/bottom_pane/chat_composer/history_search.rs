@@ -81,11 +81,6 @@ enum HistorySearchStatus {
 }
 
 impl ChatComposer {
-    #[cfg(test)]
-    pub(super) fn history_search_active(&self) -> bool {
-        self.history_search.is_some()
-    }
-
     /// Returns whether a key event should open reverse history search or step to an older match.
     ///
     /// The check accepts both normal Ctrl+R reports and the raw control character variant that

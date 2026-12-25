@@ -288,12 +288,6 @@ impl SubagentCell {
         self.entries.iter().any(|e| e.item_id == item_id)
     }
 
-    pub(crate) fn contains_agent_id(&self, agent_id: &str) -> bool {
-        self.entries
-            .iter()
-            .any(|e| e.agent_id.as_deref() == Some(agent_id))
-    }
-
     pub(crate) fn has_running_entries(&self) -> bool {
         self.entries.iter().any(SubagentCallEntry::is_running)
     }

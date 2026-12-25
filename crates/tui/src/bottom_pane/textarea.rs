@@ -392,23 +392,6 @@ impl TextArea {
             && matches!(event.kind, KeyEventKind::Press | KeyEventKind::Repeat)
     }
 
-    /// Return the footer label for the active Vim mode.
-    ///
-    /// `None` means Vim editing is disabled, so callers should omit the mode
-    /// indicator rather than rendering an insert-mode label for normal
-    /// non-modal editing.
-    #[cfg(test)]
-    pub(crate) fn vim_mode_label(&self) -> Option<&'static str> {
-        if !self.vim_enabled {
-            return None;
-        }
-        Some(match self.vim_mode {
-            VimMode::Normal => "Normal",
-            VimMode::Insert => "Insert",
-            VimMode::Replace => "Replace",
-        })
-    }
-
     /// Return the styled footer indicator for the active Vim editing mode.
     pub(crate) fn vim_mode_indicator_span(&self) -> Option<Span<'static>> {
         if !self.vim_enabled {

@@ -166,3 +166,11 @@ zstd = { workspace = true }
 
 [package.metadata.cargo-shear]
 ignored = ["openssl-sys"]
+
+[[test]]
+name = "all"
+path = "test/all.rs"
+
+[[test]]
+name = "responses_headers"
+path = "test/responses_headers.rs"

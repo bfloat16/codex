@@ -10,7 +10,7 @@ doctest = false
 # Compiled through #[path] in src/client.rs; cargo-shear 1.11.2 does not normalize
 # the ../tests path and incorrectly reports this linked unit-test module as unlinked.
 [package.metadata.cargo-shear]
-ignored-paths = ["tests/unit/client_provisioning_tests.rs"]
+ignored-paths = ["test/unit/client_provisioning_tests.rs"]
 
 [lints]
 workspace = true
@@ -96,3 +96,83 @@ tokio = { workspace = true, features = ["test-util"] }
 tracing-opentelemetry = { workspace = true }
 tracing-subscriber = { workspace = true }
 wiremock = { workspace = true }
+
+[[test]]
+name = "accepted_websocket"
+path = "test/accepted_websocket.rs"
+
+[[test]]
+name = "capability_discovery"
+path = "test/capability_discovery.rs"
+
+[[test]]
+name = "chatgpt_cloudflare_affinity"
+path = "test/chatgpt_cloudflare_affinity.rs"
+
+[[test]]
+name = "deferred_environment"
+path = "test/deferred_environment.rs"
+
+[[test]]
+name = "environment"
+path = "test/environment.rs"
+
+[[test]]
+name = "environment_config"
+path = "test/environment_config.rs"
+
+[[test]]
+name = "exec_process"
+path = "test/exec_process.rs"
+
+[[test]]
+name = "file_stream"
+path = "test/file_stream.rs"
+
+[[test]]
+name = "file_system_unix"
+path = "test/file_system_unix.rs"
+
+[[test]]
+name = "file_system_windows"
+path = "test/file_system_windows.rs"
+
+[[test]]
+name = "forward"
+path = "test/forward.rs"
+
+[[test]]
+name = "health"
+path = "test/health.rs"
+
+[[test]]
+name = "http_client"
+path = "test/http_client.rs"
+
+[[test]]
+name = "http_request"
+path = "test/http_request.rs"
+
+[[test]]
+name = "http_request_logging"
+path = "test/http_request_logging.rs"
+
+[[test]]
+name = "initialize"
+path = "test/initialize.rs"
+
+[[test]]
+name = "process"
+path = "test/process.rs"
+
+[[test]]
+name = "relay"
+path = "test/relay.rs"
+
+[[test]]
+name = "selected_capability_roots"
+path = "test/selected_capability_roots.rs"
+
+[[test]]
+name = "websocket"
+path = "test/websocket.rs"

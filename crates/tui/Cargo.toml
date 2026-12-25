@@ -160,3 +160,11 @@ tokio-tungstenite = { workspace = true }
 vt100 = { workspace = true }
 uuid = { workspace = true }
 wiremock = { workspace = true }
+
+[[test]]
+name = "all"
+path = "test/all.rs"
+
+[[test]]
+name = "manager_dependency_regression"
+path = "test/manager_dependency_regression.rs"

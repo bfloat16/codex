@@ -38,43 +38,6 @@ use tokio_tungstenite::tungstenite::Message;
 pub(super) type RecordedRequests = Arc<Mutex<Vec<JSONRPCRequest>>>;
 pub(super) type RecordingAppServer = (AppServerSession, RecordedRequests, JoinHandle<Result<()>>);
 
-async fn complete_managed_worktree_creation(
-    app: &mut App,
-    tui: &mut crate::tui::Tui,
-    server: &mut AppServerSession,
-    events: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
-) -> Result<()> {
-    drain_managed_worktree_start(app, server).await;
-    assert!(
-        app.pending_managed_worktree_creation,
-        "checkout task started"
-    );
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(15), events.recv())
-            .await?
-            .ok_or_else(|| color_eyre::eyre::eyre!("worktree creation event channel closed"))?;
-        if matches!(event, AppEvent::ManagedWorktreeCreated(_)) {
-            app.handle_event(tui, server, event).await?;
-            if let Some(created) = app.pending_managed_worktree_created.take() {
-                app.finish_managed_worktree(*created).await;
-            }
-            if let Some(transition) = app.pending_managed_worktree_transition.take() {
-                assert!(app.pending_managed_worktree_attach.is_none());
-                if let Err(error) = app
-                    .switch_to_managed_worktree(tui, server, *transition)
-                    .await
-                {
-                    app.chat_widget.add_error_message(error.to_string());
-                }
-                if let Some(attach) = app.pending_managed_worktree_attach.take() {
-                    app.attach_working_directory(tui, server, *attach).await;
-                }
-            }
-            return Ok(());
-        }
-    }
-}
-
 #[tokio::test]
 async fn same_thread_retry_keeps_subscription_and_restores_draft() -> Result<()> {
     let (mut app, codex_home) = make_history_test_app().await?;
@@ -146,21 +109,6 @@ pub(super) enum HistoryCapabilities {
     ConfigReadFails,
 }
 
-/// Returns and resets `(thread/loaded/list, thread/read)` request counts.
-fn take_backfill_counts(requests: &RecordedRequests) -> (usize, usize) {
-    let requests = std::mem::take(&mut *requests.lock().expect("request recorder lock"));
-    (
-        requests
-            .iter()
-            .filter(|request| request.method == "thread/loaded/list")
-            .count(),
-        requests
-            .iter()
-            .filter(|request| request.method == "thread/read")
-            .count(),
-    )
-}
-
 /// Starts an embedded app server behind a loopback WebSocket proxy that records JSON-RPC methods.
 pub(super) async fn start_recording_app_server(
     config: &Config,
@@ -173,20 +121,6 @@ pub(super) async fn start_recording_app_server(
         blocked_thread_list,
         failed_thread_name,
         crate::app_server_session::ThreadParamsMode::Embedded,
-        LoaderOverrides::default(),
-    )
-    .await
-}
-
-pub(super) async fn start_recording_remote_app_server(
-    config: &Config,
-) -> Result<RecordingAppServer> {
-    start_recording_app_server_with_history(
-        config,
-        HistoryCapabilities::Current,
-        /*blocked_thread_list*/ None,
-        /*failed_thread_name*/ None,
-        crate::app_server_session::ThreadParamsMode::Remote,
         LoaderOverrides::default(),
     )
     .await

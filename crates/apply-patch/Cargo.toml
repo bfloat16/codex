@@ -33,3 +33,7 @@ assert_matches = { workspace = true }
 codex-utils-cargo-bin = { workspace = true }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
+
+[[test]]
+name = "all"
+path = "test/all.rs"

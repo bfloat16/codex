@@ -46,3 +46,11 @@ opentelemetry_sdk = { workspace = true }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "executor_file_system_authority"
+path = "test/executor_file_system_authority.rs"
+
+[[test]]
+name = "skills_extension"
+path = "test/skills_extension.rs"

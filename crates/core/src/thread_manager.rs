@@ -51,7 +51,6 @@ use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InternalSessionSource;
-use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionConfiguredEvent;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
@@ -64,14 +63,12 @@ use codex_protocol::protocol::W3cTraceContext;
 use codex_rollout::state_db::StateDbHandle;
 use codex_skills_extension::HostSkillsService;
 use codex_thread_store::InMemoryThreadStore;
-use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::LocalThreadStoreConfig;
 use codex_thread_store::MoveThreadToSectionParams;
 use codex_thread_store::PreparedFork;
 use codex_thread_store::ReadThreadByRolloutPathParams;
 use codex_thread_store::ReadThreadParams;
-use codex_thread_store::StoredModelContext;
 use codex_thread_store::StoredThread;
 use codex_thread_store::ThreadMetadataPatch;
 use codex_thread_store::ThreadStore;
@@ -104,19 +101,7 @@ const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
 /// must not be toggled.
 static FORCE_TEST_THREAD_MANAGER_BEHAVIOR: AtomicBool = AtomicBool::new(false);
 
-type CapturedOps = Vec<(ThreadId, Op)>;
-type SharedCapturedOps = Arc<std::sync::Mutex<CapturedOps>>;
 pub(crate) type ThreadIdGenerator = Arc<dyn Fn() -> ThreadId + Send + Sync>;
-
-// `Op` is intentionally not `Clone`. Thread-manager tests only snapshot the
-// small subset of ops they inspect.
-fn capture_test_op(op: &Op) -> Option<Op> {
-    match op {
-        Op::Interrupt => Some(Op::Interrupt),
-        Op::Shutdown => Some(Op::Shutdown),
-        _ => None,
-    }
-}
 
 pub(crate) fn default_thread_id_generator() -> ThreadIdGenerator {
     Arc::new(ThreadId::new)
@@ -124,10 +109,6 @@ pub(crate) fn default_thread_id_generator() -> ThreadIdGenerator {
 
 pub(crate) fn set_thread_manager_test_mode_for_tests(enabled: bool) {
     FORCE_TEST_THREAD_MANAGER_BEHAVIOR.store(enabled, Ordering::Relaxed);
-}
-
-fn should_use_test_thread_manager_behavior() -> bool {
-    FORCE_TEST_THREAD_MANAGER_BEHAVIOR.load(Ordering::Relaxed)
 }
 
 struct TempCodexHomeGuard {
@@ -355,8 +336,6 @@ pub(crate) struct ThreadManagerState {
     session_source: SessionSource,
     installation_id: String,
     analytics_events_client: Option<AnalyticsEventsClient>,
-    // Captures submitted ops for testing purpose when test mode is enabled.
-    ops_log: Option<SharedCapturedOps>,
 }
 
 pub fn build_models_manager(
@@ -468,8 +447,6 @@ impl ThreadManager {
                 session_source,
                 installation_id,
                 analytics_events_client,
-                ops_log: should_use_test_thread_manager_behavior()
-                    .then(|| Arc::new(std::sync::Mutex::new(Vec::new()))),
             }),
             _test_codex_home_guard: None,
         }
@@ -584,8 +561,6 @@ impl ThreadManager {
                 session_source: SessionSource::Exec,
                 installation_id,
                 analytics_events_client: None,
-                ops_log: should_use_test_thread_manager_behavior()
-                    .then(|| Arc::new(std::sync::Mutex::new(Vec::new()))),
             }),
             _test_codex_home_guard: None,
         }
@@ -1377,23 +1352,6 @@ impl ThreadManager {
             config.rollout_budget.clone(),
         )
     }
-
-    #[cfg(test)]
-    pub(crate) fn captured_ops(&self) -> Vec<(ThreadId, Op)> {
-        self.state
-            .ops_log
-            .as_ref()
-            .and_then(|ops_log| {
-                ops_log.lock().ok().map(|log| {
-                    log.iter()
-                        .filter_map(|(thread_id, op)| {
-                            capture_test_op(op).map(|op| (*thread_id, op))
-                        })
-                        .collect()
-                })
-            })
-            .unwrap_or_default()
-    }
 }
 
 impl ThreadManagerState {
@@ -1465,50 +1423,6 @@ impl ThreadManagerState {
                 }
                 err => CodexErr::Fatal(format!("failed to read stored thread {thread_id}: {err}")),
             })
-    }
-
-    pub(crate) async fn load_latest_model_context(
-        &self,
-        params: LoadThreadHistoryParams,
-    ) -> CodexResult<StoredModelContext> {
-        let thread_id = params.thread_id;
-        self.thread_store
-            .load_latest_model_context(params)
-            .await
-            .map_err(|err| match err {
-                ThreadStoreError::ThreadNotFound { thread_id } => {
-                    CodexErr::ThreadNotFound(thread_id)
-                }
-                err => CodexErr::Fatal(format!(
-                    "failed to load model context for thread {thread_id}: {err}"
-                )),
-            })
-    }
-
-    /// Send an operation to a thread by ID.
-    pub(crate) async fn send_op(
-        &self,
-        thread_id: ThreadId,
-        op: Op,
-        parent_turn_id: Option<String>,
-        root_turn_id: Option<String>,
-    ) -> CodexResult<String> {
-        let thread = self.get_thread(thread_id).await?;
-        if let Some(ops_log) = &self.ops_log
-            && let Ok(mut log) = ops_log.lock()
-            && let Some(captured_op) = capture_test_op(&op)
-        {
-            log.push((thread_id, captured_op));
-        }
-        thread
-            .io
-            .submit_with_trace(op, /*trace*/ None, parent_turn_id, root_turn_id)
-            .await
-    }
-
-    /// Remove a thread from the manager by ID, returning it when present.
-    pub(crate) async fn remove_thread(&self, thread_id: &ThreadId) -> Option<Arc<CodexThread>> {
-        self.threads.write().await.remove(thread_id)
     }
 
     /// Resolves the provider snapshot for a newly spawned runtime.
@@ -1617,28 +1531,6 @@ impl ThreadManagerState {
             inherited_originator,
             originator().value,
         )
-    }
-
-    /// Spawn a new thread with no history using a provided config.
-    pub(crate) async fn spawn_new_thread(
-        &self,
-        config: Config,
-        agent_control: AgentControl,
-    ) -> CodexResult<NewThread> {
-        Box::pin(self.spawn_new_thread_with_source(
-            config,
-            agent_control,
-            self.session_source.clone(),
-            /*history_mode*/ None,
-            /*parent_thread_id*/ None,
-            /*forked_from_thread_id*/ None,
-            /*thread_source*/ None,
-            /*metrics_service_name*/ None,
-            /*inherited_environments*/ None,
-            /*inherited_exec_policy*/ None,
-            /*environments*/ None,
-        ))
-        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1985,10 +1877,6 @@ impl ThreadManagerState {
         Err(CodexErr::InvalidRequest(format!(
             "thread {thread_id} is already running"
         )))
-    }
-
-    pub(crate) fn notify_thread_created(&self, thread_id: ThreadId) {
-        let _ = self.thread_created_tx.send(thread_id);
     }
 
     async fn parent_rollout_thread_trace_for_source(

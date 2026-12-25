@@ -605,6 +605,7 @@ impl App {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn fresh_session_config(&self) -> Config {
         let mut config = self.config.clone();
         config.service_tier = self.chat_widget.configured_service_tier();
@@ -633,7 +634,7 @@ impl App {
         }
         let baseline_approval = resume_config.permissions.approval_policy.value();
         let baseline_permissions = RuntimePermissionProfileOverride::from_config(&resume_config);
-        self.apply_runtime_policy_overrides(&mut resume_config, RuntimePolicyOverrideScope::All);
+        self.apply_runtime_policy_overrides(&mut resume_config);
 
         let summary = session_summary(
             self.chat_widget.token_usage(),

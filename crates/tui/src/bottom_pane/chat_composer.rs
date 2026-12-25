@@ -964,9 +964,6 @@ impl ChatComposer {
         self.side_conversation_active = active;
     }
 
-    /// Compatibility shim for tests that still toggle the removed steer mode flag.
-    #[cfg(test)]
-    pub fn set_steer_enabled(&mut self, _enabled: bool) {}
     /// Centralized feature gating keeps config checks out of call sites.
     fn popups_enabled(&self) -> bool {
         self.config.popups_enabled
@@ -1816,11 +1813,6 @@ impl ChatComposer {
     }
 
     #[cfg(test)]
-    pub(crate) fn local_image_paths(&self) -> Vec<PathBuf> {
-        self.attachments.local_image_paths()
-    }
-
-    #[cfg(test)]
     pub(crate) fn status_line_text(&self) -> Option<String> {
         self.footer.status_line_text()
     }
@@ -1855,11 +1847,6 @@ impl ChatComposer {
         if started_vim_edit {
             self.finish_vim_edit();
         }
-    }
-
-    #[cfg(test)]
-    pub fn take_recent_submission_images(&mut self) -> Vec<PathBuf> {
-        self.attachments.take_recent_submission_images()
     }
 
     pub fn take_recent_submission_images_with_placeholders(&mut self) -> Vec<LocalImageAttachment> {

@@ -39,7 +39,7 @@ members = [
     "crates/file-system",
     "crates/exec-server-protocol",
     "crates/exec-server",
-    "crates/exec-server/tests/support",
+    "crates/exec-server/test/support",
     "crates/execpolicy",
     "crates/ext/agent",
     "crates/ext/extension-api",
@@ -128,7 +128,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 # Internal
-app_test_support = { path = "crates/app-server/tests/common" }
+app_test_support = { path = "crates/app-server/test/common" }
 codex-analytics = { path = "crates/analytics" }
 codex-agent-graph-store = { path = "crates/agent-graph-store" }
 codex-agent-roles = { path = "crates/agent-roles" }
@@ -159,7 +159,7 @@ codex-exec = { path = "crates/exec" }
 codex-file-system = { path = "crates/file-system" }
 codex-exec-server-protocol = { path = "crates/exec-server-protocol" }
 codex-exec-server = { path = "crates/exec-server" }
-codex-exec-server-test-support = { path = "crates/exec-server/tests/support" }
+codex-exec-server-test-support = { path = "crates/exec-server/test/support" }
 codex-execpolicy = { path = "crates/execpolicy" }
 codex-extension-api = { path = "crates/ext/extension-api" }
 codex-extension-items = { path = "crates/ext/items" }
@@ -240,8 +240,8 @@ codex-utils-stream-parser = { path = "crates/utils/stream-parser" }
 codex-utils-string = { path = "crates/utils/string" }
 codex-utils-template = { path = "crates/utils/template" }
 codex-windows-sandbox = { path = "crates/windows-sandbox-rs" }
-core_test_support = { path = "crates/core/tests/common" }
-mcp_test_support = { path = "crates/mcp-server/tests/common" }
+core_test_support = { path = "crates/core/test/common" }
+mcp_test_support = { path = "crates/mcp-server/test/common" }
 
 # External
 mxc-sdk = { git = "https://github.com/microsoft/mxc", rev = "947f4f5f63b2de3cc814c05f6b992f0a22540e8b" }

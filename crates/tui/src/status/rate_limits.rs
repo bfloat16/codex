@@ -129,18 +129,6 @@ pub(crate) struct SpendControlLimitSnapshotDisplay {
     pub resets_at: Option<String>,
 }
 
-/// Converts a protocol snapshot into UI-friendly display data.
-///
-/// Pass the timestamp from the same observation point as `snapshot`; supplying a significantly
-/// older or newer `captured_at` can produce misleading reset labels and stale classification.
-#[cfg(test)]
-pub(crate) fn rate_limit_snapshot_display(
-    snapshot: &RateLimitSnapshot,
-    captured_at: DateTime<Local>,
-) -> RateLimitSnapshotDisplay {
-    rate_limit_snapshot_display_for_limit(snapshot, "codex".to_string(), captured_at)
-}
-
 pub(crate) fn rate_limit_snapshot_display_for_limit(
     snapshot: &RateLimitSnapshot,
     limit_name: String,

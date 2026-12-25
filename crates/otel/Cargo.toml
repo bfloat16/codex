@@ -69,3 +69,7 @@ libc = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 seccompiler = { workspace = true }
+
+[[test]]
+name = "tests"
+path = "test/tests.rs"

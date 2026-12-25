@@ -138,3 +138,7 @@ tokio-tungstenite = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 url = { workspace = true }
 wiremock = { workspace = true }
+
+[[test]]
+name = "all"
+path = "test/all.rs"

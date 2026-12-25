@@ -110,23 +110,6 @@ pub fn default_colors() -> Option<DefaultColors> {
     imp::default_colors()
 }
 
-/// Scope a truecolor terminal palette to the current test thread while rendering a real widget.
-#[cfg(test)]
-pub(crate) fn with_test_default_colors<T>(
-    colors: crate::terminal_probe::DefaultColors,
-    render: impl FnOnce() -> T,
-) -> T {
-    TEST_DEFAULT_COLORS.with(|override_colors| {
-        let previous = override_colors.replace(Some(DefaultColors {
-            fg: colors.fg,
-            bg: colors.bg,
-        }));
-        let result = render();
-        override_colors.set(previous);
-        result
-    })
-}
-
 pub fn default_fg() -> Option<(u8, u8, u8)> {
     default_colors().map(|c| c.fg)
 }

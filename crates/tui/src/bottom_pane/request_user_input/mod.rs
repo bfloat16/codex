@@ -176,24 +176,6 @@ pub(crate) struct RequestUserInputOverlay {
 }
 
 impl RequestUserInputOverlay {
-    #[cfg(test)]
-    pub(crate) fn new(
-        request: ToolRequestUserInputParams,
-        app_event_tx: AppEventSender,
-        has_input_focus: bool,
-        enhanced_keys_supported: bool,
-        disable_paste_burst: bool,
-    ) -> Self {
-        Self::new_with_keymap(
-            request,
-            app_event_tx,
-            has_input_focus,
-            enhanced_keys_supported,
-            disable_paste_burst,
-            RuntimeKeymap::defaults(),
-        )
-    }
-
     pub(crate) fn new_with_keymap(
         request: ToolRequestUserInputParams,
         app_event_tx: AppEventSender,

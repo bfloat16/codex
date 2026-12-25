@@ -40,7 +40,6 @@ use crate::state::TaskKind;
 use crate::state::TurnState;
 use codex_analytics::TurnProfileFact;
 use codex_analytics::TurnTokenUsageFact;
-use codex_context_fragments::RenderedFragment;
 use codex_otel::SessionTelemetry;
 use codex_otel::TURN_E2E_DURATION_METRIC;
 use codex_otel::TURN_MEMORY_METRIC;
@@ -77,7 +76,6 @@ pub(crate) type SessionTaskResult = CodexResult<Option<String>>;
 pub(crate) enum InterruptedTurnHistoryMarker {
     Disabled,
     ContextualUser,
-    Developer,
 }
 
 impl InterruptedTurnHistoryMarker {
@@ -99,13 +97,6 @@ pub(crate) fn interrupted_turn_history_marker(
         InterruptedTurnHistoryMarker::ContextualUser => Some(ContextualUserFragment::into(
             crate::context::TurnAborted::new(crate::context::TurnAborted::INTERRUPTED_GUIDANCE),
         )),
-        InterruptedTurnHistoryMarker::Developer => {
-            let marker = crate::context::TurnAborted::new(
-                crate::context::TurnAborted::INTERRUPTED_DEVELOPER_GUIDANCE,
-            );
-            let (_, content) = marker.render_fragment().into_parts();
-            Some(RenderedFragment::new("developer", content).into())
-        }
     }
 }
 
@@ -411,14 +402,6 @@ impl Session {
             _timer: timer,
         };
         turn.task = Some(running_task);
-    }
-
-    /// Returns whether an extension has marked this thread as durably asleep.
-    pub(crate) fn has_outstanding_durable_sleep(&self) -> bool {
-        self.services
-            .thread_extension_data
-            .get::<codex_extension_items::sleep::SleepItem>()
-            .is_some()
     }
 
     /// Starts a regular turn when the session is idle and pending work is waiting.

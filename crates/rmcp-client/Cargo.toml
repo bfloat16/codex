@@ -97,3 +97,71 @@ ignored-paths = ["test/oauth/tests/persistor_tests.rs", "test/oauth/tests/creden
 
 [lib]
 doctest = false
+
+[[test]]
+name = "foreign_stdio_cwd"
+path = "test/foreign_stdio_cwd.rs"
+
+[[test]]
+name = "mcp_2026_discovery"
+path = "test/mcp_2026_discovery.rs"
+
+[[test]]
+name = "mcp_2026_message_limits"
+path = "test/mcp_2026_message_limits.rs"
+
+[[test]]
+name = "mcp_2026_mrtr"
+path = "test/mcp_2026_mrtr.rs"
+
+[[test]]
+name = "mcp_2026_oauth_discovery"
+path = "test/mcp_2026_oauth_discovery.rs"
+
+[[test]]
+name = "mcp_2026_sse_discovery"
+path = "test/mcp_2026_sse_discovery.rs"
+
+[[test]]
+name = "mcp_2026_stdio"
+path = "test/mcp_2026_stdio.rs"
+
+[[test]]
+name = "mcp_2026_stdio_discovery"
+path = "test/mcp_2026_stdio_discovery.rs"
+
+[[test]]
+name = "mcp_events"
+path = "test/mcp_events.rs"
+
+[[test]]
+name = "process_group_cleanup"
+path = "test/process_group_cleanup.rs"
+
+[[test]]
+name = "resources"
+path = "test/resources.rs"
+
+[[test]]
+name = "stdio_message_limits"
+path = "test/stdio_message_limits.rs"
+
+[[test]]
+name = "streamable_http_oauth_startup"
+path = "test/streamable_http_oauth_startup.rs"
+
+[[test]]
+name = "streamable_http_oauth_store_pinning"
+path = "test/streamable_http_oauth_store_pinning.rs"
+
+[[test]]
+name = "streamable_http_recovery"
+path = "test/streamable_http_recovery.rs"
+
+[[test]]
+name = "streamable_http_remote"
+path = "test/streamable_http_remote.rs"
+
+[[test]]
+name = "streamable_http_user_agent"
+path = "test/streamable_http_user_agent.rs"

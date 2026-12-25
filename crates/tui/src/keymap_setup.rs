@@ -441,16 +441,6 @@ pub(crate) fn build_keymap_capture_view(
     )
 }
 
-#[cfg(test)]
-fn keymap_with_replacement(
-    keymap: &TuiKeymap,
-    context: &str,
-    action: &str,
-    key: &str,
-) -> Result<TuiKeymap, String> {
-    keymap_with_bindings(keymap, context, action, &[key.to_string()])
-}
-
 /// Apply a captured key to one action and return the edited root config.
 ///
 /// The current effective bindings come from `runtime_keymap`, so adding an

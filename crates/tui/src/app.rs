@@ -579,12 +579,6 @@ impl RuntimeApprovalPolicyOverride {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RuntimePolicyOverrideScope {
-    All,
-    ExplicitOnly,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimePermissionProfileTurnOverride {
     Preserve,

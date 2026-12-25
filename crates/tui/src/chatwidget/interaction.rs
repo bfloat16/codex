@@ -1,7 +1,6 @@
 //! Key routing and composer-adjacent UI interaction for `ChatWidget`.
 
 use super::*;
-use crate::bottom_pane::BottomPaneView;
 use crate::clipboard_copy::CopyFormat;
 
 impl ChatWidget {
@@ -251,34 +250,9 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(crate) fn show_bottom_pane_view(&mut self, view: Box<dyn BottomPaneView>) {
-        self.bottom_pane.show_view(view);
-        self.request_redraw();
-    }
-
-    pub(crate) fn replace_bottom_pane_view_if_present(
-        &mut self,
-        view_id: &'static str,
-        view: Box<dyn BottomPaneView>,
-    ) {
-        self.bottom_pane.replace_view_if_present(view_id, view);
-    }
-
-    pub(crate) fn selected_index_for_present_view(&self, view_id: &'static str) -> Option<usize> {
-        self.bottom_pane.selected_index_for_present_view(view_id)
-    }
-
+    #[cfg(test)]
     pub(crate) fn selected_index_for_active_view(&self, view_id: &'static str) -> Option<usize> {
         self.bottom_pane.selected_index_for_active_view(view_id)
-    }
-
-    pub(crate) fn replace_selection_view_if_present(
-        &mut self,
-        view_id: &'static str,
-        params: SelectionViewParams,
-    ) -> bool {
-        self.bottom_pane
-            .replace_selection_view_if_present(view_id, params)
     }
 
     pub(crate) fn no_modal_or_popup_active(&self) -> bool {
@@ -458,11 +432,6 @@ impl ChatWidget {
             Err(error) => self.add_error_message(format!("Copy failed: {error}")),
         }
         self.request_redraw();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn last_agent_markdown_text(&self) -> Option<&str> {
-        self.transcript.last_agent_markdown.as_deref()
     }
 
     pub(super) fn show_rename_prompt(&mut self) {

@@ -7,8 +7,6 @@ use super::spawn_windows_sandbox_session_legacy;
 use crate::ipc_framed::Message;
 use crate::ipc_framed::decode_bytes;
 use crate::ipc_framed::read_frame;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -20,9 +18,6 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::io::Seek;
 use std::io::SeekFrom;
-use std::os::windows::io::AsRawHandle;
-use std::os::windows::io::FromRawHandle;
-use std::os::windows::io::OwnedHandle;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -37,12 +32,6 @@ use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
-use windows_sys::Win32::Foundation::WAIT_FAILED;
-use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-use windows_sys::Win32::System::Threading::OpenProcess;
-use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
-use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 static TEST_HOME_COUNTER: AtomicU64 = AtomicU64::new(0);
 static LEGACY_PROCESS_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -93,66 +82,6 @@ fn sandbox_log(codex_home: &Path) -> String {
 
 fn workspace_roots_for(root: &Path) -> Vec<AbsolutePathBuf> {
     vec![AbsolutePathBuf::from_absolute_path(root).expect("absolute workspace root")]
-}
-
-fn powershell_literal(path: &Path) -> String {
-    path.to_string_lossy().replace('\'', "''")
-}
-
-fn start_powershell_child(
-    pwsh: &Path,
-    stdio_dir: &Path,
-    child_command: &str,
-    parent_tail: &str,
-) -> String {
-    let encoded = BASE64.encode(
-        child_command
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>(),
-    );
-    format!(
-        "Start-Process -WindowStyle Hidden -FilePath '{}' -ArgumentList '-NoProfile','-EncodedCommand','{encoded}' -RedirectStandardOutput '{}' -RedirectStandardError '{}'; {parent_tail}",
-        powershell_literal(pwsh),
-        powershell_literal(&stdio_dir.join("descendant.stdout")),
-        powershell_literal(&stdio_dir.join("descendant.stderr")),
-    )
-}
-
-fn wait_for_path(path: &Path, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if path.exists() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    path.exists()
-}
-
-fn open_process_for_wait(pid: u32) -> std::io::Result<OwnedHandle> {
-    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if handle == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
-}
-
-fn wait_for_process_exit(process: &OwnedHandle, timeout: Duration) -> std::io::Result<()> {
-    let timeout_ms = u32::try_from(timeout.as_millis())
-        .map_err(|_| std::io::Error::other("process wait timeout exceeds u32"))?;
-    let result = unsafe { WaitForSingleObject(process.as_raw_handle() as _, timeout_ms) };
-    match result {
-        WAIT_OBJECT_0 => Ok(()),
-        WAIT_TIMEOUT => Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "timed out waiting for process to exit",
-        )),
-        WAIT_FAILED => Err(std::io::Error::last_os_error()),
-        result => Err(std::io::Error::other(format!(
-            "unexpected process wait result: {result}"
-        ))),
-    }
 }
 
 fn wait_for_frame_count(frames_path: &Path, expected_frames: usize) -> Vec<Message> {
@@ -709,12 +638,6 @@ fn legacy_workspace_write_delete_is_limited_to_writable_roots() {
             sandbox_log(codex_home.path())
         );
     });
-}
-
-#[derive(Clone, Copy, Debug)]
-enum LegacyTtyDescendantLifecycle {
-    Terminate,
-    Preserve,
 }
 
 #[test]

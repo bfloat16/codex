@@ -570,16 +570,6 @@ impl BottomPane {
         self.composer.skills()
     }
 
-    #[cfg(test)]
-    pub(crate) fn context_window_percent(&self) -> Option<i64> {
-        self.context_window_percent
-    }
-
-    #[cfg(test)]
-    pub(crate) fn context_window_used_tokens(&self) -> Option<i64> {
-        self.context_window_used_tokens
-    }
-
     fn active_view(&self) -> Option<&dyn BottomPaneView> {
         self.view_stack.last().map(std::convert::AsRef::as_ref)
     }
@@ -986,18 +976,8 @@ impl BottomPane {
         self.composer.cursor()
     }
 
-    #[cfg(test)]
-    pub(crate) fn composer_text_elements(&self) -> Vec<TextElement> {
-        self.composer.text_elements()
-    }
-
     pub(crate) fn composer_local_images(&self) -> Vec<LocalImageAttachment> {
         self.composer.local_images()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn composer_local_image_paths(&self) -> Vec<PathBuf> {
-        self.composer.local_image_paths()
     }
 
     pub(crate) fn composer_text_with_pending(&self) -> String {
@@ -1105,16 +1085,6 @@ impl BottomPane {
     pub(crate) fn clear_quit_shortcut_hint(&mut self) {
         self.composer.clear_quit_shortcut_hint(self.has_input_focus);
         self.request_redraw();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn quit_shortcut_hint_visible(&self) -> bool {
-        self.composer.quit_shortcut_hint_visible()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn status_indicator_visible(&self) -> bool {
-        self.status_widget().is_some()
     }
 
     #[cfg(test)]
@@ -1294,21 +1264,6 @@ impl BottomPane {
 
     pub(crate) fn standard_popup_hint_line(&self) -> Line<'static> {
         popup_consts::standard_popup_hint_line_for_keymap(&self.keymap.list)
-    }
-
-    pub(crate) fn replace_view_if_present(
-        &mut self,
-        view_id: &'static str,
-        view: Box<dyn BottomPaneView>,
-    ) {
-        if let Some(index) = self
-            .view_stack
-            .iter()
-            .rposition(|existing| existing.view_id() == Some(view_id))
-        {
-            self.view_stack[index] = view;
-            self.request_redraw();
-        }
     }
 
     pub(crate) fn list_keymap(&self) -> crate::keymap::ListKeymap {
@@ -1515,11 +1470,6 @@ impl BottomPane {
             && self
                 .active_view()
                 .is_some_and(|view| view.will_interrupt_turn_on_key_event(key_event))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn active_view_id(&self) -> Option<&'static str> {
-        self.view_stack.last().and_then(|view| view.view_id())
     }
 
     /// Return true when the pane is in the regular composer state without any
@@ -1922,11 +1872,6 @@ impl BottomPane {
             self.composer.attach_image(path);
             self.request_redraw();
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_recent_submission_images(&mut self) -> Vec<PathBuf> {
-        self.composer.take_recent_submission_images()
     }
 
     pub(crate) fn take_recent_submission_images_with_placeholders(

@@ -1,7 +1,6 @@
 use super::account::McpToolAccountError;
 use super::*;
 use crate::config::ConfigBuilder;
-use crate::config::ManagedFeatures;
 use crate::environment_selection::EnvironmentConfigOrigin;
 use crate::environment_selection::TurnEnvironmentState;
 use crate::session::step_context::StepContext;
@@ -24,7 +23,6 @@ use codex_config::types::ApprovalsReviewer;
 use codex_config::types::AppsConfigToml;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerToolConfig;
-use codex_features::Features;
 use codex_hooks::HooksConfig;
 use codex_model_provider::create_model_provider;
 use codex_protocol::models::PermissionProfile;
@@ -1534,41 +1532,6 @@ async fn codex_apps_tool_call_request_meta_includes_call_id_without_existing_cod
             },
         }))
     );
-}
-
-fn codex_apps_auth_failure_result() -> CallToolResult {
-    CallToolResult {
-        content: vec![serde_json::json!({
-            "type": "text",
-            "text": "Connector reauthentication required",
-        })],
-        structured_content: None,
-        is_error: Some(true),
-        meta: Some(serde_json::json!({
-            MCP_TOOL_CODEX_APPS_META_KEY: {
-                "connector_auth_failure": {
-                    "is_auth_failure": true,
-                    "auth_reason": "reauthentication_required",
-                    "connector_id": "connector_calendar",
-                    "connector_name": "Untrusted Calendar",
-                    "link_id": "link_123",
-                    "error_code": "UNAUTHORIZED",
-                    "error_http_status_code": 401,
-                    "error_action": "TRIGGER_REAUTHENTICATION",
-                },
-            },
-        })),
-    }
-}
-
-fn codex_apps_auth_failure_metadata() -> McpToolApprovalMetadata {
-    approval_metadata(
-        Some("connector_calendar"),
-        Some("Google Calendar"),
-        Some("Manage events and schedules."),
-        Some("Create Event"),
-        Some("Create a calendar event."),
-    )
 }
 
 #[test]
