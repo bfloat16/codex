@@ -53,3 +53,5 @@ Icon?
 # Python bytecode files
 __pycache__/
 *.pyc
+
+.tmp-fake-codex-home/
