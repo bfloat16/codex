@@ -297,8 +297,8 @@ fn build_reqwest_client_with_env(
     env_source: &dyn EnvSource,
     mut builder: reqwest::ClientBuilder,
 ) -> Result<reqwest::Client, BuildCustomCaTransportError> {
+    ensure_rustls_crypto_provider();
     if let Some(bundle) = env_source.configured_ca_bundle() {
-        ensure_rustls_crypto_provider();
         info!(
             source_env = bundle.source_env,
             ca_path = %bundle.path.display(),

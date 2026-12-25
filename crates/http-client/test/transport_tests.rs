@@ -51,6 +51,7 @@ async fn connection_failures_are_classified_without_exposing_request_urls() {
 }
 
 fn test_reqwest_client() -> reqwest::Client {
+    codex_utils_rustls_provider::ensure_rustls_crypto_provider();
     reqwest::Client::builder()
         .no_proxy()
         .build()

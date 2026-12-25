@@ -2,10 +2,6 @@ mod experimental_api;
 #[cfg(test)]
 #[path = "../test/export.rs"]
 mod export;
-mod precomputed_exports;
-#[cfg(test)]
-#[path = "../test/precomputed_exports_tests.rs"]
-mod precomputed_exports_tests;
 mod protocol;
 pub mod rpc;
 #[cfg(test)]
@@ -16,13 +12,6 @@ mod schema_fixtures;
 mod schema_fixtures_tests;
 
 pub use experimental_api::*;
-pub use precomputed_exports::GenerateTsOptions;
-pub use precomputed_exports::generate_internal_json_schema;
-pub use precomputed_exports::generate_json;
-pub use precomputed_exports::generate_json_with_experimental;
-pub use precomputed_exports::generate_ts;
-pub use precomputed_exports::generate_ts_with_options;
-pub use precomputed_exports::generate_types;
 pub use protocol::common::*;
 pub use protocol::event_mapping::*;
 pub use protocol::item_builders::*;

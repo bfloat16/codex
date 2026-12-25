@@ -23,7 +23,6 @@ use crate::protocol::common::EXPERIMENTAL_SERVER_METHODS;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
-use codex_history::RolloutLine;
 use schemars::schema_for;
 use serde_json::Map;
 use serde_json::Value;
@@ -190,16 +189,6 @@ pub fn generate_ts_with_options(
 
     trim_trailing_whitespace_in_ts_files(&ts_files)?;
 
-    Ok(())
-}
-
-pub fn generate_json(out_dir: &Path) -> Result<()> {
-    generate_json_with_experimental(out_dir, /*experimental_api*/ false)
-}
-
-pub fn generate_internal_json_schema(out_dir: &Path) -> Result<()> {
-    ensure_dir(out_dir)?;
-    write_json_schema::<RolloutLine>(out_dir, "RolloutLine")?;
     Ok(())
 }
 

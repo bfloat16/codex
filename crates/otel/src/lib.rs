@@ -4,7 +4,6 @@ pub(crate) mod metrics;
 pub(crate) mod provider;
 pub(crate) mod trace_context;
 
-mod otlp;
 mod targets;
 mod tool_result;
 

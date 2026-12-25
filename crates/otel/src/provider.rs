@@ -1,5 +1,4 @@
 use crate::config::OtelExporter;
-use crate::config::OtelHttpProtocol;
 use crate::config::OtelSettings;
 use crate::config::StatsigMetricsSettings;
 use crate::metrics::MetricsClient;
@@ -14,29 +13,16 @@ use opentelemetry::trace::Span as _;
 use opentelemetry::trace::SpanBuilder;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge;
-use opentelemetry_otlp::LogExporter;
-use opentelemetry_otlp::OTEL_EXPORTER_OTLP_LOGS_TIMEOUT;
-use opentelemetry_otlp::OTEL_EXPORTER_OTLP_TRACES_TIMEOUT;
-use opentelemetry_otlp::Protocol;
-use opentelemetry_otlp::SpanExporter;
-use opentelemetry_otlp::WithExportConfig;
-use opentelemetry_otlp::WithHttpConfig;
-use opentelemetry_otlp::WithTonicConfig;
-use opentelemetry_otlp::tonic_types::metadata::MetadataMap;
-use opentelemetry_otlp::tonic_types::transport::ClientTlsConfig;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::SdkLoggerProvider;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
-use opentelemetry_sdk::runtime;
-use opentelemetry_sdk::trace::BatchSpanProcessor;
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use opentelemetry_sdk::trace::Span;
 use opentelemetry_sdk::trace::SpanData;
 use opentelemetry_sdk::trace::SpanProcessor;
 use opentelemetry_sdk::trace::Tracer;
 use opentelemetry_sdk::trace::TracerProviderBuilder;
-use opentelemetry_sdk::trace::span_processor_with_async_runtime::BatchSpanProcessor as TokioBatchSpanProcessor;
 use opentelemetry_semantic_conventions as semconv;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -435,69 +421,17 @@ fn build_logger(
     resource: &Resource,
     exporter: &OtelExporter,
 ) -> Result<SdkLoggerProvider, Box<dyn Error>> {
-    let mut builder = SdkLoggerProvider::builder().with_resource(resource.clone());
-
     match crate::config::resolve_exporter(exporter) {
-        OtelExporter::None => return Ok(builder.build()),
+        OtelExporter::None => {}
         OtelExporter::Statsig => unreachable!("statsig exporter should be resolved"),
-        OtelExporter::OtlpGrpc {
-            endpoint,
-            headers,
-            tls,
-        } => {
-            debug!("Using OTLP Grpc exporter: {endpoint}");
-
-            let header_map = crate::otlp::build_header_map(&headers);
-
-            let base_tls_config = ClientTlsConfig::new()
-                .with_enabled_roots()
-                .assume_http2(true);
-
-            let tls_config = match tls.as_ref() {
-                Some(tls) => crate::otlp::build_grpc_tls_config(&endpoint, base_tls_config, tls)?,
-                None => base_tls_config,
-            };
-
-            let exporter = LogExporter::builder()
-                .with_tonic()
-                .with_endpoint(endpoint)
-                .with_metadata(MetadataMap::from_headers(header_map))
-                .with_tls_config(tls_config)
-                .build()?;
-
-            builder = builder.with_batch_exporter(exporter);
-        }
-        OtelExporter::OtlpHttp {
-            endpoint,
-            headers,
-            protocol,
-            tls,
-        } => {
-            debug!("Using OTLP Http exporter: {endpoint}");
-
-            let protocol = match protocol {
-                OtelHttpProtocol::Binary => Protocol::HttpBinary,
-                OtelHttpProtocol::Json => Protocol::HttpJson,
-            };
-
-            let mut exporter_builder = LogExporter::builder()
-                .with_http()
-                .with_endpoint(endpoint)
-                .with_protocol(protocol)
-                .with_headers(headers);
-
-            if let Some(tls) = tls.as_ref() {
-                let client = crate::otlp::build_http_client(tls, OTEL_EXPORTER_OTLP_LOGS_TIMEOUT)?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            }
-
-            let exporter = exporter_builder.build()?;
-
-            builder = builder.with_batch_exporter(exporter);
+        OtelExporter::OtlpGrpc { endpoint, .. } | OtelExporter::OtlpHttp { endpoint, .. } => {
+            debug!("Remote OTLP log export is disabled; ignoring endpoint {endpoint}");
         }
     }
 
-    Ok(builder.build())
+    Ok(SdkLoggerProvider::builder()
+        .with_resource(resource.clone())
+        .build())
 }
 
 fn build_tracer_provider(
@@ -505,95 +439,15 @@ fn build_tracer_provider(
     exporter: &OtelExporter,
     span_attributes: BTreeMap<String, String>,
 ) -> Result<SdkTracerProvider, Box<dyn Error>> {
-    let span_exporter = match crate::config::resolve_exporter(exporter) {
-        OtelExporter::None => return Ok(tracer_provider_builder(resource, span_attributes).build()),
+    match crate::config::resolve_exporter(exporter) {
+        OtelExporter::None => {}
         OtelExporter::Statsig => unreachable!("statsig exporter should be resolved"),
-        OtelExporter::OtlpGrpc {
-            endpoint,
-            headers,
-            tls,
-        } => {
-            debug!("Using OTLP Grpc exporter for traces: {endpoint}");
-
-            let header_map = crate::otlp::build_header_map(&headers);
-
-            let base_tls_config = ClientTlsConfig::new()
-                .with_enabled_roots()
-                .assume_http2(true);
-
-            let tls_config = match tls.as_ref() {
-                Some(tls) => crate::otlp::build_grpc_tls_config(&endpoint, base_tls_config, tls)?,
-                None => base_tls_config,
-            };
-
-            SpanExporter::builder()
-                .with_tonic()
-                .with_endpoint(endpoint)
-                .with_metadata(MetadataMap::from_headers(header_map))
-                .with_tls_config(tls_config)
-                .build()?
+        OtelExporter::OtlpGrpc { endpoint, .. } | OtelExporter::OtlpHttp { endpoint, .. } => {
+            debug!("Remote OTLP trace export is disabled; ignoring endpoint {endpoint}");
         }
-        OtelExporter::OtlpHttp {
-            endpoint,
-            headers,
-            protocol,
-            tls,
-        } => {
-            debug!("Using OTLP Http exporter for traces: {endpoint}");
+    }
 
-            if crate::otlp::current_tokio_runtime_is_multi_thread() {
-                let protocol = match protocol {
-                    OtelHttpProtocol::Binary => Protocol::HttpBinary,
-                    OtelHttpProtocol::Json => Protocol::HttpJson,
-                };
-
-                let mut exporter_builder = SpanExporter::builder()
-                    .with_http()
-                    .with_endpoint(endpoint)
-                    .with_protocol(protocol)
-                    .with_headers(headers);
-
-                let client = crate::otlp::build_async_http_client(
-                    tls.as_ref(),
-                    OTEL_EXPORTER_OTLP_TRACES_TIMEOUT,
-                )?;
-                exporter_builder = exporter_builder.with_http_client(client);
-
-                let processor =
-                    TokioBatchSpanProcessor::builder(exporter_builder.build()?, runtime::Tokio)
-                        .build();
-
-                return Ok(tracer_provider_builder(resource, span_attributes)
-                    .with_span_processor(processor)
-                    .build());
-            }
-
-            let protocol = match protocol {
-                OtelHttpProtocol::Binary => Protocol::HttpBinary,
-                OtelHttpProtocol::Json => Protocol::HttpJson,
-            };
-
-            let mut exporter_builder = SpanExporter::builder()
-                .with_http()
-                .with_endpoint(endpoint)
-                .with_protocol(protocol)
-                .with_headers(headers);
-
-            if let Some(tls) = tls.as_ref() {
-                let client =
-                    crate::otlp::build_http_client(tls, OTEL_EXPORTER_OTLP_TRACES_TIMEOUT)?;
-                exporter_builder = exporter_builder.with_http_client(client);
-            }
-
-            exporter_builder.build()?
-        }
-    };
-
-    let processor = BatchSpanProcessor::builder(span_exporter).build();
-
-    Ok(tracer_provider_builder(resource, span_attributes)
-        .with_span_processor(processor)
-        .build())
+    Ok(tracer_provider_builder(resource, span_attributes).build())
 }
 
 #[cfg(test)]

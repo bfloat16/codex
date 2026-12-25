@@ -1,4 +1,3 @@
-use starlark::Error as StarlarkError;
 use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -46,11 +45,21 @@ pub enum Error {
         example: String,
         location: Option<ErrorLocation>,
     },
-    #[error("starlark error: {0}")]
-    Starlark(StarlarkError),
+    #[error("parse error: {message}")]
+    Parse {
+        message: String,
+        location: Option<ErrorLocation>,
+    },
 }
 
 impl Error {
+    pub fn parse(message: impl Into<String>, location: Option<ErrorLocation>) -> Self {
+        Self::Parse {
+            message: message.into(),
+            location,
+        }
+    }
+
     pub fn with_location(self, location: ErrorLocation) -> Self {
         match self {
             Error::ExampleDidNotMatch {
@@ -71,6 +80,13 @@ impl Error {
                 example,
                 location: Some(location),
             },
+            Error::Parse {
+                message,
+                location: None,
+            } => Error::Parse {
+                message,
+                location: Some(location),
+            },
             other => other,
         }
     }
@@ -78,23 +94,8 @@ impl Error {
     pub fn location(&self) -> Option<ErrorLocation> {
         match self {
             Error::ExampleDidNotMatch { location, .. }
-            | Error::ExampleDidMatch { location, .. } => location.clone(),
-            Error::Starlark(err) => err.span().map(|span| {
-                let resolved = span.resolve_span();
-                ErrorLocation {
-                    path: span.filename().to_string(),
-                    range: TextRange {
-                        start: TextPosition {
-                            line: resolved.begin.line + 1,
-                            column: resolved.begin.column + 1,
-                        },
-                        end: TextPosition {
-                            line: resolved.end.line + 1,
-                            column: resolved.end.column + 1,
-                        },
-                    },
-                }
-            }),
+            | Error::ExampleDidMatch { location, .. }
+            | Error::Parse { location, .. } => location.clone(),
             _ => None,
         }
     }

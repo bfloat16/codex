@@ -6,6 +6,7 @@ mod executable_name;
 pub(crate) mod parser;
 pub(crate) mod policy;
 pub mod rule;
+mod rules_syntax;
 mod sandbox_migration;
 
 pub use amend::AmendError;

@@ -325,7 +325,6 @@ once_cell = "1.20.2"
 openssl-sys = "*"
 opentelemetry = "0.31.0"
 opentelemetry-appender-tracing = "0.31.0"
-opentelemetry-otlp = "0.31.0"
 opentelemetry-semantic-conventions = "0.31.0"
 opentelemetry_sdk = "0.31.0"
 os_info = "3.12.0"
@@ -349,7 +348,12 @@ rcgen = { version = "0.14.7", default-features = false, features = [
 ] }
 regex = "1.12.3"
 regex-lite = "0.1.8"
-reqwest = { version = "0.12", features = ["cookies"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "charset",
+    "cookies",
+    "http2",
+    "macos-system-configuration",
+] }
 rmcp = { version = "=3.2.0", default-features = false }
 rustix = { version = "1.1.4", features = ["net"] }
 rustls = { version = "0.23", default-features = false, features = [
@@ -388,12 +392,10 @@ sqlx = { version = "0.9.0", default-features = false, features = [
     "macros",
     "migrate",
     "runtime-tokio",
-    "tls-rustls",
     "sqlite-bundled",
     "time",
     "uuid",
 ] }
-starlark = { version = "0.14.2", default-features = false }
 strum = "0.27.2"
 strum_macros = "0.28.0"
 supports-color = "3.0.2"
@@ -408,7 +410,11 @@ tikv-jemallocator = "=0.7.0"
 time = "0.3.47"
 tiny_http = "0.12"
 tokio = "1"
-tokio-rustls = "0.26.4"
+tokio-rustls = { version = "0.26.4", default-features = false, features = [
+    "aws_lc_rs",
+    "logging",
+    "tls12",
+] }
 tokio-stream = "0.1.18"
 tokio-test = "0.4"
 tokio-tungstenite = { version = "0.28.0", features = [
@@ -511,9 +517,9 @@ strip = "symbols"
 incremental = false
 debug = 0
 strip = "symbols"
-
-# Balance parallel release code generation against binary size.
-codegen-units = 4
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
 
 [profile.bench]
 incremental = false

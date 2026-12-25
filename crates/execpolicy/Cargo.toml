@@ -3,7 +3,7 @@ name = "codex-execpolicy"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Codex exec policy: prefix-based Starlark rules for command decisions."
+description = "Codex exec policy: lightweight prefix-based rules for command decisions."
 
 [lib]
 name = "codex_execpolicy"
@@ -25,7 +25,6 @@ multimap = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 shlex = { workspace = true }
-starlark = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt"] }
