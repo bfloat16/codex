@@ -128,7 +128,6 @@ async fn extract_metadata_from_rollout_uses_session_meta() {
         cli_version: "0.0.0".to_string(),
         source: SessionSource::default(),
         thread_source: None,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
         model_provider: Some("openai".to_string()),
@@ -139,7 +138,6 @@ async fn extract_metadata_from_rollout_uses_session_meta() {
         history_mode: ThreadHistoryMode::Paginated,
         history_base: None,
         subagent_history_start_ordinal: None,
-        multi_agent_version: None,
         context_window: None,
     };
     let session_meta_line = SessionMetaLine {
@@ -227,7 +225,6 @@ async fn extract_metadata_from_rollout_returns_latest_memory_mode() {
         cli_version: "0.0.0".to_string(),
         source: SessionSource::default(),
         thread_source: None,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
         model_provider: Some("openai".to_string()),
@@ -238,12 +235,10 @@ async fn extract_metadata_from_rollout_returns_latest_memory_mode() {
         history_mode: Default::default(),
         history_base: None,
         subagent_history_start_ordinal: None,
-        multi_agent_version: None,
         context_window: None,
     };
     let polluted_meta = SessionMeta {
         memory_mode: Some("polluted".to_string()),
-        multi_agent_version: None,
         ..session_meta.clone()
     };
     let lines = vec![
@@ -572,7 +567,6 @@ fn write_rollout_in_sessions_with_cwd(
         cli_version: "0.0.0".to_string(),
         source: SessionSource::default(),
         thread_source: None,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
         model_provider: Some("test-provider".to_string()),
@@ -583,7 +577,6 @@ fn write_rollout_in_sessions_with_cwd(
         history_mode,
         history_base: None,
         subagent_history_start_ordinal: None,
-        multi_agent_version: None,
         context_window: None,
     };
     let session_meta_line = SessionMetaLine {

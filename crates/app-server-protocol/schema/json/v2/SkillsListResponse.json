@@ -132,7 +132,7 @@
           "$ref": "#/definitions/AbsolutePathBuf"
         },
         "pluginId": {
-          "description": "Owning plugin ID, matching `PluginSummary.id`, when known.",
+          "description": "Owning plugin ID, when known.",
           "type": [
             "string",
             "null"

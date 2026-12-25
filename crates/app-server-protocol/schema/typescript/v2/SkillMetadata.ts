@@ -12,6 +12,6 @@ export type SkillMetadata = { name: string, description: string,
  */
 shortDescription?: string, interface?: SkillInterface, dependencies?: SkillDependencies, path: AbsolutePathBuf, scope: SkillScope, enabled: boolean,
 /**
- * Owning plugin ID, matching `PluginSummary.id`, when known.
+ * Owning plugin ID, when known.
  */
 pluginId: string | null, };

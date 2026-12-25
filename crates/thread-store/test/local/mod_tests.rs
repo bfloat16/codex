@@ -269,7 +269,6 @@ async fn live_thread_does_not_derive_metadata_from_inherited_items() {
             comp_hash: None,
             personality: None,
             collaboration_mode: None,
-            realtime_active: None,
             cyber_access_program: None,
             effort: None,
             summary: ReasoningSummary::Auto,

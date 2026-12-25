@@ -1682,7 +1682,6 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
                 comp_hash: None,
                 personality: None,
                 collaboration_mode: None,
-                realtime_active: None,
                 cyber_access_program: None,
                 effort: None,
                 summary: ReasoningSummary::Auto,

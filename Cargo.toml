@@ -16,7 +16,6 @@ members = [
     "crates/app-server-protocol-noop-macros",
     "crates/apply-patch",
     "crates/arg0",
-    "crates/feedback",
     "crates/features",
     "crates/install-context",
     "crates/codex-backend-openapi-models",
@@ -30,7 +29,6 @@ members = [
     "crates/shell-escalation",
     "crates/skills",
     "crates/core",
-    "crates/core-api",
     "crates/diagnostics",
     "crates/guardian-context",
     "crates/hooks",
@@ -52,7 +50,6 @@ members = [
     "crates/ext/image-generation",
     "crates/ext/items",
     "crates/ext/memories",
-    "crates/ext/mcp",
     "crates/ext/queue",
     "crates/ext/skills",
     "crates/ext/web-search",
@@ -79,7 +76,6 @@ members = [
     "crates/response-debug-context",
     "crates/sandboxing",
     "crates/otel",
-    "crates/otel-trace-websocket",
     "crates/tui",
     "crates/tools",
     "crates/websocket-client",
@@ -96,7 +92,6 @@ members = [
     "crates/utils/json-to-toml",
     "crates/utils/home-dir",
     "crates/utils/pty",
-    "crates/utils/readiness",
     "crates/utils/redacted-string",
     "crates/utils/rustls-provider",
     "crates/utils/string",
@@ -159,7 +154,6 @@ codex-config = { path = "crates/config" }
 codex-agent-extension = { path = "crates/ext/agent" }
 codex-context-fragments = { path = "crates/context-fragments" }
 codex-core = { path = "crates/core" }
-codex-core-api = { path = "crates/core-api" }
 codex-diagnostics = { path = "crates/diagnostics" }
 codex-exec = { path = "crates/exec" }
 codex-file-system = { path = "crates/file-system" }
@@ -176,7 +170,6 @@ codex-history-notes-extension = { path = "crates/ext/history-notes" }
 codex-image-generation-extension = { path = "crates/ext/image-generation" }
 codex-experimental-api-macros = { path = "crates/codex-experimental-api-macros" }
 codex-features = { path = "crates/features" }
-codex-feedback = { path = "crates/feedback" }
 codex-install-context = { path = "crates/install-context" }
 codex-file-search = { path = "crates/file-search" }
 codex-file-checkpoint = { path = "crates/file-checkpoint" }
@@ -194,14 +187,12 @@ codex-web-search-extension = { path = "crates/ext/web-search" }
 codex-memories-read = { path = "crates/memories/read" }
 codex-memories-write = { path = "crates/memories/write" }
 codex-mcp = { path = "crates/codex-mcp" }
-codex-mcp-extension = { path = "crates/ext/mcp" }
 codex-mcp-server = { path = "crates/mcp-server" }
 codex-model-provider-info = { path = "crates/model-provider-info" }
 codex-models-manager = { path = "crates/models-manager" }
 codex-mxc-sandbox = { path = "crates/mxc-sandbox" }
 codex-network-proxy = { path = "crates/network-proxy" }
 codex-otel = { path = "crates/otel" }
-codex-otel-trace-websocket = { path = "crates/otel-trace-websocket" }
 codex-model-provider = { path = "crates/model-provider" }
 codex-process-hardening = { path = "crates/process-hardening" }
 codex-protocol = { path = "crates/protocol" }
@@ -296,7 +287,6 @@ dotenvy = "0.15.7"
 dunce = "1.0.4"
 encoding_rs = "0.8.35"
 eventsource-stream = "0.2.3"
-flate2 = "1.1.8"
 futures = { version = "0.3", default-features = false }
 gethostname = "1.1.0"
 gix = { version = "0.81.0", default-features = false, features = ["sha1"] }
@@ -305,7 +295,6 @@ glob = "0.3"
 globset = "0.4"
 hmac = "0.12.1"
 http = "1.3.1"
-httpdate = "1.0.3"
 iana-time-zone = "0.1.64"
 icu_decimal = "2.1"
 icu_locale_core = "2.1"
@@ -364,7 +353,6 @@ regex = "1.12.3"
 regex-lite = "0.1.8"
 reqwest = { version = "0.12", features = ["cookies"] }
 rmcp = { version = "=3.2.0", default-features = false }
-runfiles = { git = "https://github.com/dzbarsky/rules_rust", rev = "b56cbaa8465e74127f1ea216f813cd377295ad81" }
 rustix = { version = "1.1.4", features = ["net"] }
 rustls = { version = "0.23", default-features = false, features = [
     "aws_lc_rs",
@@ -375,7 +363,6 @@ rustls-pki-types = "1.14.0"
 schemars = "0.8.22"
 seccompiler = "0.5.0"
 semver = "1.0"
-sentry = "0.46.0"
 serde = { version = "1", features = ["rc"] }
 serde_ignored = "0.1.14"
 serde_json = "1"
@@ -438,11 +425,6 @@ tracing-appender = "0.2.3"
 tracing-opentelemetry = "0.32.0"
 tracing-subscriber = "0.3.22"
 tracing-test = "0.2.5"
-tonic = { version = "0.14.3", default-features = false, features = [
-    "channel",
-    "codegen",
-] }
-tonic-prost = "0.14.3"
 tree-sitter = "0.25.10"
 tree-sitter-bash = "0.25"
 tree-sitter-powershell = "=0.26.4"

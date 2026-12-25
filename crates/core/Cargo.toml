@@ -34,7 +34,6 @@ codex-exec-server = { workspace = true }
 codex-extension-api = { workspace = true }
 codex-extension-items = { workspace = true }
 codex-features = { workspace = true }
-codex-feedback = { workspace = true }
 codex-file-checkpoint = { workspace = true }
 codex-file-system = { workspace = true }
 codex-login = { workspace = true }
@@ -142,7 +141,6 @@ codex-home = { workspace = true }
 codex-otel = { workspace = true }
 codex-test-binary-support = { workspace = true }
 codex-utils-cargo-bin = { workspace = true }
-codex-utils-redacted-string = { workspace = true }
 codex-web-search-extension = { workspace = true }
 core_test_support = { workspace = true }
 ctor = { workspace = true }
@@ -167,4 +165,3 @@ zstd = { workspace = true }
 
 [package.metadata.cargo-shear]
 ignored = ["openssl-sys"]
-ignored-paths = ["tests/remote_env_windows/*.rs"]

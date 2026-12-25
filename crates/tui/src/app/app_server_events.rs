@@ -191,10 +191,6 @@ impl App {
                 );
                 return;
             }
-            ServerNotification::ExternalAgentConfigImportCompleted(_)
-            | ServerNotification::AppListUpdated(_) => {
-                return;
-            }
             _ => {}
         }
 
@@ -392,8 +388,6 @@ impl App {
             ServerRequest::DynamicToolCall { .. }
                 | ServerRequest::AttestationGenerate { .. }
                 | ServerRequest::CurrentTimeRead { .. }
-                | ServerRequest::ApplyPatchApproval { .. }
-                | ServerRequest::ExecCommandApproval { .. }
         );
         if self
             .pending_app_server_requests

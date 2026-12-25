@@ -58,14 +58,12 @@ async fn bootstrap_reuses_prefetched_account_without_another_account_read() -> R
             bootstrap.account_email.as_deref(),
             bootstrap.auth_mode,
             bootstrap.plan_type,
-            bootstrap.feedback_audience,
             bootstrap.has_chatgpt_account,
         ),
         (
             Some("teammate@openai.com"),
             Some(TelemetryAuthMode::Chatgpt),
             Some(codex_protocol::account::PlanType::Plus),
-            FeedbackAudience::OpenAiEmployee,
             true,
         )
     );

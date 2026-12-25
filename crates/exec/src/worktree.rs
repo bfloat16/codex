@@ -32,7 +32,6 @@ pub(super) async fn fork_source(
         },
         strict_config,
         cloud_config_bundle,
-        feedback: CodexFeedback::new(),
         log_db: None,
         state_db: state_db.clone(),
         environment_manager: std::sync::Arc::new(environment_manager),

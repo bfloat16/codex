@@ -40,8 +40,7 @@ impl App {
         if let Some(mut previous) = previous {
             while let Ok(event) = previous.try_recv() {
                 match event {
-                    ThreadBufferedEvent::HistoryEntryResponse(_)
-                    | ThreadBufferedEvent::FeedbackSubmission(_) => {
+                    ThreadBufferedEvent::HistoryEntryResponse(_) => {
                         let _ = channel.sender.try_send(event);
                     }
                     ThreadBufferedEvent::Notification(_) | ThreadBufferedEvent::Request(_) => {}

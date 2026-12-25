@@ -3967,7 +3967,6 @@ async fn thread_resume_prefers_persisted_git_metadata_for_local_threads() -> Res
         cli_version: "0.0.0".to_string(),
         source: RolloutSessionSource::Cli,
         thread_source: None,
-        agent_path: None,
         agent_nickname: None,
         agent_role: None,
         model_provider: Some("mock_provider".to_string()),

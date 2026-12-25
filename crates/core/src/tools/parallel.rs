@@ -283,7 +283,7 @@ impl ToolCallRuntime {
         let dispatch_call = call.clone();
 
         let dispatch_span = trace_span!(
-            "dispatch_tool_call_with_code_mode_result",
+            "dispatch_tool_call",
             otel.name = %call.tool_name,
             tool_name = %call.tool_name,
             call_id = call.call_id.as_str(),

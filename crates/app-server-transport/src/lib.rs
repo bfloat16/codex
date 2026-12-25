@@ -1,9 +1,3 @@
-#[cfg(any(windows, test))]
-mod daemon_shutdown;
-#[cfg(windows)]
-pub use daemon_shutdown::DAEMON_SHUTDOWN_FILE_ENV;
-#[cfg(windows)]
-pub use daemon_shutdown::daemon_shutdown_signal;
 /// Only managed app-server launches accept the local socket shutdown request.
 pub const DAEMON_SHUTDOWN_SOCKET_ENV: &str = "CODEX_DAEMON_SHUTDOWN_SOCKET";
 mod outgoing_message;

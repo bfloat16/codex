@@ -73,7 +73,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::sync::oneshot;
-use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use codex_rollout::state_db::StateDbHandle;
@@ -613,10 +612,6 @@ impl CodexThread {
 
     pub async fn background_foreground_terminals(&self) -> usize {
         self.session.background_foreground_terminals().await
-    }
-
-    pub(crate) fn subscribe_status(&self) -> watch::Receiver<AgentStatus> {
-        self.io.agent_status.clone()
     }
 
     /// Returns the complete token usage snapshot currently cached for this thread.

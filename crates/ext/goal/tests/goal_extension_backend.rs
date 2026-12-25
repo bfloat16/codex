@@ -1610,7 +1610,6 @@ impl GoalExtensionHarness {
         let session_source = SubAgentSource::ThreadSpawn {
             parent_thread_id: ThreadId::from_string(self.thread_store.level_id())?,
             depth: 1,
-            agent_path: None,
             agent_nickname: None,
             agent_role: None,
         };

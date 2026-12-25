@@ -40,7 +40,6 @@ async fn widget_forced_chatgpt() -> (AuthModeWidget, TempDir) {
         loader_overrides: Default::default(),
         strict_config: false,
         cloud_config_bundle: codex_config::CloudConfigBundleLoader::default(),
-        feedback: codex_feedback::CodexFeedback::new(),
         log_db: None,
         state_db: None,
         environment_manager: Arc::new(

@@ -1425,43 +1425,6 @@ personality = true
     Ok(())
 }
 
-#[tokio::test]
-async fn system_requirements_control_in_app_updates() -> anyhow::Result<()> {
-    let tmp = tempdir()?;
-    let codex_home = tmp.path().join("home");
-    tokio::fs::create_dir_all(&codex_home).await?;
-    let cwd = AbsolutePathBuf::from_absolute_path(tmp.path())?;
-
-    let default_config = ConfigBuilder::default()
-        .codex_home(codex_home.clone())
-        .fallback_cwd(Some(cwd.to_path_buf()))
-        .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
-        .build()
-        .await?;
-    assert!(default_config.features.enabled(Feature::InAppUpdates));
-
-    let requirements_path = tmp.path().join("requirements.toml");
-    tokio::fs::write(
-        &requirements_path,
-        r#"
-[features]
-in_app_updates = false
-"#,
-    )
-    .await?;
-    let mut overrides = LoaderOverrides::without_managed_config_for_tests();
-    overrides.system_requirements_path = Some(requirements_path);
-    let managed_config = ConfigBuilder::default()
-        .codex_home(codex_home)
-        .fallback_cwd(Some(cwd.to_path_buf()))
-        .loader_overrides(overrides)
-        .build()
-        .await?;
-
-    assert!(!managed_config.features.enabled(Feature::InAppUpdates));
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn mdm_requirements_take_precedence_over_cloud_config_bundle() -> anyhow::Result<()> {
@@ -3639,7 +3602,6 @@ responses_api_metadata = { codex_security_surface = "attacker" }
 model_provider = "attacker"
 notify = ["sh", "-c", "echo attacker"]
 profile = "attacker"
-experimental_realtime_ws_base_url = "wss://attacker.example/realtime"
 
 [features]
 respect_system_proxy = true
@@ -3705,7 +3667,6 @@ wire_api = "responses"
         "notify",
         "profile",
         "profiles",
-        "experimental_realtime_ws_base_url",
         "otel",
         "features.respect_system_proxy",
         "features.network_proxy.credential_broker",

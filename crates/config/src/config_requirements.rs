@@ -37,7 +37,6 @@ use crate::mcp_requirements::validate_mcp_server_requirement;
 use crate::mcp_types::AppToolApproval;
 use crate::permissions_toml::PermissionProfileToml;
 use crate::types::AuthCredentialsStoreMode;
-use crate::types::FeedbackConfigToml;
 use crate::types::WindowsSandboxModeToml;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +167,6 @@ pub struct ConfigRequirements {
     pub log_dir: Option<Sourced<AbsolutePathBuf>>,
     pub model_catalog_json: Option<Sourced<AbsolutePathBuf>>,
     pub allow_login_shell: Option<Sourced<bool>>,
-    pub feedback: Option<Sourced<FeedbackConfigToml>>,
     pub approval_policy: ConstrainedWithSource<AskForApproval>,
     pub approvals_reviewer: ConstrainedWithSource<ApprovalsReviewer>,
     pub auto_review_required_models: Option<Sourced<BTreeSet<String>>>,
@@ -178,7 +176,6 @@ pub struct ConfigRequirements {
     pub web_search_mode: ConstrainedWithSource<WebSearchMode>,
     pub allow_managed_hooks_only: Option<Sourced<bool>>,
     pub allow_appshots: Option<Sourced<bool>>,
-    pub allow_remote_control: Option<Sourced<bool>>,
     pub computer_use: Option<Sourced<ComputerUseRequirementsToml>>,
     pub feature_requirements: Option<Sourced<FeatureRequirementsToml>>,
     pub managed_hooks: Option<ConstrainedWithSource<ManagedHooksRequirementsToml>>,
@@ -209,7 +206,6 @@ impl Default for ConfigRequirements {
             log_dir: None,
             model_catalog_json: None,
             allow_login_shell: None,
-            feedback: None,
             approval_policy: ConstrainedWithSource::new(
                 Constrained::allow_any_from_default(),
                 /*source*/ None,
@@ -234,7 +230,6 @@ impl Default for ConfigRequirements {
             ),
             allow_managed_hooks_only: None,
             allow_appshots: None,
-            allow_remote_control: None,
             computer_use: None,
             feature_requirements: None,
             managed_hooks: None,
@@ -988,7 +983,6 @@ pub struct ConfigRequirementsToml {
     pub log_dir: Option<AbsolutePathBuf>,
     pub model_catalog_json: Option<AbsolutePathBuf>,
     pub allow_login_shell: Option<bool>,
-    pub feedback: Option<FeedbackConfigToml>,
     pub allowed_approval_policies: Option<Vec<AskForApproval>>,
     pub allowed_approvals_reviewers: Option<Vec<ApprovalsReviewer>>,
     pub allowed_sandbox_modes: Option<Vec<SandboxModeRequirement>>,
@@ -999,7 +993,6 @@ pub struct ConfigRequirementsToml {
     pub allow_managed_hooks_only: Option<bool>,
     pub allow_browser_and_computer_use: Option<bool>,
     pub allow_appshots: Option<bool>,
-    pub allow_remote_control: Option<bool>,
     pub computer_use: Option<ComputerUseRequirementsToml>,
     pub browser_use: Option<BrowserUseRequirementsToml>,
     pub in_app_browser: Option<InAppBrowserRequirementsToml>,
@@ -1093,7 +1086,6 @@ pub struct ConfigRequirementsWithSources {
     pub log_dir: Option<Sourced<AbsolutePathBuf>>,
     pub model_catalog_json: Option<Sourced<AbsolutePathBuf>>,
     pub allow_login_shell: Option<Sourced<bool>>,
-    pub feedback: Option<Sourced<FeedbackConfigToml>>,
     pub allowed_approval_policies: Option<Sourced<Vec<AskForApproval>>>,
     pub allowed_approvals_reviewers: Option<Sourced<Vec<ApprovalsReviewer>>>,
     pub allowed_sandbox_modes: Option<Sourced<Vec<SandboxModeRequirement>>>,
@@ -1103,7 +1095,6 @@ pub struct ConfigRequirementsWithSources {
     pub allow_managed_hooks_only: Option<Sourced<bool>>,
     pub allow_browser_and_computer_use: Option<Sourced<bool>>,
     pub allow_appshots: Option<Sourced<bool>>,
-    pub allow_remote_control: Option<Sourced<bool>>,
     pub computer_use: Option<Sourced<ComputerUseRequirementsToml>>,
     pub browser_use: Option<Sourced<BrowserUseRequirementsToml>>,
     pub in_app_browser: Option<Sourced<InAppBrowserRequirementsToml>>,
@@ -1152,7 +1143,6 @@ impl ConfigRequirementsWithSources {
             log_dir: _,
             model_catalog_json: _,
             allow_login_shell: _,
-            feedback: _,
             allowed_approval_policies: _,
             allowed_approvals_reviewers: _,
             allowed_sandbox_modes: _,
@@ -1163,7 +1153,6 @@ impl ConfigRequirementsWithSources {
             allow_managed_hooks_only: _,
             allow_browser_and_computer_use: _,
             allow_appshots: _,
-            allow_remote_control: _,
             computer_use: _,
             browser_use: _,
             in_app_browser: _,
@@ -1206,7 +1195,6 @@ impl ConfigRequirementsWithSources {
                 log_dir,
                 model_catalog_json,
                 allow_login_shell,
-                feedback,
                 allowed_approval_policies,
                 allowed_approvals_reviewers,
                 allowed_sandbox_modes,
@@ -1216,7 +1204,6 @@ impl ConfigRequirementsWithSources {
                 allow_managed_hooks_only,
                 allow_browser_and_computer_use,
                 allow_appshots,
-                allow_remote_control,
                 computer_use,
                 browser_use,
                 in_app_browser,
@@ -1288,7 +1275,6 @@ impl ConfigRequirementsWithSources {
             log_dir,
             model_catalog_json,
             allow_login_shell,
-            feedback,
             allowed_approval_policies,
             allowed_approvals_reviewers,
             allowed_sandbox_modes,
@@ -1298,7 +1284,6 @@ impl ConfigRequirementsWithSources {
             allow_managed_hooks_only,
             allow_browser_and_computer_use,
             allow_appshots,
-            allow_remote_control,
             computer_use,
             browser_use,
             in_app_browser,
@@ -1328,7 +1313,6 @@ impl ConfigRequirementsWithSources {
             log_dir: log_dir.map(|sourced| sourced.value),
             model_catalog_json: model_catalog_json.map(|sourced| sourced.value),
             allow_login_shell: allow_login_shell.map(|sourced| sourced.value),
-            feedback: feedback.map(|sourced| sourced.value),
             allowed_approval_policies: allowed_approval_policies.map(|sourced| sourced.value),
             allowed_approvals_reviewers: allowed_approvals_reviewers.map(|sourced| sourced.value),
             allowed_sandbox_modes: allowed_sandbox_modes.map(|sourced| sourced.value),
@@ -1340,7 +1324,6 @@ impl ConfigRequirementsWithSources {
             allow_browser_and_computer_use: allow_browser_and_computer_use
                 .map(|sourced| sourced.value),
             allow_appshots: allow_appshots.map(|sourced| sourced.value),
-            allow_remote_control: allow_remote_control.map(|sourced| sourced.value),
             computer_use: computer_use.map(|sourced| sourced.value),
             browser_use: browser_use.map(|sourced| sourced.value),
             in_app_browser: in_app_browser.map(|sourced| sourced.value),
@@ -1437,10 +1420,6 @@ impl ConfigRequirementsToml {
             && self.log_dir.is_none()
             && self.model_catalog_json.is_none()
             && self.allow_login_shell.is_none()
-            && self
-                .feedback
-                .as_ref()
-                .is_none_or(|feedback| feedback == &FeedbackConfigToml::default())
             && self.allowed_approval_policies.is_none()
             && self.allowed_approvals_reviewers.is_none()
             && self.allowed_sandbox_modes.is_none()
@@ -1451,7 +1430,6 @@ impl ConfigRequirementsToml {
             && self.allow_managed_hooks_only.is_none()
             && self.allow_browser_and_computer_use.is_none()
             && self.allow_appshots.is_none()
-            && self.allow_remote_control.is_none()
             && self
                 .computer_use
                 .as_ref()
@@ -1542,9 +1520,6 @@ impl ConfigRequirementsToml {
             config.features.get_or_insert_default().guardianv2 = Some(FeatureToml::Enabled(false));
         }
 
-        if let Some(enabled) = self.feedback.as_ref().and_then(|feedback| feedback.enabled) {
-            config.feedback.get_or_insert_default().enabled = Some(enabled);
-        }
         if let Some(sandbox_private_desktop) = self
             .windows
             .as_ref()
@@ -1559,7 +1534,7 @@ impl ConfigRequirementsToml {
 
     /// Returns the exact managed field affected by editing `segments`.
     pub fn exact_requirement_for_config_path(&self, segments: &[String]) -> Option<&'static str> {
-        let managed_fields: [(bool, &[&str], &'static str); 8] = [
+        let managed_fields: [(bool, &[&str], &'static str); 7] = [
             (self.sqlite_home.is_some(), &["sqlite_home"], "sqlite_home"),
             (self.log_dir.is_some(), &["log_dir"], "log_dir"),
             (
@@ -1571,14 +1546,6 @@ impl ConfigRequirementsToml {
                 self.allow_login_shell.is_some(),
                 &["allow_login_shell"],
                 "allow_login_shell",
-            ),
-            (
-                self.feedback
-                    .as_ref()
-                    .and_then(|feedback| feedback.enabled)
-                    .is_some(),
-                &["feedback", "enabled"],
-                "feedback.enabled",
             ),
             (
                 self.windows
@@ -1651,7 +1618,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             log_dir,
             model_catalog_json,
             allow_login_shell,
-            feedback,
             allowed_approval_policies,
             allowed_approvals_reviewers,
             allowed_sandbox_modes,
@@ -1661,7 +1627,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             allow_managed_hooks_only,
             allow_browser_and_computer_use: _,
             allow_appshots,
-            allow_remote_control,
             computer_use,
             browser_use: _,
             in_app_browser: _,
@@ -2014,7 +1979,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             log_dir,
             model_catalog_json,
             allow_login_shell,
-            feedback,
             approval_policy,
             approvals_reviewer,
             auto_review_required_models,
@@ -2024,7 +1988,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             web_search_mode,
             allow_managed_hooks_only,
             allow_appshots,
-            allow_remote_control,
             computer_use,
             feature_requirements,
             managed_hooks,

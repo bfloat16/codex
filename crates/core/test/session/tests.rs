@@ -3104,7 +3104,6 @@ async fn start_new_context_window_persists_checkpoint_state() {
         | RolloutItem::RetainedContext(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)
-        | RolloutItem::RealtimeItem(_)
         | RolloutItem::EventMsg(_) => None,
     });
     assert_eq!(
@@ -3192,7 +3191,6 @@ async fn record_initial_history_assigns_and_persists_id_for_forked_response_item
         | RolloutItem::RetainedContext(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)
-        | RolloutItem::RealtimeItem(_)
         | RolloutItem::EventMsg(_) => None,
     });
     let persisted_item = persisted_item.expect("forked response item should be persisted");
@@ -3365,7 +3363,6 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
         comp_hash: None,
         personality: turn_context.personality(),
         collaboration_mode: Some(turn_context.collaboration_mode()),
-        realtime_active: Some(turn_context.realtime_active),
         cyber_access_program: None,
         effort: turn_context.reasoning_effort().cloned(),
         summary: codex_protocol::config_types::ReasoningSummary::Auto,
@@ -3418,7 +3415,6 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
         Some(PreviousTurnSettings {
             model: previous_model.to_string(),
             comp_hash: None,
-            realtime_active: Some(turn_context.realtime_active),
         })
     );
     assert_eq!(raw_history_items(&history), Vec::<ResponseItem>::new());
@@ -3462,7 +3458,6 @@ async fn thread_rollback_drops_last_turn_from_history() {
     sess.set_previous_turn_settings(Some(PreviousTurnSettings {
         model: "stale-model".to_string(),
         comp_hash: None,
-        realtime_active: Some(tc.realtime_active),
     }))
     .await;
     {
@@ -3654,7 +3649,6 @@ async fn thread_rollback_recomputes_previous_turn_settings_and_reference_context
     sess.set_previous_turn_settings(Some(PreviousTurnSettings {
         model: "stale-model".to_string(),
         comp_hash: None,
-        realtime_active: None,
     }))
     .await;
 
@@ -3671,7 +3665,6 @@ async fn thread_rollback_recomputes_previous_turn_settings_and_reference_context
         Some(PreviousTurnSettings {
             model: tc.model_info().slug.clone(),
             comp_hash: None,
-            realtime_active: Some(tc.realtime_active),
         })
     );
     assert_eq!(
@@ -6194,8 +6187,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         mcp_prewarm_tx: async_channel::bounded(1).0,
         mcp_prewarm_shutdown: CancellationToken::new(),
         mcp_prewarm_task: std::sync::Mutex::new(None),
-        conversation: Arc::new(RealtimeConversationManager::new()),
-        realtime_history: None,
         active_turn: Mutex::new(None),
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
@@ -8461,8 +8452,6 @@ where
         mcp_prewarm_tx: async_channel::bounded(1).0,
         mcp_prewarm_shutdown: CancellationToken::new(),
         mcp_prewarm_task: std::sync::Mutex::new(None),
-        conversation: Arc::new(RealtimeConversationManager::new()),
-        realtime_history: None,
         active_turn: Mutex::new(None),
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
@@ -9940,7 +9929,6 @@ async fn build_initial_context_prepends_model_switch_message() {
     let previous_turn_settings = PreviousTurnSettings {
         model: "previous-regular-model".to_string(),
         comp_hash: None,
-        realtime_active: None,
     };
 
     session
@@ -9994,7 +9982,6 @@ async fn record_context_updates_and_set_reference_context_item_persists_full_rei
         .set_previous_turn_settings(Some(PreviousTurnSettings {
             model: previous_context.model_info().slug.clone(),
             comp_hash: None,
-            realtime_active: Some(previous_context.realtime_active),
         }))
         .await;
     let turn_context = Arc::new(turn_context);
@@ -10933,13 +10920,14 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
         .expect("tool call present");
     let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
     let err = router
-        .dispatch_tool_call_with_code_mode_result(
+        .dispatch_tool_call_with_terminal_outcome(
             Arc::clone(&session),
             step_context,
             CancellationToken::new(),
             tracker,
             call,
             ToolCallSource::Direct,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
         )
         .await
         .err()

@@ -289,7 +289,6 @@ impl LegacyRolloutCanonicalizer {
             }
             item @ (RolloutItem::TurnContext(_)
             | RolloutItem::TokenUsageRecord(_)
-            | RolloutItem::RealtimeItem(_)
             | RolloutItem::RetainedContext(_)
             | RolloutItem::SecurityRiskScore(_)
             | RolloutItem::WorldState(_)) => {

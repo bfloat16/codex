@@ -493,11 +493,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
         &server,
         sse(vec![
             ev_response_created("resp-5"),
-            ev_custom_tool_call(
-                direct_exec_call_id,
-                codex_code_mode::PUBLIC_TOOL_NAME,
-                input,
-            ),
+            ev_custom_tool_call(direct_exec_call_id, "exec", input),
             ev_completed("resp-5"),
         ]),
     )
@@ -540,7 +536,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
     assert_eq!(
         direct_exec_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"],
         json!([{
-            "name": codex_code_mode::PUBLIC_TOOL_NAME,
+            "name": "exec",
             "arguments": input,
         }]),
     );

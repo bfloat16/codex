@@ -6,19 +6,13 @@ use crate::events::TrackEventsRequest;
 use crate::events::current_runtime_metadata;
 use crate::facts::AnalyticsFact;
 use crate::facts::AnalyticsJsonRpcError;
-use crate::facts::AppInvocation;
-use crate::facts::AppMentionedInput;
-use crate::facts::AppUsedInput;
 use crate::facts::ArtifactOperation;
 use crate::facts::ArtifactOperationInput;
 use crate::facts::CodexGoalEvent;
 use crate::facts::CustomAnalyticsFact;
-use crate::facts::ExternalAgentConfigImportCompletedInput;
-use crate::facts::ExternalAgentConfigImportFailureInput;
 use crate::facts::HookRunFact;
 use crate::facts::HookRunInput;
 use crate::facts::ImagePreparationFact;
-use crate::facts::PluginMeasurementsInput;
 use crate::facts::SkillInvocation;
 use crate::facts::SkillInvokedInput;
 use crate::facts::SubAgentThreadStartedInput;
@@ -30,10 +24,7 @@ use crate::facts::TurnTokenUsageFact;
 use crate::guardian_v2::GuardianV2Event;
 use crate::now_unix_millis;
 use crate::reducer::AnalyticsReducer;
-use crate::reducer::MAX_PLUGIN_MEASUREMENTS_PER_BATCH;
 use crate::reducer::tracked_tool_item_id;
-use crate::reducer::valid_plugin_measurement_identifier;
-use crate::reducer::valid_plugin_measurement_row;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::InitializeParams;
@@ -58,10 +49,8 @@ use codex_protocol::ThreadId;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -70,7 +59,6 @@ const ANALYTICS_EVENTS_QUEUE_SIZE: usize = 256;
 const ANALYTICS_EVENTS_TIMEOUT: Duration = Duration::from_secs(10);
 // Covers two sequential POSTs plus queue/barrier scheduling; additional queued sends remain best-effort.
 const ANALYTICS_EVENTS_FLUSH_TIMEOUT: Duration = Duration::from_secs(25);
-const ANALYTICS_EVENT_DEDUPE_MAX_KEYS: usize = 4096;
 
 pub(crate) enum AnalyticsEventsQueueMessage {
     Fact(Box<AnalyticsFact>),
@@ -80,7 +68,6 @@ pub(crate) enum AnalyticsEventsQueueMessage {
 #[derive(Clone)]
 pub(crate) struct AnalyticsEventsQueue {
     pub(crate) sender: mpsc::Sender<AnalyticsEventsQueueMessage>,
-    pub(crate) app_used_emitted_keys: Arc<Mutex<HashSet<(String, String)>>>,
 }
 
 #[derive(Clone)]
@@ -164,10 +151,7 @@ impl AnalyticsEventsQueue {
                 send_track_events(&auth_manager, &destination, events).await;
             }
         });
-        Self {
-            sender,
-            app_used_emitted_keys: Arc::new(Mutex::new(HashSet::new())),
-        }
+        Self { sender }
     }
 
     fn try_send(&self, input: AnalyticsFact) {
@@ -179,24 +163,6 @@ impl AnalyticsEventsQueue {
             //TODO: add a metric for this
             tracing::warn!("dropping analytics events: queue is full");
         }
-    }
-
-    pub(crate) fn should_enqueue_app_used(
-        &self,
-        tracking: &TrackEventsContext,
-        app: &AppInvocation,
-    ) -> bool {
-        let Some(connector_id) = app.connector_id.as_ref() else {
-            return true;
-        };
-        let mut emitted = self
-            .app_used_emitted_keys
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if emitted.len() >= ANALYTICS_EVENT_DEDUPE_MAX_KEYS {
-            emitted.clear();
-        }
-        emitted.insert((tracking.turn_id.clone(), connector_id.clone()))
     }
 }
 
@@ -242,22 +208,6 @@ impl AnalyticsEventsClient {
 
     pub fn is_enabled(&self) -> bool {
         self.queue.is_some()
-    }
-
-    pub fn track_plugin_measurements(&self, mut input: PluginMeasurementsInput) {
-        if input.rows.is_empty()
-            || input.rows.len() > MAX_PLUGIN_MEASUREMENTS_PER_BATCH
-            || !valid_plugin_measurement_identifier(&input.operation)
-        {
-            return;
-        }
-        input.rows.retain(valid_plugin_measurement_row);
-        if input.rows.is_empty() {
-            return;
-        }
-        self.record_fact(AnalyticsFact::Custom(
-            CustomAnalyticsFact::PluginMeasurements(input),
-        ));
     }
 
     pub fn track_skill_invocations(
@@ -318,12 +268,6 @@ impl AnalyticsEventsClient {
         }
     }
 
-    pub fn track_code_mode_tool_call(&self, input: crate::facts::CodeModeToolCallFact) {
-        self.record_fact(AnalyticsFact::Custom(
-            CustomAnalyticsFact::CodeModeToolCall(input),
-        ));
-    }
-
     pub fn track_control_tool_call(&self, input: crate::facts::ControlToolCallFact) {
         self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::ControlToolCall(
             input,
@@ -338,15 +282,6 @@ impl AnalyticsEventsClient {
     ) {
         self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::GuardianReview(
             Box::new(tracking.event_params(result, completed_at_ms)),
-        )));
-    }
-
-    pub fn track_app_mentioned(&self, tracking: TrackEventsContext, mentions: Vec<AppInvocation>) {
-        if mentions.is_empty() {
-            return;
-        }
-        self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::AppMentioned(
-            AppMentionedInput { tracking, mentions },
         )));
     }
 
@@ -379,18 +314,6 @@ impl AnalyticsEventsClient {
             request_id,
             request: Box::new(request.clone()),
         });
-    }
-
-    pub fn track_app_used(&self, tracking: TrackEventsContext, app: AppInvocation) {
-        let Some(queue) = self.queue.as_ref() else {
-            return;
-        };
-        if !queue.should_enqueue_app_used(&tracking, &app) {
-            return;
-        }
-        self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::AppUsed(
-            AppUsedInput { tracking, app },
-        )));
     }
 
     pub fn track_hook_run(&self, tracking: TrackEventsContext, hook: HookRunFact) {
@@ -451,24 +374,6 @@ impl AnalyticsEventsClient {
         self.record_fact(AnalyticsFact::Custom(CustomAnalyticsFact::TurnCodexError(
             Box::new(fact),
         )));
-    }
-
-    pub fn track_external_agent_config_import_completed(
-        &self,
-        input: ExternalAgentConfigImportCompletedInput,
-    ) {
-        self.record_fact(AnalyticsFact::Custom(
-            CustomAnalyticsFact::ExternalAgentConfigImportCompleted(input),
-        ));
-    }
-
-    pub fn track_external_agent_config_import_failure(
-        &self,
-        input: ExternalAgentConfigImportFailureInput,
-    ) {
-        self.record_fact(AnalyticsFact::Custom(
-            CustomAnalyticsFact::ExternalAgentConfigImportFailure(input),
-        ));
     }
 
     pub(crate) fn record_fact(&self, input: AnalyticsFact) {

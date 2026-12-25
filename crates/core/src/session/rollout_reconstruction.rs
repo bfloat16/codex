@@ -69,7 +69,6 @@ impl SegmentContextGate {
             *previous_turn_settings = Some(PreviousTurnSettings {
                 model: ctx.model.clone(),
                 comp_hash: ctx.comp_hash.clone(),
-                realtime_active: ctx.realtime_active,
             });
             history.set_reference_context_item(Some(ctx));
         }
@@ -423,7 +422,6 @@ impl Session {
                 }
                 RolloutItem::SessionMeta(_)
                 | RolloutItem::EventMsg(_)
-                | RolloutItem::RealtimeItem(_)
                 | RolloutItem::SecurityRiskScore(_) => {}
             }
         }

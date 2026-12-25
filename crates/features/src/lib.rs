@@ -206,58 +206,12 @@ pub enum Feature {
     NonPrefixedMcpToolNames,
     /// Enable discoverable tool suggestions for apps.
     ToolSuggest,
-    /// Include recommended plugins in model-visible context.
-    RecommendedPlugins,
     /// Enable plugins.
     Plugins,
     /// Discover selected-root plugin and skill manifests through one high-level exec-server RPC.
     ExecutorCapabilityDiscovery,
     /// Skip host skill snapshots when no registered contributor requires them.
     SkipHostSkillDiscovery,
-    /// Removed compatibility flag for plugin-bundled lifecycle hooks.
-    PluginHooks,
-    /// Allow the in-app browser pane in desktop apps.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    InAppBrowser,
-    /// Allow the in-app chat pane in desktop apps.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    InAppChat,
-    /// Allow in-app dictation in desktop apps.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    InAppDictation,
-    /// Allow desktop apps to run local automations.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    InAppLocalAutomation,
-    /// Allow desktop apps to perform in-app updates.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    InAppUpdates,
-    /// Allow Browser Use agent integration in desktop apps.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    BrowserUse,
-    /// Allow Browser Use integration to access the full Chrome DevTools Protocol surface.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    BrowserUseFullCdpAccess,
-    /// Allow Browser Use integration with external browsers.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    BrowserUseExternal,
-    /// Allow Codex Computer Use.
-    ///
-    /// Requirements-only gate: this should be set from requirements, not user config.
-    ComputerUse,
-    /// Enable the PS-backed remote plugin catalog.
-    RemotePlugin,
-    /// Enable remote plugin sharing flows.
-    PluginSharing,
-    /// Removed compatibility flag retained as a no-op.
-    ExternalMigration,
     /// Enable extension-backed image generation.
     ImageGeneration,
     /// Omit inline image and audio content from app-server item notifications.
@@ -323,8 +277,6 @@ pub enum Feature {
     FastMode,
     /// Enable explicitly requested model changes for later step captures.
     StepModelSwitching,
-    /// Removed compatibility flag. Realtime sessions no longer require a per-thread opt-in.
-    RealtimeConversation,
     /// Prevent idle system sleep while a turn is actively running.
     PreventIdleSleep,
     /// Enable remote compaction v2 over the normal Responses API.
@@ -373,8 +325,6 @@ pub enum Feature {
     /// Enable collaboration modes (Plan, Default).
     /// Kept for config backward compatibility; behavior is always collaboration-modes-enabled.
     CollaborationModes,
-    /// Removed compatibility flag for the deleted remote control feature.
-    RemoteControl,
     /// Removed compatibility flag retained as a no-op so old wrappers can
     /// still pass `--enable image_detail_original`.
     ImageDetailOriginal,
@@ -466,16 +416,6 @@ impl Features {
 
     pub fn enabled(&self, f: Feature) -> bool {
         self.enabled.contains(&f)
-    }
-
-    pub fn apps_enabled_for_auth(&self, has_chatgpt_auth: bool) -> bool {
-        self.enabled(Feature::Apps) && has_chatgpt_auth
-    }
-
-    pub fn plugin_recommendations_enabled(&self) -> bool {
-        self.enabled(Feature::Apps)
-            && self.enabled(Feature::Plugins)
-            && (self.enabled(Feature::ToolSuggest) || self.enabled(Feature::RecommendedPlugins))
     }
 
     pub fn use_legacy_landlock(&self) -> bool {
@@ -1270,12 +1210,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: true,
     },
     FeatureSpec {
-        id: Feature::RecommendedPlugins,
-        key: "recommended_plugins",
-        stage: Stage::Stable,
-        default_enabled: false,
-    },
-    FeatureSpec {
         id: Feature::Plugins,
         key: "plugins",
         stage: Stage::Stable,
@@ -1291,84 +1225,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::SkipHostSkillDiscovery,
         key: "skip_host_skill_discovery",
         stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::PluginHooks,
-        key: "plugin_hooks",
-        stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::InAppBrowser,
-        key: "in_app_browser",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::InAppChat,
-        key: "in_app_chat",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::InAppDictation,
-        key: "in_app_dictation",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::InAppLocalAutomation,
-        key: "in_app_local_automation",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::InAppUpdates,
-        key: "in_app_updates",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::BrowserUse,
-        key: "browser_use",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::BrowserUseFullCdpAccess,
-        key: "browser_use_full_cdp_access",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::BrowserUseExternal,
-        key: "browser_use_external",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::ComputerUse,
-        key: "computer_use",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::RemotePlugin,
-        key: "remote_plugin",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::PluginSharing,
-        key: "plugin_sharing",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::ExternalMigration,
-        key: "external_migration",
-        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {
@@ -1579,18 +1435,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::StepModelSwitching,
         key: "step_model_switching",
         stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::RealtimeConversation,
-        key: "realtime_conversation",
-        stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::RemoteControl,
-        key: "remote_control",
-        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {

@@ -1,7 +1,6 @@
 use super::*;
 use codex_app_server_protocol::ClientInfo;
 use codex_app_server_protocol::ConfigRequirementsReadResponse;
-use codex_app_server_protocol::ExternalAgentConfigImportCompletedNotification;
 use codex_app_server_protocol::SessionSource as ApiSessionSource;
 use codex_app_server_protocol::ThreadQueueChangedNotification;
 use codex_app_server_protocol::ThreadStartParams;
@@ -48,7 +47,6 @@ async fn start_test_client_with_capacity(
         strict_config: false,
         cloud_config_bundle: CloudConfigBundleLoader::default(),
         thread_config_loader: Arc::new(codex_config::NoopThreadConfigLoader),
-        feedback: CodexFeedback::new(),
         log_db: None,
         state_db: Some(state_db),
         environment_manager: Arc::new(EnvironmentManager::default_for_tests()),
@@ -223,14 +221,6 @@ fn guaranteed_delivery_helpers_cover_terminal_server_notifications() {
         &ServerNotification::ThreadQueueChanged(ThreadQueueChangedNotification {
             thread_id: "thread-1".to_string(),
         })
-    ));
-    assert!(server_notification_requires_delivery(
-        &ServerNotification::ExternalAgentConfigImportCompleted(
-            ExternalAgentConfigImportCompletedNotification {
-                import_id: "import".to_string(),
-                item_type_results: Vec::new(),
-            },
-        )
     ));
     assert!(server_notification_requires_delivery(
         &ServerNotification::ItemCompleted(ItemCompletedNotification {

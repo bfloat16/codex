@@ -289,7 +289,6 @@ fn conversation_text_from_item(item: &RolloutItem) -> Option<String> {
         | RolloutItem::EventMsg(_)
         | RolloutItem::ResponseItem(_)
         | RolloutItem::Compacted(_)
-        | RolloutItem::RealtimeItem(_)
         | RolloutItem::RetainedContext(_)
         | RolloutItem::SecurityRiskScore(_)
         | RolloutItem::TokenUsageRecord(_)

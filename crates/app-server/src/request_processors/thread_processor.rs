@@ -889,35 +889,6 @@ impl ThreadRequestProcessor {
             .map(|response| Some(response.into()))
     }
 
-    pub(crate) async fn thread_timeline_list(
-        &self,
-        params: ThreadTimelineListParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let thread_id = ThreadId::from_string(&params.thread_id)
-            .map_err(|error| invalid_request(format!("invalid thread id: {error}")))?;
-        let page = self
-            .thread_store
-            .list_timeline(StoreListTimelineParams {
-                thread_id,
-                cursor: params.cursor,
-                page_size: params
-                    .limit
-                    .map(|limit| limit as usize)
-                    .unwrap_or(THREAD_ITEMS_DEFAULT_LIMIT)
-                    .clamp(1, THREAD_ITEMS_MAX_LIMIT),
-            })
-            .await
-            .map_err(paginated_history_list_error)?;
-        Ok(Some(
-            ThreadTimelineListResponse {
-                data: page.items,
-                next_cursor: page.next_cursor,
-                active_realtime_session_at_page_start: page.active_realtime_session_at_page_start,
-            }
-            .into(),
-        ))
-    }
-
     pub(crate) async fn thread_shell_command(
         &self,
         request_id: &ConnectionRequestId,
@@ -934,15 +905,6 @@ impl ThreadRequestProcessor {
         params: ThreadApproveGuardianDeniedActionParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.thread_approve_guardian_denied_action_inner(request_id, params)
-            .await
-            .map(|response| Some(response.into()))
-    }
-
-    pub(crate) async fn conversation_summary(
-        &self,
-        params: GetConversationSummaryParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.get_thread_summary_response_inner(params)
             .await
             .map(|response| Some(response.into()))
     }
@@ -4992,48 +4954,6 @@ impl ThreadRequestProcessor {
         Ok(())
     }
 
-    async fn get_thread_summary_response_inner(
-        &self,
-        params: GetConversationSummaryParams,
-    ) -> Result<GetConversationSummaryResponse, JSONRPCErrorError> {
-        let fallback_provider = self.config.model_provider_id.as_str();
-        let read_result = match params {
-            GetConversationSummaryParams::ThreadId { conversation_id } => self
-                .thread_store
-                .read_thread(StoreReadThreadParams {
-                    thread_id: conversation_id,
-                    include_archived: true,
-                    include_history: false,
-                })
-                .await
-                .map_err(|err| conversation_summary_thread_id_read_error(conversation_id, err)),
-            GetConversationSummaryParams::RolloutPath { rollout_path } => {
-                let Some(local_thread_store) = self
-                    .thread_store
-                    .as_any()
-                    .downcast_ref::<LocalThreadStore>()
-                else {
-                    return Err(invalid_request(
-                        "rollout path queries are only supported with the local thread store",
-                    ));
-                };
-
-                local_thread_store
-                    .read_thread_by_rollout_path(
-                        rollout_path.clone(),
-                        /*include_archived*/ true,
-                        /*include_history*/ false,
-                    )
-                    .await
-                    .map_err(|err| conversation_summary_rollout_path_read_error(&rollout_path, err))
-            }
-        };
-
-        let stored_thread = read_result?;
-        let summary = summary_from_stored_thread(stored_thread, fallback_provider);
-        Ok(GetConversationSummaryResponse { summary })
-    }
-
     async fn list_threads_common(
         &self,
         requested_page_size: usize,
@@ -5581,51 +5501,6 @@ fn thread_read_history_load_error(
         ThreadStoreError::Unsupported { operation } => ThreadReadViewError::Unsupported(operation),
         err => ThreadReadViewError::Internal(format!(
             "failed to load thread history for thread {thread_id}: {err}"
-        )),
-    }
-}
-
-fn conversation_summary_thread_id_read_error(
-    conversation_id: ThreadId,
-    err: ThreadStoreError,
-) -> JSONRPCErrorError {
-    let no_rollout_message = format!("no rollout found for thread id {conversation_id}");
-    match err {
-        ThreadStoreError::InvalidRequest { message } if message == no_rollout_message => {
-            conversation_summary_not_found_error(conversation_id)
-        }
-        ThreadStoreError::Unsupported { operation } => {
-            unsupported_thread_store_operation(operation)
-        }
-        ThreadStoreError::ThreadNotFound { thread_id } if thread_id == conversation_id => {
-            conversation_summary_not_found_error(conversation_id)
-        }
-        ThreadStoreError::InvalidRequest { message } => invalid_request(message),
-        err => internal_error(format!(
-            "failed to load conversation summary for {conversation_id}: {err}"
-        )),
-    }
-}
-
-fn conversation_summary_not_found_error(conversation_id: ThreadId) -> JSONRPCErrorError {
-    invalid_request(format!(
-        "no rollout found for conversation id {conversation_id}"
-    ))
-}
-
-fn conversation_summary_rollout_path_read_error(
-    path: &Path,
-    err: ThreadStoreError,
-) -> JSONRPCErrorError {
-    match err {
-        ThreadStoreError::InvalidRequest { message } => invalid_request(message),
-        ThreadStoreError::Unsupported { operation } => {
-            unsupported_thread_store_operation(operation)
-        }
-        err => internal_error(format!(
-            "failed to load conversation summary from {}: {}",
-            path.display(),
-            err
         )),
     }
 }

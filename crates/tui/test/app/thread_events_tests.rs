@@ -15,8 +15,6 @@ use codex_app_server_protocol::HookScope as AppServerHookScope;
 use codex_app_server_protocol::HookStartedNotification;
 use codex_app_server_protocol::McpToolCallProgressNotification;
 use codex_app_server_protocol::RequestId as AppServerRequestId;
-use codex_app_server_protocol::ThreadRealtimeAudioChunk;
-use codex_app_server_protocol::ThreadRealtimeOutputAudioDeltaNotification;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStartedNotification;
 use codex_config::types::ApprovalsReviewer;
@@ -276,18 +274,6 @@ fn thread_event_store_skips_large_replay_irrelevant_notifications() {
                 turn_id: "turn-1".to_string(),
                 item_id: "mcp-1".to_string(),
                 message: large_payload.clone(),
-            },
-        ));
-        store.push_notification_ref(&ServerNotification::ThreadRealtimeOutputAudioDelta(
-            ThreadRealtimeOutputAudioDeltaNotification {
-                thread_id: thread_id.to_string(),
-                audio: ThreadRealtimeAudioChunk {
-                    data: large_payload.clone(),
-                    sample_rate: 24_000,
-                    num_channels: 1,
-                    samples_per_channel: None,
-                    item_id: None,
-                },
             },
         ));
     }

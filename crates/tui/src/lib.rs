@@ -150,7 +150,6 @@ mod line_truncation;
 pub(crate) mod live_wrap;
 mod local_settings;
 pub use live_wrap::RowBuilder;
-mod local_chatgpt_auth;
 mod managed_new_thread_defaults;
 mod markdown;
 mod markdown_render;
@@ -249,7 +248,6 @@ async fn start_embedded_app_server(
     loader_overrides: LoaderOverrides,
     strict_config: bool,
     cloud_config_bundle: CloudConfigBundleLoader,
-    feedback: codex_feedback::CodexFeedback,
     log_db: Option<log_db::LogDbLayer>,
     state_db: Option<StateDbHandle>,
     environment_manager: Arc<EnvironmentManager>,
@@ -261,7 +259,6 @@ async fn start_embedded_app_server(
         loader_overrides,
         strict_config,
         cloud_config_bundle,
-        feedback,
         log_db,
         state_db,
         environment_manager,
@@ -467,7 +464,6 @@ async fn start_app_server(
     loader_overrides: LoaderOverrides,
     strict_config: bool,
     cloud_config_bundle: CloudConfigBundleLoader,
-    feedback: codex_feedback::CodexFeedback,
     log_db: Option<log_db::LogDbLayer>,
     state_db: &mut Option<StateDbHandle>,
     environment_manager: Arc<EnvironmentManager>,
@@ -495,7 +491,6 @@ async fn start_app_server(
         loader_overrides,
         strict_config,
         cloud_config_bundle,
-        feedback,
         log_db,
         state_db.clone(),
         environment_manager,
@@ -520,7 +515,6 @@ pub(crate) async fn start_app_server_for_picker(
         LoaderOverrides::default(),
         /*strict_config*/ false,
         CloudConfigBundleLoader::default(),
-        codex_feedback::CodexFeedback::new(),
         /*log_db*/ None,
         &mut state_db,
         environment_manager,
@@ -554,7 +548,6 @@ async fn start_embedded_app_server_with<F, Fut>(
     loader_overrides: LoaderOverrides,
     strict_config: bool,
     cloud_config_bundle: CloudConfigBundleLoader,
-    feedback: codex_feedback::CodexFeedback,
     log_db: Option<log_db::LogDbLayer>,
     state_db: Option<StateDbHandle>,
     environment_manager: Arc<EnvironmentManager>,
@@ -581,7 +574,6 @@ where
         loader_overrides,
         strict_config,
         cloud_config_bundle,
-        feedback,
         log_db,
         state_db,
         environment_manager,
@@ -999,7 +991,6 @@ async fn run_ratatui_app(
     overrides: ConfigOverrides,
     cli_kv_overrides: Vec<(String, toml::Value)>,
     cloud_config_bundle: CloudConfigBundleLoader,
-    feedback: codex_feedback::CodexFeedback,
     log_db: Option<log_db::LogDbLayer>,
     mut state_db: Option<StateDbHandle>,
     environment_manager: Arc<EnvironmentManager>,
@@ -1037,7 +1028,6 @@ async fn run_ratatui_app(
                 loader_overrides.clone(),
                 strict_config,
                 cloud_config_bundle.clone(),
-                feedback.clone(),
                 log_db.clone(),
                 &mut state_db,
                 environment_manager.clone(),
@@ -1614,7 +1604,6 @@ async fn run_ratatui_app(
                     loader_overrides.clone(),
                     strict_config,
                     cloud_config_bundle.clone(),
-                    feedback.clone(),
                     log_db.clone(),
                     &mut state_db,
                     environment_manager.clone(),
@@ -1718,7 +1707,6 @@ async fn run_ratatui_app(
         prompt,
         images,
         session_selection,
-        feedback,
         should_show_trust_screen, // Proxy to: is it a first run in this directory?
         should_prompt_windows_sandbox_nux_at_startup,
         app_server_target,

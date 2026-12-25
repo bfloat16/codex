@@ -1,6 +1,5 @@
 use std::time::Instant;
 
-use crate::facts::AppInvocation;
 use crate::facts::ArtifactOperation;
 use crate::facts::ArtifactOperationLifecycle;
 use crate::facts::CodexCompactionEvent;
@@ -43,7 +42,6 @@ use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TokenUsage;
 use serde::Serialize;
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,8 +64,6 @@ pub(crate) enum TrackEventRequest {
     ThreadArchive(ThreadArchiveEvent),
     GuardianReview(Box<GuardianReviewEventRequest>),
     GuardianV2(Box<GuardianV2EventRequest>),
-    AppMentioned(CodexAppMentionedEventRequest),
-    AppUsed(CodexAppUsedEventRequest),
     HookRun(CodexHookRunEventRequest),
     Compaction(Box<CodexCompactionEventRequest>),
     Goal(Box<CodexGoalEventRequest>),
@@ -76,7 +72,6 @@ pub(crate) enum TrackEventRequest {
     TurnSteer(CodexTurnSteerEventRequest),
     ArtifactOperation(CodexArtifactOperationEventRequest),
     CommandExecution(CodexCommandExecutionEventRequest),
-    PluginMeasurement(CodexPluginMeasurementEventRequest),
     FileChange(CodexFileChangeEventRequest),
     McpToolCall(CodexMcpToolCallEventRequest),
     DynamicToolCall(CodexDynamicToolCallEventRequest),
@@ -87,8 +82,6 @@ pub(crate) enum TrackEventRequest {
     AcceptedLineFingerprints(Box<CodexAcceptedLineFingerprintsEventRequest>),
     #[allow(dead_code)]
     ReviewEvent(CodexReviewEventRequest),
-    ExternalAgentConfigImportCompleted(CodexOnboardingExternalAgentImportCompleteEventRequest),
-    ExternalAgentConfigImportFailure(CodexOnboardingExternalAgentImportFailureEventRequest),
 }
 
 #[derive(Serialize)]
@@ -154,7 +147,6 @@ impl TrackEventRequest {
             Self::SkillInvocation(event) => event.event_params.plugin_id.is_some(),
             Self::McpToolCall(event) => event.event_params.plugin_id.is_some(),
             Self::ArtifactOperation(event) => !event.event_params.plugin_id.is_empty(),
-            Self::PluginMeasurement(event) => !event.event_params.plugin_id.is_empty(),
             _ => false,
         }
     }
@@ -761,26 +753,6 @@ pub(crate) struct CodexCommandExecutionEventRequest {
 }
 
 #[derive(Serialize)]
-pub(crate) struct CodexPluginMeasurementEventParams {
-    pub(crate) thread_id: String,
-    pub(crate) turn_id: String,
-    pub(crate) item_id: String,
-    pub(crate) originator: String,
-    pub(crate) plugin_id: String,
-    pub(crate) execution_id: String,
-    pub(crate) operation: String,
-    pub(crate) measurement_name: String,
-    pub(crate) number_value: f64,
-    pub(crate) dimensions: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexPluginMeasurementEventRequest {
-    pub(crate) event_type: &'static str,
-    pub(crate) event_params: CodexPluginMeasurementEventParams,
-}
-
-#[derive(Serialize)]
 pub(crate) struct CodexFileChangeEventParams {
     #[serde(flatten)]
     pub(crate) base: CodexToolItemEventBase,
@@ -894,29 +866,6 @@ pub(crate) struct CodexImageGenerationEventParams {
 pub(crate) struct CodexImageGenerationEventRequest {
     pub(crate) event_type: &'static str,
     pub(crate) event_params: CodexImageGenerationEventParams,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexAppMetadata {
-    pub(crate) connector_id: Option<String>,
-    pub(crate) thread_id: Option<String>,
-    pub(crate) turn_id: Option<String>,
-    pub(crate) app_name: Option<String>,
-    pub(crate) product_client_id: Option<String>,
-    pub(crate) invoke_type: Option<InvocationType>,
-    pub(crate) model_slug: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexAppMentionedEventRequest {
-    pub(crate) event_type: &'static str,
-    pub(crate) event_params: CodexAppMetadata,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexAppUsedEventRequest {
-    pub(crate) event_type: &'static str,
-    pub(crate) event_params: CodexAppMetadata,
 }
 
 #[derive(Serialize)]
@@ -1093,58 +1042,6 @@ pub(crate) struct CodexTurnSteerEventParams {
 pub(crate) struct CodexTurnSteerEventRequest {
     pub(crate) event_type: &'static str,
     pub(crate) event_params: CodexTurnSteerEventParams,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexOnboardingExternalAgentImportCompleteMetadata {
-    pub(crate) import_id: String,
-    pub(crate) source: String,
-    pub(crate) provider_id: String,
-    #[serde(rename = "type")]
-    pub(crate) item_type: String,
-    pub(crate) success_count: usize,
-    pub(crate) failed_count: usize,
-    pub(crate) product_client_id: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexOnboardingExternalAgentImportCompleteEventRequest {
-    pub(crate) event_type: &'static str,
-    pub(crate) event_params: CodexOnboardingExternalAgentImportCompleteMetadata,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexOnboardingExternalAgentImportFailureMetadata {
-    pub(crate) import_id: String,
-    pub(crate) source: String,
-    pub(crate) provider_id: String,
-    #[serde(rename = "type")]
-    pub(crate) item_type: String,
-    pub(crate) failure_stage: String,
-    pub(crate) error_type: String,
-    pub(crate) sub_error_type: Option<String>,
-    pub(crate) product_client_id: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct CodexOnboardingExternalAgentImportFailureEventRequest {
-    pub(crate) event_type: &'static str,
-    pub(crate) event_params: CodexOnboardingExternalAgentImportFailureMetadata,
-}
-
-pub(crate) fn codex_app_metadata(
-    tracking: &TrackEventsContext,
-    app: AppInvocation,
-) -> CodexAppMetadata {
-    CodexAppMetadata {
-        connector_id: app.connector_id,
-        thread_id: Some(tracking.thread_id.clone()),
-        turn_id: Some(tracking.turn_id.clone()),
-        app_name: app.app_name,
-        product_client_id: Some(tracking.product_client_id.clone()),
-        invoke_type: app.invocation_type,
-        model_slug: Some(tracking.model_slug.clone()),
-    }
 }
 
 pub(crate) fn codex_compaction_event_params(

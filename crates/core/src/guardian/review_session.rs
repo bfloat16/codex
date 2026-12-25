@@ -81,7 +81,6 @@ use super::ApprovalRequestReasons;
 use super::GUARDIAN_REVIEWER_NAME;
 use super::GuardianApprovalRequest;
 use super::GuardianReviewContext;
-use super::feedback::record_failed_review;
 use super::prompt::GUARDIAN_TRANSCRIPT_START;
 use super::prompt::GuardianPromptMode;
 use super::prompt::GuardianTranscriptCursor;
@@ -655,7 +654,6 @@ impl GuardianReviewSessionManager {
             deadline,
         ))
         .await;
-        record_failed_review(&trunk.session, &params, &outcome).await;
         if keep_review_session && matches!(outcome, GuardianReviewSessionOutcome::Completed(_)) {
             trunk.refresh_last_committed_fork_snapshot().await;
         }
@@ -809,7 +807,6 @@ impl GuardianReviewSessionManager {
             deadline,
         ))
         .await;
-        record_failed_review(&review_session.session, &params, &outcome).await;
         if let Some(review_session) = self.take_active_ephemeral(&review_session).await {
             cleanup.disarm();
             review_session.shutdown_in_background();

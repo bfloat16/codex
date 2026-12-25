@@ -35,7 +35,6 @@ use codex_config::Sourced;
 use codex_config::WebSearchModeRequirement;
 use codex_config::WindowsRequirementsToml;
 use codex_config::sandbox_mode_requirement_for_permission_profile;
-use codex_config::types::FeedbackConfigToml;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::models::PermissionProfile;
@@ -191,12 +190,6 @@ fn debug_config_output_lists_requirement_sources() {
             /*value*/ false,
             RequirementSource::LegacyManagedConfigTomlFromMdm,
         )),
-        feedback: Some(Sourced::new(
-            FeedbackConfigToml {
-                enabled: Some(false),
-            },
-            RequirementSource::LegacyManagedConfigTomlFromMdm,
-        )),
         windows_sandbox_private_desktop: Some(Sourced::new(
             /*value*/ false,
             RequirementSource::LegacyManagedConfigTomlFromMdm,
@@ -239,10 +232,6 @@ fn debug_config_output_lists_requirement_sources() {
             RequirementSource::LegacyManagedConfigTomlFromMdm,
         )),
         allow_appshots: Some(Sourced::new(
-            /*value*/ false,
-            RequirementSource::LegacyManagedConfigTomlFromMdm,
-        )),
-        allow_remote_control: Some(Sourced::new(
             /*value*/ false,
             RequirementSource::LegacyManagedConfigTomlFromMdm,
         )),
@@ -296,9 +285,6 @@ fn debug_config_output_lists_requirement_sources() {
         log_dir: Some(log_dir),
         model_catalog_json: Some(model_catalog_json),
         allow_login_shell: Some(false),
-        feedback: Some(FeedbackConfigToml {
-            enabled: Some(false),
-        }),
         allowed_approval_policies: Some(vec![AskForApproval::OnRequest.to_core()]),
         allowed_approvals_reviewers: Some(vec![ApprovalsReviewer::AutoReview]),
         allowed_sandbox_modes: Some(vec![SandboxModeRequirement::ReadOnly]),
@@ -308,7 +294,6 @@ fn debug_config_output_lists_requirement_sources() {
         allowed_web_search_modes: Some(vec![WebSearchModeRequirement::Cached]),
         allow_managed_hooks_only: Some(true),
         allow_appshots: Some(false),
-        allow_remote_control: Some(false),
         allow_browser_and_computer_use: None,
         computer_use: None,
         browser_use: None,
@@ -388,9 +373,6 @@ fn debug_config_output_lists_requirement_sources() {
     )));
     assert!(rendered.contains(&format!(
         "allow_appshots: false (source: {requirements_source})"
-    )));
-    assert!(rendered.contains(&format!(
-        "allow_remote_control: false (source: {requirements_source})"
     )));
     assert!(rendered.contains(&format!(
         "guardian_policy_config: configured (source: {requirements_source})"
@@ -680,7 +662,6 @@ fn debug_config_output_normalizes_empty_web_search_mode_list() {
         allowed_web_search_modes: Some(Vec::new()),
         allow_managed_hooks_only: None,
         allow_appshots: None,
-        allow_remote_control: None,
         computer_use: None,
         windows: None,
         guardian_policy_config: None,

@@ -78,7 +78,6 @@ fn turn_context_item(
         comp_hash: None,
         personality: None,
         collaboration_mode: None,
-        realtime_active: None,
         cyber_access_program: None,
         effort: None,
         summary: codex_protocol::config_types::ReasoningSummary::Auto,

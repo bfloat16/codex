@@ -3,6 +3,8 @@
 //! This module owns the normalization that turns ChatGPT-hosted app
 //! connector/tool metadata into model-visible MCP callable names.
 
+pub const MCP_TOOL_CODEX_APPS_META_KEY: &str = "_codex_apps";
+
 fn sanitize_name(name: &str) -> String {
     let mut normalized = String::with_capacity(name.len());
     for character in name.chars() {

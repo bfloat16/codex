@@ -18,7 +18,6 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 
-use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::ToolName;
 use codex_protocol::config_types::ReasoningSummary;
@@ -276,7 +275,6 @@ fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
             SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: root_id,
                 depth: 1,
-                agent_path: Some(AgentPath::try_from("/root/reviewer").expect("agent path")),
                 agent_nickname: Some("legacy nickname".to_string()),
                 agent_role: None,
             }),
@@ -296,7 +294,6 @@ fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
             SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: root_id,
                 depth: 1,
-                agent_path: None,
                 agent_nickname: Some("Mendel".to_string()),
                 agent_role: None,
             }),

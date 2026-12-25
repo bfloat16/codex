@@ -3,7 +3,6 @@ use std::time::Duration;
 use codex_app_server_protocol::AccountLoginCompletedNotification;
 use codex_app_server_protocol::AccountRateLimitsUpdatedNotification;
 use codex_app_server_protocol::AccountUpdatedNotification;
-use codex_app_server_protocol::ApplyPatchApprovalParams;
 use codex_app_server_protocol::AuthMode;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionRequestApprovalParams;
@@ -551,13 +550,14 @@ async fn notify_client_error_forwards_error_to_waiter() {
         OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
 
     let (request_id, wait_for_result) = outgoing
-        .send_request(ServerRequestPayload::ApplyPatchApproval(
-            ApplyPatchApprovalParams {
-                conversation_id: ThreadId::new(),
-                call_id: "call-id".to_string(),
-                file_changes: HashMap::new(),
+        .send_request(ServerRequestPayload::FileChangeRequestApproval(
+            FileChangeRequestApprovalParams {
+                thread_id: ThreadId::new().to_string(),
+                turn_id: "turn-1".to_string(),
+                item_id: "call-id".to_string(),
                 reason: None,
                 grant_root: None,
+                started_at_ms: 0,
             },
         ))
         .await;

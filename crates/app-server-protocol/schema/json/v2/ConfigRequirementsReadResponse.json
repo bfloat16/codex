@@ -399,12 +399,6 @@
             "null"
           ]
         },
-        "allowRemoteControl": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
         "allowedApprovalPolicies": {
           "items": {
             "$ref": "#/definitions/AskForApproval"
@@ -519,16 +513,6 @@
           "type": [
             "object",
             "null"
-          ]
-        },
-        "feedback": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/FeedbackRequirements"
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "inAppBrowser": {
@@ -728,17 +712,6 @@
       "required": [
         "hooks"
       ],
-      "type": "object"
-    },
-    "FeedbackRequirements": {
-      "properties": {
-        "enabled": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
       "type": "object"
     },
     "InAppBrowserRequirements": {

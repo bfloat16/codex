@@ -2,7 +2,6 @@
 
 use super::*;
 use codex_app_server_protocol::ImageGenerationItem;
-use codex_app_server_protocol::PluginAvailability;
 use codex_utils_absolute_path::test_support::PathExt;
 use pretty_assertions::assert_eq;
 
@@ -203,7 +202,6 @@ pub(super) async fn make_chatwidget_manual_with_auth(
         has_chatgpt_account,
         has_codex_backend_auth,
         model_catalog,
-        feedback: codex_feedback::CodexFeedback::new(),
         is_first_run: true,
         status_account_display: None,
         initial_plan_type: None,
@@ -1309,169 +1307,6 @@ pub(super) fn strip_osc8_for_snapshot(text: &str) -> String {
     }
 
     stripped
-}
-
-pub(super) fn plugins_test_absolute_path(path: &str) -> AbsolutePathBuf {
-    std::env::temp_dir()
-        .join("codex-plugin-menu-tests")
-        .join(path)
-        .abs()
-}
-
-pub(super) fn plugins_test_personal_marketplace_path() -> AbsolutePathBuf {
-    dirs::home_dir()
-        .expect("home directory should be available")
-        .join(".agents/plugins/marketplace.json")
-        .abs()
-}
-
-pub(super) fn plugins_test_interface(
-    display_name: Option<&str>,
-    short_description: Option<&str>,
-    long_description: Option<&str>,
-) -> PluginInterface {
-    PluginInterface {
-        display_name: display_name.map(str::to_string),
-        short_description: short_description.map(str::to_string),
-        long_description: long_description.map(str::to_string),
-        developer_name: None,
-        category: None,
-        capabilities: Vec::new(),
-        website_url: None,
-        privacy_policy_url: None,
-        terms_of_service_url: None,
-        default_prompt: None,
-        brand_color: None,
-        composer_icon: None,
-        composer_icon_url: None,
-        logo: None,
-        logo_dark: None,
-        logo_url: None,
-        logo_url_dark: None,
-        screenshots: Vec::new(),
-        screenshot_urls: Vec::new(),
-    }
-}
-
-pub(super) fn plugins_test_summary(
-    id: &str,
-    name: &str,
-    display_name: Option<&str>,
-    description: Option<&str>,
-    installed: bool,
-    enabled: bool,
-    install_policy: PluginInstallPolicy,
-) -> PluginSummary {
-    PluginSummary {
-        id: id.to_string(),
-        remote_plugin_id: None,
-        version: None,
-        local_version: None,
-        name: name.to_string(),
-        share_context: None,
-        source: PluginSource::Local {
-            path: plugins_test_absolute_path(&format!("plugins/{name}")),
-        },
-        installed,
-        installed_at: None,
-        enabled,
-        install_policy,
-        install_policy_source: None,
-        must_show_installation_interstitial: None,
-        auth_policy: PluginAuthPolicy::OnInstall,
-        availability: PluginAvailability::Available,
-        disabled_reason: None,
-        eligible_plan_types: None,
-        interface: Some(plugins_test_interface(
-            display_name,
-            description,
-            /*long_description*/ None,
-        )),
-        keywords: Vec::new(),
-    }
-}
-
-pub(super) fn plugins_test_remote_summary(
-    remote_plugin_id: &str,
-    name: &str,
-    display_name: Option<&str>,
-    description: Option<&str>,
-    installed: bool,
-) -> PluginSummary {
-    PluginSummary {
-        id: remote_plugin_id.to_string(),
-        remote_plugin_id: Some(remote_plugin_id.to_string()),
-        version: None,
-        local_version: None,
-        name: name.to_string(),
-        share_context: None,
-        source: PluginSource::Remote,
-        installed,
-        installed_at: None,
-        enabled: true,
-        install_policy: PluginInstallPolicy::Available,
-        install_policy_source: None,
-        must_show_installation_interstitial: None,
-        auth_policy: PluginAuthPolicy::OnInstall,
-        availability: PluginAvailability::Available,
-        disabled_reason: None,
-        eligible_plan_types: None,
-        interface: Some(plugins_test_interface(
-            display_name,
-            description,
-            /*long_description*/ None,
-        )),
-        keywords: Vec::new(),
-    }
-}
-
-pub(super) fn plugins_test_remote_detail(
-    marketplace_name: &str,
-    summary: PluginSummary,
-    description: Option<&str>,
-) -> PluginDetail {
-    PluginDetail {
-        marketplace_name: marketplace_name.to_string(),
-        marketplace_path: None,
-        summary,
-        share_url: None,
-        description: description.map(str::to_string),
-        skills: Vec::new(),
-        hooks: Vec::new(),
-        apps: Vec::new(),
-        app_templates: Vec::new(),
-        mcp_servers: Vec::new(),
-        scheduled_tasks: None,
-    }
-}
-
-pub(super) fn plugins_test_popup_row_position(popup: &str, needle: &str) -> usize {
-    popup
-        .find(needle)
-        .unwrap_or_else(|| panic!("expected popup to contain {needle}: {popup}"))
-}
-
-pub(super) fn select_plugins_tab_containing(
-    chat: &mut ChatWidget,
-    width: u16,
-    visible_text: &str,
-) -> String {
-    for _ in 0..8 {
-        let popup = render_bottom_popup(chat, width);
-        if popup.contains(visible_text) {
-            return popup;
-        }
-        chat.handle_key_event(KeyEvent::from(KeyCode::Right));
-    }
-
-    let popup = render_bottom_popup(chat, width);
-    panic!("expected plugins tab containing {visible_text:?}, got:\n{popup}");
-}
-
-pub(super) fn type_plugins_search_query(chat: &mut ChatWidget, query: &str) {
-    for ch in query.chars() {
-        chat.handle_key_event(KeyEvent::from(KeyCode::Char(ch)));
-    }
 }
 
 pub(super) fn handle_hook_started(chat: &mut ChatWidget, run: AppServerHookRunSummary) {

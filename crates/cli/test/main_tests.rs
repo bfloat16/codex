@@ -6,72 +6,10 @@ use pretty_assertions::assert_eq;
 
 #[test]
 fn interactive_tui_future_stays_bounded() {
-    let future = run_interactive_tui(
-        TuiCli::parse_from(["codex"]),
-        /*remote*/ None,
-        /*remote_auth_token_env*/ None,
-        Arg0DispatchPaths::default(),
-    );
+    let future = run_interactive_tui(TuiCli::parse_from(["codex"]), Arg0DispatchPaths::default());
     let size = std::mem::size_of_val(&future);
 
     assert!(size < 64 * 1024, "interactive TUI future is {size} bytes");
-}
-
-#[test]
-fn exec_server_remote_auth_accepts_api_key_auth() {
-    let auth = CodexAuth::from_api_key("sk-test");
-
-    assert!(is_supported_exec_server_remote_auth(&auth));
-}
-
-#[test]
-fn exec_server_remote_api_key_auth_accepts_https_openai_domains() {
-    for base_url in [
-        "https://openai.com/api",
-        "https://service.openai.com/api",
-        "https://openai.org/api",
-        "https://service.openai.org/api",
-    ] {
-        assert!(validate_api_key_remote_host(base_url).is_ok());
-    }
-}
-
-#[test]
-fn exec_server_remote_api_key_auth_accepts_http_loopback() {
-    for base_url in [
-        "http://localhost:8098/api",
-        "http://127.0.0.1:8098/api",
-        "http://[::1]:8098/api",
-    ] {
-        assert!(validate_api_key_remote_host(base_url).is_ok());
-    }
-}
-
-#[test]
-fn exec_server_remote_api_key_auth_rejects_http_openai_domain() {
-    for base_url in [
-        "http://service.openai.com/api",
-        "http://service.openai.org/api",
-    ] {
-        let error = validate_api_key_remote_host(base_url)
-            .expect_err("reject plaintext OpenAI destination");
-
-        assert_eq!(
-            error.to_string(),
-            "remote exec-server API-key authentication is restricted to HTTPS openai.com and openai.org hosts and subdomains or loopback hosts"
-        );
-    }
-}
-
-#[test]
-fn exec_server_remote_api_key_auth_rejects_suffix_spoof() {
-    let error = validate_api_key_remote_host("https://service.openai.org.evil.example/api")
-        .expect_err("reject suffix spoof");
-
-    assert_eq!(
-        error.to_string(),
-        "remote exec-server API-key authentication is restricted to HTTPS openai.com and openai.org hosts and subdomains or loopback hosts"
-    );
 }
 
 fn finalize_resume_from_args(args: &[&str]) -> TuiCli {
@@ -81,7 +19,6 @@ fn finalize_resume_from_args(args: &[&str]) -> TuiCli {
         config_overrides: mut root_overrides,
         subcommand,
         feature_toggles: _,
-        remote: _,
     } = cli;
     interactive
         .shared
@@ -92,7 +29,6 @@ fn finalize_resume_from_args(args: &[&str]) -> TuiCli {
         last,
         all,
         include_non_interactive,
-        remote: _,
         config_overrides: resume_cli,
     }) = subcommand.expect("resume present")
     else {
@@ -118,7 +54,6 @@ fn finalize_fork_from_args(args: &[&str]) -> TuiCli {
         config_overrides: mut root_overrides,
         subcommand,
         feature_toggles: _,
-        remote: _,
     } = cli;
     interactive
         .shared
@@ -128,7 +63,6 @@ fn finalize_fork_from_args(args: &[&str]) -> TuiCli {
         session_id,
         last,
         all,
-        remote: _,
         config_overrides: fork_cli,
     }) = subcommand.expect("fork present")
     else {
@@ -155,19 +89,17 @@ fn finalize_exec_from_args(args: &[&str]) -> ExecCli {
     exec
 }
 
-fn finalize_archive_from_args(args: &[&str]) -> (String, TuiCli, InteractiveRemoteOptions) {
+fn finalize_archive_from_args(args: &[&str]) -> (String, TuiCli) {
     let cli = MultitoolCli::try_parse_from(args).expect("parse");
     let MultitoolCli {
         interactive,
         config_overrides: root_overrides,
         subcommand,
         feature_toggles: _,
-        remote: _,
     } = cli;
 
     let Subcommand::Archive(SessionArchiveCommand {
         target,
-        remote,
         config_overrides: archive_cli,
     }) = subcommand.expect("archive present")
     else {
@@ -177,7 +109,6 @@ fn finalize_archive_from_args(args: &[&str]) -> (String, TuiCli, InteractiveRemo
     (
         target,
         finalize_session_archive_interactive(interactive, root_overrides, archive_cli),
-        remote,
     )
 }
 
@@ -538,20 +469,6 @@ fn approve_for_me_conflicts_with_explicit_interactive_permissions() {
     }
 }
 
-fn app_server_from_args(args: &[&str]) -> AppServerCommand {
-    let cli = MultitoolCli::try_parse_from(args).expect("parse");
-    let Subcommand::AppServer(app_server) = cli.subcommand.expect("app-server present") else {
-        unreachable!()
-    };
-    app_server
-}
-
-fn default_app_server_socket_path() -> AbsolutePathBuf {
-    let codex_home = find_codex_home().expect("codex home");
-    codex_app_server::app_server_control_socket_path(&codex_home)
-        .expect("default app-server socket path")
-}
-
 #[test]
 fn debug_prompt_input_parses_prompt_and_images() {
     let cli = MultitoolCli::try_parse_from([
@@ -611,14 +528,12 @@ fn help_from_args(args: &[&str]) -> String {
 
 #[test]
 fn archive_merges_scoped_tui_flags() {
-    let (target, interactive, remote) = finalize_archive_from_args(
+    let (target, interactive) = finalize_archive_from_args(
         [
             "codex",
             "-C",
             "/root",
             "archive",
-            "--remote",
-            "unix://archive.sock",
             "--strict-config",
             "--dangerously-bypass-hook-trust",
             "-m",
@@ -633,7 +548,6 @@ fn archive_merges_scoped_tui_flags() {
     );
 
     assert_eq!(target, "my-thread");
-    assert_eq!(remote.remote.as_deref(), Some("unix://archive.sock"));
     assert_eq!(interactive.model.as_deref(), Some("gpt-5.1-test"));
     assert_eq!(interactive.config_profile_v2.as_deref(), Some("work"));
     assert_eq!(
@@ -774,39 +688,6 @@ fn format_exit_messages_skips_zero_usage() {
     };
     let lines = exit_info.format_exit_messages(/*color_enabled*/ false);
     assert!(lines.is_empty());
-}
-
-#[tokio::test]
-async fn format_exit_messages_preserves_auth_env_through_tui_runner() {
-    let exit_info = run_tui_with_recovery(
-        || async {
-            let mut exit_info = sample_exit_info(
-                Some("123e4567-e89b-12d3-a456-426614174000"),
-                /*thread_name*/ None,
-            );
-            exit_info.disconnect_info = Some(codex_tui::DisconnectInfo {
-                command: vec![
-                    "codex".to_string(),
-                    "--remote".to_string(),
-                    "wss://example.com:443/".to_string(),
-                ],
-                stop_hint: "press ctrl + x".to_string(),
-            });
-            Ok(exit_info)
-        },
-        Some("CODEX_REMOTE_TOKEN"),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        exit_info.format_exit_messages(/*color_enabled*/ false),
-        vec![
-            "Disconnected from this task. Any running work continues.",
-            "Reconnect: codex --remote wss://example.com:443/ --remote-auth-token-env CODEX_REMOTE_TOKEN resume 123e4567-e89b-12d3-a456-426614174000",
-            "Stop the current turn: run codex --remote wss://example.com:443/ --remote-auth-token-env CODEX_REMOTE_TOKEN agents, select this task, and press ctrl + x.",
-            "Token usage so far: total=2 input=0 output=2",
-        ]
-    );
 }
 
 #[test]
@@ -1182,23 +1063,6 @@ fn fork_all_flag_sets_show_all() {
 }
 
 #[test]
-fn app_server_analytics_default_disabled_without_flag() {
-    let app_server = app_server_from_args(["codex", "app-server"].as_ref());
-    assert!(!app_server.analytics_default_enabled);
-    assert_eq!(
-        app_server.listen,
-        codex_app_server::AppServerTransport::Stdio
-    );
-}
-
-#[test]
-fn app_server_analytics_default_enabled_with_flag() {
-    let app_server =
-        app_server_from_args(["codex", "app-server", "--analytics-default-enabled"].as_ref());
-    assert!(app_server.analytics_default_enabled);
-}
-
-#[test]
 fn strict_config_parses_for_supported_commands() {
     let cli = MultitoolCli::try_parse_from(["codex", "--strict-config"]).expect("parse");
     assert!(cli.interactive.strict_config);
@@ -1212,79 +1076,6 @@ fn strict_config_parses_for_supported_commands() {
             ..
         }))
     );
-
-    let cli =
-        MultitoolCli::try_parse_from(["codex", "exec-server", "--strict-config"]).expect("parse");
-    assert_matches!(
-        cli.subcommand,
-        Some(Subcommand::ExecServer(ExecServerCommand {
-            strict_config: true,
-            ..
-        }))
-    );
-}
-
-#[test]
-fn exec_server_forward_parses_shared_remote_options() {
-    let cli = MultitoolCli::try_parse_from([
-        "codex",
-        "exec-server",
-        "forward",
-        "--connect",
-        "ws://127.0.0.1:8765",
-        "--remote",
-        "https://example.openai.com",
-        "--environment-id",
-        "env-1",
-        "--name",
-        "forwarded",
-        "--strict-config",
-    ])
-    .expect("parse forward");
-    assert!(cli.remote.remote.is_none());
-    assert!(!cli.interactive.strict_config);
-    assert_matches!(cli.subcommand, Some(Subcommand::ExecServer(ExecServerCommand {
-        command: Some(ExecServerSubcommand::Forward { connect }),
-        remote: Some(remote),
-        environment_id: Some(environment_id),
-        name: Some(name),
-        strict_config: true,
-        ..
-    })) if connect == "ws://127.0.0.1:8765" && remote == "https://example.openai.com" && environment_id == "env-1" && name == "forwarded");
-}
-
-#[test]
-fn exec_server_forward_requires_registration_and_destination() {
-    for args in [
-        vec!["forward", "--connect", "ws://127.0.0.1:8765"],
-        vec![
-            "forward",
-            "--remote",
-            "https://example.openai.com",
-            "--environment-id",
-            "env-1",
-        ],
-        vec![
-            "forward",
-            "--connect",
-            "ws://127.0.0.1:8765",
-            "--remote",
-            "https://example.openai.com",
-        ],
-    ] {
-        assert!(
-            MultitoolCli::try_parse_from(["codex", "exec-server"].into_iter().chain(args)).is_err()
-        );
-    }
-}
-
-#[test]
-fn root_strict_config_is_supported_for_exec_server() {
-    let cli =
-        MultitoolCli::try_parse_from(["codex", "--strict-config", "exec-server"]).expect("parse");
-
-    reject_root_strict_config_for_subcommand(cli.interactive.strict_config, &cli.subcommand)
-        .expect("exec-server should support root --strict-config");
 }
 
 #[test]
@@ -1299,248 +1090,6 @@ fn root_strict_config_is_rejected_for_unsupported_subcommands() {
         err.to_string(),
         "`--strict-config` is not supported for `codex mcp`"
     );
-}
-
-#[test]
-fn remote_flag_parses_for_interactive_root() {
-    let cli =
-        MultitoolCli::try_parse_from(["codex", "--remote", "unix://codex.sock"]).expect("parse");
-    assert_eq!(cli.remote.remote.as_deref(), Some("unix://codex.sock"));
-}
-
-#[test]
-fn remote_auth_token_env_flag_parses_for_interactive_root() {
-    let cli = MultitoolCli::try_parse_from([
-        "codex",
-        "--remote-auth-token-env",
-        "CODEX_REMOTE_AUTH_TOKEN",
-        "--remote",
-        "ws://127.0.0.1:4500",
-    ])
-    .expect("parse");
-    assert_eq!(
-        cli.remote.remote_auth_token_env.as_deref(),
-        Some("CODEX_REMOTE_AUTH_TOKEN")
-    );
-}
-
-#[test]
-fn remote_flag_parses_for_resume_subcommand() {
-    let cli = MultitoolCli::try_parse_from(["codex", "resume", "--remote", "unix://codex.sock"])
-        .expect("parse");
-    let Subcommand::Resume(ResumeCommand { remote, .. }) = cli.subcommand.expect("resume present")
-    else {
-        panic!("expected resume subcommand");
-    };
-    assert_eq!(remote.remote.as_deref(), Some("unix://codex.sock"));
-}
-
-#[test]
-fn reject_remote_mode_for_non_interactive_subcommands() {
-    let err = reject_remote_mode_for_subcommand(
-        Some("127.0.0.1:4500"),
-        /*remote_auth_token_env*/ None,
-        "exec",
-    )
-    .expect_err("non-interactive subcommands should reject --remote");
-    assert!(
-        err.to_string()
-            .contains("only supported for interactive TUI commands")
-    );
-}
-
-#[test]
-fn reject_remote_auth_token_env_for_non_interactive_subcommands() {
-    let err = reject_remote_mode_for_subcommand(
-        /*remote*/ None,
-        Some("CODEX_REMOTE_AUTH_TOKEN"),
-        "exec",
-    )
-    .expect_err("non-interactive subcommands should reject --remote-auth-token-env");
-    assert!(
-        err.to_string()
-            .contains("only supported for interactive TUI commands")
-    );
-}
-
-#[test]
-fn reject_remote_auth_token_env_for_app_server_generate_internal_json_schema() {
-    let subcommand =
-        AppServerSubcommand::GenerateInternalJsonSchema(GenerateInternalJsonSchemaCommand {
-            out_dir: PathBuf::from("/tmp/out"),
-        });
-    let err = reject_remote_mode_for_app_server_subcommand(
-        /*remote*/ None,
-        Some("CODEX_REMOTE_AUTH_TOKEN"),
-        Some(&subcommand),
-    )
-    .expect_err("non-interactive app-server subcommands should reject --remote-auth-token-env");
-    assert!(err.to_string().contains("generate-internal-json-schema"));
-}
-
-#[test]
-fn read_remote_auth_token_from_env_var_reports_missing_values() {
-    let err = read_remote_auth_token_from_env_var_with("CODEX_REMOTE_AUTH_TOKEN", |_| {
-        Err(std::env::VarError::NotPresent)
-    })
-    .expect_err("missing env vars should be rejected");
-    assert!(err.to_string().contains("is not set"));
-}
-
-#[test]
-fn read_remote_auth_token_from_env_var_trims_values() {
-    let auth_token = read_remote_auth_token_from_env_var_with("CODEX_REMOTE_AUTH_TOKEN", |_| {
-        Ok("  bearer-token  ".to_string())
-    })
-    .expect("env var should parse");
-    assert_eq!(auth_token, "bearer-token");
-}
-
-#[test]
-fn read_remote_auth_token_from_env_var_rejects_empty_values() {
-    let err = read_remote_auth_token_from_env_var_with("CODEX_REMOTE_AUTH_TOKEN", |_| {
-        Ok(" \n\t ".to_string())
-    })
-    .expect_err("empty env vars should be rejected");
-    assert!(err.to_string().contains("is empty"));
-}
-
-#[test]
-fn app_server_listen_websocket_url_parses() {
-    let app_server =
-        app_server_from_args(["codex", "app-server", "--listen", "ws://127.0.0.1:4500"].as_ref());
-    assert_eq!(
-        app_server.listen,
-        codex_app_server::AppServerTransport::WebSocket {
-            bind_address: "127.0.0.1:4500".parse().expect("valid socket address"),
-        }
-    );
-}
-
-#[test]
-fn app_server_listen_stdio_url_parses() {
-    let app_server = app_server_from_args(["codex", "app-server", "--listen", "stdio://"].as_ref());
-    assert_eq!(
-        app_server.listen,
-        codex_app_server::AppServerTransport::Stdio
-    );
-}
-
-#[test]
-fn app_server_stdio_flag_parses() {
-    let app_server = app_server_from_args(["codex", "app-server", "--stdio"].as_ref());
-    assert!(app_server.stdio);
-}
-
-#[test]
-fn app_server_stdio_flag_conflicts_with_listen() {
-    let err =
-        MultitoolCli::try_parse_from(["codex", "app-server", "--stdio", "--listen", "stdio://"])
-            .expect_err("--stdio and --listen should be rejected together");
-    assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
-}
-
-#[test]
-fn app_server_listen_unix_socket_url_parses() {
-    let app_server = app_server_from_args(["codex", "app-server", "--listen", "unix://"].as_ref());
-    assert_eq!(
-        app_server.listen,
-        codex_app_server::AppServerTransport::UnixSocket {
-            socket_path: default_app_server_socket_path()
-        }
-    );
-}
-
-#[test]
-fn app_server_listen_unix_socket_path_parses() {
-    let app_server = app_server_from_args(
-        ["codex", "app-server", "--listen", "unix:///tmp/codex.sock"].as_ref(),
-    );
-    assert_eq!(
-        app_server.listen,
-        codex_app_server::AppServerTransport::UnixSocket {
-            socket_path: AbsolutePathBuf::from_absolute_path("/tmp/codex.sock")
-                .expect("absolute path should parse")
-        }
-    );
-}
-
-#[test]
-fn app_server_listen_off_parses() {
-    let app_server = app_server_from_args(["codex", "app-server", "--listen", "off"].as_ref());
-    assert_eq!(app_server.listen, codex_app_server::AppServerTransport::Off);
-}
-
-#[test]
-fn app_server_listen_invalid_url_fails_to_parse() {
-    let parse_result =
-        MultitoolCli::try_parse_from(["codex", "app-server", "--listen", "http://foo"]);
-    assert!(parse_result.is_err());
-}
-
-#[test]
-fn app_server_capability_token_flags_parse() {
-    let app_server = app_server_from_args(
-        [
-            "codex",
-            "app-server",
-            "--ws-auth",
-            "capability-token",
-            "--ws-token-file",
-            "/tmp/codex-token",
-        ]
-        .as_ref(),
-    );
-    assert_eq!(
-        app_server.auth.ws_auth,
-        Some(codex_app_server::WebsocketAuthCliMode::CapabilityToken)
-    );
-    assert_eq!(
-        app_server.auth.ws_token_file,
-        Some(PathBuf::from("/tmp/codex-token"))
-    );
-}
-
-#[test]
-fn app_server_signed_bearer_flags_parse() {
-    let app_server = app_server_from_args(
-        [
-            "codex",
-            "app-server",
-            "--ws-auth",
-            "signed-bearer-token",
-            "--ws-shared-secret-file",
-            "/tmp/codex-secret",
-            "--ws-issuer",
-            "issuer",
-            "--ws-audience",
-            "audience",
-            "--ws-max-clock-skew-seconds",
-            "9",
-        ]
-        .as_ref(),
-    );
-    assert_eq!(
-        app_server.auth.ws_auth,
-        Some(codex_app_server::WebsocketAuthCliMode::SignedBearerToken)
-    );
-    assert_eq!(
-        app_server.auth.ws_shared_secret_file,
-        Some(PathBuf::from("/tmp/codex-secret"))
-    );
-    assert_eq!(app_server.auth.ws_issuer.as_deref(), Some("issuer"));
-    assert_eq!(app_server.auth.ws_audience.as_deref(), Some("audience"));
-    assert_eq!(app_server.auth.ws_max_clock_skew_seconds, Some(9));
-}
-
-#[test]
-fn app_server_rejects_removed_insecure_non_loopback_flag() {
-    let parse_result = MultitoolCli::try_parse_from([
-        "codex",
-        "app-server",
-        "--allow-unauthenticated-non-loopback-ws",
-    ]);
-    assert!(parse_result.is_err());
 }
 
 #[test]

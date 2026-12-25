@@ -46,7 +46,6 @@ fn resume_history(
         comp_hash: None,
         personality: None,
         collaboration_mode: None,
-        realtime_active: None,
         cyber_access_program: None,
         effort: config.model_reasoning_effort.clone(),
         summary: config

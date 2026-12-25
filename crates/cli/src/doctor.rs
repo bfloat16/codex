@@ -70,8 +70,6 @@ use http::Method;
 use serde::Serialize;
 use supports_color::Stream;
 
-mod background;
-mod desktop;
 mod disk;
 mod git;
 mod network;
@@ -86,11 +84,6 @@ mod title;
 #[cfg(target_os = "windows")]
 mod windows_dev_drive;
 
-#[cfg(test)]
-#[path = "../test/doctor/desktop_tests.rs"]
-mod desktop_tests;
-
-use background::background_server_check;
 use git::git_check;
 use output::HumanOutputOptions;
 use output::redact_detail;
@@ -155,10 +148,6 @@ pub struct DoctorCommand {
     /// Emit a redacted machine-readable report.
     #[arg(long, default_value_t = false)]
     json: bool,
-
-    /// Limit database integrity scans when collecting a feedback attachment.
-    #[arg(long, hide = true, default_value_t = false)]
-    feedback: bool,
 
     /// Only show grouped check rows and the final count summary.
     #[arg(long, default_value_t = false)]
@@ -398,7 +387,6 @@ async fn build_report(
                 terminal_title_check,
                 state_check,
                 thread_inventory_check,
-                background_server_check,
                 reachability_check,
             ) = tokio::join!(
                 async {
@@ -458,11 +446,6 @@ async fn build_report(
                     thread_inventory_check(config),
                 ),
                 run_async_check(
-                    "app-server",
-                    progress.clone(),
-                    background_server_check(config)
-                ),
-                run_async_check(
                     "provider reachability",
                     progress.clone(),
                     provider_reachability_check(reachability_plan),
@@ -486,7 +469,6 @@ async fn build_report(
                 terminal_title_check,
                 state_check,
                 thread_inventory_check,
-                background_server_check,
                 reachability_check,
             ]);
         }
@@ -539,12 +521,6 @@ async fn build_report(
                 reachability_check,
             ]);
         }
-    }
-
-    progress.begin("desktop");
-    if let Some(desktop) = desktop::collect().await {
-        progress.finish("desktop", overall_status(&desktop.checks));
-        checks.extend(desktop.checks);
     }
 
     progress.settle();
@@ -1955,7 +1931,7 @@ fn terminal_size_issues(inputs: &TerminalCheckInputs) -> Vec<DoctorIssue> {
     issues
 }
 
-async fn state_check(config: &Config, command: &DoctorCommand) -> DoctorCheck {
+async fn state_check(config: &Config, _command: &DoctorCommand) -> DoctorCheck {
     let mut details = Vec::new();
     path_readiness(&mut details, "CODEX_HOME", &config.codex_home);
     path_readiness(&mut details, "log dir", &config.log_dir);
@@ -1963,17 +1939,13 @@ async fn state_check(config: &Config, command: &DoctorCommand) -> DoctorCheck {
     let mut status = CheckStatus::Ok;
     for db in config.sqlite_config().runtime_db_paths() {
         path_readiness(&mut details, db.label, &db.path);
-        // Feedback collection gives each database its own budget; direct runs scan fully.
-        let deadline = command
-            .feedback
-            .then(|| Instant::now() + Duration::from_secs(1));
         status = status.max(
             sqlite_integrity_detail(
                 config.sqlite_config(),
                 &mut details,
                 db.label,
                 &db.path,
-                deadline,
+                /*deadline*/ None,
             )
             .await,
         );

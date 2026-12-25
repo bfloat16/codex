@@ -33,12 +33,6 @@ pub(super) use codex_app_server_protocol::ModelVerification as AppServerModelVer
 pub(super) use codex_app_server_protocol::ModelVerificationNotification;
 pub(super) use codex_app_server_protocol::PatchApplyStatus as AppServerPatchApplyStatus;
 pub(super) use codex_app_server_protocol::PatchChangeKind;
-pub(super) use codex_app_server_protocol::PluginAuthPolicy;
-pub(super) use codex_app_server_protocol::PluginDetail;
-pub(super) use codex_app_server_protocol::PluginInstallPolicy;
-pub(super) use codex_app_server_protocol::PluginInterface;
-pub(super) use codex_app_server_protocol::PluginSource;
-pub(super) use codex_app_server_protocol::PluginSummary;
 pub(super) use codex_app_server_protocol::RateLimitSnapshot;
 pub(super) use codex_app_server_protocol::RateLimitWindow;
 pub(super) use codex_app_server_protocol::ReasoningSummaryTextDeltaNotification;

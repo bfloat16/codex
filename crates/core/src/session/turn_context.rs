@@ -190,8 +190,6 @@ pub(crate) struct NewTurnContextOptions {
 pub struct TurnContext {
     pub(crate) sub_id: String,
     pub(crate) trace_id: Option<String>,
-    pub(crate) realtime_active: bool,
-    pub(crate) code_mode_available: bool,
     /// Turn-scoped configuration. Read step-specific settings such as service tier and
     /// approvals reviewer from the corresponding `StepContext` instead.
     pub config: Arc<Config>,
@@ -467,8 +465,6 @@ impl TurnContext {
         Self {
             sub_id: self.sub_id.clone(),
             trace_id: self.trace_id.clone(),
-            realtime_active: self.realtime_active,
-            code_mode_available: self.code_mode_available,
             config: Arc::new(config),
             configured_token_budget: self.configured_token_budget.clone(),
             use_model_token_budget_defaults: self.use_model_token_budget_defaults,
@@ -551,7 +547,6 @@ impl TurnContext {
             comp_hash: self.model_info().comp_hash.clone(),
             personality: self.personality(),
             collaboration_mode: Some(self.collaboration_mode()),
-            realtime_active: Some(self.realtime_active),
             cyber_access_program: self.cyber_access_program,
             effort: self.reasoning_effort().cloned(),
             summary: ReasoningSummaryConfig::Auto,
@@ -758,8 +753,6 @@ impl Session {
         TurnContext {
             sub_id,
             trace_id: current_span_trace_id(),
-            realtime_active: false,
-            code_mode_available: true,
             config: per_turn_config,
             configured_token_budget,
             use_model_token_budget_defaults,
@@ -963,7 +956,6 @@ impl Session {
             sub_id,
             skills_snapshot,
         );
-        turn_context.realtime_active = self.conversation.running_state().await.is_some();
 
         turn_context.final_output_json_schema = options.final_output_json_schema;
         if turn_context.config.model_provider_id == codex_model_provider_info::OPENAI_PROVIDER_ID {

@@ -20,8 +20,6 @@ use codex_app_server_protocol::CancelLoginAccountStatus;
 use codex_app_server_protocol::DesktopOnboardingEntrypoint;
 use codex_app_server_protocol::GetAccountParams;
 use codex_app_server_protocol::GetAccountResponse;
-use codex_app_server_protocol::GetAuthStatusParams;
-use codex_app_server_protocol::GetAuthStatusResponse;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::LoginAccountResponse;
 use codex_app_server_protocol::LogoutAccountResponse;
@@ -1240,26 +1238,6 @@ async fn account_reads_use_startup_config_when_config_reload_fails() -> Result<(
         }
     );
 
-    let request_id = mcp
-        .send_get_auth_status_request(GetAuthStatusParams {
-            include_token: Some(false),
-            refresh_token: Some(false),
-        })
-        .await?;
-    let response = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Integer(request_id)),
-    )
-    .await??;
-    assert_eq!(
-        to_response::<GetAuthStatusResponse>(response)?,
-        GetAuthStatusResponse {
-            auth_method: None,
-            auth_token: None,
-            requires_openai_auth: Some(false),
-        }
-    );
-
     Ok(())
 }
 
@@ -1450,17 +1428,13 @@ async fn get_account_omits_chatgpt_after_permanent_refresh_failure() -> Result<(
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
 
-    let auth_status_request_id = mcp
-        .send_get_auth_status_request(GetAuthStatusParams {
-            include_token: Some(true),
-            refresh_token: Some(true),
+    let refresh_request_id = mcp
+        .send_get_account_request(GetAccountParams {
+            refresh_token: true,
         })
         .await?;
-    let _: GetAuthStatusResponse = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_response(auth_status_request_id),
-    )
-    .await??;
+    let _: GetAccountResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(refresh_request_id)).await??;
 
     let request_id = mcp
         .send_get_account_request(GetAccountParams {

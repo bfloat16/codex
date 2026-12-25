@@ -69,7 +69,6 @@ use codex_core::ARCHIVED_SESSIONS_SUBDIR;
 use codex_core::config::ConfigBuilder;
 use codex_exec_server::EnvironmentManager;
 use codex_features::Feature;
-use codex_feedback::CodexFeedback;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::SessionSource;
@@ -955,7 +954,6 @@ async fn start_resource_in_process_client(
         strict_config: false,
         cloud_config_bundle: CloudConfigBundleLoader::default(),
         thread_config_loader,
-        feedback: CodexFeedback::new(),
         log_db: None,
         state_db: Some(state_db),
         environment_manager,

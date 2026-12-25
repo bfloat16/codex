@@ -57,18 +57,14 @@ pub(crate) async fn start_temporary_thread(
     let custom_permission_profile =
         active_permission_profile.filter(|profile| !profile.starts_with(':'));
     let mut config = std::collections::HashMap::from([
-        ("features.apps".to_string(), false.into()),
         ("features.context_management".to_string(), false.into()),
         ("features.current_time_reminder".to_string(), false.into()),
         ("features.deferred_executor".to_string(), false.into()),
-        ("features.enable_fanout".to_string(), false.into()),
         ("features.goals".to_string(), false.into()),
         ("features.hooks".to_string(), false.into()),
         ("features.image_generation".to_string(), false.into()),
         ("features.memories".to_string(), false.into()),
         ("features.multi_agent".to_string(), false.into()),
-        ("features.multi_agent_v2".to_string(), false.into()),
-        ("features.plugins".to_string(), false.into()),
         (
             "features.request_permissions_tool".to_string(),
             false.into(),
@@ -77,7 +73,6 @@ pub(crate) async fn start_temporary_thread(
         ("features.shell_tool".to_string(), false.into()),
         ("features.standalone_web_search".to_string(), false.into()),
         ("features.token_budget".to_string(), false.into()),
-        ("features.tool_suggest".to_string(), false.into()),
         ("features.unified_exec".to_string(), false.into()),
         ("features.view_image".to_string(), false.into()),
         ("orchestrator.skills.enabled".to_string(), false.into()),

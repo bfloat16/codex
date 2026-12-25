@@ -8,7 +8,6 @@ use codex_app_server_protocol::ComputerUseMacosRequirements;
 use codex_app_server_protocol::ComputerUseRequirements;
 use codex_app_server_protocol::ComputerUseWindowsExeRequirement;
 use codex_app_server_protocol::ComputerUseWindowsRequirements;
-use codex_app_server_protocol::FeedbackRequirements;
 use codex_app_server_protocol::WindowsSandboxSetupMode;
 use codex_config::AllowDenyRequirementToml;
 use codex_config::AutoReviewRequirementsToml;
@@ -23,7 +22,6 @@ use codex_config::ConfigRequirementsToml;
 use codex_config::ModelsRequirementsToml;
 use codex_config::NewThreadModelDefaultsToml;
 use codex_config::WindowsRequirementsToml;
-use codex_config::types::FeedbackConfigToml;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
@@ -74,16 +72,6 @@ fn requirements_api_includes_allow_appshots() {
 
     assert_eq!(mapped.allow_appshots, Some(false));
     assert_eq!(mapped.hooks, None);
-}
-
-#[test]
-fn requirements_api_includes_allow_remote_control() {
-    let mapped = map_requirements_toml_to_api(ConfigRequirementsToml {
-        allow_remote_control: Some(false),
-        ..ConfigRequirementsToml::default()
-    });
-
-    assert_eq!(mapped.allow_remote_control, Some(false));
 }
 
 #[test]
@@ -273,9 +261,6 @@ fn requirements_api_includes_exact_managed_values() {
         log_dir: Some(log_dir.clone()),
         model_catalog_json: Some(model_catalog_json.clone()),
         allow_login_shell: Some(false),
-        feedback: Some(FeedbackConfigToml {
-            enabled: Some(false),
-        }),
         ..ConfigRequirementsToml::default()
     });
 
@@ -286,10 +271,4 @@ fn requirements_api_includes_exact_managed_values() {
         Some(PathUri::from(model_catalog_json))
     );
     assert_eq!(mapped.allow_login_shell, Some(false));
-    assert_eq!(
-        mapped.feedback,
-        Some(FeedbackRequirements {
-            enabled: Some(false),
-        })
-    );
 }

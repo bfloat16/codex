@@ -40,7 +40,7 @@ pub async fn run_session_queue_command(
             .is_some()
     {
         return Err(eyre!(
-            "cannot queue through an embedded app server while a local app-server daemon is running; remove configuration overrides or use --remote"
+            "cannot queue through an embedded app server while a local app-server daemon is running; remove configuration overrides"
         ));
     }
     let implicit_local_daemon = !explicit_remote && !app_server.uses_embedded_app_server();

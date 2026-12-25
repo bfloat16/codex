@@ -29,7 +29,6 @@ use codex_app_server_protocol::ConfiguredHookHandler;
 use codex_app_server_protocol::ConfiguredHookMatcherGroup;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetParams;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetResponse;
-use codex_app_server_protocol::FeedbackRequirements;
 use codex_app_server_protocol::InAppBrowserRequirements;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ManagedHooksRequirements;
@@ -66,9 +65,6 @@ const SUPPORTED_EXPERIMENTAL_FEATURE_ENABLEMENT: &[&str] = &[
     "mcp_2026_07_28",
     "memories",
     "mentions_v2",
-    "remote_control",
-    "remote_plugin",
-    "tool_suggest",
     "windows_sandbox_service",
 ];
 
@@ -424,7 +420,6 @@ fn map_requirements_toml_to_api(requirements: ConfigRequirementsToml) -> ConfigR
         allow_managed_hooks_only: requirements.allow_managed_hooks_only,
         allow_browser_and_computer_use: requirements.allow_browser_and_computer_use,
         allow_appshots: requirements.allow_appshots,
-        allow_remote_control: requirements.allow_remote_control,
         computer_use: requirements
             .computer_use
             .map(map_computer_use_requirements_to_api),
@@ -462,9 +457,6 @@ fn map_requirements_toml_to_api(requirements: ConfigRequirementsToml) -> ConfigR
         log_dir: requirements.log_dir.map(Into::into),
         model_catalog_json: requirements.model_catalog_json.map(Into::into),
         allow_login_shell: requirements.allow_login_shell,
-        feedback: requirements.feedback.map(|feedback| FeedbackRequirements {
-            enabled: feedback.enabled,
-        }),
         windows_sandbox_private_desktop,
     }
 }

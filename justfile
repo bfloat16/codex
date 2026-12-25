@@ -20,13 +20,6 @@ codex *args:
 exec *args:
     cargo run --bin codex -- exec {args}
 
-# Start `codex exec-server` and run codex-tui.
-[no-cd]
-[positional-arguments]
-[unix]
-tui-with-exec-server *args:
-    {{ justfile_directory() }}/scripts/run_tui_with_exec_server.sh "$@"
-
 # Run the CLI version of the file-search crate.
 file-search *args:
     cargo run --bin codex-file-search -- {args}

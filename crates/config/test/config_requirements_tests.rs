@@ -40,9 +40,6 @@ fn exact_requirement_for_config_path_matches_overlapping_paths() {
         log_dir: Some(managed_path.clone()),
         model_catalog_json: Some(managed_path),
         allow_login_shell: Some(false),
-        feedback: Some(FeedbackConfigToml {
-            enabled: Some(false),
-        }),
         windows: Some(WindowsRequirementsToml {
             sandbox_private_desktop: Some(false),
             ..Default::default()
@@ -59,18 +56,15 @@ fn exact_requirement_for_config_path_matches_overlapping_paths() {
         (&["log_dir"], Some("log_dir")),
         (&["model_catalog_json"], Some("model_catalog_json")),
         (&["allow_login_shell"], Some("allow_login_shell")),
-        (&["feedback", "enabled"], Some("feedback.enabled")),
         (
             &["windows", "sandbox_private_desktop"],
             Some("windows.sandbox_private_desktop"),
         ),
         (&[], Some("sqlite_home")),
-        (&["feedback"], Some("feedback.enabled")),
         (
             &["windows", "sandbox_private_desktop", "value"],
             Some("windows.sandbox_private_desktop"),
         ),
-        (&["feedback", "other"], None),
         (&["windows", "sandbox"], None),
     ];
 
@@ -113,7 +107,6 @@ fn with_unknown_source(toml: ConfigRequirementsToml) -> ConfigRequirementsWithSo
         log_dir,
         model_catalog_json,
         allow_login_shell,
-        feedback,
         allowed_approval_policies,
         allowed_approvals_reviewers,
         allowed_sandbox_modes,
@@ -124,7 +117,6 @@ fn with_unknown_source(toml: ConfigRequirementsToml) -> ConfigRequirementsWithSo
         allow_managed_hooks_only,
         allow_browser_and_computer_use,
         allow_appshots,
-        allow_remote_control,
         computer_use,
         browser_use,
         in_app_browser,
@@ -160,7 +152,6 @@ fn with_unknown_source(toml: ConfigRequirementsToml) -> ConfigRequirementsWithSo
             .map(|value| Sourced::new(value, RequirementSource::Unknown)),
         allow_login_shell: allow_login_shell
             .map(|value| Sourced::new(value, RequirementSource::Unknown)),
-        feedback: feedback.map(|value| Sourced::new(value, RequirementSource::Unknown)),
         allowed_approval_policies: allowed_approval_policies
             .map(|value| Sourced::new(value, RequirementSource::Unknown)),
         allowed_approvals_reviewers: allowed_approvals_reviewers
@@ -178,8 +169,6 @@ fn with_unknown_source(toml: ConfigRequirementsToml) -> ConfigRequirementsWithSo
         allow_browser_and_computer_use: allow_browser_and_computer_use
             .map(|value| Sourced::new(value, RequirementSource::Unknown)),
         allow_appshots: allow_appshots.map(|value| Sourced::new(value, RequirementSource::Unknown)),
-        allow_remote_control: allow_remote_control
-            .map(|value| Sourced::new(value, RequirementSource::Unknown)),
         computer_use: computer_use.map(|value| Sourced::new(value, RequirementSource::Unknown)),
         browser_use: browser_use.map(|value| Sourced::new(value, RequirementSource::Unknown)),
         in_app_browser: in_app_browser.map(|value| Sourced::new(value, RequirementSource::Unknown)),
@@ -317,19 +306,6 @@ fn allow_appshots_false_is_still_configured() -> Result<()> {
     )?;
 
     assert_eq!(requirements.allow_appshots, Some(false));
-    assert!(!requirements.is_empty());
-    Ok(())
-}
-
-#[test]
-fn allow_remote_control_false_is_still_configured() -> Result<()> {
-    let requirements: ConfigRequirementsToml = from_str(
-        r#"
-                allow_remote_control = false
-            "#,
-    )?;
-
-    assert_eq!(requirements.allow_remote_control, Some(false));
     assert!(!requirements.is_empty());
     Ok(())
 }
@@ -648,9 +624,6 @@ fn merge_unset_fields_copies_every_field_and_sets_sources() {
     let model_catalog_json =
         AbsolutePathBuf::try_from(std::env::temp_dir().join("managed-models.json"))
             .expect("managed model catalog path should be absolute");
-    let feedback = FeedbackConfigToml {
-        enabled: Some(false),
-    };
     let windows = WindowsRequirementsToml {
         allowed_sandbox_implementations: None,
         sandbox_private_desktop: Some(true),
@@ -671,7 +644,6 @@ fn merge_unset_fields_copies_every_field_and_sets_sources() {
         log_dir: Some(log_dir.clone()),
         model_catalog_json: Some(model_catalog_json.clone()),
         allow_login_shell: Some(false),
-        feedback: Some(feedback.clone()),
         allowed_approval_policies: Some(allowed_approval_policies.clone()),
         allowed_approvals_reviewers: Some(allowed_approvals_reviewers.clone()),
         allowed_sandbox_modes: Some(allowed_sandbox_modes.clone()),
@@ -682,7 +654,6 @@ fn merge_unset_fields_copies_every_field_and_sets_sources() {
         allow_managed_hooks_only: Some(true),
         allow_browser_and_computer_use: Some(false),
         allow_appshots: Some(false),
-        allow_remote_control: Some(false),
         computer_use: Some(computer_use.clone()),
         browser_use: Some(browser_use.clone()),
         in_app_browser: None,
@@ -729,7 +700,6 @@ fn merge_unset_fields_copies_every_field_and_sets_sources() {
             log_dir: Some(Sourced::new(log_dir, source.clone())),
             model_catalog_json: Some(Sourced::new(model_catalog_json, source.clone())),
             allow_login_shell: Some(Sourced::new(/*value*/ false, source.clone())),
-            feedback: Some(Sourced::new(feedback, source.clone())),
             allowed_approval_policies: Some(Sourced::new(
                 allowed_approval_policies,
                 source.clone()
@@ -757,7 +727,6 @@ fn merge_unset_fields_copies_every_field_and_sets_sources() {
                 enforce_source.clone(),
             )),
             allow_appshots: Some(Sourced::new(/*value*/ false, enforce_source.clone(),)),
-            allow_remote_control: Some(Sourced::new(/*value*/ false, enforce_source.clone(),)),
             computer_use: Some(Sourced::new(computer_use, enforce_source.clone())),
             browser_use: Some(Sourced::new(browser_use, enforce_source.clone())),
             in_app_browser: None,
@@ -813,7 +782,6 @@ fn merge_unset_fields_fills_missing_values() -> Result<()> {
             allowed_web_search_modes: None,
             allow_managed_hooks_only: None,
             allow_appshots: None,
-            allow_remote_control: None,
             computer_use: None,
             browser_use: None,
             in_app_browser: None,
@@ -873,7 +841,6 @@ fn merge_unset_fields_does_not_overwrite_existing_values() -> Result<()> {
             allowed_web_search_modes: None,
             allow_managed_hooks_only: None,
             allow_appshots: None,
-            allow_remote_control: None,
             computer_use: None,
             browser_use: None,
             in_app_browser: None,

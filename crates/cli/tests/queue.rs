@@ -1,27 +1,32 @@
+#[cfg(unix)]
 use std::path::Path;
-use std::process::Output;
 
+#[cfg(unix)]
 use anyhow::Context;
 use anyhow::Result;
+#[cfg(unix)]
 use futures::SinkExt;
+#[cfg(unix)]
 use futures::StreamExt;
+#[cfg(unix)]
 use pretty_assertions::assert_eq;
+#[cfg(unix)]
 use serde_json::Value;
+#[cfg(unix)]
 use serde_json::json;
-use tempfile::TempDir;
-use tokio::net::TcpListener;
+#[cfg(unix)]
 use tokio_tungstenite::accept_async;
+#[cfg(unix)]
 use tokio_tungstenite::tungstenite::Message;
 
 const THREAD_ID: &str = "123e4567-e89b-12d3-a456-426614174000";
 
+#[cfg(unix)]
 enum QueueResponse {
-    Success,
-    MethodNotFound,
-    #[cfg(unix)]
     UnknownMethodVariant,
 }
 
+#[cfg(unix)]
 async fn respond_to_queue_request<S>(
     stream: S,
     codex_home: &Path,
@@ -64,21 +69,6 @@ where
     assert_eq!(request["method"], "thread/queue/add");
 
     let result = match response {
-        QueueResponse::Success => json!({
-            "id": request["id"],
-            "result": {
-                "queuedSubmission": {
-                    "id": "queued-submission-id",
-                    "input": request["params"]["input"],
-                    "clientUserMessageId": request["params"]["clientUserMessageId"],
-                },
-            },
-        }),
-        QueueResponse::MethodNotFound => json!({
-            "id": request["id"],
-            "error": { "code": -32601, "message": "Method not found" },
-        }),
-        #[cfg(unix)]
         QueueResponse::UnknownMethodVariant => json!({
             "id": request["id"],
             "error": {
@@ -91,36 +81,6 @@ where
         .send(Message::Text(result.to_string().into()))
         .await?;
     Ok(request)
-}
-
-#[tokio::test]
-async fn queue_submits_message_to_remote_app_server() -> Result<()> {
-    let (output, request) = run_remote_queue_command(QueueResponse::Success).await?;
-
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(request["params"]["threadId"], THREAD_ID);
-    assert_eq!(request["params"]["input"][0]["text"], "do the thing");
-    assert_eq!(
-        String::from_utf8(output.stdout)?,
-        format!("Queued message queued-submission-id for thread {THREAD_ID}.\n")
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn queue_does_not_fallback_from_unsupported_explicit_remote() -> Result<()> {
-    let (output, _) = run_remote_queue_command(QueueResponse::MethodNotFound).await?;
-
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)?
-            .contains("remote app server does not support thread/queue/add")
-    );
-    Ok(())
 }
 
 #[test]
@@ -148,44 +108,6 @@ fn queue_rejects_image_attachments() -> Result<()> {
     assert!(!output.status.success());
     assert!(String::from_utf8(output.stderr)?.contains("does not support image attachments"));
     Ok(())
-}
-
-async fn run_remote_queue_command(response: QueueResponse) -> Result<(Output, Value)> {
-    let codex_home = TempDir::new()?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let endpoint = format!("ws://{}", listener.local_addr()?);
-    let remote_first = matches!(response, QueueResponse::MethodNotFound);
-    let server_home = codex_home.path().to_path_buf();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await?;
-        respond_to_queue_request(stream, server_home.as_path(), response).await
-    });
-
-    let remote_args = if remote_first {
-        [
-            "--remote",
-            endpoint.as_str(),
-            "--remote-auth-token-env",
-            "CODEX_REMOTE_TOKEN",
-            "queue",
-        ]
-    } else {
-        [
-            "queue",
-            "--remote",
-            endpoint.as_str(),
-            "--remote-auth-token-env",
-            "CODEX_REMOTE_TOKEN",
-        ]
-    };
-    let output = tokio::process::Command::new(codex_utils_cargo_bin::cargo_bin("codex")?)
-        .env("CODEX_HOME", codex_home.path())
-        .env("CODEX_REMOTE_TOKEN", "test-token")
-        .args(remote_args)
-        .args(["--thread", THREAD_ID, "--message", "do the thing"])
-        .output()
-        .await?;
-    Ok((output, server.await??))
 }
 
 #[cfg(unix)]

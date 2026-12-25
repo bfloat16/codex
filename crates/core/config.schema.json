@@ -615,15 +615,6 @@
             "background_paginated_rollout_migration": {
               "type": "boolean"
             },
-            "browser_use": {
-              "type": "boolean"
-            },
-            "browser_use_external": {
-              "type": "boolean"
-            },
-            "browser_use_full_cdp_access": {
-              "type": "boolean"
-            },
             "chronicle": {
               "type": "boolean"
             },
@@ -640,9 +631,6 @@
               "type": "boolean"
             },
             "compaction_image_budget": {
-              "type": "boolean"
-            },
-            "computer_use": {
               "type": "boolean"
             },
             "concurrent_reasoning_summaries": {
@@ -705,9 +693,6 @@
             "external_agent_memory_import": {
               "type": "boolean"
             },
-            "external_migration": {
-              "type": "boolean"
-            },
             "fast_mode": {
               "type": "boolean"
             },
@@ -745,21 +730,6 @@
               "type": "boolean"
             },
             "imagegenext": {
-              "type": "boolean"
-            },
-            "in_app_browser": {
-              "type": "boolean"
-            },
-            "in_app_chat": {
-              "type": "boolean"
-            },
-            "in_app_dictation": {
-              "type": "boolean"
-            },
-            "in_app_local_automation": {
-              "type": "boolean"
-            },
-            "in_app_updates": {
               "type": "boolean"
             },
             "item_ids": {
@@ -810,12 +780,6 @@
             "personality": {
               "type": "boolean"
             },
-            "plugin_hooks": {
-              "type": "boolean"
-            },
-            "plugin_sharing": {
-              "type": "boolean"
-            },
             "plugins": {
               "type": "boolean"
             },
@@ -828,25 +792,13 @@
             "psp": {
               "type": "boolean"
             },
-            "realtime_conversation": {
-              "type": "boolean"
-            },
             "reasoning_effort_override": {
-              "type": "boolean"
-            },
-            "recommended_plugins": {
               "type": "boolean"
             },
             "remote_compaction_v2": {
               "type": "boolean"
             },
-            "remote_control": {
-              "type": "boolean"
-            },
             "remote_models": {
-              "type": "boolean"
-            },
-            "remote_plugin": {
               "type": "boolean"
             },
             "request_permissions": {
@@ -1170,39 +1122,6 @@
       },
       "type": "object"
     },
-    "ExternalConfigMigrationPrompts": {
-      "additionalProperties": false,
-      "description": "Settings for notices we display to users via the tui and app-server clients (primarily the Codex IDE extension). NOTE: these are different from notifications - notices are warnings, NUX screens, acknowledgements, etc.",
-      "properties": {
-        "home": {
-          "description": "Tracks whether home-level external config migration prompts are hidden.",
-          "type": "boolean"
-        },
-        "home_last_prompted_at": {
-          "description": "Tracks the last time the home-level external config migration prompt was shown.",
-          "format": "int64",
-          "type": "integer"
-        },
-        "project_last_prompted_at": {
-          "additionalProperties": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "default": {},
-          "description": "Tracks the last time a project-level external config migration prompt was shown.",
-          "type": "object"
-        },
-        "projects": {
-          "additionalProperties": {
-            "type": "boolean"
-          },
-          "default": {},
-          "description": "Tracks which project paths have opted out of external config migration prompts.",
-          "type": "object"
-        }
-      },
-      "type": "object"
-    },
     "FeatureToml_for_ContextManagementConfigToml": {
       "anyOf": [
         {
@@ -1282,16 +1201,6 @@
           "$ref": "#/definitions/TokenBudgetConfigToml"
         }
       ]
-    },
-    "FeedbackConfigToml": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "When `false`, disables the feedback flow across Codex product surfaces.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
     },
     "FileSystemAccessMode": {
       "description": "Access mode for a filesystem entry.\n\nWhen two equally specific entries target the same path, we compare these by conflict precedence rather than by capability breadth: `deny` beats `write`, and `write` beats `read`.",
@@ -2493,21 +2402,8 @@
     },
     "Notice": {
       "additionalProperties": false,
+      "description": "Settings for notices we display to users via the tui and app-server clients (primarily the Codex IDE extension). NOTE: these are different from notifications - notices are warnings, NUX screens, acknowledgements, etc.",
       "properties": {
-        "external_config_migration_prompts": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ExternalConfigMigrationPrompts"
-            }
-          ],
-          "default": {
-            "home": null,
-            "home_last_prompted_at": null,
-            "project_last_prompted_at": {},
-            "projects": {}
-          },
-          "description": "Tracks scopes where external config migration prompts should be suppressed."
-        },
         "fast_default_opt_out": {
           "description": "Tracks whether the user opted out of Codex-managed fast defaults.",
           "type": "boolean"
@@ -3094,82 +2990,6 @@
         }
       },
       "type": "object"
-    },
-    "RealtimeAudioToml": {
-      "additionalProperties": false,
-      "properties": {
-        "microphone": {
-          "type": "string"
-        },
-        "speaker": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "RealtimeConversationVersion": {
-      "enum": [
-        "v1",
-        "v2",
-        "v3"
-      ],
-      "type": "string"
-    },
-    "RealtimeToml": {
-      "additionalProperties": false,
-      "properties": {
-        "transport": {
-          "$ref": "#/definitions/RealtimeTransport"
-        },
-        "type": {
-          "$ref": "#/definitions/RealtimeWsMode"
-        },
-        "version": {
-          "$ref": "#/definitions/RealtimeConversationVersion"
-        },
-        "voice": {
-          "$ref": "#/definitions/RealtimeVoice"
-        }
-      },
-      "type": "object"
-    },
-    "RealtimeTransport": {
-      "enum": [
-        "webrtc",
-        "websocket"
-      ],
-      "type": "string"
-    },
-    "RealtimeVoice": {
-      "enum": [
-        "alloy",
-        "arbor",
-        "ash",
-        "ballad",
-        "breeze",
-        "cedar",
-        "coral",
-        "cove",
-        "echo",
-        "ember",
-        "juniper",
-        "maple",
-        "marin",
-        "sage",
-        "shimmer",
-        "sol",
-        "spruce",
-        "vale",
-        "verse"
-      ],
-      "type": "string"
-    },
-    "RealtimeWsMode": {
-      "enum": [
-        "conversational",
-        "transcription"
-      ],
-      "type": "string"
     },
     "ReasoningEffort": {
       "description": "A non-empty reasoning effort value advertised by the model.",
@@ -3903,20 +3723,6 @@
           ],
           "default": true,
           "description": "Enable desktop notifications from the TUI. Defaults to `true`."
-        },
-        "pet": {
-          "default": null,
-          "description": "Pet id to preselect in the terminal pet picker.\n\nCustom pet ids resolve against CODEX_HOME/pets/<pet-id>/pet.json.",
-          "type": "string"
-        },
-        "pet_anchor": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/TuiPetAnchor"
-            }
-          ],
-          "default": "composer",
-          "description": "Where the terminal pet should anchor vertically.\n\nDefaults to `composer`, which follows the current TUI composer viewport."
         },
         "question_esc_back": {
           "default": true,
@@ -4930,24 +4736,6 @@
       },
       "type": "object"
     },
-    "TuiPetAnchor": {
-      "oneOf": [
-        {
-          "description": "Anchor the pet to the bottom of the current TUI composer viewport.",
-          "enum": [
-            "composer"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Anchor the pet to the physical bottom of the terminal screen.",
-          "enum": [
-            "screen-bottom"
-          ],
-          "type": "string"
-        }
-      ]
-    },
     "TuiVimNormalKeymap": {
       "additionalProperties": false,
       "description": "Vim normal-mode keybindings for modal editing inside text areas.\n\nActions that use uppercase letters (like `A` for append-line-end) should be specified as `shift-a` in config; the runtime matcher handles cross-terminal shift-reporting differences automatically.",
@@ -5711,15 +5499,6 @@
       "description": "Optional product SKU forwarded on host-owned Codex Apps MCP requests.",
       "type": "string"
     },
-    "audio": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/RealtimeAudioToml"
-        }
-      ],
-      "default": null,
-      "description": "Machine-local realtime audio device preferences used by realtime voice."
-    },
     "auto_review": {
       "allOf": [
         {
@@ -5780,30 +5559,6 @@
     "experimental_compact_prompt_file": {
       "$ref": "#/definitions/AbsolutePathBuf"
     },
-    "experimental_realtime_start_instructions": {
-      "description": "Experimental / do not use. Replaces the built-in realtime start instructions inserted into developer messages when realtime becomes active.",
-      "type": "string"
-    },
-    "experimental_realtime_webrtc_call_base_url": {
-      "description": "Experimental / do not use. Overrides only the WebRTC realtime call creation base URL. This is separate from `experimental_realtime_ws_base_url` because WebRTC call creation is HTTP, while sideband control is websocket.",
-      "type": "string"
-    },
-    "experimental_realtime_ws_backend_prompt": {
-      "description": "Experimental / do not use. Overrides only the realtime conversation websocket transport instructions (the `Op::RealtimeConversation` `/ws` session.update instructions) without changing normal prompts.",
-      "type": "string"
-    },
-    "experimental_realtime_ws_base_url": {
-      "description": "Experimental / do not use. Overrides only the realtime conversation websocket transport base URL (the `Op::RealtimeConversation` `/v1/realtime` connection) without changing normal provider HTTP requests.",
-      "type": "string"
-    },
-    "experimental_realtime_ws_model": {
-      "description": "Experimental / do not use. Selects the realtime websocket model/snapshot used for the `Op::RealtimeConversation` connection.",
-      "type": "string"
-    },
-    "experimental_realtime_ws_startup_context": {
-      "description": "Experimental / do not use. Replaces the synthesized realtime startup context appended to websocket session instructions. An empty string disables startup context injection entirely.",
-      "type": "string"
-    },
     "experimental_thread_store": {
       "allOf": [
         {
@@ -5857,15 +5612,6 @@
         "background_paginated_rollout_migration": {
           "type": "boolean"
         },
-        "browser_use": {
-          "type": "boolean"
-        },
-        "browser_use_external": {
-          "type": "boolean"
-        },
-        "browser_use_full_cdp_access": {
-          "type": "boolean"
-        },
         "chronicle": {
           "type": "boolean"
         },
@@ -5882,9 +5628,6 @@
           "type": "boolean"
         },
         "compaction_image_budget": {
-          "type": "boolean"
-        },
-        "computer_use": {
           "type": "boolean"
         },
         "concurrent_reasoning_summaries": {
@@ -5947,9 +5690,6 @@
         "external_agent_memory_import": {
           "type": "boolean"
         },
-        "external_migration": {
-          "type": "boolean"
-        },
         "fast_mode": {
           "type": "boolean"
         },
@@ -5987,21 +5727,6 @@
           "type": "boolean"
         },
         "imagegenext": {
-          "type": "boolean"
-        },
-        "in_app_browser": {
-          "type": "boolean"
-        },
-        "in_app_chat": {
-          "type": "boolean"
-        },
-        "in_app_dictation": {
-          "type": "boolean"
-        },
-        "in_app_local_automation": {
-          "type": "boolean"
-        },
-        "in_app_updates": {
           "type": "boolean"
         },
         "item_ids": {
@@ -6052,12 +5777,6 @@
         "personality": {
           "type": "boolean"
         },
-        "plugin_hooks": {
-          "type": "boolean"
-        },
-        "plugin_sharing": {
-          "type": "boolean"
-        },
         "plugins": {
           "type": "boolean"
         },
@@ -6070,25 +5789,13 @@
         "psp": {
           "type": "boolean"
         },
-        "realtime_conversation": {
-          "type": "boolean"
-        },
         "reasoning_effort_override": {
-          "type": "boolean"
-        },
-        "recommended_plugins": {
           "type": "boolean"
         },
         "remote_compaction_v2": {
           "type": "boolean"
         },
-        "remote_control": {
-          "type": "boolean"
-        },
         "remote_models": {
-          "type": "boolean"
-        },
-        "remote_plugin": {
           "type": "boolean"
         },
         "request_permissions": {
@@ -6258,14 +5965,6 @@
         }
       },
       "type": "object"
-    },
-    "feedback": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/FeedbackConfigToml"
-        }
-      ],
-      "description": "When `false`, disables feedback collection across Codex product surfaces. Defaults to `true`."
     },
     "file_opener": {
       "allOf": [
@@ -6580,15 +6279,6 @@
         "$ref": "#/definitions/ProjectConfig"
       },
       "type": "object"
-    },
-    "realtime": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/RealtimeToml"
-        }
-      ],
-      "default": null,
-      "description": "Experimental / do not use. Realtime websocket session selection. `version` controls v1/v2 and `type` controls conversational/transcription."
     },
     "responses_api_metadata": {
       "additionalProperties": {

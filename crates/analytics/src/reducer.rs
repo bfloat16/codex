@@ -3,9 +3,7 @@ use crate::accepted_lines::accepted_line_counts_from_unified_diff;
 use crate::accepted_lines::accepted_line_fingerprint_event_requests;
 use crate::accepted_lines::accepted_line_repo_hash_for_cwd;
 use crate::events::AppServerRpcTransport;
-use crate::events::CodexAppMentionedEventRequest;
 use crate::events::CodexAppServerClientMetadata;
-use crate::events::CodexAppUsedEventRequest;
 use crate::events::CodexCollabAgentToolCallEventParams;
 use crate::events::CodexCollabAgentToolCallEventRequest;
 use crate::events::CodexCommandExecutionEventParams;
@@ -23,12 +21,6 @@ use crate::events::CodexImageGenerationEventParams;
 use crate::events::CodexImageGenerationEventRequest;
 use crate::events::CodexMcpToolCallEventParams;
 use crate::events::CodexMcpToolCallEventRequest;
-use crate::events::CodexOnboardingExternalAgentImportCompleteEventRequest;
-use crate::events::CodexOnboardingExternalAgentImportCompleteMetadata;
-use crate::events::CodexOnboardingExternalAgentImportFailureEventRequest;
-use crate::events::CodexOnboardingExternalAgentImportFailureMetadata;
-use crate::events::CodexPluginMeasurementEventParams;
-use crate::events::CodexPluginMeasurementEventRequest;
 use crate::events::CodexReviewEventParams;
 use crate::events::CodexReviewEventRequest;
 use crate::events::CodexRuntimeMetadata;
@@ -59,7 +51,6 @@ use crate::events::ToolItemFailureKind;
 use crate::events::ToolItemTerminalStatus;
 use crate::events::TrackEventRequest;
 use crate::events::WebSearchActionKind;
-use crate::events::codex_app_metadata;
 use crate::events::codex_artifact_operation_event_request;
 use crate::events::codex_compaction_event_params;
 use crate::events::codex_goal_event_params;
@@ -68,24 +59,16 @@ use crate::events::subagent_source_name;
 use crate::events::subagent_thread_started_event_request;
 use crate::facts::AnalyticsFact;
 use crate::facts::AnalyticsJsonRpcError;
-use crate::facts::AppMentionedInput;
-use crate::facts::AppUsedInput;
 use crate::facts::ArtifactOperationInput;
-use crate::facts::CodeModeToolCallFact;
-use crate::facts::CodeModeToolCallStatus;
 use crate::facts::CodexCompactionEvent;
 use crate::facts::CodexGoalEvent;
 use crate::facts::ControlToolCallFact;
 use crate::facts::ControlToolCallStatus;
 use crate::facts::CustomAnalyticsFact;
-use crate::facts::ExternalAgentConfigImportCompletedInput;
-use crate::facts::ExternalAgentConfigImportFailureInput;
 use crate::facts::HookRunInput;
 use crate::facts::ImagePreparationFact;
 use crate::facts::ImagePreparationMetadata;
 use crate::facts::InvocationType;
-use crate::facts::PluginMeasurementRow;
-use crate::facts::PluginMeasurementsInput;
 use crate::facts::SkillInvocationLocation;
 use crate::facts::SkillInvokedInput;
 use crate::facts::SubAgentThreadStartedInput;
@@ -139,7 +122,6 @@ use codex_app_server_protocol::WebSearchAction;
 use codex_git_utils::SanitizedGitUrl;
 use codex_git_utils::collect_git_info;
 use codex_git_utils::get_git_repo_root;
-use codex_login::default_client::originator;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
@@ -159,28 +141,6 @@ use std::path::Path;
 use std::path::PathBuf;
 const MAX_TOOL_RESPONSE_ENTRIES: usize = 256;
 
-pub(crate) const MAX_PLUGIN_MEASUREMENTS_PER_BATCH: usize = 100;
-const MAX_PLUGIN_MEASUREMENT_DIMENSIONS: usize = 8;
-const MAX_PLUGIN_MEASUREMENT_IDENTIFIER_BYTES: usize = 64;
-
-pub(crate) fn valid_plugin_measurement_identifier(value: &str) -> bool {
-    let mut characters = value.chars();
-    matches!(characters.next(), Some('a'..='z'))
-        && value.len() <= MAX_PLUGIN_MEASUREMENT_IDENTIFIER_BYTES
-        && characters.all(|character| {
-            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
-        })
-}
-
-pub(crate) fn valid_plugin_measurement_row(row: &PluginMeasurementRow) -> bool {
-    row.number_value.is_finite()
-        && valid_plugin_measurement_identifier(&row.measurement_name)
-        && row.dimensions.len() <= MAX_PLUGIN_MEASUREMENT_DIMENSIONS
-        && row.dimensions.iter().all(|(name, value)| {
-            valid_plugin_measurement_identifier(name) && valid_plugin_measurement_identifier(value)
-        })
-}
-
 #[derive(Default)]
 pub(crate) struct AnalyticsReducer {
     requests: HashMap<(u64, RequestId), RequestState>,
@@ -189,7 +149,6 @@ pub(crate) struct AnalyticsReducer {
     threads: HashMap<String, ThreadAnalyticsState>,
     tool_items_started_at_ms: HashMap<ToolItemKey, u64>,
     tool_response_states: HashMap<(String, String), ToolResponseState>,
-    code_mode_cells: HashMap<String, HashMap<String, CodeModeCellState>>,
     pending_reviews: HashMap<RequestId, PendingReviewState>,
     item_review_summaries: HashMap<ToolItemKey, ItemReviewSummary>,
 }
@@ -430,15 +389,7 @@ struct ToolItemKey {
 
 #[derive(Default)]
 struct ToolResponseState {
-    response_ids_by_call_id: HashMap<String, String>,
-    cell_ids_by_child_call_id: HashMap<String, String>,
     pending_tool_events: VecDeque<TrackEventRequest>,
-}
-
-struct CodeModeCellState {
-    parent_call_id: String,
-    originating_response_id: Option<String>,
-    closed_in_turn_id: Option<String>,
 }
 
 enum ToolEventEmission {
@@ -585,9 +536,6 @@ impl AnalyticsReducer {
                 CustomAnalyticsFact::ArtifactOperation(input) => {
                     self.ingest_artifact_operation(input, out);
                 }
-                CustomAnalyticsFact::CodeModeToolCall(input) => {
-                    self.ingest_code_mode_tool_call(input, out);
-                }
                 CustomAnalyticsFact::ControlToolCall(input) => {
                     self.ingest_control_tool_call(input, out);
                 }
@@ -683,23 +631,8 @@ impl AnalyticsReducer {
                 CustomAnalyticsFact::SkillInvoked(input) => {
                     self.ingest_skill_invoked(input, out).await;
                 }
-                CustomAnalyticsFact::AppMentioned(input) => {
-                    self.ingest_app_mentioned(input, out);
-                }
-                CustomAnalyticsFact::AppUsed(input) => {
-                    self.ingest_app_used(input, out);
-                }
                 CustomAnalyticsFact::HookRun(input) => {
                     self.ingest_hook_run(input, out);
-                }
-                CustomAnalyticsFact::PluginMeasurements(input) => {
-                    self.ingest_plugin_measurements(input, out);
-                }
-                CustomAnalyticsFact::ExternalAgentConfigImportCompleted(input) => {
-                    self.ingest_external_agent_config_import_completed(input, out);
-                }
-                CustomAnalyticsFact::ExternalAgentConfigImportFailure(input) => {
-                    self.ingest_external_agent_config_import_failure(input, out);
                 }
             },
         }
@@ -713,178 +646,6 @@ impl AnalyticsReducer {
         out.push(TrackEventRequest::ArtifactOperation(
             codex_artifact_operation_event_request(input.tracking, input.operation),
         ));
-    }
-
-    fn ingest_code_mode_tool_call(
-        &mut self,
-        input: CodeModeToolCallFact,
-        out: &mut Vec<TrackEventRequest>,
-    ) {
-        let thread_id = match &input {
-            CodeModeToolCallFact::CellStarted { thread_id, .. }
-            | CodeModeToolCallFact::ChildStarted { thread_id, .. }
-            | CodeModeToolCallFact::CellClosed { thread_id, .. }
-            | CodeModeToolCallFact::SamplingResponseCompleted { thread_id, .. }
-            | CodeModeToolCallFact::Completed { thread_id, .. } => thread_id,
-        };
-        let has_thread_context = self.threads.get(thread_id).is_some_and(|thread| {
-            thread.metadata.is_some()
-                && self
-                    .thread_connection_id(thread_id)
-                    .is_some_and(|connection_id| self.connections.contains_key(&connection_id))
-        });
-        if !has_thread_context {
-            return;
-        }
-
-        match input {
-            CodeModeToolCallFact::CellStarted {
-                thread_id,
-                turn_id,
-                call_id,
-                cell_id,
-            } => {
-                let cells = self.code_mode_cells.entry(thread_id.clone()).or_default();
-                if cells.contains_key(&cell_id) || cells.len() < MAX_TOOL_RESPONSE_ENTRIES {
-                    let originating_response_id = self
-                        .tool_response_states
-                        .get(&(thread_id, turn_id))
-                        .and_then(|state| state.response_ids_by_call_id.get(&call_id))
-                        .cloned();
-                    cells.insert(
-                        cell_id,
-                        CodeModeCellState {
-                            parent_call_id: call_id,
-                            originating_response_id,
-                            closed_in_turn_id: None,
-                        },
-                    );
-                }
-            }
-            CodeModeToolCallFact::ChildStarted {
-                thread_id,
-                turn_id,
-                call_id,
-                cell_id,
-            } => {
-                if self
-                    .code_mode_cells
-                    .get(&thread_id)
-                    .is_some_and(|cells| cells.contains_key(&cell_id))
-                {
-                    let state = self
-                        .tool_response_states
-                        .entry((thread_id, turn_id))
-                        .or_default();
-                    if state.cell_ids_by_child_call_id.contains_key(&call_id)
-                        || state.cell_ids_by_child_call_id.len() < MAX_TOOL_RESPONSE_ENTRIES
-                    {
-                        state.cell_ids_by_child_call_id.insert(call_id, cell_id);
-                    }
-                }
-            }
-            CodeModeToolCallFact::CellClosed {
-                thread_id,
-                turn_id,
-                cell_id,
-            } => {
-                if let Some(cell) = self
-                    .code_mode_cells
-                    .get_mut(&thread_id)
-                    .and_then(|cells| cells.get_mut(&cell_id))
-                {
-                    cell.closed_in_turn_id = Some(turn_id);
-                }
-            }
-            CodeModeToolCallFact::SamplingResponseCompleted {
-                thread_id,
-                turn_id,
-                response_id,
-                tool_call_ids,
-            } => {
-                self.ingest_sampling_response_completed(
-                    thread_id,
-                    turn_id,
-                    response_id,
-                    tool_call_ids,
-                    out,
-                );
-            }
-            CodeModeToolCallFact::Completed {
-                thread_id,
-                turn_id,
-                turn_metadata,
-                call_id,
-                cell_id,
-                tool_name,
-                started_at_ms,
-                completed_at_ms,
-                status,
-            } => {
-                let drop_site = AnalyticsDropSite {
-                    event_name: "code mode tool",
-                    thread_id: &thread_id,
-                    turn_id: Some(&turn_id),
-                    review_id: None,
-                    item_id: Some(&call_id),
-                };
-                let Some((connection_state, thread_state, thread_metadata)) =
-                    self.thread_context_or_warn(drop_site)
-                else {
-                    return;
-                };
-                let terminal_status = match status {
-                    CodeModeToolCallStatus::Completed => ToolItemTerminalStatus::Completed,
-                    CodeModeToolCallStatus::Failed => ToolItemTerminalStatus::Failed,
-                    CodeModeToolCallStatus::Interrupted => ToolItemTerminalStatus::Interrupted,
-                };
-                let success = status == CodeModeToolCallStatus::Completed;
-                let mut base = tool_item_base(
-                    &thread_id,
-                    &turn_id,
-                    call_id,
-                    tool_name.clone(),
-                    ToolItemOutcome {
-                        terminal_status,
-                        failure_kind: (status == CodeModeToolCallStatus::Failed)
-                            .then_some(ToolItemFailureKind::ToolError),
-                        execution_duration_ms: observed_duration_ms(started_at_ms, completed_at_ms),
-                    },
-                    ToolItemContext {
-                        started_at_ms,
-                        completed_at_ms,
-                        connection_state,
-                        thread_state,
-                        thread_metadata,
-                        review_summary: None,
-                    },
-                );
-                base.cell_id = cell_id;
-                let event = TrackEventRequest::DynamicToolCall(CodexDynamicToolCallEventRequest {
-                    event_type: "codex_dynamic_tool_call_event",
-                    event_params: CodexDynamicToolCallEventParams {
-                        base,
-                        dynamic_tool_name: tool_name,
-                        success: Some(success),
-                        output_content_item_count: None,
-                        output_text_item_count: None,
-                        output_image_item_count: None,
-                        output_audio_item_count: None,
-                    },
-                });
-                let counts = &mut self.turns.entry(turn_id.clone()).or_default().tool_counts;
-                counts.total += 1;
-                counts.dynamic_tool_call += 1;
-                self.record_tool_event(
-                    &thread_id,
-                    &turn_id,
-                    turn_metadata.root_turn_id(),
-                    event,
-                    ToolEventEmission::AwaitResponse,
-                    out,
-                );
-            }
-        }
     }
 
     fn ingest_control_tool_call(
@@ -966,54 +727,6 @@ impl AnalyticsReducer {
         );
     }
 
-    fn ingest_sampling_response_completed(
-        &mut self,
-        thread_id: String,
-        turn_id: String,
-        response_id: String,
-        tool_call_ids: Vec<String>,
-        out: &mut Vec<TrackEventRequest>,
-    ) {
-        let turn_key = (thread_id.clone(), turn_id);
-        let state = self.tool_response_states.entry(turn_key).or_default();
-        for call_id in tool_call_ids {
-            if state.response_ids_by_call_id.contains_key(&call_id)
-                || state.response_ids_by_call_id.len() < MAX_TOOL_RESPONSE_ENTRIES
-            {
-                state
-                    .response_ids_by_call_id
-                    .insert(call_id, response_id.clone());
-            }
-        }
-        if let Some(cells) = self.code_mode_cells.get_mut(&thread_id) {
-            for cell in cells.values_mut() {
-                if cell.originating_response_id.is_none()
-                    && let Some(originating_response_id) =
-                        state.response_ids_by_call_id.get(&cell.parent_call_id)
-                {
-                    cell.originating_response_id = Some(originating_response_id.clone());
-                }
-            }
-        }
-
-        let mut remaining = VecDeque::new();
-        while let Some(mut event) = state.pending_tool_events.pop_front() {
-            enrich_tool_response_event(&mut event, state, self.code_mode_cells.get(&thread_id));
-            let is_subsequent_response = tool_event_base_mut(&mut event)
-                .and_then(|base| base.originating_response_id.as_deref())
-                .is_some_and(|originating_response_id| originating_response_id != response_id);
-            if is_subsequent_response {
-                if let Some(base) = tool_event_base_mut(&mut event) {
-                    base.subsequent_response_id = Some(response_id.clone());
-                }
-                out.push(event);
-            } else {
-                remaining.push_back(event);
-            }
-        }
-        state.pending_tool_events = remaining;
-    }
-
     fn record_tool_event(
         &mut self,
         thread_id: &str,
@@ -1028,14 +741,14 @@ impl AnalyticsReducer {
             return;
         };
         base.root_turn_id = root_turn_id;
+        base.cell_id = None;
+        base.parent_call_id = None;
+        base.originating_response_id = None;
         let state = self
             .tool_response_states
             .entry((thread_id.to_string(), turn_id.to_string()))
             .or_default();
-        enrich_tool_response_event(&mut event, state, self.code_mode_cells.get(thread_id));
-        let is_correlated = tool_event_base_mut(&mut event)
-            .is_some_and(|base| base.cell_id.is_some() || base.originating_response_id.is_some());
-        if matches!(emission, ToolEventEmission::ImmediateUnlessCorrelated) && !is_correlated {
+        if matches!(emission, ToolEventEmission::ImmediateUnlessCorrelated) {
             out.push(event);
             return;
         }
@@ -1056,14 +769,6 @@ impl AnalyticsReducer {
         let key = (thread_id.to_string(), turn_id.to_string());
         if let Some(state) = self.tool_response_states.remove(&key) {
             out.extend(state.pending_tool_events);
-        }
-        let cells = self.code_mode_cells.get_mut(thread_id);
-        let remove_cells = cells.is_some_and(|cells| {
-            cells.retain(|_, cell| cell.closed_in_turn_id.as_deref() != Some(turn_id));
-            cells.is_empty()
-        });
-        if remove_cells {
-            self.code_mode_cells.remove(thread_id);
         }
     }
 
@@ -1319,75 +1024,12 @@ impl AnalyticsReducer {
         }
     }
 
-    fn ingest_app_mentioned(&mut self, input: AppMentionedInput, out: &mut Vec<TrackEventRequest>) {
-        let AppMentionedInput { tracking, mentions } = input;
-        out.extend(mentions.into_iter().map(|mention| {
-            let event_params = codex_app_metadata(&tracking, mention);
-            TrackEventRequest::AppMentioned(CodexAppMentionedEventRequest {
-                event_type: "codex_app_mentioned",
-                event_params,
-            })
-        }));
-    }
-
-    fn ingest_app_used(&mut self, input: AppUsedInput, out: &mut Vec<TrackEventRequest>) {
-        let AppUsedInput { tracking, app } = input;
-        let event_params = codex_app_metadata(&tracking, app);
-        out.push(TrackEventRequest::AppUsed(CodexAppUsedEventRequest {
-            event_type: "codex_app_used",
-            event_params,
-        }));
-    }
-
     fn ingest_hook_run(&mut self, input: HookRunInput, out: &mut Vec<TrackEventRequest>) {
         let HookRunInput { tracking, hook } = input;
         out.push(TrackEventRequest::HookRun(CodexHookRunEventRequest {
             event_type: "codex_hook_run",
             event_params: codex_hook_run_metadata(&tracking, hook),
         }));
-    }
-
-    fn ingest_external_agent_config_import_completed(
-        &mut self,
-        input: ExternalAgentConfigImportCompletedInput,
-        out: &mut Vec<TrackEventRequest>,
-    ) {
-        out.push(TrackEventRequest::ExternalAgentConfigImportCompleted(
-            CodexOnboardingExternalAgentImportCompleteEventRequest {
-                event_type: "codex_onboarding_external_agent_import_complete",
-                event_params: CodexOnboardingExternalAgentImportCompleteMetadata {
-                    import_id: input.import_id,
-                    source: input.source,
-                    provider_id: input.provider_id,
-                    item_type: input.item_type,
-                    success_count: input.success_count,
-                    failed_count: input.failed_count,
-                    product_client_id: Some(originator().value),
-                },
-            },
-        ));
-    }
-
-    fn ingest_external_agent_config_import_failure(
-        &mut self,
-        input: ExternalAgentConfigImportFailureInput,
-        out: &mut Vec<TrackEventRequest>,
-    ) {
-        out.push(TrackEventRequest::ExternalAgentConfigImportFailure(
-            CodexOnboardingExternalAgentImportFailureEventRequest {
-                event_type: "codex_onboarding_external_agent_import_failure",
-                event_params: CodexOnboardingExternalAgentImportFailureMetadata {
-                    import_id: input.import_id,
-                    source: input.source,
-                    provider_id: input.provider_id,
-                    item_type: input.item_type,
-                    failure_stage: input.failure_stage,
-                    error_type: input.error_type,
-                    sub_error_type: input.sub_error_type,
-                    product_client_id: Some(originator().value),
-                },
-            },
-        ));
     }
 
     async fn ingest_response(
@@ -1899,7 +1541,6 @@ impl AnalyticsReducer {
                         true
                     }
                 });
-                self.code_mode_cells.remove(&notification.thread_id);
             }
             ServerNotification::TurnStarted(notification) => {
                 let turn_state = self.turns.entry(notification.turn.id).or_default();
@@ -1937,50 +1578,6 @@ impl AnalyticsReducer {
             }
             _ => {}
         }
-    }
-
-    fn ingest_plugin_measurements(
-        &mut self,
-        input: PluginMeasurementsInput,
-        out: &mut Vec<TrackEventRequest>,
-    ) {
-        if input.rows.is_empty()
-            || input.rows.len() > MAX_PLUGIN_MEASUREMENTS_PER_BATCH
-            || !valid_plugin_measurement_identifier(&input.operation)
-        {
-            return;
-        }
-        let PluginMeasurementsInput {
-            thread_id,
-            turn_id,
-            item_id,
-            originator,
-            plugin_id,
-            execution_id,
-            operation,
-            rows,
-        } = input;
-        out.extend(
-            rows.into_iter()
-                .filter(valid_plugin_measurement_row)
-                .map(|row| {
-                    TrackEventRequest::PluginMeasurement(CodexPluginMeasurementEventRequest {
-                        event_type: "codex_plugin_measurement_event",
-                        event_params: CodexPluginMeasurementEventParams {
-                            thread_id: thread_id.clone(),
-                            turn_id: turn_id.clone(),
-                            item_id: item_id.clone(),
-                            originator: originator.clone(),
-                            plugin_id: plugin_id.clone(),
-                            execution_id: execution_id.clone(),
-                            operation: operation.clone(),
-                            measurement_name: row.measurement_name,
-                            number_value: row.number_value,
-                            dimensions: (!row.dimensions.is_empty()).then_some(row.dimensions),
-                        },
-                    })
-                }),
-        );
     }
 
     fn emit_thread_initialized(
@@ -2432,36 +2029,6 @@ fn tool_event_base_mut(event: &mut TrackEventRequest) -> Option<&mut CodexToolIt
         TrackEventRequest::ImageGeneration(event) => Some(&mut event.event_params.base),
         _ => None,
     }
-}
-
-fn enrich_tool_response_event(
-    event: &mut TrackEventRequest,
-    state: &ToolResponseState,
-    cells: Option<&HashMap<String, CodeModeCellState>>,
-) {
-    let Some(base) = tool_event_base_mut(event) else {
-        return;
-    };
-    if base.cell_id.is_none() {
-        base.cell_id = state.cell_ids_by_child_call_id.get(&base.item_id).cloned();
-    }
-
-    let cell = base
-        .cell_id
-        .as_ref()
-        .and_then(|cell_id| cells?.get(cell_id));
-    if let Some(cell) = cell {
-        base.parent_call_id =
-            (cell.parent_call_id != base.item_id).then(|| cell.parent_call_id.clone());
-    } else {
-        base.cell_id = None;
-        base.parent_call_id = None;
-    }
-    base.originating_response_id = state
-        .response_ids_by_call_id
-        .get(&base.item_id)
-        .cloned()
-        .or_else(|| cell.and_then(|cell| cell.originating_response_id.clone()));
 }
 
 fn item_review_summary_key(pending_review: &PendingReviewState) -> Option<ToolItemKey> {

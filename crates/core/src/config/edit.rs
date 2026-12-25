@@ -48,14 +48,6 @@ pub enum ConfigEdit {
     SetNoticeHideRateLimitModelNudge(bool),
     /// Toggle the model migration prompt acknowledgement flag.
     SetNoticeHideModelMigrationPrompt(String, bool),
-    /// Toggle the home external config migration prompt acknowledgement flag.
-    SetNoticeHideExternalConfigMigrationPromptHome(bool),
-    /// Record when the home external config migration prompt was last shown.
-    SetNoticeExternalConfigMigrationPromptHomeLastPromptedAt(i64),
-    /// Toggle the project external config migration prompt acknowledgement flag.
-    SetNoticeHideExternalConfigMigrationPromptProject(String, bool),
-    /// Record when the project external config migration prompt was last shown.
-    SetNoticeExternalConfigMigrationPromptProjectLastPromptedAt(String, i64),
     /// Record that a migration prompt was shown for an old->new model mapping.
     RecordModelMigrationSeen { from: String, to: String },
     /// Replace the entire `[mcp_servers]` table.
@@ -88,14 +80,6 @@ enum SkillConfigSelector {
 pub fn syntax_theme_edit(name: &str) -> ConfigEdit {
     ConfigEdit::SetPath {
         segments: vec!["tui".to_string(), "theme".to_string()],
-        value: value(name.to_string()),
-    }
-}
-
-/// Produces a config edit that sets [tui].pet = "<name>".
-pub fn tui_pet_edit(name: &str) -> ConfigEdit {
-    ConfigEdit::SetPath {
-        segments: vec!["tui".to_string(), "pet".to_string()],
         value: value(name.to_string()),
     }
 }
@@ -266,49 +250,6 @@ impl ConfigDocument {
                     value(*acknowledged),
                 ))
             }
-            ConfigEdit::SetNoticeHideExternalConfigMigrationPromptHome(acknowledged) => Ok(self
-                .write_value(
-                    &[
-                        NOTICE_TABLE_KEY,
-                        "external_config_migration_prompts",
-                        "home",
-                    ],
-                    value(*acknowledged),
-                )),
-            ConfigEdit::SetNoticeExternalConfigMigrationPromptHomeLastPromptedAt(timestamp) => {
-                Ok(self.write_value(
-                    &[
-                        NOTICE_TABLE_KEY,
-                        "external_config_migration_prompts",
-                        "home_last_prompted_at",
-                    ],
-                    value(*timestamp),
-                ))
-            }
-            ConfigEdit::SetNoticeHideExternalConfigMigrationPromptProject(
-                project,
-                acknowledged,
-            ) => Ok(self.write_value(
-                &[
-                    NOTICE_TABLE_KEY,
-                    "external_config_migration_prompts",
-                    "projects",
-                    project.as_str(),
-                ],
-                value(*acknowledged),
-            )),
-            ConfigEdit::SetNoticeExternalConfigMigrationPromptProjectLastPromptedAt(
-                project,
-                timestamp,
-            ) => Ok(self.write_value(
-                &[
-                    NOTICE_TABLE_KEY,
-                    "external_config_migration_prompts",
-                    "project_last_prompted_at",
-                    project.as_str(),
-                ],
-                value(*timestamp),
-            )),
             ConfigEdit::RecordModelMigrationSeen { from, to } => Ok(self.write_value(
                 &[NOTICE_TABLE_KEY, "model_migrations", from.as_str()],
                 value(to.clone()),
@@ -900,42 +841,6 @@ impl ConfigEditsBuilder {
             segments: vec!["windows".to_string(), "sandbox".to_string()],
             value: value(mode),
         });
-        self
-    }
-
-    pub fn set_realtime_microphone(mut self, microphone: Option<&str>) -> Self {
-        let segments = vec!["audio".to_string(), "microphone".to_string()];
-        match microphone {
-            Some(microphone) => self.edits.push(ConfigEdit::SetPath {
-                segments,
-                value: value(microphone),
-            }),
-            None => self.edits.push(ConfigEdit::ClearPath { segments }),
-        }
-        self
-    }
-
-    pub fn set_realtime_speaker(mut self, speaker: Option<&str>) -> Self {
-        let segments = vec!["audio".to_string(), "speaker".to_string()];
-        match speaker {
-            Some(speaker) => self.edits.push(ConfigEdit::SetPath {
-                segments,
-                value: value(speaker),
-            }),
-            None => self.edits.push(ConfigEdit::ClearPath { segments }),
-        }
-        self
-    }
-
-    pub fn set_realtime_voice(mut self, voice: Option<&str>) -> Self {
-        let segments = vec!["realtime".to_string(), "voice".to_string()];
-        match voice {
-            Some(voice) => self.edits.push(ConfigEdit::SetPath {
-                segments,
-                value: value(voice),
-            }),
-            None => self.edits.push(ConfigEdit::ClearPath { segments }),
-        }
         self
     }
 

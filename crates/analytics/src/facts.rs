@@ -32,7 +32,6 @@ use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -63,51 +62,6 @@ pub struct ArtifactOperation {
     pub expected_output_count: u32,
     pub output_format: String,
     pub execution_backend: String,
-}
-
-#[derive(Clone)]
-pub enum CodeModeToolCallFact {
-    CellStarted {
-        thread_id: String,
-        turn_id: String,
-        call_id: String,
-        cell_id: String,
-    },
-    ChildStarted {
-        thread_id: String,
-        turn_id: String,
-        call_id: String,
-        cell_id: String,
-    },
-    CellClosed {
-        thread_id: String,
-        turn_id: String,
-        cell_id: String,
-    },
-    SamplingResponseCompleted {
-        thread_id: String,
-        turn_id: String,
-        response_id: String,
-        tool_call_ids: Vec<String>,
-    },
-    Completed {
-        thread_id: String,
-        turn_id: String,
-        turn_metadata: Arc<dyn TurnAnalyticsMetadata>,
-        call_id: String,
-        cell_id: Option<String>,
-        tool_name: String,
-        started_at_ms: u64,
-        completed_at_ms: u64,
-        status: CodeModeToolCallStatus,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CodeModeToolCallStatus {
-    Completed,
-    Failed,
-    Interrupted,
 }
 
 #[derive(Clone)]
@@ -390,12 +344,6 @@ pub enum InvocationType {
     Implicit,
 }
 
-pub struct AppInvocation {
-    pub connector_id: Option<String>,
-    pub app_name: Option<String>,
-    pub invocation_type: Option<InvocationType>,
-}
-
 #[derive(Clone)]
 pub struct SubAgentThreadStartedInput {
     pub session_id: String,
@@ -560,7 +508,6 @@ pub(crate) enum AnalyticsFact {
 
 pub(crate) enum CustomAnalyticsFact {
     ArtifactOperation(ArtifactOperationInput),
-    CodeModeToolCall(CodeModeToolCallFact),
     ControlToolCall(ControlToolCallFact),
     SubAgentThreadStarted(SubAgentThreadStartedInput),
     Compaction(Box<CodexCompactionEvent>),
@@ -574,12 +521,7 @@ pub(crate) enum CustomAnalyticsFact {
     TurnCodexError(Box<TurnCodexErrorFact>),
     ImagePreparation(Box<ImagePreparationFact>),
     SkillInvoked(SkillInvokedInput),
-    AppMentioned(AppMentionedInput),
-    AppUsed(AppUsedInput),
     HookRun(HookRunInput),
-    PluginMeasurements(PluginMeasurementsInput),
-    ExternalAgentConfigImportCompleted(ExternalAgentConfigImportCompletedInput),
-    ExternalAgentConfigImportFailure(ExternalAgentConfigImportFailureInput),
 }
 
 pub(crate) struct ArtifactOperationInput {
@@ -587,38 +529,9 @@ pub(crate) struct ArtifactOperationInput {
     pub operation: ArtifactOperation,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct PluginMeasurementRow {
-    pub measurement_name: String,
-    pub number_value: f64,
-    pub dimensions: BTreeMap<String, String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PluginMeasurementsInput {
-    pub thread_id: String,
-    pub turn_id: String,
-    pub item_id: String,
-    pub originator: String,
-    pub plugin_id: String,
-    pub execution_id: String,
-    pub operation: String,
-    pub rows: Vec<PluginMeasurementRow>,
-}
-
 pub(crate) struct SkillInvokedInput {
     pub tracking: TrackEventsContext,
     pub invocations: Vec<SkillInvocation>,
-}
-
-pub(crate) struct AppMentionedInput {
-    pub tracking: TrackEventsContext,
-    pub mentions: Vec<AppInvocation>,
-}
-
-pub(crate) struct AppUsedInput {
-    pub tracking: TrackEventsContext,
-    pub app: AppInvocation,
 }
 
 pub(crate) struct HookRunInput {
@@ -632,23 +545,4 @@ pub struct HookRunFact {
     pub handler_type: HookHandlerType,
     pub execution_mode: HookExecutionMode,
     pub status: HookRunStatus,
-}
-
-pub struct ExternalAgentConfigImportCompletedInput {
-    pub import_id: String,
-    pub source: String,
-    pub provider_id: String,
-    pub item_type: String,
-    pub success_count: usize,
-    pub failed_count: usize,
-}
-
-pub struct ExternalAgentConfigImportFailureInput {
-    pub import_id: String,
-    pub source: String,
-    pub provider_id: String,
-    pub item_type: String,
-    pub failure_stage: String,
-    pub error_type: String,
-    pub sub_error_type: Option<String>,
 }

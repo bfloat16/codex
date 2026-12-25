@@ -6,7 +6,6 @@ mod approval_request;
 mod assessment;
 mod coverage;
 mod decision;
-mod feedback;
 mod metrics;
 mod prompt;
 mod review;

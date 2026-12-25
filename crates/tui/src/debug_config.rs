@@ -188,16 +188,6 @@ fn render_debug_config_lines(
         ));
     }
 
-    if let Some(feedback) = requirements.feedback.as_ref()
-        && let Some(enabled) = feedback.value.enabled
-    {
-        requirement_lines.push(requirement_line(
-            "feedback.enabled",
-            enabled.to_string(),
-            Some(&feedback.source),
-        ));
-    }
-
     if let Some(sandbox_private_desktop) = requirements.windows_sandbox_private_desktop.as_ref() {
         requirement_lines.push(requirement_line(
             "windows.sandbox_private_desktop",
@@ -277,17 +267,6 @@ fn render_debug_config_lines(
             allow_appshots.to_string(),
             requirements
                 .allow_appshots
-                .as_ref()
-                .map(|sourced| &sourced.source),
-        ));
-    }
-
-    if let Some(allow_remote_control) = requirements_toml.allow_remote_control {
-        requirement_lines.push(requirement_line(
-            "allow_remote_control",
-            allow_remote_control.to_string(),
-            requirements
-                .allow_remote_control
                 .as_ref()
                 .map(|sourced| &sourced.source),
         ));

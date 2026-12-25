@@ -8,10 +8,6 @@
 mod apply_patch;
 mod client;
 mod client_common;
-mod realtime_context;
-mod realtime_conversation;
-mod realtime_history;
-mod realtime_prompt;
 mod responses_metadata;
 mod responses_retry;
 pub(crate) mod session;
@@ -81,7 +77,6 @@ mod image_preparation;
 mod installation_id;
 pub(crate) mod mcp;
 mod mcp_skill_dependencies;
-mod mcp_tool_approval_templates;
 mod mcp_tool_exposure;
 mod network_policy_decision;
 pub use mcp::McpManager;

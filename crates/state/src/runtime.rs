@@ -40,14 +40,12 @@ use std::time::Instant;
 use tracing::warn;
 
 mod backfill;
-mod external_agent_config_imports;
 mod goals;
 mod logs;
 mod memories;
 mod projects;
 mod queued_items;
 mod recovery;
-mod remote_control;
 mod rollout_migration;
 #[cfg(test)]
 #[path = "../test/runtime/test_support.rs"]
@@ -56,10 +54,6 @@ mod thread_section_order;
 mod thread_sections;
 mod threads;
 
-pub use external_agent_config_imports::ExternalAgentConfigImportDetailsRecord;
-pub use external_agent_config_imports::ExternalAgentConfigImportFailureRecord;
-pub use external_agent_config_imports::ExternalAgentConfigImportHistoryRecord;
-pub use external_agent_config_imports::ExternalAgentConfigImportSuccessRecord;
 pub use goals::GoalAccountingMode;
 pub use goals::GoalAccountingOutcome;
 pub use goals::GoalStore;
@@ -73,7 +67,6 @@ pub use recovery::is_sqlite_corruption_error;
 pub use recovery::runtime_db_path_for_corruption_error;
 pub use recovery::sqlite_error_detail_is_corruption;
 pub use recovery::sqlite_error_detail_is_lock;
-pub use remote_control::RemoteControlEnrollmentRecord;
 pub use threads::ThreadFilterOptions;
 
 // "Partition" is the retained-log-content bucket we cap at 10 MiB:

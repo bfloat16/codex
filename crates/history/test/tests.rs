@@ -407,20 +407,6 @@ fn rollout_item_variants_preserve_existing_payload_shapes() -> Result<()> {
             "payload": response_message("user"),
         }),
         json!({
-            "type": "inter_agent_communication",
-            "payload": {
-                "author": "/root",
-                "recipient": "/root/child",
-                "other_recipients": [],
-                "content": "hello",
-                "trigger_turn": false,
-            },
-        }),
-        json!({
-            "type": "inter_agent_communication_metadata",
-            "payload": { "trigger_turn": true },
-        }),
-        json!({
             "type": "compacted",
             "payload": {
                 "message": "summary",
@@ -498,16 +484,6 @@ fn rollout_item_variants_preserve_existing_payload_shapes() -> Result<()> {
                 "questions": [{"question": "Publish?", "answer": "Only privately."}],
             },
         }),
-        json!({
-            "type": "realtime_item",
-            "payload": {
-                "id": "segment-1",
-                "realtime_session_id": "session-1",
-                "type": "transcript_segment",
-                "role": "assistant",
-                "text": "hello",
-            },
-        }),
     ];
 
     for expected in fixtures {
@@ -522,7 +498,7 @@ fn rollout_item_variants_preserve_existing_payload_shapes() -> Result<()> {
 fn rollout_item_schema_matches_tagged_payload_and_sibling_metadata() -> Result<()> {
     let schema = serde_json::to_value(schemars::schema_for!(RolloutItem))?;
     let variants = schema["oneOf"].as_array().expect("rollout variants");
-    assert_eq!(variants.len(), 12);
+    assert_eq!(variants.len(), 9);
 
     for variant in variants {
         let required = variant["required"].as_array().expect("required fields");
@@ -664,41 +640,6 @@ fn copied_history_uses_persisted_history_mode() -> Result<()> {
         })
         .get_history_mode(ThreadHistoryMode::Paginated),
         ThreadHistoryMode::Paginated
-    );
-    Ok(())
-}
-
-#[test]
-fn multi_agent_version_uses_newest_present_session_meta_value() -> Result<()> {
-    let thread_id = ThreadId::from_string("67e55044-10b1-426f-9247-bb680e5fe0c8")?;
-    let older_meta = SessionMetaLine {
-        meta: SessionMeta {
-            session_id: thread_id.into(),
-            id: thread_id,
-            multi_agent_version: Some(MultiAgentVersion::V2),
-            ..Default::default()
-        },
-        git: None,
-    };
-    let newer_meta_without_version = SessionMetaLine {
-        meta: SessionMeta {
-            session_id: thread_id.into(),
-            id: thread_id,
-            multi_agent_version: None,
-            ..Default::default()
-        },
-        git: None,
-    };
-
-    assert_eq!(
-        multi_agent_version_from_items(
-            &[
-                RolloutItem::SessionMeta(older_meta),
-                RolloutItem::SessionMeta(newer_meta_without_version),
-            ],
-            Some(thread_id),
-        ),
-        Some(MultiAgentVersion::V2)
     );
     Ok(())
 }
