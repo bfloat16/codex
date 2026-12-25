@@ -1564,9 +1564,9 @@ async fn run_ratatui_app(
             .is_some()
         && !crate::windows_sandbox::sandbox_setup_is_complete(config.codex_home.as_path());
     #[cfg(target_os = "windows")]
-    let should_prompt_windows_sandbox_nux_at_startup = (trust_decision_was_made
-        && windows_sandbox_level == WindowsSandboxLevel::Disabled)
-        || required_elevated_sandbox_needs_setup;
+    let should_prompt_windows_sandbox_nux_at_startup = !crate::windows_sandbox::is_mxc_active()
+        && ((trust_decision_was_made && windows_sandbox_level == WindowsSandboxLevel::Disabled)
+            || required_elevated_sandbox_needs_setup);
     #[cfg(not(target_os = "windows"))]
     let should_prompt_windows_sandbox_nux_at_startup = false;
 

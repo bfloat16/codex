@@ -761,8 +761,9 @@ See the Codex keymap documentation for supported actions and examples."
         #[cfg(target_os = "windows")]
         {
             let startup_permission_profile = app.config.permissions.effective_permission_profile();
-            let should_check = crate::windows_sandbox::level_from_config(&app.config)
-                != WindowsSandboxLevel::Disabled
+            let should_check = !crate::windows_sandbox::is_mxc_active()
+                && crate::windows_sandbox::level_from_config(&app.config)
+                    != WindowsSandboxLevel::Disabled
                 && managed_filesystem_sandbox_is_restricted(&startup_permission_profile)
                 && !app
                     .local_settings

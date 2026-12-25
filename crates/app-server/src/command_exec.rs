@@ -299,6 +299,7 @@ impl CommandExecManager {
                     sandbox_policy_cwd: sandbox_policy_cwd.as_path(),
                     workspace_roots: &windows_sandbox_workspace_roots,
                     network_proxy_url: network_proxy_url.as_deref(),
+                    wrapper_exe: None,
                 }),
                 tty,
                 stdin_open: stream_stdin,

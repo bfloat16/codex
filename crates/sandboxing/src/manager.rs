@@ -38,19 +38,6 @@ const WINDOWS_SANDBOX_WRAPPER_SETUP_ENV_ALLOWLIST: &[&str] = &[
     "SYSTEMROOT",
 ];
 
-#[cfg(target_os = "windows")]
-const MXC_SANDBOX_WRAPPER_SETUP_ENV_ALLOWLIST: &[&str] = &[
-    "APPDATA",
-    "COMSPEC",
-    "LOCALAPPDATA",
-    "PROGRAMDATA",
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    "USERNAME",
-    "USERPROFILE",
-    "WINDIR",
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxType {
     None,
@@ -631,46 +618,30 @@ fn wrap_mxc_sandbox_exec_request_for_direct_spawn(
         codex_mxc_sandbox::resolve_network_proxy_url(&request.env, &[])
             .unwrap_or_else(|| format!("http://{}", network.http_addr()))
     });
-    let mut wrapper_args = codex_mxc_sandbox::create_wrapper_command_args(
-        inner_command,
-        native_cwd.to_path_buf(),
-        native_sandbox_policy_cwd.to_path_buf(),
-        workspace_roots.to_vec(),
-        request.permission_profile.clone(),
+    let spec = codex_mxc_sandbox::MxcSpawnSpec {
+        command: inner_command,
+        cwd: native_cwd.to_path_buf(),
+        sandbox_policy_cwd: native_sandbox_policy_cwd.to_path_buf(),
+        workspace_roots: workspace_roots.to_vec(),
+        permission_profile: request.permission_profile.clone(),
+        env: std::mem::take(&mut request.env),
+        timeout_ms: None,
+        tty: false,
+        stdin_open: true,
         network_proxy_url,
-    )
-    .map_err(|err| SandboxTransformError::MxcSandboxPreparation(err.to_string()))?;
+    };
+    let mut launch = codex_mxc_sandbox::prepare_wrapper_launch(&spec)
+        .map_err(|err| SandboxTransformError::MxcSandboxPreparation(err.to_string()))?;
 
-    request.command = Vec::with_capacity(1 + wrapper_args.len());
+    request.command = Vec::with_capacity(1 + launch.args.len());
     request
         .command
         .push(wrapper_exe.to_string_lossy().into_owned());
-    request.command.append(&mut wrapper_args);
+    request.command.append(&mut launch.args);
+    request.env = launch.env;
     request.sandbox = SandboxType::None;
     request.arg0 = None;
-    #[cfg(target_os = "windows")]
-    add_mxc_sandbox_wrapper_setup_env(&mut request.env);
     Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn add_mxc_sandbox_wrapper_setup_env(env: &mut HashMap<String, String>) {
-    for (key, value) in std::env::vars_os() {
-        let key = key.to_string_lossy().into_owned();
-        if !MXC_SANDBOX_WRAPPER_SETUP_ENV_ALLOWLIST
-            .iter()
-            .any(|allowed| key.eq_ignore_ascii_case(allowed))
-        {
-            continue;
-        }
-        if env
-            .keys()
-            .any(|existing| existing.eq_ignore_ascii_case(&key))
-        {
-            continue;
-        }
-        env.insert(key, value.to_string_lossy().into_owned());
-    }
 }
 
 #[cfg(target_os = "windows")]

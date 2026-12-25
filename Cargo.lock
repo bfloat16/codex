@@ -2732,6 +2732,7 @@ name = "codex-mxc-sandbox"
 version = "0.177.3"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "codex-protocol",
  "codex-utils-absolute-path",
  "codex-utils-pty",
@@ -3645,7 +3646,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tracing-appender",
  "windows 0.58.0",
  "windows-sys 0.52.0",
 ]

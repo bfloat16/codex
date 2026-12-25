@@ -34,6 +34,7 @@ pub struct MxcSandboxSpawnRequest<'a> {
     pub sandbox_policy_cwd: &'a Path,
     pub workspace_roots: &'a [AbsolutePathBuf],
     pub network_proxy_url: Option<&'a str>,
+    pub wrapper_exe: Option<&'a Path>,
 }
 
 /// Executor-native process launch request shared by local and exec-server execution.
@@ -77,6 +78,30 @@ pub async fn spawn_process(request: SpawnRequest<'_>) -> Result<SpawnedProcess> 
             stdin_open: request.stdin_open,
             network_proxy_url: mxc.network_proxy_url.map(str::to_owned),
         };
+        #[cfg(target_os = "windows")]
+        if request.tty {
+            // Windows MXC `ProcessContainer` does not implement `spawn_with_pty`
+            // directly, so attach our own ConPTY to the Codex self-exec MXC
+            // wrapper, which launches MXC with `SpawnStdio::Inherit`.
+            let wrapper_exe = match mxc.wrapper_exe {
+                Some(path) => path.to_path_buf(),
+                None => std::env::current_exe()
+                    .context("resolve Codex executable for Windows MXC ConPTY wrapper")?,
+            };
+            let launch = codex_mxc_sandbox::prepare_wrapper_launch(&spec)?;
+            let wrapper_program = wrapper_exe.to_string_lossy().into_owned();
+            return codex_utils_pty::pty::spawn_process(
+                &wrapper_program,
+                &launch.args,
+                request.cwd,
+                &launch.env,
+                &None,
+                TerminalSize::default(),
+                request.inherited_fds,
+            )
+            .await
+            .map(finish_spawn);
+        }
         return codex_mxc_sandbox::spawn_process(spec).map(finish_spawn);
     }
 

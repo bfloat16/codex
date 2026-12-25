@@ -139,8 +139,12 @@ fn build_filesystem_policy(
     // full-disk read is enabled, so materialize the host read roots explicitly
     // for MXC's allowlist model.
     if file_system_policy.has_full_disk_read_access() {
-        readonly_raw.extend(full_disk_read_roots());
+        readonly_raw.extend(full_disk_read_roots(cwd, sandbox_policy_cwd));
     } else {
+        #[cfg(windows)]
+        if file_system_policy.include_platform_defaults() {
+            readonly_raw.extend(windows_platform_read_roots(env_pairs));
+        }
         for root in file_system_policy.get_readable_roots_with_cwd(sandbox_policy_cwd) {
             readonly_raw.push(root.as_path().to_string_lossy().into_owned());
         }
@@ -155,7 +159,7 @@ fn build_filesystem_policy(
         // Strict read-only: NEVER grant any readwrite_paths (not even temp dirs
         // or shell history), guaranteeing read-only mode can strictly only read.
     } else if file_system_policy.has_full_disk_write_access() {
-        readwrite_raw.extend(full_disk_read_roots());
+        readwrite_raw.extend(full_disk_read_roots(cwd, sandbox_policy_cwd));
         readwrite_raw.push(cwd.to_string_lossy().into_owned());
         readwrite_raw.push(sandbox_policy_cwd.to_string_lossy().into_owned());
         for root in workspace_roots {
@@ -418,7 +422,30 @@ fn dedup_paths(paths: impl IntoIterator<Item = String>) -> Vec<String> {
 }
 
 #[cfg(windows)]
-fn full_disk_read_roots() -> Vec<String> {
+pub(crate) fn is_inaccessible_volume_error(error: &std::io::Error) -> bool {
+    // Windows assigns drive letters even when media is absent, unrecognized,
+    // not ready, or locked by BitLocker (matching upstream Codex PRs #67791 and #70390).
+    const ERROR_NOT_READY: u32 = 21;
+    const ERROR_GEN_FAILURE: u32 = 31;
+    const ERROR_DEV_NOT_EXIST: u32 = 55;
+    const ERROR_UNRECOGNIZED_VOLUME: u32 = 1005;
+    const ERROR_NO_MEDIA_IN_DRIVE: u32 = 1112;
+    const FVE_E_LOCKED_VOLUME: u32 = 0x8031_0000;
+    matches!(
+        error.raw_os_error().map(|code| code as u32),
+        Some(
+            ERROR_NOT_READY
+                | ERROR_GEN_FAILURE
+                | ERROR_DEV_NOT_EXIST
+                | ERROR_UNRECOGNIZED_VOLUME
+                | ERROR_NO_MEDIA_IN_DRIVE
+                | FVE_E_LOCKED_VOLUME
+        )
+    )
+}
+
+#[cfg(windows)]
+fn full_disk_read_roots(cwd: &Path, sandbox_policy_cwd: &Path) -> Vec<String> {
     const DRIVE_FIXED: u32 = 3;
     const DRIVE_RAMDISK: u32 = 6;
     unsafe extern "system" {
@@ -434,15 +461,73 @@ fn full_disk_read_roots() -> Vec<String> {
         let letter = (b'A' + index as u8) as char;
         let wide = [letter as u16, b':' as u16, b'\\' as u16, 0];
         let drive_type = unsafe { GetDriveTypeW(wide.as_ptr()) };
-        if drive_type == DRIVE_FIXED || drive_type == DRIVE_RAMDISK {
-            roots.push(format!("{letter}:\\"));
+        if drive_type != DRIVE_FIXED && drive_type != DRIVE_RAMDISK {
+            continue;
+        }
+        let root = format!("{letter}:\\");
+        if let Err(err) = std::fs::read_dir(&root)
+            && is_inaccessible_volume_error(&err)
+        {
+            continue;
+        }
+        roots.push(root);
+    }
+    // Include explicit UNC volume roots (e.g. `\\server\share`) when cwd lives on a share.
+    for path in [cwd, sandbox_policy_cwd] {
+        if let Some(unc_root) = unc_volume_root(path) {
+            roots.push(unc_root);
+        }
+    }
+    roots
+}
+
+#[cfg(windows)]
+pub(crate) fn unc_volume_root(path: &Path) -> Option<String> {
+    use std::path::Component;
+    use std::path::Prefix;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some(format!(
+            r"\\{}\{}",
+            server.to_string_lossy(),
+            share.to_string_lossy()
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_platform_read_roots(env_pairs: &[(String, String)]) -> Vec<String> {
+    let mut roots = Vec::new();
+    for key in [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ] {
+        let candidate = env_pairs
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.trim().to_string())
+            .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
+            .or_else(|| {
+                std::env::var(key)
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty() && Path::new(v).is_absolute())
+            });
+        if let Some(value) = candidate {
+            roots.push(value);
         }
     }
     roots
 }
 
 #[cfg(not(windows))]
-fn full_disk_read_roots() -> Vec<String> {
+fn full_disk_read_roots(_cwd: &Path, _sandbox_policy_cwd: &Path) -> Vec<String> {
     vec!["/".to_string()]
 }
 

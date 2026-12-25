@@ -1914,8 +1914,9 @@ impl App {
                         return Ok(AppRunControl::Continue);
                     }
 
-                    let should_check = crate::windows_sandbox::level_from_config(&self.config)
-                        != WindowsSandboxLevel::Disabled
+                    let should_check = !crate::windows_sandbox::is_mxc_active()
+                        && crate::windows_sandbox::level_from_config(&self.config)
+                            != WindowsSandboxLevel::Disabled
                         && permission_profile_is_managed_restricted
                         && !self.chat_widget.world_writable_warning_hidden();
                     if should_check {

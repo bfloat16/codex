@@ -74,12 +74,6 @@ fn sandbox_home(name: &str) -> TempDir {
     tempfile::TempDir::new_in(&path).expect("create sandbox home tempdir")
 }
 
-fn sandbox_log(codex_home: &Path) -> String {
-    let log_path = crate::current_log_file_path(&codex_home.join(".sandbox"));
-    fs::read_to_string(&log_path)
-        .unwrap_or_else(|err| format!("failed to read {}: {err}", log_path.display()))
-}
-
 fn workspace_roots_for(root: &Path) -> Vec<AbsolutePathBuf> {
     vec![AbsolutePathBuf::from_absolute_path(root).expect("absolute workspace root")]
 }
@@ -118,7 +112,6 @@ fn wait_for_frame_count(frames_path: &Path, expected_frames: usize) -> Vec<Messa
 
 async fn collect_stdout_and_exit(
     spawned: codex_utils_pty::SpawnedProcess,
-    codex_home: &Path,
     timeout_duration: Duration,
 ) -> (Vec<u8>, i32) {
     let codex_utils_pty::SpawnedProcess {
@@ -136,16 +129,11 @@ async fn collect_stdout_and_exit(
     });
     let exit_code = timeout(timeout_duration, exit_rx)
         .await
-        .unwrap_or_else(|_| panic!("timed out waiting for exit\n{}", sandbox_log(codex_home)))
+        .expect("timed out waiting for exit")
         .unwrap_or(-1);
     let stdout = timeout(timeout_duration, stdout_task)
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "timed out waiting for stdout task\n{}",
-                sandbox_log(codex_home)
-            )
-        })
+        .expect("timed out waiting for stdout task")
         .expect("stdout task join");
     (stdout, exit_code)
 }
@@ -217,8 +205,7 @@ fn legacy_non_tty_cmd_emits_output() {
         .await
         .expect("spawn legacy non-tty cmd session");
         println!("cmd spawn returned");
-        let (stdout, exit_code) =
-            collect_stdout_and_exit(spawned, codex_home.path(), Duration::from_secs(10)).await;
+        let (stdout, exit_code) = collect_stdout_and_exit(spawned, Duration::from_secs(10)).await;
         println!("cmd collect returned exit_code={exit_code}");
         let stdout = String::from_utf8_lossy(&stdout);
         assert_eq!(exit_code, 0, "stdout={stdout:?}");
@@ -264,8 +251,7 @@ fn elevated_non_tty_cmd_forwards_env_output_and_exit() {
         )
         .await
         .expect("spawn elevated non-tty cmd session");
-        let (stdout, exit_code) =
-            collect_stdout_and_exit(spawned, codex_home.path(), Duration::from_secs(10)).await;
+        let (stdout, exit_code) = collect_stdout_and_exit(spawned, Duration::from_secs(10)).await;
         let stdout = String::from_utf8_lossy(&stdout);
         assert_eq!(exit_code, 23, "stdout={stdout:?}");
         assert!(stdout.contains("ELEVATED-ENV-OK"), "stdout={stdout:?}");
@@ -359,25 +345,17 @@ fn legacy_non_tty_powershell_interrupt_terminates_process() {
                     return;
                 }
             }
-            panic!(
-                "PowerShell exited before emitting its readiness marker\n{}",
-                sandbox_log(codex_home.path())
-            );
+            panic!("PowerShell exited before emitting its readiness marker");
         })
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "timed out waiting for PowerShell readiness marker\n{}",
-                sandbox_log(codex_home.path())
-            )
-        });
+        .expect("timed out waiting for PowerShell readiness marker");
 
         session
             .signal(ProcessSignal::Interrupt)
             .expect("interrupt should terminate the restricted-token process job");
         let exit_code = timeout(Duration::from_secs(5), exit_rx)
             .await
-            .unwrap_or_else(|_| panic!("timed out waiting for exit\n{}", sandbox_log(codex_home.path())))
+            .expect("timed out waiting for exit")
             .expect("interrupted process should report an exit code");
         assert_eq!(exit_code, 1);
     });
@@ -620,8 +598,7 @@ fn legacy_workspace_write_delete_is_limited_to_writable_roots() {
         .await
         .expect("spawn legacy delete session");
         let (stdout, exit_code) =
-            collect_stdout_and_exit(spawned, codex_home.path(), Duration::from_secs(/*secs*/ 10))
-                .await;
+            collect_stdout_and_exit(spawned, Duration::from_secs(/*secs*/ 10)).await;
         let stdout = String::from_utf8_lossy(&stdout);
 
         assert_eq!(
@@ -634,8 +611,7 @@ fn legacy_workspace_write_delete_is_limited_to_writable_roots() {
                 protected_git_dir.is_dir(),
             ),
             (0, false, false, false, Some("outside".to_string()), true),
-            "stdout={stdout:?}\n{}",
-            sandbox_log(codex_home.path())
+            "stdout={stdout:?}"
         );
     });
 }
@@ -688,8 +664,7 @@ fn legacy_tty_powershell_emits_output_and_accepts_input() {
             .expect("send exit command");
         spawned.session.close_stdin();
 
-        let (stdout, exit_code) =
-            collect_stdout_and_exit(spawned, codex_home.path(), Duration::from_secs(15)).await;
+        let (stdout, exit_code) = collect_stdout_and_exit(spawned, Duration::from_secs(15)).await;
         let stdout = String::from_utf8_lossy(&stdout);
         assert_eq!(exit_code, 0, "stdout={stdout:?}");
         assert!(stdout.contains("ready"), "stdout={stdout:?}");
@@ -739,8 +714,7 @@ fn legacy_tty_cmd_emits_output_and_accepts_input() {
             .expect("send exit command");
         spawned.session.close_stdin();
 
-        let (stdout, exit_code) =
-            collect_stdout_and_exit(spawned, codex_home.path(), Duration::from_secs(15)).await;
+        let (stdout, exit_code) = collect_stdout_and_exit(spawned, Duration::from_secs(15)).await;
         let stdout = String::from_utf8_lossy(&stdout);
         assert_eq!(exit_code, 0, "stdout={stdout:?}");
         assert!(stdout.contains("ready"), "stdout={stdout:?}");
@@ -793,8 +767,7 @@ fn legacy_tty_cmd_default_desktop_emits_output_and_accepts_input() {
             .expect("send exit command");
         spawned.session.close_stdin();
 
-        let (stdout, exit_code) =
-            collect_stdout_and_exit(spawned, codex_home.path(), Duration::from_secs(15)).await;
+        let (stdout, exit_code) = collect_stdout_and_exit(spawned, Duration::from_secs(15)).await;
         let stdout = String::from_utf8_lossy(&stdout);
         assert_eq!(exit_code, 0, "stdout={stdout:?}");
         assert!(stdout.contains("ready"), "stdout={stdout:?}");

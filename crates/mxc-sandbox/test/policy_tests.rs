@@ -374,3 +374,165 @@ fn mxc_managed_network_proxy_smoke_test() {
         String::from_utf8_lossy(&output.stdout),
     );
 }
+
+#[test]
+fn wrapper_launch_round_trips_chunked_payload_and_isolates_child_env() {
+    let cwd = sample_cwd();
+    let mut child_env = HashMap::new();
+    child_env.insert("CUSTOM_KEY".to_string(), "x".repeat(40_000));
+    child_env.insert("OTHER".to_string(), "value".to_string());
+
+    let spec = MxcSpawnSpec {
+        command: vec!["pwsh.exe".to_string(), "-NoLogo".to_string()],
+        cwd: cwd.clone(),
+        sandbox_policy_cwd: cwd.clone(),
+        workspace_roots: vec![AbsolutePathBuf::from_absolute_path(&cwd).expect("abs cwd")],
+        permission_profile: PermissionProfile::read_only(),
+        env: child_env.clone(),
+        timeout_ms: Some(12_345),
+        tty: true,
+        stdin_open: true,
+        network_proxy_url: Some("http://127.0.0.1:4321".to_string()),
+    };
+
+    let mut launch = crate::prepare_wrapper_launch(&spec).expect("prepare wrapper launch");
+    assert_eq!(launch.args, vec![crate::CODEX_MXC_SANDBOX_ARG1.to_string()]);
+    let chunk_count: usize = launch
+        .env
+        .get("CODEX_MXC_WRAPPER_PAYLOAD_COUNT")
+        .expect("chunk count env")
+        .parse()
+        .expect("numeric chunk count");
+    assert!(
+        chunk_count >= 3,
+        "large payload should split across multiple 16 KiB chunks, got {chunk_count}"
+    );
+    assert!(
+        !launch.env.contains_key("CUSTOM_KEY"),
+        "child-only env must stay inside payload rather than outer wrapper env"
+    );
+
+    let decoded =
+        crate::spawn::decode_wrapper_payload(&mut launch.env).expect("decode wrapper payload");
+    assert_eq!(decoded.command, spec.command);
+    assert_eq!(decoded.cwd, spec.cwd);
+    assert_eq!(decoded.sandbox_policy_cwd, spec.sandbox_policy_cwd);
+    assert_eq!(decoded.workspace_roots, spec.workspace_roots);
+    assert_eq!(decoded.permission_profile, spec.permission_profile);
+    assert_eq!(decoded.env, child_env);
+    assert_eq!(decoded.timeout_ms, spec.timeout_ms);
+    assert_eq!(decoded.network_proxy_url, spec.network_proxy_url);
+    assert!(
+        !launch
+            .env
+            .keys()
+            .any(|key| key.starts_with("CODEX_MXC_WRAPPER_PAYLOAD")),
+        "decode must scrub all transport env vars"
+    );
+}
+
+#[test]
+fn spawn_exit_code_maps_psec_hresult_and_error_categories() {
+    let mut psec_access_denied = mxc_sdk::v1::Error::new(
+        mxc_sdk::v1::ErrorCode::BackendError,
+        "CreateProcessSecurityEnvironment failed",
+    );
+    psec_access_denied.operation = Some("CreateProcessSecurityEnvironment".to_string());
+    psec_access_denied.native_code = Some("0x80070005".to_string());
+    assert_eq!(
+        crate::spawn::spawn_exit_code(&psec_access_denied),
+        1_100_005
+    );
+
+    let unavailable =
+        mxc_sdk::v1::Error::new(mxc_sdk::v1::ErrorCode::BackendUnavailable, "no psec");
+    assert_eq!(crate::spawn::spawn_exit_code(&unavailable), 1_000_002);
+
+    let policy = mxc_sdk::v1::Error::new(mxc_sdk::v1::ErrorCode::PolicyValidation, "bad policy");
+    assert_eq!(crate::spawn::spawn_exit_code(&policy), 1_000_003);
+
+    let malformed = mxc_sdk::v1::Error::new(mxc_sdk::v1::ErrorCode::MalformedRequest, "bad req");
+    assert_eq!(crate::spawn::spawn_exit_code(&malformed), 1_000_004);
+}
+
+#[cfg(windows)]
+#[test]
+fn inaccessible_volume_error_matches_bitlocker_and_unready_drives_only() {
+    assert!(crate::policy::is_inaccessible_volume_error(
+        &std::io::Error::from_raw_os_error(0x8031_0000_u32 as i32)
+    ));
+    assert!(crate::policy::is_inaccessible_volume_error(
+        &std::io::Error::from_raw_os_error(21)
+    ));
+    assert!(crate::policy::is_inaccessible_volume_error(
+        &std::io::Error::from_raw_os_error(1005)
+    ));
+    assert!(crate::policy::is_inaccessible_volume_error(
+        &std::io::Error::from_raw_os_error(1112)
+    ));
+    assert!(!crate::policy::is_inaccessible_volume_error(
+        &std::io::Error::from_raw_os_error(5)
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_spawn_process_rejects_direct_tty_without_conpty_wrapper() {
+    let cwd = sample_cwd();
+    let err = crate::spawn_process(MxcSpawnSpec {
+        command: vec![
+            "cmd.exe".to_string(),
+            "/c".to_string(),
+            "exit 0".to_string(),
+        ],
+        cwd: cwd.clone(),
+        sandbox_policy_cwd: cwd.clone(),
+        workspace_roots: vec![AbsolutePathBuf::from_absolute_path(&cwd).expect("abs cwd")],
+        permission_profile: PermissionProfile::read_only(),
+        env: HashMap::new(),
+        timeout_ms: Some(5_000),
+        tty: true,
+        stdin_open: true,
+        network_proxy_url: None,
+    })
+    .expect_err("Windows direct spawn_process must reject tty=true rather than faking MergedPipes");
+    assert!(err.to_string().contains("ConPTY wrapper"));
+}
+
+#[cfg(windows)]
+#[test]
+fn unc_volume_root_accepts_unc_and_ignores_verbatim_local_paths() {
+    use std::path::Path;
+
+    assert_eq!(
+        crate::policy::unc_volume_root(Path::new(r"\\fileserver\share\repo\src")),
+        Some(r"\\fileserver\share".to_string())
+    );
+    assert_eq!(
+        crate::policy::unc_volume_root(Path::new(r"\\?\UNC\fileserver\share\repo")),
+        Some(r"\\fileserver\share".to_string())
+    );
+    assert_eq!(
+        crate::policy::unc_volume_root(Path::new(r"\\?\C:\work\repo")),
+        None
+    );
+    assert_eq!(
+        crate::policy::unc_volume_root(Path::new(r"C:\work\repo")),
+        None
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_platform_read_roots_rejects_relative_env_values() {
+    let env_pairs = vec![
+        ("SystemRoot".to_string(), r"relative\windows".to_string()),
+        ("ProgramData".to_string(), r"C:\ProgramData".to_string()),
+    ];
+    let roots = crate::policy::windows_platform_read_roots(&env_pairs);
+    assert!(
+        !roots.iter().any(|root| root == r"relative\windows"),
+        "relative env value must never be injected into MXC readonly_paths: {roots:?}"
+    );
+    assert!(roots.iter().any(|root| root == r"C:\ProgramData"));
+}

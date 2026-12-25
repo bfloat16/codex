@@ -1674,6 +1674,7 @@ impl UnifiedExecProcessManager {
                 sandbox_policy_cwd: sandbox_policy_cwd.as_path(),
                 workspace_roots: &request.windows_sandbox_workspace_roots,
                 network_proxy_url: mxc_network_proxy_url.as_deref(),
+                wrapper_exe: None,
             }
         });
         let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {

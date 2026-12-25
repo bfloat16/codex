@@ -21,7 +21,6 @@ use codex_windows_sandbox::hide_newly_created_users;
 use codex_windows_sandbox::install_wfp_filters;
 use codex_windows_sandbox::local_user_flags;
 use codex_windows_sandbox::log_note;
-use codex_windows_sandbox::log_writer;
 use codex_windows_sandbox::open_directory_no_reparse;
 use codex_windows_sandbox::path_mask_allows;
 use codex_windows_sandbox::path_write_aces_need_refresh;
@@ -31,7 +30,6 @@ use codex_windows_sandbox::sandbox_dir;
 use codex_windows_sandbox::sandbox_secrets_dir;
 use codex_windows_sandbox::set_local_user_flags;
 use codex_windows_sandbox::setup_error_path;
-use codex_windows_sandbox::setup_log_writer;
 use codex_windows_sandbox::string_from_sid_bytes;
 use codex_windows_sandbox::sync_persistent_deny_read_acls;
 use codex_windows_sandbox::to_wide;
@@ -452,40 +450,10 @@ fn lock_sandbox_dir(
 }
 
 pub fn main() -> Result<()> {
-    let mut setup_mode = None;
-    let ret = real_main(&mut setup_mode);
-    if let Err(e) = &ret {
-        // Best-effort: log unexpected top-level errors.
-        if let Ok(codex_home) = std::env::var("CODEX_HOME") {
-            let sbx_dir = sandbox_dir(Path::new(&codex_home));
-            let _ = std::fs::create_dir_all(&sbx_dir);
-            // An unparsed payload must not enable writes to an existing log.
-            let mode = setup_mode.unwrap_or(SetupMode::ProvisionOnly);
-            if let Ok(mut f) = open_setup_log(&sbx_dir, mode) {
-                let _ = writeln!(
-                    f,
-                    "[{}] top-level error: {}",
-                    chrono::Utc::now().to_rfc3339(),
-                    e
-                );
-            }
-        }
-    }
-    ret
+    real_main()
 }
 
-fn open_setup_log(sbx_dir: &Path, mode: SetupMode) -> Result<Box<dyn Write>> {
-    match mode {
-        SetupMode::ProvisionOnly => Ok(Box::new(setup_log_writer(sbx_dir)?)),
-        SetupMode::Full | SetupMode::InteractiveProvision | SetupMode::ReadAclsOnly => {
-            log_writer(sbx_dir)
-                .map(|log| Box::new(log) as Box<dyn Write>)
-                .context("open daily sandbox log")
-        }
-    }
-}
-
-fn real_main(setup_mode: &mut Option<SetupMode>) -> Result<()> {
+fn real_main() -> Result<()> {
     let mut args = std::env::args().collect::<Vec<_>>();
     if args.len() != 2 {
         return Err(anyhow::Error::new(SetupFailure::new(
@@ -506,7 +474,6 @@ fn real_main(setup_mode: &mut Option<SetupMode>) -> Result<()> {
             format!("failed to parse payload json: {err}"),
         ))
     })?;
-    *setup_mode = Some(payload.mode);
     if payload.version != SETUP_VERSION {
         return Err(anyhow::Error::new(SetupFailure::new(
             SetupErrorCode::HelperRequestArgsFailed,
@@ -523,12 +490,7 @@ fn real_main(setup_mode: &mut Option<SetupMode>) -> Result<()> {
             format!("failed to create sandbox dir {}: {err}", sbx_dir.display()),
         ))
     })?;
-    let mut log = open_setup_log(&sbx_dir, payload.mode).map_err(|err| {
-        anyhow::Error::new(SetupFailure::new(
-            SetupErrorCode::HelperLogFailed,
-            format!("open log in {} failed: {err}", sbx_dir.display()),
-        ))
-    })?;
+    let mut log = std::io::sink();
     let result = run_setup(&payload, &mut log, &sbx_dir);
     if let Err(err) = &result {
         let _ = log_line(&mut log, &format!("setup error: {err:?}"));

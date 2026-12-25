@@ -38,6 +38,21 @@ pub(crate) fn record_world_writable_scan_result(
     );
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn is_mxc_active() -> bool {
+    codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+        == Some(codex_sandboxing::SandboxType::Mxc)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn is_degraded_restricted_token(config: &Config) -> bool {
+    !is_mxc_active()
+        && matches!(
+            level_from_config(config),
+            WindowsSandboxLevel::RestrictedToken
+        )
+}
+
 pub(crate) fn level_from_config(config: &Config) -> WindowsSandboxLevel {
     match config.permissions.windows_sandbox_mode {
         Some(WindowsSandboxModeToml::Elevated) => WindowsSandboxLevel::Elevated,

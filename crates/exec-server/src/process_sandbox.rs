@@ -54,6 +54,7 @@ struct PreparedMxcSandboxRequest {
     sandbox_policy_cwd: AbsolutePathBuf,
     workspace_roots: Vec<AbsolutePathBuf>,
     network_proxy_url: Option<String>,
+    wrapper_exe: AbsolutePathBuf,
 }
 
 struct PreparedWindowsSandboxRequest {
@@ -93,6 +94,7 @@ impl PreparedExecRequest {
                 sandbox_policy_cwd: request.sandbox_policy_cwd.as_path(),
                 workspace_roots: &request.workspace_roots,
                 network_proxy_url: request.network_proxy_url.as_deref(),
+                wrapper_exe: Some(request.wrapper_exe.as_path()),
             })
     }
 }
@@ -295,6 +297,7 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
             sandbox_policy_cwd: native_sandbox_policy_cwd.clone(),
             workspace_roots: native_workspace_roots.clone(),
             network_proxy_url,
+            wrapper_exe: runtime_paths.codex_self_exe.clone(),
         })
     } else {
         None
