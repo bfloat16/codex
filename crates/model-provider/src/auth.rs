@@ -6,8 +6,10 @@ use codex_api::AuthProvider;
 use codex_api::SharedAuthProvider;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
+use codex_model_provider_info::ModelProviderApiStyle;
 use codex_model_provider_info::ModelProviderInfo;
 use http::HeaderMap;
+use http::HeaderValue;
 
 use crate::bearer_auth_provider::BearerAuthProvider;
 
@@ -82,10 +84,29 @@ pub(crate) fn auth_manager_for_provider(
     }
 }
 
+#[derive(Clone, Debug)]
+struct AnthropicApiKeyAuthProvider {
+    api_key: String,
+}
+
+impl AuthProvider for AnthropicApiKeyAuthProvider {
+    fn add_auth_headers(&self, headers: &mut HeaderMap) {
+        if let Ok(value) = HeaderValue::from_str(&self.api_key) {
+            let _ = headers.insert("x-api-key", value);
+        }
+    }
+}
+
 pub(crate) fn resolve_provider_auth(
     auth: Option<&CodexAuth>,
     provider: &ModelProviderInfo,
 ) -> codex_protocol::error::Result<SharedAuthProvider> {
+    if provider.api_style == ModelProviderApiStyle::AnthropicStyle
+        && let Some(api_key) = provider_static_api_key(provider)?
+    {
+        return Ok(Arc::new(AnthropicApiKeyAuthProvider { api_key }));
+    }
+
     if let Some(auth) = bearer_auth_for_provider(provider)? {
         return Ok(Arc::new(auth));
     }
@@ -100,18 +121,22 @@ pub(crate) fn resolve_provider_auth(
     })
 }
 
+fn provider_static_api_key(
+    provider: &ModelProviderInfo,
+) -> codex_protocol::error::Result<Option<String>> {
+    if let Some(api_key) = provider.api_key()? {
+        return Ok(Some(api_key));
+    }
+    if let Some(token) = provider.experimental_bearer_token.clone() {
+        return Ok(Some(token.into_inner()));
+    }
+    Ok(None)
+}
+
 fn bearer_auth_for_provider(
     provider: &ModelProviderInfo,
 ) -> codex_protocol::error::Result<Option<BearerAuthProvider>> {
-    if let Some(api_key) = provider.api_key()? {
-        return Ok(Some(BearerAuthProvider::new(api_key)));
-    }
-
-    if let Some(token) = provider.experimental_bearer_token.clone() {
-        return Ok(Some(BearerAuthProvider::new(token.into_inner())));
-    }
-
-    Ok(None)
+    Ok(provider_static_api_key(provider)?.map(BearerAuthProvider::new))
 }
 
 /// Builds request-header auth for a first-party Codex auth snapshot.

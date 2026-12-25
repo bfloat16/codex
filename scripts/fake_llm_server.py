@@ -228,6 +228,7 @@ class ParsedRequest:
     all_call_ids: set[str]
     all_output_ids: set[str]
     item_counts: dict[str, int]
+    api_style: str = "openai_style"
 
     @property
     def turn_index(self) -> int:
@@ -236,6 +237,177 @@ class ParsedRequest:
     @property
     def latest_prompt(self) -> str:
         return self.user_turns[-1][1] if self.user_turns else ""
+
+
+def parse_anthropic_request(
+    req_num: int,
+    headers: dict[str, str],
+    body: dict[str, Any],
+) -> ParsedRequest:
+    caps = ToolCapabilities()
+    raw_tools = body.get("tools")
+    if isinstance(raw_tools, list):
+        names: list[str] = []
+        apply_patch_kind: str | None = None
+        shell_candidates: list[str] = []
+        for tool in raw_tools:
+            if not isinstance(tool, dict):
+                continue
+            name = tool.get("name")
+            if not isinstance(name, str):
+                continue
+            names.append(name)
+            if name == "apply_patch":
+                apply_patch_kind = "custom"
+            elif name in ("exec_command", "shell_command", "shell"):
+                shell_candidates.append(name)
+            elif name == "agent":
+                caps.has_agent = True
+            elif name == "send_message":
+                caps.has_send_message = True
+            elif name == "task_stop":
+                caps.has_task_stop = True
+            elif name == "update_plan":
+                caps.has_update_plan = True
+        caps.tool_names = names
+        caps.apply_patch_kind = apply_patch_kind
+        if "exec_command" in shell_candidates:
+            caps.shell_tool = "exec_command"
+            caps.shell_arg_key = "cmd"
+        elif "shell_command" in shell_candidates:
+            caps.shell_tool = "shell_command"
+            caps.shell_arg_key = "command"
+        elif "shell" in shell_candidates:
+            caps.shell_tool = "shell"
+            caps.shell_arg_key = "command"
+
+    raw_messages = body.get("messages")
+    messages = (
+        [m for m in raw_messages if isinstance(m, dict)]
+        if isinstance(raw_messages, list)
+        else []
+    )
+
+    normalized_items: list[dict[str, Any]] = []
+    user_turns: list[tuple[int, str]] = []
+    subagent_tag: str | None = None
+    all_call_ids: set[str] = set()
+    all_output_ids: set[str] = set()
+    item_counts: dict[str, int] = {}
+
+    for msg in messages:
+        role = str(msg.get("role", "user"))
+        content = msg.get("content")
+        blocks = (
+            content
+            if isinstance(content, list)
+            else (
+                [{"type": "text", "text": content}] if isinstance(content, str) else []
+            )
+        )
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            btype = str(block.get("type", "unknown"))
+            count_key = f"{btype}:{role}"
+            item_counts[count_key] = item_counts.get(count_key, 0) + 1
+
+            if btype == "text":
+                text = str(block.get("text", ""))
+                idx = len(normalized_items)
+                normalized_items.append({"type": "message", "role": role, "text": text})
+                if role == "user":
+                    tag_match = re.search(r"\[FAKE_SUBAGENT:([a-zA-Z0-9_-]+)\]", text)
+                    if tag_match:
+                        subagent_tag = tag_match.group(1)
+                    if not is_contextual_user_text(text):
+                        user_turns.append((idx, text.strip()))
+            elif btype == "thinking":
+                normalized_items.append(
+                    {"type": "reasoning", "text": str(block.get("thinking", ""))}
+                )
+            elif btype == "tool_use":
+                call_id = str(block.get("id", ""))
+                name = str(block.get("name", ""))
+                inp = block.get("input")
+                args_str = json.dumps(
+                    inp if inp is not None else {}, ensure_ascii=False
+                )
+                if call_id:
+                    all_call_ids.add(call_id)
+                normalized_items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": name,
+                        "arguments": args_str,
+                    }
+                )
+            elif btype == "tool_result":
+                call_id = str(block.get("tool_use_id", ""))
+                out_text = extract_text_from_content(block.get("content"))
+                if call_id:
+                    all_output_ids.add(call_id)
+                normalized_items.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": out_text,
+                    }
+                )
+
+    turn_start = user_turns[-1][0] + 1 if user_turns else 0
+    current_turn_calls: list[ToolCallRecord] = []
+    current_turn_outputs: dict[str, str] = {}
+    current_turn_notifications: list[str] = []
+    current_turn_aborts: list[str] = []
+
+    for item in normalized_items[turn_start:]:
+        itype = item.get("type")
+        if itype == "function_call":
+            current_turn_calls.append(
+                ToolCallRecord(
+                    kind="function_call",
+                    name=str(item.get("name", "")),
+                    call_id=str(item.get("call_id", "")),
+                    payload=str(item.get("arguments", "")),
+                )
+            )
+        elif itype == "function_call_output":
+            call_id = str(item.get("call_id", ""))
+            if call_id:
+                current_turn_outputs[call_id] = str(item.get("output", ""))
+        elif itype == "message" and item.get("role") == "user":
+            text = str(item.get("text", ""))
+            if "<task-notification>" in text:
+                current_turn_notifications.append(text)
+            if "<turn_aborted>" in text:
+                current_turn_aborts.append(text)
+
+    session_key = (
+        headers.get("session_id")
+        or headers.get("x-client-request-id")
+        or ("subagent" if subagent_tag else "main-anthropic")
+    )
+
+    return ParsedRequest(
+        req_num=req_num,
+        session_key=session_key,
+        model=str(body.get("model", DEFAULT_MODEL)),
+        raw_body=body,
+        input_items=normalized_items,
+        tools=caps,
+        user_turns=user_turns,
+        subagent_tag=subagent_tag,
+        current_turn_calls=current_turn_calls,
+        current_turn_outputs=current_turn_outputs,
+        current_turn_notifications=current_turn_notifications,
+        current_turn_aborts=current_turn_aborts,
+        all_call_ids=all_call_ids,
+        all_output_ids=all_output_ids,
+        item_counts=item_counts,
+        api_style="anthropic_style",
+    )
 
 
 def parse_request(
@@ -570,6 +742,7 @@ class ConversationAuditor:
 
             record = {
                 "ts": utc_now(),
+                "api_style": parsed.api_style,
                 "subagent": parsed.subagent_tag,
                 "model": parsed.model,
                 "item_counts": parsed.item_counts,
@@ -626,6 +799,16 @@ class SseWriter:
 
     def send_reasoning(self, summary: str) -> None:
         reasoning_id = make_id("rs")
+        self.send_event(
+            {
+                "type": "response.output_item.added",
+                "item": {
+                    "type": "reasoning",
+                    "id": reasoning_id,
+                    "summary": [],
+                },
+            }
+        )
         self.send_event(
             {
                 "type": "response.reasoning_summary_part.added",
@@ -770,6 +953,212 @@ class SseWriter:
         )
 
 
+class AnthropicSseWriter:
+    """Emits Anthropic Messages API SSE (`POST /v1/messages`) frames."""
+
+    def __init__(
+        self, handler: BaseHTTPRequestHandler, message_id: str, model: str
+    ) -> None:
+        self._handler = handler
+        self.response_id = message_id
+        self.model = model
+        self.headers_sent = False
+        self._block_index = 0
+        self._has_tool_use = False
+
+    def start(self) -> None:
+        if self.headers_sent:
+            return
+        self._handler.send_response(HTTPStatus.OK)
+        self._handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self._handler.send_header("Cache-Control", "no-cache")
+        self._handler.send_header("Connection", "close")
+        self._handler.end_headers()
+        self.headers_sent = True
+        self.send_event(
+            "message_start",
+            {
+                "type": "message_start",
+                "message": {
+                    "id": self.response_id,
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "model": self.model,
+                    "stop_reason": None,
+                    "stop_sequence": None,
+                    "usage": {
+                        "input_tokens": 128,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0,
+                        "output_tokens": 0,
+                    },
+                },
+            },
+        )
+
+    def send_event(self, event_name: str, payload: dict[str, Any]) -> None:
+        frame = (
+            f"event: {event_name}\n"
+            f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
+        )
+        try:
+            self._handler.wfile.write(frame.encode("utf-8"))
+            self._handler.wfile.flush()
+        except (
+            BrokenPipeError,
+            ConnectionResetError,
+            ConnectionAbortedError,
+            OSError,
+        ) as err:
+            raise ClientDisconnectedError(str(err)) from err
+
+    def send_reasoning(self, summary: str) -> None:
+        idx = self._block_index
+        self._block_index += 1
+        self.send_event(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": idx,
+                "content_block": {"type": "thinking", "thinking": ""},
+            },
+        )
+        self.send_event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": idx,
+                "delta": {"type": "thinking_delta", "thinking": summary},
+            },
+        )
+        self.send_event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": idx,
+                "delta": {
+                    "type": "signature_delta",
+                    "signature": f"fake-sig-{uuid.uuid4().hex[:8]}",
+                },
+            },
+        )
+        self.send_event(
+            "content_block_stop",
+            {"type": "content_block_stop", "index": idx},
+        )
+
+    def stream_assistant_chunks(
+        self,
+        chunks: list[str],
+        *,
+        delay_s: float = 0.0,
+        finish_item: bool = True,
+        on_chunk_sent: Any = None,
+    ) -> str:
+        idx = self._block_index
+        self._block_index += 1
+        self.send_event(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": idx,
+                "content_block": {"type": "text", "text": ""},
+            },
+        )
+        for chunk_idx, chunk in enumerate(chunks, start=1):
+            self.send_event(
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": idx,
+                    "delta": {"type": "text_delta", "text": chunk},
+                },
+            )
+            if on_chunk_sent is not None:
+                on_chunk_sent(chunk_idx, chunk)
+            if delay_s > 0 and chunk_idx < len(chunks):
+                time.sleep(delay_s)
+
+        if finish_item:
+            self.send_event(
+                "content_block_stop",
+                {"type": "content_block_stop", "index": idx},
+            )
+        return f"{self.response_id}-text-{idx}"
+
+    def send_assistant_text(
+        self, text: str, *, chunk_size: int = 80, delay_s: float = 0.01
+    ) -> str:
+        chunks = [
+            text[i : i + chunk_size] for i in range(0, len(text), chunk_size)
+        ] or [""]
+        return self.stream_assistant_chunks(chunks, delay_s=delay_s, finish_item=True)
+
+    def send_function_call(
+        self, call_id: str, name: str, arguments: dict[str, Any]
+    ) -> None:
+        self._has_tool_use = True
+        idx = self._block_index
+        self._block_index += 1
+        self.send_event(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": idx,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": call_id,
+                    "name": name,
+                    "input": {},
+                },
+            },
+        )
+        args_json = json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))
+        self.send_event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": idx,
+                "delta": {"type": "input_json_delta", "partial_json": args_json},
+            },
+        )
+        self.send_event(
+            "content_block_stop",
+            {"type": "content_block_stop", "index": idx},
+        )
+
+    def send_custom_tool_call(self, call_id: str, name: str, input_text: str) -> None:
+        self.send_function_call(call_id, name, {"input": input_text})
+
+    def send_completed(
+        self, *, input_tokens: int = 128, output_tokens: int = 64
+    ) -> None:
+        _ = input_tokens
+        stop_reason = "tool_use" if self._has_tool_use else "end_turn"
+        self.send_event(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                "usage": {"output_tokens": output_tokens},
+            },
+        )
+        self.send_event("message_stop", {"type": "message_stop"})
+
+    def send_incomplete(self, reason: str = "max_tokens") -> None:
+        _ = reason
+        self.send_event(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "max_tokens", "stop_sequence": None},
+                "usage": {"output_tokens": 32},
+            },
+        )
+        self.send_event("message_stop", {"type": "message_stop"})
+
+
 @dataclass
 class ServerConfig:
     host: str = DEFAULT_HOST
@@ -912,7 +1301,7 @@ class ScenarioEngine:
         )
 
         print(
-            f"[{utc_now()}] req=#{parsed.req_num} session={parsed.session_key} "
+            f"[{utc_now()}] req=#{parsed.req_num} api={parsed.api_style} session={parsed.session_key} "
             f"turn={parsed.turn_index} scenario={scenario} "
             f"calls={len(parsed.current_turn_calls)} "
             f"notifs={len(parsed.current_turn_notifications)} "
@@ -1621,6 +2010,8 @@ class FakeLlmRequestHandler(BaseHTTPRequestHandler):
             "/responses",
             "/v1/responses/compact",
             "/responses/compact",
+            "/v1/messages",
+            "/messages",
         ):
             self._send_json(
                 HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"}
@@ -1657,9 +2048,13 @@ class FakeLlmRequestHandler(BaseHTTPRequestHandler):
 
         req_num = self.server.auditor.next_req_num()
         headers_lower = {k.lower(): v for k, v in self.headers.items()}
-        parsed = parse_request(req_num, headers_lower, body)
-        response_id = make_id("resp")
-        sse = SseWriter(self, response_id)
+        is_anthropic = path in ("/v1/messages", "/messages")
+        if is_anthropic:
+            parsed = parse_anthropic_request(req_num, headers_lower, body)
+            sse: Any = AnthropicSseWriter(self, make_id("msg"), parsed.model)
+        else:
+            parsed = parse_request(req_num, headers_lower, body)
+            sse = SseWriter(self, make_id("resp"))
 
         if self.server.fake_config.verbose:
             print(
@@ -1697,13 +2092,26 @@ class FakeLlmRequestHandler(BaseHTTPRequestHandler):
             )
 
 
-def render_codex_config(host: str, port: int, model: str) -> str:
+def render_codex_config(
+    host: str,
+    port: int,
+    model: str,
+    *,
+    api_style: str = "openai_style",
+) -> str:
+    provider_id = "fake_anthropic" if api_style == "anthropic_style" else "fake_local"
+    provider_name = (
+        "Fake Local Anthropic Server"
+        if api_style == "anthropic_style"
+        else "Fake Local OpenAI Server"
+    )
     return (
         f'model = "{model}"\n'
-        'model_provider = "fake_local"\n'
+        f'model_provider = "{provider_id}"\n'
         "\n"
-        "[model_providers.fake_local]\n"
-        'name = "Fake Local LLM Server"\n'
+        f"[model_providers.{provider_id}]\n"
+        f'name = "{provider_name}"\n'
+        f'type = "{api_style}"\n'
         f'base_url = "http://{host}:{port}/v1"\n'
         'wire_api = "responses"\n'
         "requires_openai_auth = false\n"
@@ -1715,8 +2123,8 @@ def render_codex_config(host: str, port: int, model: str) -> str:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Fake OpenAI Responses API LLM server for end-to-end testing of Codex CLI\n"
-            "(long-running command background/kill, subagents, mid-stream interrupt, and rewind)."
+            "Fake dual-protocol LLM server (OpenAI Responses API + Anthropic Messages API)\n"
+            "for end-to-end testing of Codex CLI (long-running commands, subagents, interrupts, rewind)."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -1733,6 +2141,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--model",
         default=DEFAULT_MODEL,
         help=f"Model slug written to generated config.toml (default: {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--style",
+        choices=("openai", "anthropic"),
+        default="openai",
+        help="API style written to config.toml when using --write-config (server always serves BOTH).",
     )
     parser.add_argument(
         "--write-config",
@@ -1788,13 +2202,25 @@ def main() -> int:
         return 2
 
     bound_port = server.server_address[1]
-    config_toml = render_codex_config(config.host, bound_port, config.model)
+    selected_style = "anthropic_style" if args.style == "anthropic" else "openai_style"
+    config_toml = render_codex_config(
+        config.host, bound_port, config.model, api_style=selected_style
+    )
+    alt_style = (
+        "openai_style" if selected_style == "anthropic_style" else "anthropic_style"
+    )
+    alt_config_toml = render_codex_config(
+        config.host, bound_port, config.model, api_style=alt_style
+    )
 
     if args.write_config is not None:
         args.write_config.mkdir(parents=True, exist_ok=True)
         cfg_path = args.write_config / "config.toml"
         cfg_path.write_text(config_toml, encoding="utf-8", newline="\n")
-        print(f"[fake-llm] wrote isolated Codex config to: {cfg_path}", flush=True)
+        print(
+            f"[fake-llm] wrote isolated Codex config ({selected_style}) to: {cfg_path}",
+            flush=True,
+        )
         repo_models = (
             Path(__file__).resolve().parent.parent
             / "crates"
@@ -1814,16 +2240,22 @@ def main() -> int:
                 )
 
     print(
-        f"[fake-llm] listening on http://{config.host}:{bound_port}/v1/responses",
+        f"[fake-llm] OpenAI Responses API:   http://{config.host}:{bound_port}/v1/responses",
         flush=True,
     )
     print(
-        f"[fake-llm] audit API:    http://{config.host}:{bound_port}/_fake/audit",
+        f"[fake-llm] Anthropic Messages API: http://{config.host}:{bound_port}/v1/messages",
         flush=True,
     )
-    print("\n--- config.toml snippet ---", flush=True)
+    print(
+        f"[fake-llm] Audit API:              http://{config.host}:{bound_port}/_fake/audit",
+        flush=True,
+    )
+    print(f"\n--- config.toml ({selected_style}) ---", flush=True)
     print(config_toml, end="", flush=True)
-    print("---------------------------", flush=True)
+    print(f"\n--- config.toml ({alt_style}) ---", flush=True)
+    print(alt_config_toml, end="", flush=True)
+    print("--------------------------------------", flush=True)
     if args.write_config is not None:
         resolved = args.write_config.resolve()
         print("\nLaunch Codex CLI (PowerShell):", flush=True)

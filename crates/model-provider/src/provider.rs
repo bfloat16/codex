@@ -14,6 +14,7 @@ use codex_login::CodexAuth;
 use codex_login::default_client::RESIDENCY_HEADER_NAME;
 use codex_login::default_client::ResidencyRequirement;
 use codex_login::default_client::read_default_client_residency_requirement;
+use codex_model_provider_info::ModelProviderApiStyle;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_models_manager::cache::ModelsCache;
 use codex_models_manager::manager::SharedModelsManager;
@@ -309,13 +310,16 @@ impl ModelProvider for ConfiguredModelProvider {
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        let default_remote_compaction = if self.info.is_openai()
-            || is_azure_responses_provider(&self.info.name, self.info.base_url.as_deref())
-        {
-            RemoteCompactionSupport::V2
-        } else {
-            RemoteCompactionSupport::Unsupported
-        };
+        let default_remote_compaction =
+            if self.info.api_style == ModelProviderApiStyle::AnthropicStyle {
+                RemoteCompactionSupport::Unsupported
+            } else if self.info.is_openai()
+                || is_azure_responses_provider(&self.info.name, self.info.base_url.as_deref())
+            {
+                RemoteCompactionSupport::V2
+            } else {
+                RemoteCompactionSupport::Unsupported
+            };
         let remote_compaction = match self.info.compact {
             Some(CompactionMode::Local) => RemoteCompactionSupport::Unsupported,
             Some(CompactionMode::RemoteV1) => RemoteCompactionSupport::V1,

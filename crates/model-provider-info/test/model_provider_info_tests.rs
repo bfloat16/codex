@@ -18,6 +18,7 @@ base_url = "http://localhost:11434/v1"
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: ModelProviderApiStyle::OpenaiStyle,
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,
@@ -52,6 +53,7 @@ query_params = { api-version = "2025-04-01-preview" }
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: ModelProviderApiStyle::OpenaiStyle,
         wire_api: WireApi::Responses,
         compact: None,
         query_params: Some(maplit::hashmap! {
@@ -90,6 +92,7 @@ supports_standalone_web_search = true
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: ModelProviderApiStyle::OpenaiStyle,
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,
@@ -276,4 +279,46 @@ refresh_interval_ms = 0
     let auth = provider.auth.expect("auth config should deserialize");
     assert_eq!(auth.refresh_interval_ms, 0);
     assert_eq!(auth.refresh_interval(), None);
+}
+
+#[test]
+fn test_deserialize_provider_api_style() {
+    let default_provider: ModelProviderInfo = toml::from_str(
+        r#"
+name = "Default"
+base_url = "https://example.com/v1"
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        default_provider.api_style,
+        ModelProviderApiStyle::OpenaiStyle
+    );
+
+    let openai_provider: ModelProviderInfo = toml::from_str(
+        r#"
+name = "OpenAI Custom"
+type = "openai_style"
+base_url = "https://example.com/v1"
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        openai_provider.api_style,
+        ModelProviderApiStyle::OpenaiStyle
+    );
+
+    let anthropic_provider: ModelProviderInfo = toml::from_str(
+        r#"
+name = "Anthropic"
+type = "anthropic_style"
+base_url = "https://api.anthropic.com/v1"
+env_key = "ANTHROPIC_API_KEY"
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        anthropic_provider.api_style,
+        ModelProviderApiStyle::AnthropicStyle
+    );
 }

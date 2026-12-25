@@ -71,6 +71,23 @@ impl<'de> Deserialize<'de> for WireApi {
     }
 }
 
+/// Wire-format style spoken by a configured model provider.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelProviderApiStyle {
+    /// OpenAI Responses API (`POST /responses`).
+    #[default]
+    OpenaiStyle,
+    /// Anthropic Messages API (`POST /messages`).
+    AnthropicStyle,
+}
+
+impl ModelProviderApiStyle {
+    fn is_default(&self) -> bool {
+        matches!(self, Self::OpenaiStyle)
+    }
+}
+
 /// Serializable representation of a provider definition.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -78,6 +95,13 @@ pub struct ModelProviderInfo {
     /// Friendly display name.
     #[serde(default)]
     pub name: String,
+    /// API style spoken by this provider (`openai_style` or `anthropic_style`).
+    #[serde(
+        rename = "type",
+        default,
+        skip_serializing_if = "ModelProviderApiStyle::is_default"
+    )]
+    pub api_style: ModelProviderApiStyle,
     /// Base URL for the provider's OpenAI-compatible API.
     pub base_url: Option<String>,
     /// Environment variable that stores the user's API key for this provider.
@@ -289,6 +313,7 @@ impl ModelProviderInfo {
             env_key_instructions: None,
             experimental_bearer_token: None,
             auth: None,
+            api_style: ModelProviderApiStyle::OpenaiStyle,
             wire_api: WireApi::Responses,
             compact: None,
             query_params: None,

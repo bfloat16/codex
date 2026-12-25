@@ -32,6 +32,7 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,
@@ -265,5 +266,26 @@ fn custom_non_openai_provider_returns_no_account_state() {
             account: None,
             requires_openai_auth: false,
         })
+    );
+}
+
+#[test]
+fn anthropic_style_provider_defaults_to_local_compaction() {
+    let provider = create_model_provider(
+        ModelProviderInfo {
+            name: "Anthropic".to_string(),
+            base_url: Some("https://api.anthropic.com/v1".to_string()),
+            api_style: codex_model_provider_info::ModelProviderApiStyle::AnthropicStyle,
+            ..Default::default()
+        },
+        /*auth_manager*/ None,
+    );
+
+    assert_eq!(
+        provider.capabilities(),
+        ProviderCapabilities {
+            remote_compaction: RemoteCompactionSupport::Unsupported,
+            ..ProviderCapabilities::default()
+        }
     );
 }

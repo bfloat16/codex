@@ -31,6 +31,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 use async_channel::Sender;
+use codex_api::ANTHROPIC_MESSAGES_PATH;
+use codex_api::AnthropicMessagesClient as ApiAnthropicMessagesClient;
 use codex_api::ApiError;
 use codex_api::AuthProvider;
 use codex_api::CompactClient as ApiCompactClient;
@@ -126,6 +128,7 @@ use codex_model_provider::SharedModelProvider;
 use codex_model_provider::create_model_provider;
 #[cfg(test)]
 use codex_model_provider_info::DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS;
+use codex_model_provider_info::ModelProviderApiStyle;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
 use codex_protocol::error::CodexErr;
@@ -980,7 +983,8 @@ impl ModelClient {
     ///
     /// WebSocket use is controlled by provider capability and session-scoped fallback state.
     pub fn responses_websocket_enabled(&self) -> bool {
-        if !self.provider().info().supports_websockets
+        if self.provider().info().api_style == ModelProviderApiStyle::AnthropicStyle
+            || !self.provider().info().supports_websockets
             || self.state.disable_websockets.load(Ordering::Relaxed)
         {
             return false;
@@ -1506,15 +1510,21 @@ impl ModelClientSession {
             .map(AuthManager::unauthorized_recovery);
         let mut provider_auth_recovery_attempted = false;
         let mut pending_retry = PendingUnauthorizedRetry::default();
+        let is_anthropic = provider.info().api_style == ModelProviderApiStyle::AnthropicStyle;
         loop {
             let client_setup = self.client.current_client_setup().await?;
             let endpoint = self
                 .client
                 .responses_endpoint(client_setup.auth.as_ref(), &model_info.slug);
-            tracing::Span::current().record("api.path", endpoint.path());
+            let api_path = if is_anthropic {
+                ANTHROPIC_MESSAGES_PATH
+            } else {
+                endpoint.path()
+            };
+            tracing::Span::current().record("api.path", api_path);
             let transport = self
                 .client
-                .build_api_transport(&client_setup.api_provider, endpoint.path())?;
+                .build_api_transport(&client_setup.api_provider, api_path)?;
             let request_auth_context = AuthRequestTelemetryContext::new(
                 client_setup.auth.as_ref().map(CodexAuth::auth_mode),
                 client_setup.api_auth.as_ref(),
@@ -1523,10 +1533,14 @@ impl ModelClientSession {
             let (request_telemetry, sse_telemetry) = Self::build_streaming_telemetry(
                 session_telemetry,
                 request_auth_context,
-                RequestRouteTelemetry::for_endpoint(endpoint.path()),
+                RequestRouteTelemetry::for_endpoint(api_path),
                 self.client.auth_env_telemetry(),
             );
-            let compression = self.responses_request_compression(client_setup.auth.as_ref());
+            let compression = if is_anthropic {
+                Compression::None
+            } else {
+                self.responses_request_compression(client_setup.auth.as_ref())
+            };
             let mut options = self
                 .build_responses_options(
                     responses_metadata,
@@ -1571,14 +1585,24 @@ impl ModelClientSession {
             let inference_trace_attempt = inference_trace.start_attempt();
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             inference_trace_attempt.record_started(&request);
-            let client = ApiResponsesClient::new(
-                transport,
-                client_setup.api_provider,
-                client_setup.api_auth,
-            )
-            .with_endpoint(endpoint)
-            .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
-            let stream_result = client.stream_request(request, options).await;
+            let stream_result = if is_anthropic {
+                let client = ApiAnthropicMessagesClient::new(
+                    transport,
+                    client_setup.api_provider,
+                    client_setup.api_auth,
+                )
+                .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
+                client.stream_request(request, options).await
+            } else {
+                let client = ApiResponsesClient::new(
+                    transport,
+                    client_setup.api_provider,
+                    client_setup.api_auth,
+                )
+                .with_endpoint(endpoint)
+                .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
+                client.stream_request(request, options).await
+            };
 
             match stream_result {
                 Ok(stream) => {

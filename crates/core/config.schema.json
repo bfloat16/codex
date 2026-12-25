@@ -1965,6 +1965,25 @@
       },
       "type": "object"
     },
+    "ModelProviderApiStyle": {
+      "description": "Wire-format style spoken by a configured model provider.",
+      "oneOf": [
+        {
+          "description": "OpenAI Responses API (`POST /responses`).",
+          "enum": [
+            "openai_style"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Anthropic Messages API (`POST /messages`).",
+          "enum": [
+            "anthropic_style"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "ModelProviderAuthInfo": {
       "additionalProperties": false,
       "description": "Configuration for obtaining a provider bearer token from a command.",
@@ -2109,6 +2128,14 @@
           "default": false,
           "description": "Whether this provider supports the Responses API WebSocket transport.",
           "type": "boolean"
+        },
+        "type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelProviderApiStyle"
+            }
+          ],
+          "description": "API style spoken by this provider (`openai_style` or `anthropic_style`)."
         },
         "websocket_connect_timeout_ms": {
           "description": "Maximum time (in milliseconds) to wait for a websocket connection attempt before treating it as failed.",

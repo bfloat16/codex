@@ -11,6 +11,7 @@ fn collect_auth_env_telemetry_buckets_provider_env_key_name() {
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,

@@ -109,6 +109,24 @@ fn custom_provider_uses_command_resolved_auth() {
     );
 }
 
+#[test]
+fn anthropic_style_provider_uses_x_api_key_header() {
+    let mut provider = custom_provider_with_base_url("https://api.anthropic.com/v1");
+    provider.api_style = codex_model_provider_info::ModelProviderApiStyle::AnthropicStyle;
+    provider.experimental_bearer_token = Some("sk-ant-test".into());
+
+    let headers = resolve_provider_auth(/*auth*/ None, &provider)
+        .expect("auth should resolve")
+        .to_auth_headers();
+
+    assert_eq!(
+        headers.get("x-api-key"),
+        Some(&HeaderValue::from_static("sk-ant-test"))
+    );
+    assert_eq!(headers.get(AUTHORIZATION), None);
+    assert_eq!(headers.len(), 1);
+}
+
 #[tokio::test]
 async fn auth_manager_provider_follows_refreshes_but_not_account_switches() {
     let codex_home = test_codex_home();

@@ -1,0 +1,597 @@
+//! Translates Anthropic Messages API SSE streams into Codex [`ResponseEvent`] streams.
+
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use codex_client::ByteStream;
+use codex_client::StreamResponse;
+use codex_protocol::ResponseItemId;
+use codex_protocol::models::ContentItem;
+use codex_protocol::models::ReasoningItemContent;
+use codex_protocol::models::ReasoningItemReasoningSummary;
+use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::TokenUsage;
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
+use serde::Deserialize;
+use serde_json::Value;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+use tokio::time::timeout;
+use tracing::debug;
+use tracing::trace;
+
+use crate::common::ResponseEvent;
+use crate::common::ResponseStream;
+use crate::error::ApiError;
+use crate::telemetry::SseTelemetry;
+
+const REQUEST_ID_HEADER: &str = "request-id";
+
+pub(crate) fn spawn_anthropic_response_stream(
+    stream_response: StreamResponse,
+    request_bytes: Option<u64>,
+    idle_timeout: Duration,
+    telemetry: Option<Arc<dyn SseTelemetry>>,
+    freeform_tool_names: HashSet<String>,
+) -> ResponseStream {
+    let upstream_request_id = stream_response
+        .headers
+        .get(REQUEST_ID_HEADER)
+        .or_else(|| stream_response.headers.get("x-request-id"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+
+    let (tx_event, rx_event) = mpsc::channel::<Result<ResponseEvent, ApiError>>(1600);
+    tokio::spawn(async move {
+        if let Some(request_bytes) = request_bytes {
+            let _ = tx_event
+                .send(Ok(ResponseEvent::RequestBytesSent(request_bytes)))
+                .await;
+        }
+        process_anthropic_sse(
+            stream_response.bytes,
+            tx_event,
+            idle_timeout,
+            telemetry,
+            freeform_tool_names,
+        )
+        .await;
+    });
+
+    ResponseStream {
+        rx_event,
+        upstream_request_id,
+    }
+}
+
+#[derive(Debug)]
+enum ActiveBlock {
+    Text {
+        id: String,
+        text: String,
+    },
+    Thinking {
+        id: String,
+        summary_index: i64,
+        thinking: String,
+        signature: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        json_buf: String,
+        is_freeform: bool,
+    },
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct AnthropicSseState {
+    freeform_tool_names: HashSet<String>,
+    message_id: String,
+    active_blocks: HashMap<usize, ActiveBlock>,
+    next_summary_index: i64,
+    input_tokens: i64,
+    cached_input_tokens: i64,
+    cache_creation_input_tokens: i64,
+    output_tokens: i64,
+    stop_reason: Option<String>,
+    completed: bool,
+}
+
+impl AnthropicSseState {
+    pub(crate) fn new(freeform_tool_names: HashSet<String>) -> Self {
+        Self {
+            freeform_tool_names,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn handle_event(
+        &mut self,
+        event_type: &str,
+        data: &str,
+    ) -> Result<Vec<ResponseEvent>, ApiError> {
+        let parsed: Value = serde_json::from_str(data).map_err(|err| {
+            ApiError::Stream(format!(
+                "failed to parse Anthropic SSE event `{event_type}`: {err}"
+            ))
+        })?;
+        let kind = parsed
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or(event_type);
+
+        match kind {
+            "ping" => Ok(Vec::new()),
+            "message_start" => self.handle_message_start(&parsed),
+            "content_block_start" => self.handle_content_block_start(&parsed),
+            "content_block_delta" => self.handle_content_block_delta(&parsed),
+            "content_block_stop" => self.handle_content_block_stop(&parsed),
+            "message_delta" => self.handle_message_delta(&parsed),
+            "message_stop" => self.handle_message_stop(),
+            "error" => Err(map_anthropic_stream_error(&parsed)),
+            other => {
+                trace!("ignoring unhandled Anthropic SSE event: {other}");
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn handle_message_start(&mut self, value: &Value) -> Result<Vec<ResponseEvent>, ApiError> {
+        if let Some(message) = value.get("message") {
+            if let Some(id) = message.get("id").and_then(Value::as_str) {
+                self.message_id = id.to_string();
+            }
+            if let Some(usage) = message.get("usage") {
+                self.input_tokens = usage
+                    .get("input_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                self.cached_input_tokens = usage
+                    .get("cache_read_input_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                self.cache_creation_input_tokens = usage
+                    .get("cache_creation_input_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                self.output_tokens = usage
+                    .get("output_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+            }
+        }
+        Ok(vec![ResponseEvent::Created {
+            response_id: (!self.message_id.is_empty()).then(|| self.message_id.clone()),
+        }])
+    }
+
+    fn handle_content_block_start(
+        &mut self,
+        value: &Value,
+    ) -> Result<Vec<ResponseEvent>, ApiError> {
+        let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let Some(block) = value.get("content_block") else {
+            return Ok(Vec::new());
+        };
+        let block_type = block
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+
+        match block_type {
+            "text" => {
+                let id = format!("{}-text-{index}", self.message_id);
+                let initial_text = block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let mut events = vec![ResponseEvent::OutputItemAdded(ResponseItem::Message {
+                    id: Some(ResponseItemId::from_server(id.clone())),
+                    role: "assistant".to_string(),
+                    content: Vec::new(),
+                    phase: None,
+                    internal_chat_message_metadata_passthrough: None,
+                })];
+                if !initial_text.is_empty() {
+                    events.push(ResponseEvent::OutputTextDelta(initial_text.clone()));
+                }
+                self.active_blocks.insert(
+                    index,
+                    ActiveBlock::Text {
+                        id,
+                        text: initial_text,
+                    },
+                );
+                Ok(events)
+            }
+            "thinking" => {
+                let id = format!("{}-thinking-{index}", self.message_id);
+                let summary_index = self.next_summary_index;
+                self.next_summary_index += 1;
+                let initial_thinking = block
+                    .get("thinking")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let initial_sig = block
+                    .get("signature")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let mut events = vec![
+                    ResponseEvent::OutputItemAdded(ResponseItem::Reasoning {
+                        id: Some(ResponseItemId::from_server(id.clone())),
+                        summary: Vec::new(),
+                        content: None,
+                        encrypted_content: None,
+                        internal_chat_message_metadata_passthrough: None,
+                    }),
+                    ResponseEvent::ReasoningSummaryPartAdded { summary_index },
+                ];
+                if !initial_thinking.is_empty() {
+                    events.push(ResponseEvent::ReasoningSummaryDelta {
+                        delta: initial_thinking.clone(),
+                        summary_index,
+                    });
+                }
+                self.active_blocks.insert(
+                    index,
+                    ActiveBlock::Thinking {
+                        id,
+                        summary_index,
+                        thinking: initial_thinking,
+                        signature: initial_sig,
+                    },
+                );
+                Ok(events)
+            }
+            "tool_use" => {
+                let id = block
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{}-tool-{index}", self.message_id));
+                let name = block
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let is_freeform = self.freeform_tool_names.contains(&name);
+                let initial_json = block
+                    .get("input")
+                    .filter(|v| v.as_object().is_some_and(|map| !map.is_empty()))
+                    .and_then(|v| serde_json::to_string(v).ok())
+                    .unwrap_or_default();
+                self.active_blocks.insert(
+                    index,
+                    ActiveBlock::ToolUse {
+                        id,
+                        name,
+                        json_buf: initial_json,
+                        is_freeform,
+                    },
+                );
+                Ok(Vec::new())
+            }
+            other => {
+                debug!("ignoring unsupported Anthropic content_block type: {other}");
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn handle_content_block_delta(
+        &mut self,
+        value: &Value,
+    ) -> Result<Vec<ResponseEvent>, ApiError> {
+        let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let Some(delta) = value.get("delta") else {
+            return Ok(Vec::new());
+        };
+        let delta_type = delta
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+
+        let Some(active) = self.active_blocks.get_mut(&index) else {
+            return Ok(Vec::new());
+        };
+
+        match (active, delta_type) {
+            (ActiveBlock::Text { text, .. }, "text_delta") => {
+                if let Some(chunk) = delta.get("text").and_then(Value::as_str) {
+                    text.push_str(chunk);
+                    return Ok(vec![ResponseEvent::OutputTextDelta(chunk.to_string())]);
+                }
+            }
+            (
+                ActiveBlock::Thinking {
+                    thinking,
+                    summary_index,
+                    ..
+                },
+                "thinking_delta",
+            ) => {
+                if let Some(chunk) = delta.get("thinking").and_then(Value::as_str) {
+                    thinking.push_str(chunk);
+                    return Ok(vec![
+                        ResponseEvent::ReasoningSummaryDelta {
+                            delta: chunk.to_string(),
+                            summary_index: *summary_index,
+                        },
+                        ResponseEvent::ReasoningContentDelta {
+                            delta: chunk.to_string(),
+                            content_index: *summary_index,
+                        },
+                    ]);
+                }
+            }
+            (ActiveBlock::Thinking { signature, .. }, "signature_delta") => {
+                if let Some(chunk) = delta.get("signature").and_then(Value::as_str) {
+                    signature.push_str(chunk);
+                }
+            }
+            (ActiveBlock::ToolUse { json_buf, .. }, "input_json_delta") => {
+                if let Some(partial) = delta.get("partial_json").and_then(Value::as_str) {
+                    json_buf.push_str(partial);
+                }
+            }
+            _ => {}
+        }
+        Ok(Vec::new())
+    }
+
+    fn handle_content_block_stop(&mut self, value: &Value) -> Result<Vec<ResponseEvent>, ApiError> {
+        let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let Some(active) = self.active_blocks.remove(&index) else {
+            return Ok(Vec::new());
+        };
+
+        match active {
+            ActiveBlock::Text { id, text } => {
+                Ok(vec![ResponseEvent::OutputItemDone(ResponseItem::Message {
+                    id: Some(ResponseItemId::from_server(id)),
+                    role: "assistant".to_string(),
+                    content: vec![ContentItem::OutputText { text }],
+                    phase: None,
+                    internal_chat_message_metadata_passthrough: None,
+                })])
+            }
+            ActiveBlock::Thinking {
+                id,
+                summary_index,
+                thinking,
+                signature,
+            } => Ok(vec![
+                ResponseEvent::ReasoningSummaryDone {
+                    item_id: id.clone(),
+                    text: thinking.clone(),
+                    summary_index,
+                },
+                ResponseEvent::OutputItemDone(ResponseItem::Reasoning {
+                    id: Some(ResponseItemId::from_server(id)),
+                    summary: vec![ReasoningItemReasoningSummary::SummaryText {
+                        text: thinking.clone(),
+                    }],
+                    content: Some(vec![ReasoningItemContent::ReasoningText { text: thinking }]),
+                    encrypted_content: (!signature.is_empty()).then_some(signature),
+                    internal_chat_message_metadata_passthrough: None,
+                }),
+            ]),
+            ActiveBlock::ToolUse {
+                id,
+                name,
+                json_buf,
+                is_freeform,
+            } => {
+                if is_freeform {
+                    let input = extract_freeform_input(&json_buf);
+                    Ok(vec![ResponseEvent::OutputItemDone(
+                        ResponseItem::CustomToolCall {
+                            id: Some(ResponseItemId::from_server(id.clone())),
+                            status: None,
+                            call_id: id,
+                            name,
+                            namespace: None,
+                            input,
+                            internal_chat_message_metadata_passthrough: None,
+                        },
+                    )])
+                } else {
+                    let arguments = if json_buf.trim().is_empty() {
+                        "{}".to_string()
+                    } else {
+                        json_buf
+                    };
+                    Ok(vec![ResponseEvent::OutputItemDone(
+                        ResponseItem::FunctionCall {
+                            id: Some(ResponseItemId::from_server(id.clone())),
+                            name,
+                            namespace: None,
+                            arguments,
+                            encrypted_function_args: None,
+                            call_id: id,
+                            internal_chat_message_metadata_passthrough: None,
+                        },
+                    )])
+                }
+            }
+        }
+    }
+
+    fn handle_message_delta(&mut self, value: &Value) -> Result<Vec<ResponseEvent>, ApiError> {
+        if let Some(delta) = value.get("delta")
+            && let Some(reason) = delta.get("stop_reason").and_then(Value::as_str)
+        {
+            self.stop_reason = Some(reason.to_string());
+        }
+        if let Some(usage) = value.get("usage")
+            && let Some(out) = usage.get("output_tokens").and_then(Value::as_i64)
+        {
+            self.output_tokens = out;
+        }
+        Ok(Vec::new())
+    }
+
+    fn handle_message_stop(&mut self) -> Result<Vec<ResponseEvent>, ApiError> {
+        self.completed = true;
+        if self.stop_reason.as_deref() == Some("max_tokens") {
+            return Err(ApiError::Stream(
+                "Incomplete response returned, reason: max_tokens".to_string(),
+            ));
+        }
+
+        let total_input_tokens =
+            self.input_tokens + self.cached_input_tokens + self.cache_creation_input_tokens;
+        let token_usage = TokenUsage {
+            input_tokens: total_input_tokens,
+            cached_input_tokens: self.cached_input_tokens,
+            cache_write_input_tokens: self.cache_creation_input_tokens,
+            output_tokens: self.output_tokens,
+            reasoning_output_tokens: 0,
+            total_tokens: total_input_tokens + self.output_tokens,
+            codex_rollout_budget_units: None,
+        };
+        let end_turn = self
+            .stop_reason
+            .as_deref()
+            .map(|reason| reason == "end_turn");
+        Ok(vec![ResponseEvent::Completed {
+            response_id: self.message_id.clone(),
+            token_usage: Some(token_usage),
+            usage_metadata: None,
+            end_turn,
+        }])
+    }
+}
+
+fn extract_freeform_input(json_buf: &str) -> String {
+    if let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(json_buf)
+        && let Some(Value::String(input)) = map.remove("input")
+    {
+        return input;
+    }
+    json_buf.to_string()
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicErrorBody {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    message: Option<String>,
+}
+
+fn map_anthropic_stream_error(value: &Value) -> ApiError {
+    let err: Option<AnthropicErrorBody> = value
+        .get("error")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let Some(err) = err else {
+        return ApiError::Stream("Anthropic error event received".to_string());
+    };
+    let message = err.message.unwrap_or_default();
+    match err.kind.as_deref() {
+        Some("overloaded_error") => ApiError::ServerOverloaded,
+        Some("rate_limit_error") => ApiError::RateLimitExceeded {
+            message,
+            delay: None,
+        },
+        Some("invalid_request_error") => {
+            if message.to_ascii_lowercase().contains("prompt is too long")
+                || message
+                    .to_ascii_lowercase()
+                    .contains("exceed context limit")
+            {
+                ApiError::ContextWindowExceeded
+            } else {
+                ApiError::InvalidRequest { message }
+            }
+        }
+        _ => ApiError::Stream(if message.is_empty() {
+            "Anthropic error event received".to_string()
+        } else {
+            message
+        }),
+    }
+}
+
+async fn process_anthropic_sse(
+    stream: ByteStream,
+    tx_event: mpsc::Sender<Result<ResponseEvent, ApiError>>,
+    idle_timeout: Duration,
+    telemetry: Option<Arc<dyn SseTelemetry>>,
+    freeform_tool_names: HashSet<String>,
+) {
+    let mut response_bytes_received: u64 = 0;
+    let tracked_stream = stream.inspect(move |chunk| {
+        if let Ok(bytes) = chunk {
+            response_bytes_received = response_bytes_received
+                .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        }
+    });
+    let mut sse_stream = tracked_stream.eventsource();
+    let mut state = AnthropicSseState::new(freeform_tool_names);
+
+    loop {
+        let start = Instant::now();
+        let next_event = timeout(idle_timeout, sse_stream.next()).await;
+        let duration = start.elapsed();
+        if let Some(telemetry) = &telemetry {
+            telemetry.on_sse_poll(&next_event, duration);
+        }
+
+        let item = match next_event {
+            Ok(Some(item)) => item,
+            Ok(None) => {
+                if !state.completed {
+                    let _ = tx_event
+                        .send(Err(ApiError::Stream(
+                            "stream closed before message_stop".to_string(),
+                        )))
+                        .await;
+                }
+                return;
+            }
+            Err(_) => {
+                let err = ApiError::Stream("idle timeout waiting for Anthropic SSE".to_string());
+                let _ = tx_event.send(Err(err)).await;
+                return;
+            }
+        };
+
+        let event = match item {
+            Ok(event) => event,
+            Err(err) => {
+                let api_err = ApiError::Stream(format!("Anthropic SSE transport error: {err}"));
+                let _ = tx_event.send(Err(api_err)).await;
+                return;
+            }
+        };
+
+        if event.data.trim().is_empty() {
+            continue;
+        }
+
+        match state.handle_event(&event.event, &event.data) {
+            Ok(events) => {
+                for response_event in events {
+                    let is_completed = matches!(response_event, ResponseEvent::Completed { .. });
+                    if tx_event.send(Ok(response_event)).await.is_err() {
+                        return;
+                    }
+                    if is_completed {
+                        return;
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = tx_event.send(Err(err)).await;
+                return;
+            }
+        }
+    }
+}

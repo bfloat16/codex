@@ -55,6 +55,7 @@ async fn retries_on_early_close() {
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,

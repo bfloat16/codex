@@ -1471,6 +1471,7 @@ async fn send_provider_auth_request(server: &MockServer, auth: ModelProviderAuth
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: Some(auth),
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,
@@ -2812,6 +2813,7 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,
@@ -3344,6 +3346,7 @@ async fn azure_overrides_assign_properties_used_for_responses_url() {
             "2025-04-01-preview".into(),
         )])),
         env_key_instructions: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         http_headers: Some(std::collections::HashMap::from([(
@@ -3429,6 +3432,7 @@ async fn env_var_overrides_loaded_auth() {
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         http_headers: Some(std::collections::HashMap::from([(

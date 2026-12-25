@@ -89,6 +89,7 @@ fn test_provider(name: &str) -> ModelProviderInfo {
         env_key_instructions: None,
         experimental_bearer_token: None,
         auth: None,
+        api_style: Default::default(),
         wire_api: WireApi::Responses,
         compact: None,
         query_params: None,
