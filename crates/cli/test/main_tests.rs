@@ -676,7 +676,7 @@ fn format_exit_messages_skips_zero_usage() {
 }
 
 #[test]
-fn format_exit_messages_includes_session_id_without_resume_hint() {
+fn format_exit_messages_omits_session_id_without_resume_hint_on_clean_exit() {
     let mut exit_info = sample_exit_info(
         Some("123e4567-e89b-12d3-a456-426614174000"),
         /*thread_name*/ None,
@@ -684,7 +684,7 @@ fn format_exit_messages_includes_session_id_without_resume_hint() {
     exit_info.token_usage = TokenUsage::default();
     exit_info.resume_hint = None;
     let lines = exit_info.format_exit_messages(/*color_enabled*/ false);
-    insta::assert_snapshot!(lines.join("\n"), @"Session ID: 123e4567-e89b-12d3-a456-426614174000");
+    assert!(lines.is_empty());
 }
 
 #[test]
@@ -729,7 +729,7 @@ fn format_exit_messages_includes_resume_hint_for_fatal_exit() {
         lines,
         vec![
             "Token usage: total=2 input=0 output=2".to_string(),
-            "To continue this session, run:".to_string(),
+            "Resume this session with:".to_string(),
             "  codex resume 123e4567-e89b-12d3-a456-426614174000".to_string(),
         ]
     );
@@ -744,7 +744,7 @@ fn format_exit_messages_includes_resume_hint_without_color() {
             let lines = exit_info.format_exit_messages(/*color_enabled*/ false);
             insta::assert_snapshot!(lines.join("\n"), @"
             Token usage: total=2 input=0 output=2
-            To continue this session, run:
+            Resume this session with:
               codex resume 123e4567-e89b-12d3-a456-426614174000
             ");
         }
@@ -762,7 +762,7 @@ fn format_exit_messages_applies_color_when_enabled() {
         lines,
         vec![
             "Token usage: total=2 input=0 output=2",
-            "To continue this session, run:",
+            "Resume this session with:",
             "  \u{1b}[36mcodex resume 123e4567-e89b-12d3-a456-426614174000\u{1b}[39m",
         ]
     );
@@ -777,7 +777,7 @@ fn format_exit_messages_names_picker_item_when_thread_has_name() {
     let lines = exit_info.format_exit_messages(/*color_enabled*/ false);
     insta::assert_snapshot!(lines.join("\n"), @"
     Token usage: total=2 input=0 output=2
-    To continue this session, run:
+    Resume this session with:
       codex resume 123e4567-e89b-12d3-a456-426614174000
     Or run codex resume and select my-thread.
     ");
@@ -794,7 +794,7 @@ fn format_exit_messages_colors_commands_and_thread_name() {
         lines,
         vec![
             "Token usage: total=2 input=0 output=2",
-            "To continue this session, run:",
+            "Resume this session with:",
             "  \u{1b}[36mcodex resume 123e4567-e89b-12d3-a456-426614174000\u{1b}[39m",
             "Or run \u{1b}[36mcodex resume\u{1b}[39m and select \u{1b}[36mmy-thread\u{1b}[39m.",
         ]

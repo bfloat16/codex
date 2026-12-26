@@ -603,10 +603,12 @@ async fn shutdown_app_server_if_present(app_server: Option<AppServerSession>) {
 
 /// Shut down the startup app server before restoring its terminal and ending its session.
 async fn shutdown_startup_session(
+    tui: &mut tui::Tui,
     app_server: Option<AppServerSession>,
     terminal_restore_guard: &mut TerminalRestoreGuard,
 ) {
     shutdown_app_server_if_present(app_server).await;
+    let _ = tui.clear_for_exit();
     terminal_restore_guard.restore_silently();
     session_log::log_session_end();
 }
@@ -1040,11 +1042,13 @@ async fn run_ratatui_app(
                 .with_local_codex_home(&initial_config.codex_home)
         }
         Ok(Err(err)) => {
+            let _ = tui.clear_for_exit();
             terminal_restore_guard.restore_silently();
             session_log::log_session_end();
             return Err(err);
         }
         Err(err) => {
+            let _ = tui.clear_for_exit();
             terminal_restore_guard.restore_silently();
             session_log::log_session_end();
             return Err(err.into());
@@ -1065,13 +1069,21 @@ async fn run_ratatui_app(
             {
                 Ok(Ok(remote_project_trust)) => remote_project_trust,
                 Ok(Err(err)) => {
-                    shutdown_startup_session(Some(app_server_session), &mut terminal_restore_guard)
-                        .await;
+                    shutdown_startup_session(
+                        &mut tui,
+                        Some(app_server_session),
+                        &mut terminal_restore_guard,
+                    )
+                    .await;
                     return Err(err);
                 }
                 Err(err) => {
-                    shutdown_startup_session(Some(app_server_session), &mut terminal_restore_guard)
-                        .await;
+                    shutdown_startup_session(
+                        &mut tui,
+                        Some(app_server_session),
+                        &mut terminal_restore_guard,
+                    )
+                    .await;
                     return Err(err.into());
                 }
             }
@@ -1094,11 +1106,13 @@ async fn run_ratatui_app(
         match login_status {
             Ok(Ok((login_status, account))) => (login_status, Some(account)),
             Ok(Err(err)) => {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err);
             }
             Err(err) => {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err.into());
             }
         }
@@ -1114,7 +1128,8 @@ async fn run_ratatui_app(
 
     let config = if should_show_onboarding {
         if let Err(err) = startup_draft.flush_pending_events(&mut tui).await {
-            shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                .await;
             return Err(err.into());
         }
         // Authentication can change while any interactive onboarding screen is open.
@@ -1142,12 +1157,14 @@ async fn run_ratatui_app(
         let onboarding_result = match onboarding_result {
             Ok(onboarding_result) => onboarding_result,
             Err(err) => {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err);
             }
         };
         if onboarding_result.should_exit {
-            shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                .await;
             let _ = tui.terminal.clear();
             return Ok(AppExitInfo {
                 token_usage: crate::token_usage::TokenUsage::default(),
@@ -1188,7 +1205,8 @@ async fn run_ratatui_app(
         match reloaded_config {
             Ok(Ok(config)) => config,
             Ok(Err(err)) | Err(err) => {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err.into());
             }
         }
@@ -1199,7 +1217,7 @@ async fn run_ratatui_app(
     if !(cli.resume_picker || cli.fork_picker)
         && let Err(err) = startup_draft.show(&mut tui)
     {
-        shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+        shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard).await;
         return Err(err.into());
     }
 
@@ -1243,7 +1261,12 @@ async fn run_ratatui_app(
             let target_session = match lookup {
                 Ok(result) => result?,
                 Err(err) => {
-                    shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                    shutdown_startup_session(
+                        &mut tui,
+                        app_server.take(),
+                        &mut terminal_restore_guard,
+                    )
+                    .await;
                     return Err(err.into());
                 }
             };
@@ -1288,7 +1311,12 @@ async fn run_ratatui_app(
             let target_session = match lookup {
                 Ok(result) => result?,
                 Err(err) => {
-                    shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                    shutdown_startup_session(
+                        &mut tui,
+                        app_server.take(),
+                        &mut terminal_restore_guard,
+                    )
+                    .await;
                     return Err(err.into());
                 }
             };
@@ -1298,7 +1326,8 @@ async fn run_ratatui_app(
             }
         } else if cli.fork_picker {
             if let Err(err) = startup_draft.flush_pending_events(&mut tui).await {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err.into());
             }
             let Some(app_server) = app_server.take() else {
@@ -1315,6 +1344,7 @@ async fn run_ratatui_app(
             .await?
             {
                 resume_picker::SessionSelection::Exit => {
+                    let _ = tui.clear_for_exit();
                     terminal_restore_guard.restore_silently();
                     session_log::log_session_end();
                     return Ok(AppExitInfo {
@@ -1348,7 +1378,8 @@ async fn run_ratatui_app(
         let target_session = match lookup {
             Ok(result) => result?,
             Err(err) => {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err.into());
             }
         };
@@ -1390,7 +1421,8 @@ async fn run_ratatui_app(
         let target_session = match lookup {
             Ok(result) => result?,
             Err(err) => {
-                shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+                shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                    .await;
                 return Err(err.into());
             }
         };
@@ -1400,7 +1432,8 @@ async fn run_ratatui_app(
         }
     } else if cli.resume_picker {
         if let Err(err) = startup_draft.flush_pending_events(&mut tui).await {
-            shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                .await;
             return Err(err.into());
         }
         let Some(app_server) = app_server.take() else {
@@ -1418,6 +1451,7 @@ async fn run_ratatui_app(
         .await?
         {
             resume_picker::SessionSelection::Exit => {
+                let _ = tui.clear_for_exit();
                 terminal_restore_guard.restore_silently();
                 session_log::log_session_end();
                 return Ok(AppExitInfo {
@@ -1435,7 +1469,7 @@ async fn run_ratatui_app(
     };
 
     if let Err(err) = startup_draft.update_session_selection(&mut tui, &session_selection) {
-        shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+        shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard).await;
         return Err(err.into());
     }
 
@@ -1444,7 +1478,7 @@ async fn run_ratatui_app(
         resume_picker::SessionSelection::Resume(_) | resume_picker::SessionSelection::Fork(_)
     ) && let Err(err) = startup_draft.flush_pending_events(&mut tui).await
     {
-        shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+        shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard).await;
         return Err(err.into());
     }
 
@@ -1467,6 +1501,7 @@ async fn run_ratatui_app(
             Some(cwd)
         }
         Ok(ResolveCwdOutcome::Exit) => {
+            let _ = tui.clear_for_exit();
             terminal_restore_guard.restore_silently();
             session_log::log_session_end();
             return Ok(AppExitInfo {
@@ -1478,6 +1513,7 @@ async fn run_ratatui_app(
             });
         }
         Err(err) => {
+            let _ = tui.clear_for_exit();
             terminal_restore_guard.restore_silently();
             session_log::log_session_end();
             return Err(err);
@@ -1487,7 +1523,7 @@ async fn run_ratatui_app(
     if (cli.resume_picker || cli.fork_picker)
         && let Err(err) = startup_draft.show(&mut tui)
     {
-        shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+        shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard).await;
         return Err(err.into());
     }
 
@@ -1532,7 +1568,8 @@ async fn run_ratatui_app(
     let mut config = match reloaded_config {
         Ok(config) => config,
         Err(err) => {
-            shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, app_server.take(), &mut terminal_restore_guard)
+                .await;
             return Err(err.into());
         }
     };
@@ -1658,18 +1695,18 @@ async fn run_ratatui_app(
     let (startup_bootstrap, startup_hooks_entry) = match startup_prefetch {
         Ok(startup_prefetch) => startup_prefetch,
         Err(err) => {
-            shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, Some(app_server), &mut terminal_restore_guard).await;
             return Err(err.into());
         }
     };
     if let Err(err) = startup_draft.flush_pending_events(&mut tui).await {
-        shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+        shutdown_startup_session(&mut tui, Some(app_server), &mut terminal_restore_guard).await;
         return Err(err.into());
     }
     let startup_bootstrap = match startup_bootstrap {
         Ok(startup_bootstrap) => Some(startup_bootstrap),
         Err(err) => {
-            shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, Some(app_server), &mut terminal_restore_guard).await;
             return Err(err);
         }
     };
@@ -1684,7 +1721,7 @@ async fn run_ratatui_app(
     .await;
     let startup_hooks_browser = match startup_hooks_review {
         Err(err) => {
-            shutdown_startup_session(Some(app_server), &mut terminal_restore_guard).await;
+            shutdown_startup_session(&mut tui, Some(app_server), &mut terminal_restore_guard).await;
             return Err(err);
         }
         Ok(StartupHooksReviewOutcome::Continue) => None,
@@ -1692,6 +1729,14 @@ async fn run_ratatui_app(
     };
 
     if alt_screen_behavior == AltScreenBehavior::Owned {
+        // Erase any StartupDraft UI drawn inline on the main screen and mark the saved inline
+        // viewport empty before entering owned alternate screen so exiting later leaves the
+        // main screen untouched below the user's pre-existing shell output.
+        let _ = tui.terminal.clear_for_exit();
+        let saved_y = tui.terminal.viewport_area.y;
+        tui.terminal.set_viewport_area(ratatui::layout::Rect::new(
+            /*x*/ 0, saved_y, /*width*/ 0, /*height*/ 0,
+        ));
         tui.enter_owned_alt_screen()?;
     }
     let app_result = App::run(
@@ -1723,20 +1768,11 @@ async fn run_ratatui_app(
         state_db.close().await;
     }
 
-    let finish_alt_screen_result = if alt_screen_behavior == AltScreenBehavior::Owned {
-        tui.finish_alt_screen()
-    } else {
-        Ok(())
-    };
-    let app_result = match (app_result, finish_alt_screen_result) {
-        (Ok(exit_info), Ok(())) => Ok(exit_info),
-        (Err(err), Ok(())) => Err(err),
-        (Ok(_), Err(err)) => Err(err.into()),
-        (Err(app_err), Err(finish_err)) => {
-            tracing::warn!(error = %finish_err, "failed to leave owned alternate screen");
-            Err(app_err)
-        }
-    };
+    // `App::run` already calls `tui.clear_for_exit()` on normal exit; ensure error exits
+    // also leave any active alt-screen and erase inline UI before restoring terminal modes.
+    if app_result.is_err() {
+        let _ = tui.clear_for_exit();
+    }
 
     terminal_restore_guard.restore_silently();
     // Mark the end of the recorded session.

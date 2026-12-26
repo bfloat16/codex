@@ -18,6 +18,14 @@ struct SelectionPoint {
     column: u16,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum AnchorSpan {
+    #[default]
+    Char,
+    Word,
+    Line,
+}
+
 #[derive(Debug, Default, Eq, PartialEq)]
 struct ScreenSnapshot {
     rows: Vec<ScreenRow>,
@@ -32,7 +40,10 @@ struct ScreenRow {
 #[derive(Debug, Default)]
 pub(super) struct ScreenTextSelection {
     anchor: Option<SelectionPoint>,
+    anchor_end: Option<SelectionPoint>,
     head: Option<SelectionPoint>,
+    head_end: Option<SelectionPoint>,
+    anchor_span: AnchorSpan,
     pointer_down: bool,
     dragged: bool,
     completed: bool,
@@ -48,12 +59,77 @@ pub(super) enum SelectionRelease {
 }
 
 impl ScreenTextSelection {
-    pub(super) fn left_down(&mut self, area: Rect, position: Position) -> bool {
+    pub(super) fn has_selection(&self) -> bool {
+        (self.dragged || self.completed) && self.normalized_range().is_some()
+    }
+
+    pub(super) fn is_dragging(&self) -> bool {
+        self.pointer_down
+    }
+
+    /// Copies the active selection and clears the highlight (used by Ctrl+C / Cmd+C).
+    pub(super) fn copy_and_clear(&mut self) -> Option<String> {
+        if !self.has_selection() {
+            return None;
+        }
+        let text = self.selected_text();
+        self.clear();
+        text
+    }
+
+    /// Begins a selection on mouse press according to multi-click count:
+    /// - 1: character selection (bare click without drag resolves as `SelectionRelease::Click`)
+    /// - 2: word selection (dragging extends word-by-word)
+    /// - 3+: full line selection (dragging extends line-by-line)
+    pub(super) fn left_down(&mut self, area: Rect, position: Position, click_count: u8) -> bool {
         let Some(point) = local_point(area, position) else {
             return false;
         };
+        match click_count {
+            2 => {
+                if let Some((start, end)) = self.word_bounds_at(point) {
+                    self.anchor = Some(start);
+                    self.anchor_end = Some(end);
+                    self.head = Some(start);
+                    self.head_end = Some(end);
+                    self.anchor_span = AnchorSpan::Word;
+                    self.pointer_down = true;
+                    self.dragged = true;
+                    self.completed = false;
+                    self.completed_text = None;
+                    if self.selected_text().is_none() {
+                        self.clear();
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            3.. => {
+                if let Some((start, end)) = self.line_bounds_at(area, point.row) {
+                    self.anchor = Some(start);
+                    self.anchor_end = Some(end);
+                    self.head = Some(start);
+                    self.head_end = Some(end);
+                    self.anchor_span = AnchorSpan::Line;
+                    self.pointer_down = true;
+                    self.dragged = true;
+                    self.completed = false;
+                    self.completed_text = None;
+                    if self.selected_text().is_none() {
+                        self.clear();
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            _ => {}
+        }
+
         self.anchor = Some(point);
+        self.anchor_end = Some(point);
         self.head = Some(point);
+        self.head_end = Some(point);
+        self.anchor_span = AnchorSpan::Char;
         self.pointer_down = true;
         self.dragged = false;
         self.completed = false;
@@ -66,10 +142,50 @@ impl ScreenTextSelection {
             return false;
         }
         let point = clamped_local_point(area, position);
-        let changed = self.head != Some(point);
-        self.head = Some(point);
-        self.dragged |= self.anchor != self.head;
-        changed
+        match self.anchor_span {
+            AnchorSpan::Char => {
+                let changed = self.head != Some(point);
+                self.head = Some(point);
+                self.head_end = Some(point);
+                self.dragged |= self.anchor != self.head;
+                changed
+            }
+            AnchorSpan::Word => {
+                let (span_start, span_end) = self.word_bounds_at(point).unwrap_or((point, point));
+                let changed = self.head != Some(span_start) || self.head_end != Some(span_end);
+                self.head = Some(span_start);
+                self.head_end = Some(span_end);
+                self.dragged = true;
+                changed
+            }
+            AnchorSpan::Line => {
+                let (span_start, span_end) = self
+                    .line_bounds_at(area, point.row)
+                    .unwrap_or((point, point));
+                let changed = self.head != Some(span_start) || self.head_end != Some(span_end);
+                self.head = Some(span_start);
+                self.head_end = Some(span_end);
+                self.dragged = true;
+                changed
+            }
+        }
+    }
+
+    /// Recovers a lost mouse-up event (e.g. button released outside terminal or focus lost).
+    pub(super) fn finish_lost_drag(&mut self) -> SelectionRelease {
+        if !self.pointer_down {
+            return SelectionRelease::Ignored;
+        }
+        self.pointer_down = false;
+        if self.dragged
+            && let Some(text) = self.selected_text()
+        {
+            self.completed = true;
+            self.completed_text = Some(text.clone());
+            return SelectionRelease::Copy(text);
+        }
+        self.clear();
+        SelectionRelease::Redraw
     }
 
     pub(super) fn left_up(&mut self, area: Rect, position: Position) -> SelectionRelease {
@@ -79,8 +195,26 @@ impl ScreenTextSelection {
         self.pointer_down = false;
         if !area.is_empty() {
             let point = clamped_local_point(area, position);
-            self.head = Some(point);
-            self.dragged |= self.anchor != self.head;
+            match self.anchor_span {
+                AnchorSpan::Char => {
+                    self.head = Some(point);
+                    self.head_end = Some(point);
+                    self.dragged |= self.anchor != self.head;
+                }
+                AnchorSpan::Word => {
+                    let (span_start, span_end) =
+                        self.word_bounds_at(point).unwrap_or((point, point));
+                    self.head = Some(span_start);
+                    self.head_end = Some(span_end);
+                }
+                AnchorSpan::Line => {
+                    let (span_start, span_end) = self
+                        .line_bounds_at(area, point.row)
+                        .unwrap_or((point, point));
+                    self.head = Some(span_start);
+                    self.head_end = Some(span_end);
+                }
+            }
         }
         if self.dragged
             && let Some(text) = self.selected_text()
@@ -90,17 +224,61 @@ impl ScreenTextSelection {
             return SelectionRelease::Copy(text);
         }
 
+        let was_single_click = self.anchor_span == AnchorSpan::Char && !self.dragged;
         self.clear();
-        if area.contains(position) {
+        if was_single_click && area.contains(position) {
             SelectionRelease::Click(position)
         } else {
             SelectionRelease::Redraw
         }
     }
 
-    /// Select the word under a double-click, matching terminal selection semantics.
-    pub(super) fn select_word(&mut self, area: Rect, position: Position) -> Option<String> {
-        let point = local_point(area, position)?;
+    pub(super) fn clear(&mut self) {
+        self.anchor = None;
+        self.anchor_end = None;
+        self.head = None;
+        self.head_end = None;
+        self.anchor_span = AnchorSpan::Char;
+        self.pointer_down = false;
+        self.dragged = false;
+        self.completed = false;
+        self.completed_text = None;
+    }
+
+    pub(super) fn capture_and_render(&mut self, area: Rect, buffer: &mut Buffer) {
+        let snapshot = ScreenSnapshot::capture(area, buffer);
+        self.snapshot = snapshot;
+        if self.completed
+            && !self.pointer_down
+            && self.completed_text.as_deref() != self.selected_text().as_deref()
+        {
+            self.clear();
+        }
+        if !self.dragged && !self.completed {
+            return;
+        }
+        let Some((start, end)) = self.normalized_range() else {
+            return;
+        };
+        let background = selection_background();
+        for row in start.row..=end.row {
+            let start_column = if row == start.row { start.column } else { 0 };
+            let end_column = if row == end.row {
+                end.column
+            } else {
+                area.width.saturating_sub(1)
+            };
+            for column in start_column..=end_column {
+                let x = area.x.saturating_add(column);
+                let y = area.y.saturating_add(row);
+                if x < area.right() && y < area.bottom() {
+                    buffer[(x, y)].set_bg(background);
+                }
+            }
+        }
+    }
+
+    fn word_bounds_at(&self, point: SelectionPoint) -> Option<(SelectionPoint, SelectionPoint)> {
         let row = self.snapshot.rows.get(usize::from(point.row))?;
         let range = row.column_ranges.get(usize::from(point.column))?;
         if range.start == range.end {
@@ -141,72 +319,49 @@ impl ScreenTextSelection {
             }
             end += 1;
         }
-        self.anchor = Some(SelectionPoint {
-            row: point.row,
-            column: u16::try_from(start).unwrap_or(u16::MAX),
-        });
-        self.head = Some(SelectionPoint {
-            row: point.row,
-            column: u16::try_from(end).unwrap_or(u16::MAX),
-        });
-        self.pointer_down = false;
-        self.dragged = true;
-        self.completed = true;
-        let text = self.selected_text();
-        self.completed_text = text.clone();
-        text
+        Some((
+            SelectionPoint {
+                row: point.row,
+                column: u16::try_from(start).unwrap_or(u16::MAX),
+            },
+            SelectionPoint {
+                row: point.row,
+                column: u16::try_from(end).unwrap_or(u16::MAX),
+            },
+        ))
     }
 
-    pub(super) fn clear(&mut self) {
-        self.anchor = None;
-        self.head = None;
-        self.pointer_down = false;
-        self.dragged = false;
-        self.completed = false;
-        self.completed_text = None;
-    }
-
-    pub(super) fn capture_and_render(&mut self, area: Rect, buffer: &mut Buffer) {
-        let snapshot = ScreenSnapshot::capture(area, buffer);
-        self.snapshot = snapshot;
-        if self.completed
-            && !self.pointer_down
-            && self.completed_text.as_deref() != self.selected_text().as_deref()
-        {
-            self.clear();
+    fn line_bounds_at(
+        &self,
+        area: Rect,
+        row_index: u16,
+    ) -> Option<(SelectionPoint, SelectionPoint)> {
+        let row = self.snapshot.rows.get(usize::from(row_index))?;
+        if row.column_ranges.is_empty() || area.width == 0 {
+            return None;
         }
-        if !self.dragged && !self.completed {
-            return;
-        }
-        let Some((start, end)) = self.normalized_range() else {
-            return;
-        };
-        let background = selection_background();
-        for row in start.row..=end.row {
-            let start_column = if row == start.row { start.column } else { 0 };
-            let end_column = if row == end.row {
-                end.column
-            } else {
-                area.width.saturating_sub(1)
-            };
-            for column in start_column..=end_column {
-                let x = area.x.saturating_add(column);
-                let y = area.y.saturating_add(row);
-                if x < area.right() && y < area.bottom() {
-                    buffer[(x, y)].set_bg(background);
-                }
-            }
-        }
+        let end_column = u16::try_from(row.column_ranges.len().saturating_sub(1))
+            .unwrap_or(area.width.saturating_sub(1));
+        Some((
+            SelectionPoint {
+                row: row_index,
+                column: 0,
+            },
+            SelectionPoint {
+                row: row_index,
+                column: end_column,
+            },
+        ))
     }
 
     fn normalized_range(&self) -> Option<(SelectionPoint, SelectionPoint)> {
-        let anchor = self.anchor?;
-        let head = self.head?;
-        Some(if anchor <= head {
-            (anchor, head)
-        } else {
-            (head, anchor)
-        })
+        let anchor_start = self.anchor?;
+        let anchor_end = self.anchor_end.unwrap_or(anchor_start);
+        let head_start = self.head?;
+        let head_end = self.head_end.unwrap_or(head_start);
+        let start = anchor_start.min(head_start);
+        let end = anchor_end.max(head_end);
+        Some((start, end))
     }
 
     fn selected_text(&self) -> Option<String> {
@@ -237,7 +392,7 @@ impl ScreenTextSelection {
             selected_rows.push(line.trim_end_matches(' ').to_string());
         }
         let text = selected_rows.join("\n");
-        (!text.is_empty()).then_some(text)
+        (!text.trim().is_empty()).then_some(text)
     }
 }
 
@@ -325,3 +480,7 @@ pub(super) fn selection_background() -> Color {
         color => color,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/app/owned_screen_selection_tests.rs"]
+mod tests;

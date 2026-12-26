@@ -2313,9 +2313,16 @@ impl App {
                             && thread.name.is_none()
                         {
                             match app_server.thread_set_name(thread_id, title.clone()).await {
-                                Ok(()) => self
-                                    .chat_widget
-                                    .on_thread_name_updated(thread_id, Some(title)),
+                                Ok(()) => {
+                                    if self.primary_thread_id == Some(thread_id)
+                                        && let Some(primary) =
+                                            self.primary_session_configured.as_mut()
+                                    {
+                                        primary.thread_name = Some(title.clone());
+                                    }
+                                    self.chat_widget
+                                        .on_thread_name_updated(thread_id, Some(title));
+                                }
                                 Err(error) => {
                                     tracing::debug!(%error, "failed to apply generated thread title");
                                 }

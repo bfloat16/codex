@@ -1109,7 +1109,7 @@ See the Codex keymap documentation for supported actions and examples."
         if let Err(err) = app_server.shutdown().await {
             tracing::warn!(error = %err, "failed to shut down embedded app server");
         }
-        let clear_result = tui.terminal.clear();
+        let clear_result = tui.clear_for_exit();
         let exit_reason = match exit_reason_result {
             Ok(exit_reason) => {
                 clear_result?;

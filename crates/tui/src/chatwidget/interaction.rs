@@ -527,13 +527,11 @@ impl ChatWidget {
     }
 
     /// Handles a Ctrl+C press at the chat-widget layer.
-    ///
-    /// The first press arms a time-bounded quit shortcut and shows a footer hint via the bottom
-    /// pane. If cancellable work is active, Ctrl+C also submits `Op::Interrupt` after the shortcut
-    /// is armed.
-    ///
-    /// When the double-press quit shortcut is enabled, pressing the same shortcut again before
-    /// expiry requests a shutdown-first quit.
+    /// Handles Ctrl+C following Claude Code's priority state machine:
+    /// 1. Active modal/popup or search: dismiss/cancel without arming exit.
+    /// 2. Running turn/review: immediately interrupt without clearing draft or exiting.
+    /// 3. Idle with non-empty composer: clear draft (preserving history) and arm 800ms double-press exit.
+    /// 4. Idle with empty composer: 1st press arms 800ms exit hint; 2nd press within 800ms exits.
     pub(super) fn on_ctrl_c(&mut self) {
         let key = key_hint::ctrl(KeyCode::Char('c'));
         let modal_or_popup_active = !self.bottom_pane.no_modal_or_popup_active();
@@ -543,16 +541,11 @@ impl ChatWidget {
                 KeyCode::Char('c'),
                 KeyModifiers::CONTROL,
             ));
-        if self.bottom_pane.on_ctrl_c() == CancellationEvent::Handled {
-            if DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED {
-                if modal_or_popup_active {
-                    self.quit_shortcut_expires_at = None;
-                    self.quit_shortcut_key = None;
-                    self.bottom_pane.clear_quit_shortcut_hint();
-                } else {
-                    self.arm_quit_shortcut(key);
-                }
-            }
+
+        if self.bottom_pane.dismiss_modal_or_search_on_ctrl_c() == CancellationEvent::Handled {
+            self.quit_shortcut_expires_at = None;
+            self.quit_shortcut_key = None;
+            self.bottom_pane.clear_quit_shortcut_hint();
             if should_pause_active_goal {
                 self.pause_active_goal_for_interrupt();
             }
@@ -562,46 +555,58 @@ impl ChatWidget {
             return;
         }
 
-        if !DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED {
-            if self.is_cancellable_work_active() {
+        if self.is_cancellable_work_active() {
+            if DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED && self.quit_shortcut_active_for(key) {
                 self.quit_shortcut_expires_at = None;
                 self.quit_shortcut_key = None;
                 self.bottom_pane.clear_quit_shortcut_hint();
-                if self.submit_op(AppCommand::interrupt()) {
-                    self.pause_active_goal_for_interrupt();
-                }
-            } else {
                 self.request_quit_without_confirmation();
+                return;
             }
+            if self.submit_op(AppCommand::interrupt()) {
+                self.pause_active_goal_for_interrupt();
+            }
+            if DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED {
+                self.arm_quit_shortcut(key);
+            }
+            return;
+        }
+
+        if !self.bottom_pane.composer_is_empty() {
+            self.bottom_pane.clear_composer_for_ctrl_c();
+            if DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED {
+                self.arm_quit_shortcut(key);
+            }
+            return;
+        }
+
+        if !DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED {
+            self.request_quit_without_confirmation();
             return;
         }
 
         if self.quit_shortcut_active_for(key) {
             self.quit_shortcut_expires_at = None;
             self.quit_shortcut_key = None;
+            self.bottom_pane.clear_quit_shortcut_hint();
             self.request_quit_without_confirmation();
             return;
         }
 
         self.arm_quit_shortcut(key);
-
-        if self.is_cancellable_work_active() && self.submit_op(AppCommand::interrupt()) {
-            self.pause_active_goal_for_interrupt();
-        }
     }
 
     /// Handles a Ctrl+D press at the chat-widget layer.
     ///
     /// Ctrl-D only participates in quit when the composer is empty and no modal/popup is active.
-    /// Otherwise it should be routed to the active view and not attempt to quit.
+    /// Otherwise it is routed to the active view (e.g. forward-delete in composer).
     fn on_ctrl_d(&mut self) -> bool {
+        if !self.bottom_pane.composer_is_empty() || !self.bottom_pane.no_modal_or_popup_active() {
+            return false;
+        }
+
         let key = key_hint::ctrl(KeyCode::Char('d'));
         if !DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED {
-            if !self.bottom_pane.composer_is_empty() || !self.bottom_pane.no_modal_or_popup_active()
-            {
-                return false;
-            }
-
             self.request_quit_without_confirmation();
             return true;
         }
@@ -609,12 +614,9 @@ impl ChatWidget {
         if self.quit_shortcut_active_for(key) {
             self.quit_shortcut_expires_at = None;
             self.quit_shortcut_key = None;
+            self.bottom_pane.clear_quit_shortcut_hint();
             self.request_quit_without_confirmation();
             return true;
-        }
-
-        if !self.bottom_pane.composer_is_empty() || !self.bottom_pane.no_modal_or_popup_active() {
-            return false;
         }
 
         self.arm_quit_shortcut(key);

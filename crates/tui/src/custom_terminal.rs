@@ -168,6 +168,8 @@ where
         {
             eprintln!("Failed to show the cursor: {err}");
         }
+
+        let _ = Write::flush(&mut self.backend);
     }
 }
 
@@ -493,11 +495,31 @@ where
 
     /// Clear from `position` through the end of the visible screen and force a full redraw.
     pub(crate) fn clear_after_position(&mut self, position: Position) -> io::Result<()> {
+        queue!(
+            self.backend,
+            crossterm::style::SetAttribute(crossterm::style::Attribute::Reset)
+        )?;
         self.backend.set_cursor_position(position)?;
         self.backend.clear_region(ClearType::AfterCursor)?;
+        Write::flush(&mut self.backend)?;
+        self.last_known_cursor_pos = position;
         // Reset the back buffer to make sure the next update will redraw everything.
         self.previous_buffer_mut().reset();
         Ok(())
+    }
+
+    /// Erase the inline viewport down to the bottom of the screen on exit so no TUI chrome
+    /// (composer box, statusline, footer, spinners) remains visible above the post-exit prompt.
+    pub(crate) fn clear_for_exit(&mut self) -> io::Result<()> {
+        if self.viewport_area.is_empty() {
+            return Ok(());
+        }
+        let position = Position::new(/*x*/ 0, self.viewport_area.y);
+        // Reset SGR styling and any DECSTBM scroll region before clearing so no background
+        // color or pinned region survives into the parent shell. `clear_after_position`
+        // immediately repositions the cursor to `position`.
+        Write::write_all(&mut self.backend, b"\x1b[0m\x1b[r")?;
+        self.clear_after_position(position)
     }
 
     /// Force the next draw pass to repaint the entire viewport after raw terminal

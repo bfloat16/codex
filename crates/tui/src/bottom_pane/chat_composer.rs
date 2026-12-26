@@ -4650,7 +4650,18 @@ impl ChatComposer {
                             self.two_line_right_indicator_line()
                         };
                     let right_width = right_line.as_ref().map(|l| l.width() as u16).unwrap_or(0);
-                    let show_right = if self.footer.flash_visible() {
+                    let show_right = if footer_props.mode == FooterMode::QuitShortcutReminder {
+                        render_footer_from_props(
+                            row2_rect,
+                            buf,
+                            &footer_props,
+                            self.footer.collaboration_mode_indicator,
+                            show_cycle_hint,
+                            show_shortcuts_hint,
+                            show_queue_hint,
+                        );
+                        false
+                    } else if self.footer.flash_visible() {
                         let left_width = if let Some(flash) = self.footer.flash.as_ref() {
                             Widget::render(&flash.line, inset_footer_hint_area(row2_rect), buf);
                             flash.line.width() as u16
@@ -4894,6 +4905,16 @@ impl ChatComposer {
                             }
                             SummaryLeft::None => {}
                         }
+                    } else if footer_props.mode == FooterMode::QuitShortcutReminder {
+                        render_footer_from_props(
+                            hint_rect,
+                            buf,
+                            &footer_props,
+                            self.footer.collaboration_mode_indicator,
+                            show_cycle_hint,
+                            show_shortcuts_hint,
+                            show_queue_hint,
+                        );
                     } else if self.footer.flash_visible() {
                         if let Some(flash) = self.footer.flash.as_ref() {
                             Widget::render(&flash.line, inset_footer_hint_area(hint_rect), buf);

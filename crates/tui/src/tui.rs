@@ -246,10 +246,23 @@ pub(super) fn reapply_raw_mode_after_resume() -> Result<()> {
 /// Uses a stronger keyboard reset than `restore` so the parent shell recovers even if a
 /// terminal missed the stack pop that normally pairs with [`set_modes`].
 pub fn restore_after_exit() -> Result<()> {
-    let mut first_error = screen_session::restore_physical_alt_screen(&mut stdout()).err();
+    let mut first_error = ensure_virtual_terminal_processing().err();
+    // Disable all mouse tracking modes first (including 1015 urxvt enabled by crossterm) so late
+    // motion/release packets cannot leak into the parent shell while tearing down alt-screen.
+    let _ = stdout().write_all(b"\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
+    let _ = stdout().flush();
+
+    if let Err(err) = screen_session::restore_physical_alt_screen(&mut stdout()) {
+        first_error.get_or_insert(err);
+    }
     if let Err(err) = restore_common(RawModeRestore::Disable, KeyboardRestore::ResetAfterExit) {
         first_error.get_or_insert(err);
     }
+    // Reset SGR attributes, DECSTBM scroll region (wrapped in DECSC/DECRC so cursor position is
+    // preserved and never warped to 0,0), and OSC 9;4 progress indicator cleanly.
+    let _ = stdout().write_all(b"\x1b[0m\x1b7\x1b[r\x1b8\x1b]9;4;0;\x07");
+    let _ = stdout().flush();
+    flush_terminal_input_buffer();
     if let Err(err) = terminal_stderr::finish() {
         first_error.get_or_insert(err);
     }
@@ -758,6 +771,22 @@ impl Tui {
     /// Leave alternate screen regardless of any nested overlay owners.
     pub fn finish_alt_screen(&mut self) -> Result<()> {
         self.screen_session.finish(&mut self.terminal)
+    }
+
+    /// Leave any active alternate screen (overlay or owned) and erase the inline viewport on the
+    /// main screen so exiting Codex leaves zero TUI residue above the shell prompt.
+    pub fn clear_for_exit(&mut self) -> Result<()> {
+        let finish_result = self.finish_alt_screen();
+        self.pending_history_lines.clear();
+        let clear_result = self.terminal.clear_for_exit();
+        match (finish_result, clear_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(err), Ok(())) | (Ok(()), Err(err)) => Err(err),
+            (Err(finish_err), Err(clear_err)) => Err(std::io::Error::new(
+                clear_err.kind(),
+                format!("{finish_err}; additionally failed to clear inline UI: {clear_err}"),
+            )),
+        }
     }
 
     pub fn insert_history_lines(&mut self, lines: Vec<Line<'static>>) {

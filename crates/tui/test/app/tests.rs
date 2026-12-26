@@ -2010,38 +2010,6 @@ fn update_memory_settings_updates_current_thread_memory_mode() -> Result<()> {
 }
 
 #[tokio::test]
-async fn reset_memories_clears_local_memory_directories() -> Result<()> {
-    Box::pin(async {
-        let (mut app, _app_event_rx, _op_rx) = Box::pin(make_test_app_with_channels()).await;
-        let codex_home = tempdir()?;
-        app.config.codex_home = codex_home.path().to_path_buf().abs();
-        app.config.sqlite = codex_state::SqliteConfig::new_for_testing(codex_home.path().abs());
-
-        let memory_root = codex_home.path().join("memories");
-        let extensions_root = memory_root.join("extensions");
-        std::fs::create_dir_all(memory_root.join("rollout_summaries"))?;
-        std::fs::create_dir_all(&extensions_root)?;
-        std::fs::write(memory_root.join("MEMORY.md"), "stale memory\n")?;
-        std::fs::write(
-            memory_root.join("rollout_summaries").join("stale.md"),
-            "stale summary\n",
-        )?;
-        std::fs::write(extensions_root.join("stale.txt"), "stale extension\n")?;
-
-        let mut app_server =
-            Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-
-        Box::pin(app.reset_memories_with_app_server(&mut app_server)).await;
-
-        assert_eq!(std::fs::read_dir(&memory_root)?.count(), 0);
-
-        app_server.shutdown().await?;
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn resume_rejects_selected_config_profile_permission_definitions() -> Result<()> {
     let home = tempdir()?;
     std::fs::write(

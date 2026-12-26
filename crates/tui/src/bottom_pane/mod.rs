@@ -177,16 +177,12 @@ pub(crate) use selection_tabs::SelectionTab;
 /// - `BottomPane`/`ChatComposer`: rendering and expiring the footer hint.
 ///
 /// Keeping a single value ensures Ctrl+C and Ctrl+D behave identically.
-pub(crate) const QUIT_SHORTCUT_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const QUIT_SHORTCUT_TIMEOUT: Duration = Duration::from_millis(800);
 
 const APPROVAL_PROMPT_TYPING_IDLE_DELAY: Duration = Duration::from_secs(1);
 
-/// Whether Ctrl+C/Ctrl+D require a second press to quit.
-///
-/// This UX experiment was enabled by default, but requiring a double press to quit feels janky in
-/// practice (especially for users accustomed to shells and other TUIs). Disable it for now while we
-/// rethink a better quit/interrupt design.
-pub(crate) const DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED: bool = false;
+/// Whether Ctrl+C/Ctrl+D require a second press within [`QUIT_SHORTCUT_TIMEOUT`] to exit.
+pub(crate) const DOUBLE_PRESS_QUIT_SHORTCUT_ENABLED: bool = true;
 
 /// The result of offering a cancellation key to a bottom-pane surface.
 ///
@@ -786,7 +782,9 @@ impl BottomPane {
     /// This method may show the quit shortcut hint as a user-visible acknowledgement that Ctrl+C
     /// was received, but it does not decide whether the process should exit; `ChatWidget` owns the
     /// quit/interrupt state machine and uses the result to decide what happens next.
-    pub(crate) fn on_ctrl_c(&mut self) -> CancellationEvent {
+    /// Dismisses an active modal/popup or cancels vim/history search on Ctrl+C without touching
+    /// draft composer text.
+    pub(crate) fn dismiss_modal_or_search_on_ctrl_c(&mut self) -> CancellationEvent {
         if self.view_stack.is_empty()
             && let Some(questions) = self.questions.as_mut().filter(|q| q.expanded)
         {
@@ -800,19 +798,26 @@ impl BottomPane {
                 if view_complete {
                     self.pop_active_view_with_completion(completion);
                 }
-                self.show_quit_shortcut_hint(key_hint::ctrl(KeyCode::Char('c')));
                 self.request_redraw();
             }
             event
         } else if self.composer.cancel_vim_search() || self.composer.cancel_history_search() {
             self.request_redraw();
             CancellationEvent::Handled
-        } else if self.composer_is_empty() {
+        } else {
+            CancellationEvent::NotHandled
+        }
+    }
+
+    pub(crate) fn on_ctrl_c(&mut self) -> CancellationEvent {
+        if self.dismiss_modal_or_search_on_ctrl_c() == CancellationEvent::Handled {
+            return CancellationEvent::Handled;
+        }
+        if self.composer_is_empty() {
             CancellationEvent::NotHandled
         } else {
             self.view_stack.pop();
             self.clear_composer_for_ctrl_c();
-            self.show_quit_shortcut_hint(key_hint::ctrl(KeyCode::Char('c')));
             self.request_redraw();
             CancellationEvent::Handled
         }

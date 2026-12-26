@@ -121,7 +121,7 @@ pub(crate) struct ActionRowLayout {
 pub(crate) fn status_line_row(props: &FooterProps) -> Option<Line<'static>> {
     if !matches!(
         props.mode,
-        FooterMode::ComposerEmpty | FooterMode::ComposerHasDraft
+        FooterMode::ComposerEmpty | FooterMode::ComposerHasDraft | FooterMode::QuitShortcutReminder
     ) {
         return None;
     }
@@ -149,7 +149,9 @@ pub(crate) fn uses_two_line_footer(props: &FooterProps) -> bool {
     props.status_line_enabled
         && matches!(
             props.mode,
-            FooterMode::ComposerEmpty | FooterMode::ComposerHasDraft
+            FooterMode::ComposerEmpty
+                | FooterMode::ComposerHasDraft
+                | FooterMode::QuitShortcutReminder
         )
         && status_line_row(props).is_some()
 }

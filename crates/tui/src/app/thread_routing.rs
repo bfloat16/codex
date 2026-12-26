@@ -849,6 +849,11 @@ impl App {
             AppCommand::SetThreadName { name } => {
                 let name = name.to_string();
                 app_server.thread_set_name(thread_id, name.clone()).await?;
+                if self.primary_thread_id == Some(thread_id)
+                    && let Some(primary) = self.primary_session_configured.as_mut()
+                {
+                    primary.thread_name = Some(name.clone());
+                }
                 self.chat_widget.expect_manual_thread_name(thread_id, name);
                 Ok(true)
             }

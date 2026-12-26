@@ -23,10 +23,33 @@ pub struct DisconnectInfo {
 
 impl App {
     pub(super) fn exit_info(&self, exit_reason: ExitReason) -> AppExitInfo {
-        let thread_id = match exit_reason {
-            ExitReason::Archived(_) | ExitReason::ThreadRemoved => None,
+        let displayed_thread_id = self.chat_widget.thread_id();
+        let viewing_primary =
+            displayed_thread_id.is_none() || self.primary_thread_id == displayed_thread_id;
+        let viewing_side =
+            displayed_thread_id.is_some_and(|id| self.side_threads.contains_key(&id));
+        let (thread_id, thread_name, rollout_path) = match exit_reason {
+            ExitReason::Archived(_) | ExitReason::ThreadRemoved => (None, None, None),
             ExitReason::UserRequested | ExitReason::TurnInterrupted | ExitReason::Fatal(_) => {
-                self.chat_widget.thread_id().or(self.primary_thread_id)
+                if (!viewing_primary || viewing_side)
+                    && let Some(primary_id) = self.primary_thread_id
+                {
+                    let primary_name = self
+                        .primary_session_configured
+                        .as_ref()
+                        .and_then(|session| session.thread_name.clone());
+                    let primary_rollout = self
+                        .primary_session_configured
+                        .as_ref()
+                        .and_then(|session| session.rollout_path.clone());
+                    (Some(primary_id), primary_name, primary_rollout)
+                } else {
+                    (
+                        displayed_thread_id.or(self.primary_thread_id),
+                        self.chat_widget.thread_name(),
+                        self.chat_widget.rollout_path(),
+                    )
+                }
             }
         };
         let disconnect_info = thread_id.and_then(|_| {
@@ -65,11 +88,7 @@ impl App {
         AppExitInfo {
             token_usage: self.token_usage(),
             thread_id,
-            resume_hint: resumable_thread(
-                thread_id,
-                self.chat_widget.thread_name(),
-                self.chat_widget.rollout_path().as_deref(),
-            ),
+            resume_hint: resumable_thread(thread_id, thread_name, rollout_path.as_deref()),
             disconnect_info,
             exit_reason,
         }
@@ -133,7 +152,7 @@ impl AppExitInfo {
         if let ExitReason::Archived(thread_id) = self.exit_reason {
             lines.push(format!("Session archived: {thread_id}"));
         } else if let Some(thread) = self.resume_hint {
-            lines.push("To continue this session, run:".to_string());
+            lines.push("Resume this session with:".to_string());
             lines.push(format!(
                 "  {}",
                 color_command(format!("codex resume {}", thread.thread_id)),
@@ -145,7 +164,9 @@ impl AppExitInfo {
                     color_command(thread_name),
                 ));
             }
-        } else if let Some(thread_id) = self.thread_id {
+        } else if matches!(self.exit_reason, ExitReason::Fatal(_))
+            && let Some(thread_id) = self.thread_id
+        {
             lines.push(format!("Session ID: {thread_id}"));
         }
         lines

@@ -230,6 +230,18 @@ impl OwnedScreen {
         let position = Position::new(event.column, event.row);
         match event.kind {
             MouseInteractionKind::Move => {
+                if self.selection.is_dragging() {
+                    return match self.selection.finish_lost_drag() {
+                        SelectionRelease::Copy(text) => {
+                            self.last_click = None;
+                            OwnedScreenMouseAction::Copy(text)
+                        }
+                        SelectionRelease::Redraw => OwnedScreenMouseAction::Redraw,
+                        SelectionRelease::Ignored | SelectionRelease::Click(_) => {
+                            OwnedScreenMouseAction::Ignored
+                        }
+                    };
+                }
                 if let Some(panel) = self.diff_panel.as_mut() {
                     if self.last_diff_panel_area.contains(position) {
                         return if panel.handle_mouse_move(position) {
@@ -267,7 +279,25 @@ impl OwnedScreen {
                         DiffPanelClick::Close => OwnedScreenMouseAction::CloseDiffPanel,
                     };
                 }
-                if self.selection.left_down(self.last_selection_area, position) {
+                let now = Instant::now();
+                let click_count = self
+                    .last_click
+                    .as_ref()
+                    .filter(|last| {
+                        last.position.x.abs_diff(position.x) <= 1
+                            && last.position.y.abs_diff(position.y) <= 1
+                            && now.saturating_duration_since(last.at) <= Duration::from_millis(500)
+                    })
+                    .map_or(1, |last| last.count.saturating_add(1).min(3));
+                self.last_click = Some(LastClick {
+                    position,
+                    at: now,
+                    count: click_count,
+                });
+                if self
+                    .selection
+                    .left_down(self.last_selection_area, position, click_count)
+                {
                     OwnedScreenMouseAction::Redraw
                 } else {
                     OwnedScreenMouseAction::Ignored
@@ -284,37 +314,11 @@ impl OwnedScreen {
                 match self.selection.left_up(self.last_selection_area, position) {
                     SelectionRelease::Ignored => OwnedScreenMouseAction::Ignored,
                     SelectionRelease::Click(position) => {
-                        let now = Instant::now();
-                        let click_count = self
-                            .last_click
-                            .as_ref()
-                            .filter(|last| {
-                                last.position == position
-                                    && now.saturating_duration_since(last.at)
-                                        <= Duration::from_millis(500)
-                            })
-                            .map_or(1, |last| last.count.saturating_add(1));
-                        self.last_click = Some(LastClick {
-                            position,
-                            at: now,
-                            count: click_count,
-                        });
-                        if click_count >= 2
-                            && let Some(text) = self
-                                .selection
-                                .select_word(self.last_selection_area, position)
-                        {
-                            self.last_click = None;
-                            return OwnedScreenMouseAction::Copy(text);
-                        }
                         self.viewport
                             .handle_left_click(self.last_conversation_area, position);
                         OwnedScreenMouseAction::Redraw
                     }
-                    SelectionRelease::Copy(text) => {
-                        self.last_click = None;
-                        OwnedScreenMouseAction::Copy(text)
-                    }
+                    SelectionRelease::Copy(text) => OwnedScreenMouseAction::Copy(text),
                     SelectionRelease::Redraw => OwnedScreenMouseAction::Redraw,
                 }
             }
@@ -482,6 +486,104 @@ impl App {
         self.owned_screen
             .as_ref()
             .is_some_and(|screen| screen.replay_in_progress)
+    }
+
+    pub(super) fn handle_owned_screen_focus_lost(&mut self, tui: &mut tui::Tui) {
+        let Some(screen) = &mut self.owned_screen else {
+            return;
+        };
+        if !screen.selection.is_dragging() {
+            return;
+        }
+        match screen.selection.finish_lost_drag() {
+            SelectionRelease::Copy(text) => {
+                let char_count = text.chars().count();
+                match self.chat_widget.copy_owned_screen_selection(&text) {
+                    Ok(()) => {
+                        if let Some(screen) = &mut self.owned_screen {
+                            screen.show_copy_notice(char_count);
+                        }
+                    }
+                    Err(error) => self
+                        .chat_widget
+                        .add_error_message(format!("Copy failed: {error}")),
+                }
+                tui.frame_requester().schedule_frame();
+            }
+            SelectionRelease::Redraw => {
+                tui.frame_requester().schedule_frame();
+            }
+            SelectionRelease::Ignored | SelectionRelease::Click(_) => {}
+        }
+    }
+
+    pub(super) fn handle_owned_screen_selection_key(
+        &mut self,
+        tui: &mut tui::Tui,
+        key_event: KeyEvent,
+    ) -> bool {
+        if !self.chat_widget.no_modal_or_popup_active() {
+            return false;
+        }
+        if !matches!(key_event.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return false;
+        }
+        let has_selection = self
+            .owned_screen
+            .as_ref()
+            .is_some_and(|screen| screen.selection.has_selection());
+        if !has_selection {
+            return false;
+        }
+
+        let is_copy_shortcut = matches!(key_event.code, KeyCode::Char(c) if c.eq_ignore_ascii_case(&'c'))
+            && (key_event.modifiers == KeyModifiers::CONTROL
+                || key_event.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+                || key_event.modifiers == KeyModifiers::SUPER);
+
+        if is_copy_shortcut {
+            let copied = self
+                .owned_screen
+                .as_mut()
+                .and_then(|screen| screen.selection.copy_and_clear());
+            if let Some(text) = copied {
+                let char_count = text.chars().count();
+                match self.chat_widget.copy_owned_screen_selection(&text) {
+                    Ok(()) => {
+                        if let Some(screen) = &mut self.owned_screen {
+                            screen.show_copy_notice(char_count);
+                        }
+                    }
+                    Err(error) => self
+                        .chat_widget
+                        .add_error_message(format!("Copy failed: {error}")),
+                }
+            }
+            tui.frame_requester().schedule_frame();
+            return true;
+        }
+
+        if key_event.code == KeyCode::Esc && key_event.modifiers == KeyModifiers::NONE {
+            if let Some(screen) = &mut self.owned_screen {
+                screen.selection.clear();
+            }
+            tui.frame_requester().schedule_frame();
+            return true;
+        }
+
+        // Keep selection intact for pure viewport navigation keys; clear on any typing/action key
+        // without consuming the keystroke (matching Claude Code).
+        let is_nav_key = matches!(
+            key_event.code,
+            KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
+        );
+        if !is_nav_key {
+            if let Some(screen) = &mut self.owned_screen {
+                screen.selection.clear();
+            }
+            tui.frame_requester().schedule_frame();
+        }
+        false
     }
 
     pub(super) fn handle_owned_screen_navigation_key(

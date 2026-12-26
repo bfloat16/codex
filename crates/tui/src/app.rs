@@ -413,7 +413,20 @@ fn resume_hint_for_resumable_thread(
 }
 
 fn rollout_path_is_resumable(rollout_path: &Path) -> bool {
-    std::fs::metadata(rollout_path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+    let is_non_empty_file = |path: &Path| {
+        std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+    };
+    if is_non_empty_file(rollout_path) {
+        return true;
+    }
+    if let Some(path_str) = rollout_path.to_str()
+        && let Some(stripped) = path_str.strip_suffix(".zst")
+    {
+        return is_non_empty_file(Path::new(stripped));
+    }
+    let mut compressed = rollout_path.as_os_str().to_os_string();
+    compressed.push(".zst");
+    is_non_empty_file(Path::new(&compressed))
 }
 
 fn errors_for_cwd(cwd: &Path, response: &SkillsListResponse) -> Vec<SkillErrorInfo> {
@@ -863,7 +876,9 @@ impl App {
                         self.app_event_tx.send(AppEvent::LaunchExternalEditor);
                     }
                 }
-                TuiEvent::FocusLost => {}
+                TuiEvent::FocusLost => {
+                    self.handle_owned_screen_focus_lost(tui);
+                }
             }
         }
         Ok(AppRunControl::Continue)

@@ -231,20 +231,16 @@ fn read_tmux_extended_keys_format() -> Option<String> {
 }
 
 pub(super) fn restore_keyboard_enhancement_stack() {
-    let _ = execute!(
-        stdout(),
-        PopKeyboardEnhancementFlags,
-        DisableModifyOtherKeys
-    );
+    let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    let _ = execute!(stdout(), DisableModifyOtherKeys);
 }
 
 pub(super) fn reset_keyboard_reporting_after_exit() {
-    let _ = execute!(
-        stdout(),
-        PopKeyboardEnhancementFlags,
-        ResetKeyboardEnhancementFlags,
-        DisableModifyOtherKeys
-    );
+    // Execute each reset command independently so `PopKeyboardEnhancementFlags` returning
+    // `Unsupported` on Windows does not short-circuit the ANSI reset commands.
+    let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    let _ = execute!(stdout(), ResetKeyboardEnhancementFlags);
+    let _ = execute!(stdout(), DisableModifyOtherKeys);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,15 +253,7 @@ impl Command for ResetKeyboardEnhancementFlags {
 
     #[cfg(windows)]
     fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "keyboard enhancement reset is not implemented for the legacy Windows API",
-        ))
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        false
+        Ok(())
     }
 }
 
@@ -301,15 +289,7 @@ impl Command for DisableModifyOtherKeys {
 
     #[cfg(windows)]
     fn execute_winapi(&self) -> std::io::Result<()> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "modifyOtherKeys reset is not implemented for the legacy Windows API",
-        ))
-    }
-
-    #[cfg(windows)]
-    fn is_ansi_code_supported(&self) -> bool {
-        false
+        Ok(())
     }
 }
 
