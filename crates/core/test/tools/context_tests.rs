@@ -61,6 +61,7 @@ fn mcp_tool_output_response_item_includes_wall_time() {
         wall_time: std::time::Duration::from_millis(1250),
         original_image_detail_supported: false,
         truncation_policy: TruncationPolicy::Bytes(1024),
+        persisted_output: None,
     };
 
     let response = output.to_response_item(
@@ -107,6 +108,7 @@ fn mcp_tool_output_response_item_truncates_large_structured_content() {
         wall_time: std::time::Duration::from_millis(1250),
         original_image_detail_supported: false,
         truncation_policy: TruncationPolicy::Bytes(128),
+        persisted_output: None,
     };
 
     assert_eq!(
@@ -157,6 +159,7 @@ fn mcp_tool_output_response_item_preserves_content_items() {
         wall_time: std::time::Duration::from_millis(500),
         original_image_detail_supported: false,
         truncation_policy: TruncationPolicy::Bytes(1024),
+        persisted_output: None,
     };
 
     let response = output.to_response_item(
@@ -322,6 +325,7 @@ fn exec_command_tool_output_formats_truncated_response() {
         max_output_tokens: Some(4),
         process_id: None,
         output_file: None,
+        persisted_output_size: None,
         exit_code: Some(0),
         original_token_count: Some(10),
         output_omitted_bytes: None,
@@ -380,6 +384,7 @@ fn exec_command_tool_output_reserves_metadata_budget_and_preserves_policy_units(
             max_output_tokens: None,
             process_id: None,
             output_file: None,
+            persisted_output_size: None,
             exit_code: Some(0),
             original_token_count: Some(123),
             output_omitted_bytes: None,
@@ -425,6 +430,7 @@ fn exec_command_tool_output_preserves_omission_metadata_when_truncated() {
         max_output_tokens: Some(4),
         process_id: None,
         output_file: None,
+        persisted_output_size: None,
         exit_code: Some(0),
         original_token_count: Some(42_000),
         output_omitted_bytes: NonZeroUsize::new(/*n*/ 123_456),
@@ -457,4 +463,45 @@ fn exec_command_tool_output_preserves_omission_metadata_when_truncated() {
     assert!(text.contains("Original token count: 42000"));
     assert!(text.contains("Warning: truncated output (original token count: 42000)"));
     assert_eq!(text.matches(&marker).count(), 1);
+}
+
+#[test]
+fn exec_command_tool_output_renders_persisted_output_block_while_preserving_log_output() {
+    let payload = ToolPayload::Function {
+        arguments: "{}".to_string(),
+    };
+    let raw = (1..=300)
+        .map(|i| format!("line-{i:03}: sample output\n"))
+        .collect::<String>();
+    let output = ExecCommandToolOutput {
+        event_call_id: "call-persisted".to_string(),
+        chunk_id: "chunk-p".to_string(),
+        wall_time: std::time::Duration::from_millis(/*millis*/ 500),
+        raw_output: raw.as_bytes().to_vec(),
+        truncation_policy: TruncationPolicy::Tokens(10_000),
+        max_output_tokens: None,
+        process_id: None,
+        output_file: Some("/tmp/tasks/s1/tool-results/call-persisted.txt".to_string()),
+        persisted_output_size: Some(raw.len() as u64),
+        exit_code: Some(0),
+        original_token_count: Some(2_000),
+        output_omitted_bytes: None,
+        hook_command: None,
+    };
+
+    assert!(output.log_output().contains("line-300: sample output"));
+    assert!(!output.log_output().contains("<persisted-output>"));
+
+    let ResponseInputItem::FunctionCallOutput { output, .. } =
+        output.to_response_item("call-persisted", &payload)
+    else {
+        panic!("expected FunctionCallOutput");
+    };
+    let text = output.body.to_text().expect("text");
+    assert!(text.contains("Output file: /tmp/tasks/s1/tool-results/call-persisted.txt"));
+    assert!(text.contains("<persisted-output>"));
+    assert!(text.contains("Full output saved to: /tmp/tasks/s1/tool-results/call-persisted.txt"));
+    assert!(text.contains("Preview (first 2 KB):"));
+    assert!(text.contains("line-001: sample output"));
+    assert!(text.ends_with("</persisted-output>"));
 }

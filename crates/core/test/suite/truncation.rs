@@ -197,15 +197,9 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
         "expected truncated shell output to be plain text"
     );
 
-    let truncated_pattern = r#"(?s)^Chunk ID: [^\n]+\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\nOriginal token count: \d+\nOutput:\nWarning: truncated output \(original token count: \d+\)\nTotal output lines: 100000\n\n.*?…\d+ chars truncated….*$"#;
+    let persisted_pattern = r#"(?s)^Chunk ID: [^\n]+\nWall time: [0-9]+(?:\.[0-9]+)? seconds\nProcess exited with code 0\nOutput file: [^\n]+\nOriginal token count: \d+\nOutput:\n<persisted-output>\nOutput too large \([^\n]+\)\. Full output saved to: [^\n]+\n\nPreview \(first 2 KB\):\n.*?</persisted-output>$"#;
 
-    assert_regex_match(truncated_pattern, &output);
-
-    let len = output.len();
-    assert!(
-        (9_900..=10_500).contains(&len),
-        "expected ~10k chars after truncation, got {len}"
-    );
+    assert_regex_match(persisted_pattern, &output);
 
     Ok(())
 }
@@ -272,25 +266,24 @@ async fn tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> {
         serde_json::from_str::<Value>(&output).is_err(),
         "expected truncated shell output to be plain text"
     );
-    let truncated_pattern = r#"(?s)^Chunk ID: [^\n]+
+    let persisted_pattern = r#"(?s)^Chunk ID: [^\n]+
 Wall time: [0-9]+(?:\.[0-9]+)? seconds
 Process exited with code 0
+Output file: [^\n]+
 Original token count: \d+
 Output:
-Warning: truncated output \(original token count: \d+\)
-Total output lines: 100000
+<persisted-output>
+Output too large \([^\n]+\)\. Full output saved to: [^\n]+
 
+Preview \(first 2 KB\):
 1
 2
 3
 4
 5
 6
-.*…\d+ tokens truncated.*
-99999
-100000
-$"#;
-    assert_regex_match(truncated_pattern, &output);
+.*?</persisted-output>$"#;
+    assert_regex_match(persisted_pattern, &output);
 
     Ok(())
 }

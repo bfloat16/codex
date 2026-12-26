@@ -13,6 +13,9 @@ use crate::tools::context::boxed_tool_output;
 use crate::tools::flat_tool_name;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::lifecycle::notify_tool_start;
+use crate::tools::output_persistence::extract_text_only_content;
+use crate::tools::output_persistence::mcp_tool_inline_byte_budget;
+use crate::tools::output_persistence::persist_text_to_tool_results;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
@@ -205,9 +208,10 @@ impl McpHandler {
         };
 
         // Capture presentation policy from the same config snapshot used for execution.
-        let truncation_policy = prepared_mcp_call
+        let explicit_output_token_limit = prepared_mcp_call
             .as_ref()
-            .and_then(codex_mcp::PreparedMcpCall::output_token_limit)
+            .and_then(codex_mcp::PreparedMcpCall::output_token_limit);
+        let truncation_policy = explicit_output_token_limit
             .map(TruncationPolicy::Tokens)
             .unwrap_or(turn.model_info().truncation_policy.into());
         let started = Instant::now();
@@ -225,12 +229,46 @@ impl McpHandler {
         )
         .await;
 
+        let inline_budget =
+            mcp_tool_inline_byte_budget(truncation_policy, explicit_output_token_limit);
+        let raw_payload = result.result.as_function_call_output_payload();
+        let has_structured_content = result
+            .result
+            .structured_content
+            .as_ref()
+            .is_some_and(|v| !v.is_null());
+        let persisted_output = match extract_text_only_content(&raw_payload.body) {
+            Some(extracted) if extracted.text.len() > inline_budget => {
+                let (content_to_save, is_json) = if has_structured_content {
+                    (extracted.text, true)
+                } else if extracted.is_json
+                    && let codex_protocol::models::FunctionCallOutputBody::ContentItems(items) =
+                        &raw_payload.body
+                    && let Ok(json) = serde_json::to_string_pretty(items)
+                {
+                    (json, true)
+                } else {
+                    (extracted.text, false)
+                };
+                persist_text_to_tool_results(
+                    turn.config.codex_home.as_path(),
+                    &session.session_id().to_string(),
+                    &call_id,
+                    &content_to_save,
+                    is_json,
+                )
+                .await
+            }
+            _ => None,
+        };
+
         Ok(boxed_tool_output(McpToolOutput {
             result: result.result,
             tool_input: result.tool_input,
             wall_time: started.elapsed(),
             original_image_detail_supported: can_request_original_image_detail(turn.model_info()),
             truncation_policy,
+            persisted_output,
         }))
     }
 }

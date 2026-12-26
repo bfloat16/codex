@@ -110,7 +110,7 @@ pub(crate) fn task_output_path(
         .join(format!("proc-{process_id}-{safe_call_id}.output"))
 }
 
-fn sanitize_path_component(raw: &str, max_len: usize) -> String {
+pub(crate) fn sanitize_path_component(raw: &str, max_len: usize) -> String {
     let sanitized: String = raw
         .chars()
         .take(max_len)
@@ -410,7 +410,7 @@ pub(crate) fn looks_like_interactive_prompt(tail: &str) -> bool {
         .any(|pattern| pattern.is_match(visible_segment))
 }
 
-async fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
+pub(crate) async fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
     tokio::fs::create_dir_all(path).await?;
     #[cfg(unix)]
     {
@@ -418,6 +418,17 @@ async fn create_private_dir_all(path: &Path) -> std::io::Result<()> {
         let _ = tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).await;
     }
     Ok(())
+}
+
+pub(crate) async fn open_private_new_output_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path).await
 }
 
 async fn open_private_output_file(path: &Path, truncate: bool) -> std::io::Result<File> {

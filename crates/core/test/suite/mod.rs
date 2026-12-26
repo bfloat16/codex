@@ -94,6 +94,7 @@ mod model_visible_layout;
 mod multi_exec_server_sandbox;
 mod network_approval;
 mod otel;
+mod output_persistence;
 mod override_updates;
 mod pending_input;
 mod permissions_messages;

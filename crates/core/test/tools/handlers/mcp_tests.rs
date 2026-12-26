@@ -135,6 +135,7 @@ async fn mcp_post_tool_use_payload_uses_prefixed_tool_name_args_and_result() {
         wall_time: Duration::from_millis(42),
         original_image_detail_supported: true,
         truncation_policy: codex_utils_output_truncation::TruncationPolicy::Bytes(1024),
+        persisted_output: None,
     };
     let (session, turn) = make_session_and_context().await;
     let turn = Arc::new(turn);

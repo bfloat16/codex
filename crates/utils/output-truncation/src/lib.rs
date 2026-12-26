@@ -1,5 +1,7 @@
 //! Shared byte/token truncation for tool and exec output.
 
+pub mod persisted;
+
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;

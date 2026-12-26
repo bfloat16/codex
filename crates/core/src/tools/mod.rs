@@ -9,6 +9,7 @@ pub(crate) mod hosted_spec;
 pub(crate) mod lifecycle;
 pub(crate) mod network_approval;
 pub(crate) mod orchestrator;
+pub(crate) mod output_persistence;
 pub(crate) mod parallel;
 pub(crate) mod registry;
 pub(crate) mod router;

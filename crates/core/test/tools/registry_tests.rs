@@ -591,6 +591,7 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
                 wall_time: Duration::ZERO,
                 original_image_detail_supported: false,
                 truncation_policy,
+                persisted_output: None,
             }),
             model_visible: crate::tools::context::FunctionToolOutput::from_text(
                 "hook feedback".to_string(),

@@ -38,6 +38,9 @@ use crate::tools::events::ToolEventStage;
 use crate::tools::network_approval::DeferredNetworkApproval;
 use crate::tools::network_approval::finish_deferred_network_approval;
 use crate::tools::orchestrator::ToolOrchestrator;
+use crate::tools::output_persistence::exec_command_inline_byte_budget;
+use crate::tools::output_persistence::persist_disk_file_to_tool_results;
+use crate::tools::output_persistence::persist_text_to_tool_results;
 use crate::tools::runtimes::is_managed_proxy_env_var;
 use crate::tools::runtimes::unified_exec::UnifiedExecAttempt;
 use crate::tools::runtimes::unified_exec::UnifiedExecRequest as UnifiedExecToolRequest;
@@ -727,6 +730,7 @@ impl UnifiedExecProcessManager {
                 max_output_tokens: request.max_output_tokens,
                 process_id: Some(request.process_id),
                 output_file: Some(output_file_path.display().to_string()),
+                persisted_output_size: None,
                 exit_code: None,
                 original_token_count: Some(0),
                 output_omitted_bytes: None,
@@ -826,6 +830,9 @@ impl UnifiedExecProcessManager {
                 wall_time,
             )
             .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(1), process.wait_for_disk_drained()).await;
+            remove_task_output_file(&output_file_path).await;
             self.release_process_id(request.process_id).await;
             return Err(fail_process_with_message(process.as_ref(), message));
         }
@@ -847,153 +854,234 @@ impl UnifiedExecProcessManager {
                 wall_time,
             )
             .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(1), process.wait_for_disk_drained()).await;
+            remove_task_output_file(&output_file_path).await;
             self.release_process_id(request.process_id).await;
             if let Err(message) = finish_result {
                 return Err(fail_process_with_message(process.as_ref(), message));
             }
             return Err(UnifiedExecError::process_failed(message));
         }
+        let truncation_policy: codex_utils_output_truncation::TruncationPolicy = context
+            .step_context
+            .turn
+            .model_info()
+            .truncation_policy
+            .into();
+        let inline_budget =
+            exec_command_inline_byte_budget(truncation_policy, request.max_output_tokens);
+        let should_persist_large_output = completion.is_none()
+            && (output_omitted_bytes.is_some() || collected.len() > inline_budget);
+        let codex_home = context.step_context.turn.config.codex_home.as_path();
+        let session_id = context.session.session_id().to_string();
+
         let process_id = request.process_id;
         let auto_background_if_alive =
             completion.is_none() && request.timeout_action == TimeoutAction::AutoBackground;
-        let (response_process_id, exit_code, response_output_file) = if process_started_alive {
-            // Serialize with `spawn_exit_watcher` via `interaction_lock` so the
-            // transition to backgrounded vs foreground-completed is race-free.
-            let _interaction_guard = process.interaction_lock().lock_owned().await;
-            match self
-                .refresh_process_state(process_id, auto_background_if_alive)
-                .await
-            {
-                ProcessStatus::Alive {
-                    exit_code,
-                    process_id,
-                    output_file,
-                    ..
-                } => {
-                    if let Some(path) = output_file.as_deref() {
-                        ensure_task_output_file(path).await;
-                    }
-                    if can_background
-                        && !request.run_in_background
-                        && user_background_requested.load(Ordering::Acquire)
-                    {
-                        let mut prefixed = b"Command was moved to background by user.\n".to_vec();
-                        prefixed.extend_from_slice(&collected);
-                        collected = prefixed;
-                    }
-                    (
-                        Some(process_id),
+        let (response_process_id, exit_code, response_output_file, persisted_output_size) =
+            if process_started_alive {
+                // Serialize with `spawn_exit_watcher` via `interaction_lock` so the
+                // transition to backgrounded vs foreground-completed is race-free.
+                let _interaction_guard = process.interaction_lock().lock_owned().await;
+                match self
+                    .refresh_process_state(process_id, auto_background_if_alive)
+                    .await
+                {
+                    ProcessStatus::Alive {
                         exit_code,
-                        output_file.map(|path| path.display().to_string()),
-                    )
-                }
-                ProcessStatus::Exited { exit_code, entry } => {
-                    if let Err(message) =
-                        finish_deferred_network_approval_after_process_exit_for_session(
-                            Some(&context.session),
-                            deferred_network_approval.take(),
+                        process_id,
+                        output_file,
+                        ..
+                    } => {
+                        if let Some(path) = output_file.as_deref() {
+                            ensure_task_output_file(path).await;
+                        }
+                        if can_background
+                            && !request.run_in_background
+                            && user_background_requested.load(Ordering::Acquire)
+                        {
+                            let mut prefixed =
+                                b"Command was moved to background by user.\n".to_vec();
+                            prefixed.extend_from_slice(&collected);
+                            collected = prefixed;
+                        }
+                        // Running/backgrounded commands continue streaming into `output_file`;
+                        // keep `persisted_output_size = None` so we never claim "Full output saved"
+                        // while the file is still growing.
+                        (
+                            Some(process_id),
+                            exit_code,
+                            output_file.map(|path| path.display().to_string()),
+                            None,
                         )
-                        .await
-                    {
-                        return Err(fail_process_with_message(entry.process.as_ref(), message));
                     }
-                    if !killed_for_timeout {
-                        process
-                            .check_for_sandbox_denial_with_text(&text)
+                    ProcessStatus::Exited { exit_code, entry } => {
+                        if let Err(message) =
+                            finish_deferred_network_approval_after_process_exit_for_session(
+                                Some(&context.session),
+                                deferred_network_approval.take(),
+                            )
                             .await
-                            .map_err(|err| {
-                                err.with_output_collection_metadata(
-                                    original_token_count,
-                                    output_omitted_bytes,
-                                )
-                            })?;
+                        {
+                            process.wait_for_disk_drained().await;
+                            remove_task_output_file(&output_file_path).await;
+                            return Err(fail_process_with_message(entry.process.as_ref(), message));
+                        }
+                        if !killed_for_timeout
+                            && let Err(err) =
+                                process.check_for_sandbox_denial_with_text(&text).await
+                        {
+                            process.wait_for_disk_drained().await;
+                            remove_task_output_file(&output_file_path).await;
+                            return Err(err.with_output_collection_metadata(
+                                original_token_count,
+                                output_omitted_bytes,
+                            ));
+                        }
+                        process.wait_for_disk_drained().await;
+                        let (kept_output_file, persisted_size) = if should_persist_large_output {
+                            let persisted = match entry.output_file.as_deref() {
+                                Some(src) => {
+                                    persist_disk_file_to_tool_results(
+                                        codex_home,
+                                        &session_id,
+                                        &context.call_id,
+                                        src,
+                                    )
+                                    .await
+                                }
+                                None => None,
+                            };
+                            let persisted = match persisted {
+                                Some(info) => Some(info),
+                                None => {
+                                    persist_text_to_tool_results(
+                                        codex_home,
+                                        &session_id,
+                                        &context.call_id,
+                                        &text,
+                                        /*is_json*/ false,
+                                    )
+                                    .await
+                                }
+                            };
+                            remove_task_output_file(&output_file_path).await;
+                            match persisted {
+                                Some(info) => (
+                                    Some(info.path.display().to_string()),
+                                    Some(info.original_size),
+                                ),
+                                None => (None, None),
+                            }
+                        } else {
+                            remove_task_output_file(&output_file_path).await;
+                            (None, None)
+                        };
+                        (None, exit_code, kept_output_file, persisted_size)
                     }
-                    let kept_output_file = if completion.is_none() && output_omitted_bytes.is_some()
-                    {
-                        process.wait_for_disk_drained().await;
-                        entry.output_file.map(|path| path.display().to_string())
-                    } else {
-                        process.wait_for_disk_drained().await;
-                        remove_task_output_file(&output_file_path).await;
-                        None
-                    };
-                    (None, exit_code, kept_output_file)
+                    ProcessStatus::Unknown => {
+                        return Err(UnifiedExecError::UnknownProcessId { process_id });
+                    }
                 }
-                ProcessStatus::Unknown => {
-                    return Err(UnifiedExecError::UnknownProcessId { process_id });
+            } else {
+                // Short-lived command: emit the completed command item immediately
+                // using the same helper as the background watcher.
+                notified.store(true, Ordering::Release);
+                process.wait_for_disk_drained().await;
+                let finish_result =
+                    finish_deferred_network_approval_after_process_exit_for_session(
+                        Some(&context.session),
+                        deferred_network_approval.take(),
+                    )
+                    .await;
+                if let Err(message) = finish_result {
+                    remove_task_output_file(&output_file_path).await;
+                    emit_failed_initial_exec_end_if_unstored(
+                        process_started_alive,
+                        context,
+                        &request,
+                        cwd.clone(),
+                        Arc::clone(&transcript),
+                        text.clone(),
+                        message.clone(),
+                        wall_time,
+                    )
+                    .await;
+                    self.release_process_id(request.process_id).await;
+                    return Err(fail_process_with_message(process.as_ref(), message));
                 }
-            }
-        } else {
-            // Short-lived command: emit the completed command item immediately
-            // using the same helper as the background watcher.
-            notified.store(true, Ordering::Release);
-            process.wait_for_disk_drained().await;
-            if completion.is_some() || output_omitted_bytes.is_none() {
-                remove_task_output_file(&output_file_path).await;
-            }
-            let finish_result = finish_deferred_network_approval_after_process_exit_for_session(
-                Some(&context.session),
-                deferred_network_approval.take(),
-            )
-            .await;
-            if let Err(message) = finish_result {
-                emit_failed_initial_exec_end_if_unstored(
-                    process_started_alive,
-                    context,
-                    &request,
+                let exit_code = process.exit_code();
+                let exit = exit_code.unwrap_or(-1);
+                emit_exec_end_for_unified_exec(
+                    Arc::clone(&context.session),
+                    Arc::clone(&context.step_context.turn),
+                    context.call_id.clone(),
+                    request.command.clone(),
                     cwd.clone(),
+                    Some(process_id.to_string()),
                     Arc::clone(&transcript),
                     text.clone(),
-                    message.clone(),
+                    exit,
                     wall_time,
+                    process.timed_out(),
                 )
                 .await;
-                self.release_process_id(request.process_id).await;
-                return Err(fail_process_with_message(process.as_ref(), message));
-            }
-            let exit_code = process.exit_code();
-            let exit = exit_code.unwrap_or(-1);
-            emit_exec_end_for_unified_exec(
-                Arc::clone(&context.session),
-                Arc::clone(&context.step_context.turn),
-                context.call_id.clone(),
-                request.command.clone(),
-                cwd.clone(),
-                Some(process_id.to_string()),
-                Arc::clone(&transcript),
-                text.clone(),
-                exit,
-                wall_time,
-                process.timed_out(),
-            )
-            .await;
 
-            self.release_process_id(request.process_id).await;
-            process
-                .check_for_sandbox_denial_with_text(&text)
-                .await
-                .map_err(|err| {
-                    err.with_output_collection_metadata(original_token_count, output_omitted_bytes)
-                })?;
-            let kept_output_file = (completion.is_none() && output_omitted_bytes.is_some())
-                .then(|| output_file_path.display().to_string());
-            (None, exit_code, kept_output_file)
-        };
+                self.release_process_id(request.process_id).await;
+                if let Err(err) = process.check_for_sandbox_denial_with_text(&text).await {
+                    remove_task_output_file(&output_file_path).await;
+                    return Err(err.with_output_collection_metadata(
+                        original_token_count,
+                        output_omitted_bytes,
+                    ));
+                }
+                let (kept_output_file, persisted_size) = if should_persist_large_output {
+                    let persisted = match persist_disk_file_to_tool_results(
+                        codex_home,
+                        &session_id,
+                        &context.call_id,
+                        &output_file_path,
+                    )
+                    .await
+                    {
+                        Some(info) => Some(info),
+                        None => {
+                            persist_text_to_tool_results(
+                                codex_home,
+                                &session_id,
+                                &context.call_id,
+                                &text,
+                                /*is_json*/ false,
+                            )
+                            .await
+                        }
+                    };
+                    remove_task_output_file(&output_file_path).await;
+                    match persisted {
+                        Some(info) => (
+                            Some(info.path.display().to_string()),
+                            Some(info.original_size),
+                        ),
+                        None => (None, None),
+                    }
+                } else {
+                    remove_task_output_file(&output_file_path).await;
+                    (None, None)
+                };
+                (None, exit_code, kept_output_file, persisted_size)
+            };
 
         let response = ExecCommandToolOutput {
             event_call_id: context.call_id.clone(),
             chunk_id,
             wall_time,
             raw_output: collected,
-            truncation_policy: context
-                .step_context
-                .turn
-                .model_info()
-                .truncation_policy
-                .into(),
+            truncation_policy,
             max_output_tokens: request.max_output_tokens,
             process_id: response_process_id,
             output_file: response_output_file,
+            persisted_output_size,
             exit_code,
             original_token_count: Some(original_token_count),
             output_omitted_bytes,
@@ -1217,38 +1305,94 @@ impl UnifiedExecProcessManager {
             self.refresh_process_state(process_id, /*mark_backgrounded_if_alive*/ false)
                 .await
         };
-        let (process_id, exit_code, event_call_id, output_file) = match status {
-            ProcessStatus::Alive {
-                exit_code,
-                call_id,
-                process_id,
-                output_file,
-            } => (
-                Some(process_id),
-                exit_code,
-                call_id,
-                output_file.map(|path| path.display().to_string()),
-            ),
-            ProcessStatus::Exited { exit_code, entry } => {
-                let call_id = entry.call_id.clone();
-                let output_file = entry.output_file.as_ref().map(|p| p.display().to_string());
-                if let Err(message) =
-                    finish_network_approval_after_process_exit_for_entry(&entry).await
-                {
-                    return Err(fail_process_with_message(entry.process.as_ref(), message));
+        let inline_budget =
+            exec_command_inline_byte_budget(request.truncation_policy, request.max_output_tokens);
+        let exceeds_inline = output_omitted_bytes.is_some() || collected.len() > inline_budget;
+        let codex_home = context.step_context.turn.config.codex_home.as_path();
+        let session_id = context.session.session_id().to_string();
+
+        let (process_id, exit_code, event_call_id, output_file, persisted_output_size) =
+            match status {
+                ProcessStatus::Alive {
+                    exit_code,
+                    call_id,
+                    process_id,
+                    output_file,
+                } => (
+                    Some(process_id),
+                    exit_code,
+                    call_id,
+                    output_file.map(|path| path.display().to_string()),
+                    None,
+                ),
+                ProcessStatus::Exited { exit_code, entry } => {
+                    let call_id = entry.call_id.clone();
+                    if let Err(message) =
+                        finish_network_approval_after_process_exit_for_entry(&entry).await
+                    {
+                        return Err(fail_process_with_message(entry.process.as_ref(), message));
+                    }
+                    let (output_file, persisted_size) = if exceeds_inline {
+                        let persisted = if output_omitted_bytes.is_some()
+                            && let Some(src) = entry.output_file.as_deref()
+                        {
+                            let _ = tokio::time::timeout(
+                                Duration::from_secs(2),
+                                entry.process.wait_for_disk_drained(),
+                            )
+                            .await;
+                            persist_disk_file_to_tool_results(
+                                codex_home,
+                                &session_id,
+                                &context.call_id,
+                                src,
+                            )
+                            .await
+                        } else {
+                            None
+                        };
+                        let persisted = match persisted {
+                            Some(info) => Some(info),
+                            None => {
+                                let text = String::from_utf8_lossy(&collected);
+                                persist_text_to_tool_results(
+                                    codex_home,
+                                    &session_id,
+                                    &context.call_id,
+                                    &text,
+                                    /*is_json*/ false,
+                                )
+                                .await
+                            }
+                        };
+                        match persisted {
+                            Some(info) => (
+                                Some(info.path.display().to_string()),
+                                Some(info.original_size),
+                            ),
+                            None => (
+                                entry.output_file.as_ref().map(|p| p.display().to_string()),
+                                None,
+                            ),
+                        }
+                    } else {
+                        (
+                            entry.output_file.as_ref().map(|p| p.display().to_string()),
+                            None,
+                        )
+                    };
+                    (None, exit_code, call_id, output_file, persisted_size)
                 }
-                (None, exit_code, call_id, output_file)
-            }
-            ProcessStatus::Unknown => {
-                if process.has_exited() {
-                    (None, process.exit_code(), call_id, None)
-                } else {
-                    return Err(UnifiedExecError::UnknownProcessId {
-                        process_id: request.process_id,
-                    });
+                ProcessStatus::Unknown => {
+                    if process.has_exited() {
+                        (None, process.exit_code(), call_id, None, None)
+                    } else {
+                        return Err(UnifiedExecError::UnknownProcessId {
+                            process_id: request.process_id,
+                        });
+                    }
                 }
-            }
-        };
+            };
 
         let response = ExecCommandToolOutput {
             event_call_id,
@@ -1259,6 +1403,7 @@ impl UnifiedExecProcessManager {
             max_output_tokens: request.max_output_tokens,
             process_id,
             output_file,
+            persisted_output_size,
             exit_code,
             original_token_count: Some(original_token_count),
             output_omitted_bytes,

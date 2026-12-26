@@ -1821,9 +1821,11 @@ async fn handle_assistant_item_done_in_plan_mode(
 #[instrument(level = "trace", skip_all)]
 async fn drain_in_flight(
     in_flight: &mut FuturesOrdered<InFlightFuture<'static>>,
+    tool_names: &HashMap<String, String>,
     sess: Arc<Session>,
     turn_context: Arc<TurnContext>,
 ) -> CodexResult<()> {
+    let mut envelopes = Vec::new();
     while let Some(res) = in_flight.next().await {
         match res {
             Ok(envelope) => {
@@ -1833,13 +1835,24 @@ async fn drain_in_flight(
                     &envelope.item,
                 )
                 .await;
-                sess.record_annotated_conversation_items(&turn_context, vec![envelope])
-                    .await;
+                envelopes.push(envelope);
             }
             Err(err) => {
                 error_or_panic(format!("in-flight tool future failed during drain: {err}"));
             }
         }
+    }
+    if !envelopes.is_empty() {
+        crate::tools::output_persistence::apply_tool_result_persistence_for_turn_batch(
+            turn_context.config.codex_home.as_path(),
+            &sess.session_id().to_string(),
+            &mut envelopes,
+            tool_names,
+            turn_context.model_info().truncation_policy.into(),
+        )
+        .await;
+        sess.record_annotated_conversation_items(&turn_context, envelopes)
+            .await;
     }
     Ok(())
 }
@@ -1920,6 +1933,7 @@ async fn try_run_sampling_request(
         .await??;
     drop(serialization_guard);
     let mut in_flight: FuturesOrdered<InFlightFuture<'static>> = FuturesOrdered::new();
+    let mut in_flight_tool_names: HashMap<String, String> = HashMap::new();
     let mut sent_bytes = 0_u64;
     let mut needs_follow_up = false;
     let mut last_agent_message: Option<String> = None;
@@ -2098,6 +2112,14 @@ async fn try_run_sampling_request(
                     cancellation_token: cancellation_token.child_token(),
                     plan_mode,
                 };
+
+                match &item {
+                    ResponseItem::FunctionCall { call_id, name, .. }
+                    | ResponseItem::CustomToolCall { call_id, name, .. } => {
+                        in_flight_tool_names.insert(call_id.clone(), name.clone());
+                    }
+                    _ => {}
+                }
 
                 let output_result =
                     match handle_output_item_done(&mut ctx, item, previously_streamed_item)
@@ -2443,7 +2465,13 @@ async fn try_run_sampling_request(
     } else {
         Some(turn_context.turn_timing_state.begin_tool_blocking())
     };
-    drain_in_flight(&mut in_flight, sess.clone(), turn_context.clone()).await?;
+    drain_in_flight(
+        &mut in_flight,
+        &in_flight_tool_names,
+        sess.clone(),
+        turn_context.clone(),
+    )
+    .await?;
     drop(tool_blocking_timing_guard);
 
     if should_emit_token_count {

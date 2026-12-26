@@ -50,7 +50,7 @@ use crate::shell::ShellType;
 use crate::tools::network_approval::DeferredNetworkApproval;
 
 mod async_watcher;
-mod disk_output;
+pub(crate) mod disk_output;
 mod errors;
 mod head_tail_buffer;
 mod oneshot;

@@ -2,6 +2,8 @@ use crate::original_image_detail::sanitize_original_image_detail;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
+use crate::tools::output_persistence::PersistedToolOutput;
+use crate::tools::output_persistence::exec_command_inline_byte_budget;
 use crate::turn_diff_tracker::TurnDiffTracker;
 use crate::unified_exec::format_output_omission_marker;
 use crate::unified_exec::resolve_max_tokens;
@@ -19,6 +21,7 @@ use codex_utils_audio::estimate_audio_token_count;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::approx_token_count;
 use codex_utils_output_truncation::formatted_truncate_text;
+use codex_utils_output_truncation::persisted::fit_persisted_output_message;
 use codex_utils_output_truncation::truncate_function_output_payload;
 use codex_utils_output_truncation::truncate_text;
 use serde_json::Value as JsonValue;
@@ -97,6 +100,7 @@ pub struct McpToolOutput {
     pub wall_time: Duration,
     pub original_image_detail_supported: bool,
     pub truncation_policy: TruncationPolicy,
+    pub persisted_output: Option<PersistedToolOutput>,
 }
 
 impl ToolOutput for McpToolOutput {
@@ -138,13 +142,30 @@ impl ToolOutput for McpToolOutput {
 
 impl McpToolOutput {
     fn response_payload(&self) -> FunctionCallOutputPayload {
+        let wall_time_seconds = self.wall_time.as_secs_f64();
+        let header = format!("Wall time: {wall_time_seconds:.4} seconds\nOutput:");
+        let max_bytes = (self.truncation_policy * 1.2)
+            .byte_budget()
+            .saturating_sub(header.len().saturating_add(/*rhs*/ 1));
+
+        if let Some(persisted) = &self.persisted_output
+            && let Some(body) = fit_persisted_output_message(
+                &persisted.path.display().to_string(),
+                persisted.original_size,
+                &persisted.preview_source,
+                max_bytes,
+            )
+        {
+            return FunctionCallOutputPayload {
+                body: FunctionCallOutputBody::Text(format!("{header}\n{body}")),
+                success: Some(self.result.success()),
+            };
+        }
+
         let mut payload = self.result.as_function_call_output_payload();
         if let Some(items) = payload.content_items_mut() {
             sanitize_original_image_detail(self.original_image_detail_supported, items);
         }
-
-        let wall_time_seconds = self.wall_time.as_secs_f64();
-        let header = format!("Wall time: {wall_time_seconds:.4} seconds\nOutput:");
 
         match &mut payload.body {
             FunctionCallOutputBody::Text(text) => {
@@ -339,6 +360,8 @@ pub struct ExecCommandToolOutput {
     pub process_id: Option<i32>,
     /// Persistent on-disk output path when a command is backgrounded or spilled.
     pub output_file: Option<String>,
+    /// Original byte size of `output_file` when oversized output was persisted to disk.
+    pub persisted_output_size: Option<u64>,
     pub exit_code: Option<i32>,
     pub original_token_count: Option<usize>,
     /// Bytes omitted by the output collection cap before model-facing truncation.
@@ -361,6 +384,17 @@ impl ToolOutput for ExecCommandToolOutput {
 
     fn success_for_logging(&self) -> bool {
         true
+    }
+
+    fn fallback_token_limit_override(&self) -> Option<usize> {
+        let inline_bytes =
+            exec_command_inline_byte_budget(self.truncation_policy, self.max_output_tokens);
+        let base_bytes = (self.truncation_policy * 1.2).byte_budget();
+        if inline_bytes > base_bytes {
+            Some(TruncationPolicy::Bytes(inline_bytes).token_budget())
+        } else {
+            None
+        }
     }
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
@@ -470,10 +504,40 @@ impl ExecCommandToolOutput {
 
     fn response_text(&self) -> String {
         let header = self.response_header();
-        let output_budget = (self.truncation_policy * 1.2)
-            .byte_budget()
-            .saturating_sub(header.len().saturating_add(/*rhs*/ 1));
+        let inline_bytes =
+            exec_command_inline_byte_budget(self.truncation_policy, self.max_output_tokens);
+        let total_budget = if inline_bytes > self.truncation_policy.byte_budget() {
+            (self.truncation_policy * 1.2)
+                .byte_budget()
+                .max(inline_bytes.saturating_add(header.len().saturating_add(/*rhs*/ 1)))
+        } else {
+            (self.truncation_policy * 1.2).byte_budget()
+        };
+        let output_budget = total_budget.saturating_sub(header.len().saturating_add(/*rhs*/ 1));
+
+        if let (Some(output_file), Some(original_size)) =
+            (&self.output_file, self.persisted_output_size)
+        {
+            let text = String::from_utf8_lossy(&self.raw_output);
+            let persisted_budget = match self.max_output_tokens {
+                Some(tokens) => output_budget.min(
+                    (TruncationPolicy::Tokens(tokens) * 1.2)
+                        .byte_budget()
+                        .saturating_sub(header.len().saturating_add(/*rhs*/ 1)),
+                ),
+                None => output_budget,
+            };
+            if let Some(body) =
+                fit_persisted_output_message(output_file, original_size, &text, persisted_budget)
+            {
+                return format!("{header}\n{body}");
+            }
+        }
+
         let mut policy = self.model_output_policy();
+        if inline_bytes > policy.byte_budget() && self.max_output_tokens.is_none() {
+            policy = TruncationPolicy::Bytes(inline_bytes);
+        }
         let mut output = self.truncated_output_with_policy(policy);
 
         // History applies this same serialization budget to the complete response.
