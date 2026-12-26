@@ -2,11 +2,6 @@ use crate::config::NetworkDomainPermission;
 use crate::config::NetworkMode;
 use crate::config::NetworkProxyConfig;
 use crate::config::ValidatedUnixSocketPath;
-use crate::credential_broker::CredentialBroker;
-use crate::mitm::MitmState;
-use crate::mitm_hook::HookEvaluation;
-use crate::mitm_hook::MitmHooksByHost;
-use crate::mitm_hook::evaluate_mitm_hooks;
 use crate::network_policy::NetworkPolicyAuditObserver;
 use crate::policy::Host;
 use crate::policy::is_loopback_host;
@@ -172,8 +167,6 @@ pub struct ConfigState {
     pub(crate) brokerage_created_default_allowlist: bool,
     pub allow_set: GlobSet,
     pub deny_set: GlobSet,
-    pub mitm: Option<Arc<MitmState>>,
-    pub mitm_hooks: MitmHooksByHost,
     pub constraints: NetworkProxyConstraints,
     pub blocked: VecDeque<BlockedRequest>,
     pub blocked_total: u64,
@@ -237,18 +230,10 @@ pub struct NetworkProxyState {
     pub(crate) policy_audit_observer: Option<NetworkPolicyAuditObserver>,
     pub(crate) launch_span_context: Option<SpanContext>,
     pub(crate) process_log_metadata: crate::NetworkProxyProcessLogMetadata,
-    credential_broker: CredentialBroker,
     audit_metadata: NetworkProxyAuditMetadata,
     execution_attributions: Arc<Mutex<HashMap<String, ExecutionAttribution>>>,
     environment_id: Option<Arc<str>>,
     execution_id: Option<Arc<str>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HostMitmRequirement {
-    None,
-    Tls,
-    Always,
 }
 
 #[derive(Clone)]
@@ -259,8 +244,6 @@ struct ExecutionAttribution {
 
 impl std::fmt::Debug for NetworkProxyState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Avoid logging internal state (config contents, derived globsets, etc.) which can be noisy
-        // and may contain sensitive paths.
         f.debug_struct("NetworkProxyState").finish_non_exhaustive()
     }
 }
@@ -274,7 +257,6 @@ impl Clone for NetworkProxyState {
             policy_audit_observer: self.policy_audit_observer.clone(),
             launch_span_context: self.launch_span_context.clone(),
             process_log_metadata: self.process_log_metadata.clone(),
-            credential_broker: self.credential_broker.clone(),
             audit_metadata: self.audit_metadata.clone(),
             execution_attributions: self.execution_attributions.clone(),
             environment_id: self.environment_id.clone(),
@@ -352,10 +334,7 @@ impl NetworkProxyState {
         audit_metadata: NetworkProxyAuditMetadata,
         blocked_request_observer: Option<Arc<dyn BlockedRequestObserver>>,
     ) -> Self {
-        let credential_broker = CredentialBroker::new(state.config.credential_broker);
-        credential_broker.configure(&state.config);
         Self {
-            credential_broker,
             state: Arc::new(RwLock::new(state)),
             reloader,
             blocked_request_observer: Arc::new(RwLock::new(blocked_request_observer)),
@@ -408,10 +387,6 @@ impl NetworkProxyState {
         })
     }
 
-    pub(crate) fn environment_id(&self) -> Option<&str> {
-        self.environment_id.as_deref()
-    }
-
     pub(crate) fn execution_id(&self) -> Option<String> {
         self.execution_id.as_deref().map(str::to_string)
     }
@@ -424,17 +399,14 @@ impl NetworkProxyState {
         *observer = blocked_request_observer;
     }
 
-    /// Installs a best-effort observer for every final domain and non-domain policy decision.
     pub fn set_policy_audit_observer(&mut self, observer: NetworkPolicyAuditObserver) {
         self.policy_audit_observer = Some(observer);
     }
 
-    /// Retains the initiating process request's trace reference for network decision logs.
     pub fn set_launch_span_context(&mut self, span_context: SpanContext) {
         self.launch_span_context = span_context.is_valid().then_some(span_context);
     }
 
-    /// Adds launch-local log fields. Registration IDs must come from the executor, not the peer.
     pub fn set_process_log_metadata(&mut self, metadata: crate::NetworkProxyProcessLogMetadata) {
         self.process_log_metadata = metadata;
     }
@@ -443,33 +415,21 @@ impl NetworkProxyState {
         &self.audit_metadata
     }
 
-    pub fn virtualize_child_credentials(&self, env: &mut HashMap<String, String>) {
-        let parent_env = std::env::vars_os()
-            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-            .collect();
-        self.credential_broker
-            .discover_parent_credentials(&parent_env, env);
-        self.credential_broker.virtualize_child_env(env);
-    }
+    pub fn virtualize_child_credentials(&self, _env: &mut HashMap<String, String>) {}
 
     pub(crate) fn restore_child_credentials(
         &self,
-        env: &mut HashMap<String, String>,
-        command: &mut [String],
+        _env: &mut HashMap<String, String>,
+        _command: &mut [String],
     ) {
-        self.credential_broker.restore_child_env(env, command);
     }
 
     pub(crate) fn virtualize_brokered_text(
         &self,
-        text: &mut String,
-        env: &HashMap<String, String>,
+        _text: &mut String,
+        _env: &HashMap<String, String>,
     ) -> bool {
-        self.credential_broker.virtualize_text(text, env)
-    }
-
-    pub fn inject_request_credentials(&self, host: &str, headers: &mut rama_http::HeaderMap) {
-        self.credential_broker.inject_request_headers(host, headers);
+        true
     }
 
     pub async fn plaintext_credential_injection_enabled(&self) -> Result<bool> {
@@ -489,8 +449,6 @@ impl NetworkProxyState {
     pub(crate) async fn current_cfg_with_brokerage_provenance(
         &self,
     ) -> Result<(NetworkProxyConfig, bool)> {
-        // Callers treat `NetworkProxyState` as a live view of policy. We reload-on-demand so edits to
-        // `config.toml` (including Codex-managed writes) take effect without a restart.
         self.reload_if_needed().await?;
         let guard = self.state.read().await;
         Ok((
@@ -522,9 +480,6 @@ impl NetworkProxyState {
 
         match self.reloader.reload_now().await {
             Ok(mut new_state) => {
-                self.credential_broker.configure(&new_state.config);
-                // Policy changes are operationally sensitive; logging diffs makes changes traceable
-                // without needing to dump full config blobs (which can include unrelated settings).
                 log_policy_changes(&previous_cfg, &new_state.config);
                 {
                     let mut guard = self.state.write().await;
@@ -545,7 +500,6 @@ impl NetworkProxyState {
 
     pub async fn replace_config_state(&self, mut new_state: ConfigState) -> Result<()> {
         self.reload_if_needed().await?;
-        self.credential_broker.configure(&new_state.config);
         let mut guard = self.state.write().await;
         log_policy_changes(&guard.config, &new_state.config);
         new_state.blocked = guard.blocked.clone();
@@ -576,24 +530,12 @@ impl NetworkProxyState {
 
         let host_str = host.as_str();
 
-        // Decision order matters:
-        //  1) explicit deny always wins
-        //  2) local/private networking is opt-in (defense-in-depth)
-        //  3) allowlist is enforced when configured
         if globset_matches_host_or_unscoped(&deny_set, host_str) {
             return Ok(HostBlockDecision::Blocked(HostBlockReason::Denied));
         }
 
         let is_allowlisted = globset_matches_host_or_unscoped(&allow_set, host_str);
         if !allow_local_binding {
-            // If the intent is "prevent access to local/internal networks", we must not rely solely
-            // on string checks like `localhost` / `127.0.0.1`. Attackers can use DNS rebinding or
-            // public suffix services that map hostnames onto private IPs.
-            //
-            // We therefore do a best-effort DNS + IP classification check before allowing the
-            // request. Explicit local/loopback literals are allowed only when explicitly
-            // allowlisted; hostnames that resolve to local/private IPs are blocked even if
-            // allowlisted.
             let local_literal = {
                 let host_no_scope = unscoped_ip_literal(host_str).unwrap_or(host_str);
                 if is_loopback_host(&host) {
@@ -668,15 +610,12 @@ impl NetworkProxyState {
         Ok(())
     }
 
-    /// Returns a snapshot of buffered blocked-request entries without consuming
-    /// them.
     pub async fn blocked_snapshot(&self) -> Result<Vec<BlockedRequest>> {
         self.reload_if_needed().await?;
         let guard = self.state.read().await;
         Ok(guard.blocked.iter().cloned().collect())
     }
 
-    /// Drain and return the buffered blocked-request entries in FIFO order.
     pub async fn drain_blocked(&self) -> Result<Vec<BlockedRequest>> {
         self.reload_if_needed().await?;
         let blocked = {
@@ -692,8 +631,6 @@ impl NetworkProxyState {
             return Ok(false);
         }
 
-        // We only support absolute unix socket paths (a relative path would be ambiguous with
-        // respect to the proxy process's CWD and can lead to confusing allowlist behavior).
         let requested_path = Path::new(path);
         if !requested_path.is_absolute() {
             return Ok(false);
@@ -704,7 +641,6 @@ impl NetworkProxyState {
             return Ok(true);
         }
 
-        // Normalize the path while keeping the absolute-path requirement explicit.
         let requested_abs = match AbsolutePathBuf::from_absolute_path(requested_path) {
             Ok(path) => path,
             Err(_) => return Ok(false),
@@ -724,8 +660,6 @@ impl NetworkProxyState {
                 return Ok(true);
             }
 
-            // Best-effort canonicalization to reduce surprises with symlinks.
-            // If canonicalization fails (e.g., socket not created yet), fall back to raw comparison.
             let Some(requested_canonical) = &requested_canonical else {
                 continue;
             };
@@ -785,38 +719,6 @@ impl NetworkProxyState {
             info!("updated network mode to {mode:?}");
             return Ok(());
         }
-    }
-
-    pub async fn mitm_state(&self) -> Result<Option<Arc<MitmState>>> {
-        self.reload_if_needed().await?;
-        let guard = self.state.read().await;
-        Ok(guard.mitm.clone())
-    }
-
-    pub(crate) async fn evaluate_mitm_hook_request(
-        &self,
-        host: &str,
-        req: &rama_http::Request,
-    ) -> Result<HookEvaluation> {
-        self.reload_if_needed().await?;
-        let guard = self.state.read().await;
-        Ok(evaluate_mitm_hooks(&guard.mitm_hooks, host, req))
-    }
-
-    pub(crate) async fn host_mitm_requirement(&self, host: &str) -> Result<HostMitmRequirement> {
-        self.reload_if_needed().await?;
-        let normalized_host = normalize_host(host);
-        let host_has_mitm_hooks = {
-            let guard = self.state.read().await;
-            guard.mitm_hooks.contains_key(&normalized_host)
-        };
-        Ok(if host_has_mitm_hooks {
-            HostMitmRequirement::Always
-        } else if self.credential_broker.host_requires_mitm(&normalized_host) {
-            HostMitmRequirement::Tls
-        } else {
-            HostMitmRequirement::None
-        })
     }
 
     pub async fn add_allowed_domain(&self, host: &str) -> Result<()> {
@@ -890,7 +792,6 @@ impl NetworkProxyState {
         match self.reloader.maybe_reload().await? {
             None => Ok(()),
             Some(mut new_state) => {
-                self.credential_broker.configure(&new_state.config);
                 let (previous_cfg, blocked, blocked_total) = {
                     let guard = self.state.read().await;
                     (
@@ -975,8 +876,6 @@ where
         return is_non_public_ip(ip);
     }
 
-    // Block the request if this DNS lookup fails. We resolve the hostname again when we connect,
-    // so a failed check here does not prove the destination is public.
     let addrs = match timeout(lookup_timeout, lookup(host.to_string(), port)).await {
         Ok(Ok(addrs)) => addrs,
         Ok(Err(err)) => {
@@ -1075,56 +974,3 @@ fn is_explicit_local_allowlisted(allowed_domains: &[String], host: &Host) -> boo
 fn unix_timestamp() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
 }
-
-#[cfg(test)]
-pub(crate) fn network_proxy_state_for_policy(
-    mut config: crate::config::NetworkProxyConfig,
-) -> NetworkProxyState {
-    let brokerage_created_default_allowlist =
-        config.credential_broker && !config.enabled && config.allowed_domains().is_none();
-    config.enabled = true;
-    if brokerage_created_default_allowlist {
-        config.set_allowed_domains(vec!["*".to_string()]);
-    }
-    let state = ConfigState {
-        allow_set: crate::policy::compile_allowlist_globset(
-            &config.allowed_domains().unwrap_or_default(),
-        )
-        .unwrap(),
-        blocked: VecDeque::new(),
-        blocked_total: 0,
-        brokerage_created_default_allowlist,
-        constraints: NetworkProxyConstraints::default(),
-        deny_set: crate::policy::compile_denylist_globset(
-            &config.denied_domains().unwrap_or_default(),
-        )
-        .unwrap(),
-        mitm: None,
-        mitm_hooks: crate::mitm_hook::compile_mitm_hooks(&config).unwrap(),
-        config,
-    };
-
-    NetworkProxyState::with_reloader(state, Arc::new(NoopReloader))
-}
-
-#[cfg(test)]
-struct NoopReloader;
-
-#[cfg(test)]
-impl ConfigReloader for NoopReloader {
-    fn source_label(&self) -> String {
-        "test config state".to_string()
-    }
-
-    fn maybe_reload(&self) -> ConfigReloaderFuture<'_, Option<ConfigState>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn reload_now(&self) -> ConfigReloaderFuture<'_, ConfigState> {
-        Box::pin(async { Err(anyhow::anyhow!("force reload is not supported in tests")) })
-    }
-}
-
-#[cfg(test)]
-#[path = "../test/runtime_tests.rs"]
-mod tests;

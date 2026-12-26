@@ -11,12 +11,10 @@ use std::sync::atomic::compiler_fence;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use age::decrypt;
-use age::encrypt;
-use age::scrypt::Identity as ScryptIdentity;
-use age::scrypt::Recipient as ScryptRecipient;
-use age::secrecy::ExposeSecret;
-use age::secrecy::SecretString;
+use aes_gcm::Aes256Gcm;
+use aes_gcm::KeyInit;
+use aes_gcm::Nonce;
+use aes_gcm::aead::Aead;
 use anyhow::Context;
 use anyhow::Result;
 use base64::Engine as _;
@@ -38,10 +36,36 @@ use super::compute_keyring_account;
 use super::keyring_service;
 
 const SECRETS_VERSION: u8 = 1;
-const LOCAL_SECRETS_FILENAME: &str = "local.age";
-const CODEX_AUTH_SECRETS_FILENAME: &str = "codex_auth.age";
-const MCP_OAUTH_SECRETS_FILENAME: &str = "mcp_oauth.age";
+const SECRETS_MAGIC: &[u8; 8] = b"CXSEC01\0";
+const AES_GCM_NONCE_LEN: usize = 12;
+const LOCAL_SECRETS_FILENAME: &str = "local.enc";
+const CODEX_AUTH_SECRETS_FILENAME: &str = "codex_auth.enc";
+const MCP_OAUTH_SECRETS_FILENAME: &str = "mcp_oauth.enc";
 static MCP_OAUTH_CACHE: Mutex<Option<CachedMcpSecrets>> = Mutex::new(None);
+
+/// Zeroizing wrapper for a local secrets passphrase loaded from the OS keyring.
+#[derive(Clone)]
+struct SecretString(String);
+
+impl SecretString {
+    fn expose_secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for SecretString {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        // SAFETY: zeroing the UTF-8 buffer with 0x00 keeps it valid UTF-8.
+        let bytes = unsafe { self.0.as_bytes_mut() };
+        wipe_bytes(bytes);
+    }
+}
 
 /// Selects the local encrypted file used by a `LocalSecretsBackend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -375,14 +399,53 @@ fn wipe_bytes(bytes: &mut [u8]) {
     compiler_fence(Ordering::SeqCst);
 }
 
+fn derive_aes_key(passphrase: &SecretString) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"codex-local-secrets-v1:");
+    hasher.update(passphrase.expose_secret().as_bytes());
+    hasher.finalize().into()
+}
+
 fn encrypt_with_passphrase(plaintext: &[u8], passphrase: &SecretString) -> Result<Vec<u8>> {
-    let recipient = ScryptRecipient::new(passphrase.clone());
-    encrypt(&recipient, plaintext).context("failed to encrypt secrets file")
+    let mut key_bytes = derive_aes_key(passphrase);
+    let cipher = Aes256Gcm::new_from_slice(&key_bytes)
+        .map_err(|_| anyhow::anyhow!("invalid AES-256-GCM key length"))?;
+    wipe_bytes(&mut key_bytes);
+
+    let mut nonce_bytes = [0_u8; AES_GCM_NONCE_LEN];
+    OsRng
+        .try_fill_bytes(&mut nonce_bytes)
+        .context("failed to generate random nonce for secrets file")?;
+    let encrypted = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+        .map_err(|_| anyhow::anyhow!("failed to encrypt secrets file"))?;
+
+    let mut out = Vec::with_capacity(SECRETS_MAGIC.len() + AES_GCM_NONCE_LEN + encrypted.len());
+    out.extend_from_slice(SECRETS_MAGIC);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&encrypted);
+    Ok(out)
 }
 
 fn decrypt_with_passphrase(ciphertext: &[u8], passphrase: &SecretString) -> Result<Vec<u8>> {
-    let identity = ScryptIdentity::new(passphrase.clone());
-    decrypt(&identity, ciphertext).context("failed to decrypt secrets file")
+    anyhow::ensure!(
+        ciphertext.len() >= SECRETS_MAGIC.len() + AES_GCM_NONCE_LEN
+            && &ciphertext[..SECRETS_MAGIC.len()] == SECRETS_MAGIC,
+        "failed to decrypt secrets file: unrecognized format"
+    );
+    let nonce_start = SECRETS_MAGIC.len();
+    let payload_start = nonce_start + AES_GCM_NONCE_LEN;
+    let nonce = Nonce::from_slice(&ciphertext[nonce_start..payload_start]);
+    let payload = &ciphertext[payload_start..];
+
+    let mut key_bytes = derive_aes_key(passphrase);
+    let cipher = Aes256Gcm::new_from_slice(&key_bytes)
+        .map_err(|_| anyhow::anyhow!("invalid AES-256-GCM key length"))?;
+    wipe_bytes(&mut key_bytes);
+
+    cipher
+        .decrypt(nonce, payload)
+        .map_err(|_| anyhow::anyhow!("failed to decrypt secrets file"))
 }
 
 fn parse_canonical_key(canonical_key: &str) -> Option<SecretListEntry> {

@@ -3,7 +3,6 @@ members = [
     "crates/analytics",
     "crates/agent-graph-store",
     "crates/agent-roles",
-    "crates/backend-client",
     "crates/bwrap",
     "crates/build-info",
     "crates/ansi-escape",
@@ -18,7 +17,6 @@ members = [
     "crates/arg0",
     "crates/features",
     "crates/install-context",
-    "crates/codex-backend-openapi-models",
     "crates/codex-home",
     "crates/cli",
     "crates/collaboration-mode-templates",
@@ -44,15 +42,10 @@ members = [
     "crates/ext/agent",
     "crates/ext/extension-api",
     "crates/ext/goal",
-    "crates/ext/git-attribution",
-    "crates/ext/guardian-v2",
-    "crates/ext/history-notes",
     "crates/ext/image-generation",
     "crates/ext/items",
-    "crates/ext/memories",
     "crates/ext/queue",
     "crates/ext/skills",
-    "crates/ext/web-search",
     "crates/keyring-store",
     "crates/file-search",
     "crates/file-checkpoint",
@@ -61,8 +54,6 @@ members = [
     "crates/login",
     "crates/codex-mcp",
     "crates/mcp-server",
-    "crates/memories/read",
-    "crates/memories/write",
     "crates/model-provider-info",
     "crates/mxc-sandbox",
     "crates/models-manager",
@@ -143,7 +134,6 @@ codex-app-server-protocol-noop-macros = { path = "crates/app-server-protocol-noo
 codex-apply-patch = { path = "crates/apply-patch" }
 codex-arg0 = { path = "crates/arg0" }
 codex-async-utils = { path = "crates/async-utils" }
-codex-backend-client = { path = "crates/backend-client" }
 codex-build-info = { path = "crates/build-info" }
 codex-client = { path = "crates/codex-client" }
 codex-collaboration-mode-templates = { path = "crates/collaboration-mode-templates" }
@@ -164,9 +154,6 @@ codex-execpolicy = { path = "crates/execpolicy" }
 codex-extension-api = { path = "crates/ext/extension-api" }
 codex-extension-items = { path = "crates/ext/items" }
 codex-goal-extension = { path = "crates/ext/goal" }
-codex-git-attribution = { path = "crates/ext/git-attribution" }
-codex-guardian-v2 = { path = "crates/ext/guardian-v2" }
-codex-history-notes-extension = { path = "crates/ext/history-notes" }
 codex-image-generation-extension = { path = "crates/ext/image-generation" }
 codex-experimental-api-macros = { path = "crates/codex-experimental-api-macros" }
 codex-features = { path = "crates/features" }
@@ -182,10 +169,6 @@ codex-keyring-store = { path = "crates/keyring-store" }
 codex-linux-sandbox = { path = "crates/linux-sandbox" }
 codex-login = { path = "crates/login" }
 codex-message-history = { path = "crates/message-history" }
-codex-memories-extension = { path = "crates/ext/memories" }
-codex-web-search-extension = { path = "crates/ext/web-search" }
-codex-memories-read = { path = "crates/memories/read" }
-codex-memories-write = { path = "crates/memories/write" }
 codex-mcp = { path = "crates/codex-mcp" }
 codex-mcp-server = { path = "crates/mcp-server" }
 codex-model-provider-info = { path = "crates/model-provider-info" }
@@ -245,7 +228,7 @@ mcp_test_support = { path = "crates/mcp-server/test/common" }
 
 # External
 mxc-sdk = { git = "https://github.com/microsoft/mxc", rev = "947f4f5f63b2de3cc814c05f6b992f0a22540e8b" }
-age = "0.11.1"
+aes-gcm = "0.10.3"
 ansi-to-tui = "8.0.1"
 anyhow = "1"
 arboard = { version = "3", features = ["wayland-data-control"] }
@@ -287,7 +270,6 @@ encoding_rs = "0.8.35"
 eventsource-stream = "0.2.3"
 futures = { version = "0.3", default-features = false }
 gethostname = "1.1.0"
-gix = { version = "0.81.0", default-features = false, features = ["sha1"] }
 gix-url = "0.35.2"
 glob = "0.3"
 globset = "0.4"

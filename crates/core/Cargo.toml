@@ -37,7 +37,6 @@ codex-features = { workspace = true }
 codex-file-checkpoint = { workspace = true }
 codex-file-system = { workspace = true }
 codex-login = { workspace = true }
-codex-memories-read = { workspace = true }
 codex-mcp = { workspace = true }
 codex-model-provider-info = { workspace = true }
 codex-models-manager = { workspace = true }
@@ -142,7 +141,6 @@ codex-home = { workspace = true }
 codex-otel = { workspace = true }
 codex-test-binary-support = { workspace = true }
 codex-utils-cargo-bin = { workspace = true }
-codex-web-search-extension = { workspace = true }
 core_test_support = { workspace = true }
 ctor = { workspace = true }
 insta = { workspace = true }

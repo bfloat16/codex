@@ -1,10 +1,7 @@
-mod execution_scope;
-
 use crate::attribution::PROXY_ATTRIBUTION_TOKEN_ENV_KEY;
 use crate::config;
 use crate::credential_broker::BROKERED_CREDENTIALS_ENV_KEY;
 use crate::credential_broker::CREDENTIAL_BROKER_ACTIVE_ENV_KEY;
-use crate::http_proxy;
 use crate::network_policy::NetworkDecision;
 use crate::network_policy::NetworkDecisionSource;
 use crate::network_policy::NetworkPolicyDecider;
@@ -12,16 +9,7 @@ use crate::runtime::BlockedRequestObserver;
 use crate::runtime::ConfigState;
 use crate::runtime::HostBlockDecision;
 use crate::runtime::HostBlockReason;
-use crate::runtime::unix_socket_permissions_supported;
-use crate::socks5;
 use crate::state::NetworkProxyState;
-#[cfg(target_os = "windows")]
-use crate::windows_proxy_ingress::WindowsProxyIngress;
-#[cfg(target_os = "windows")]
-use crate::windows_proxy_ingress::WindowsProxyRoute;
-#[cfg(target_os = "windows")]
-use crate::windows_proxy_ingress::WindowsRouteService;
-use anyhow::Context;
 use anyhow::Result;
 use clap::Parser;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -29,100 +17,13 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::net::TcpListener as StdTcpListener;
-#[cfg(target_os = "windows")]
-use std::ops::RangeInclusive;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::RwLock;
-use tokio::task::JoinHandle;
 use tracing::warn;
-
-use self::execution_scope::ExecutionScope;
-
-#[cfg(target_os = "windows")]
-const WINDOWS_MANAGED_HTTP_PROXY_PORTS: RangeInclusive<u16> = 3128..=3159;
-#[cfg(target_os = "windows")]
-const WINDOWS_MANAGED_SOCKS_PROXY_PORTS: RangeInclusive<u16> = 8081..=8112;
 
 #[derive(Debug, Clone, Parser)]
 #[command(name = "codex-network-proxy", about = "Codex network sandbox proxy")]
 pub struct Args {}
-
-#[derive(Debug)]
-struct ReservedListeners {
-    http: Mutex<Option<StdTcpListener>>,
-    socks: Mutex<Option<StdTcpListener>>,
-}
-
-impl ReservedListeners {
-    #[cfg(not(target_os = "windows"))]
-    fn new(http: StdTcpListener, socks: Option<StdTcpListener>) -> Self {
-        Self {
-            http: Mutex::new(Some(http)),
-            socks: Mutex::new(socks),
-        }
-    }
-
-    fn take_http(&self) -> Option<StdTcpListener> {
-        let mut guard = self
-            .http
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.take()
-    }
-
-    fn take_socks(&self) -> Option<StdTcpListener> {
-        let mut guard = self
-            .socks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.take()
-    }
-}
-
-pub(super) struct ReservedListenerSet {
-    http_listener: StdTcpListener,
-    socks_listener: Option<StdTcpListener>,
-}
-
-impl ReservedListenerSet {
-    fn new(http_listener: StdTcpListener, socks_listener: Option<StdTcpListener>) -> Self {
-        Self {
-            http_listener,
-            socks_listener,
-        }
-    }
-
-    pub(super) fn http_addr(&self) -> Result<SocketAddr> {
-        self.http_listener
-            .local_addr()
-            .context("failed to read reserved HTTP proxy address")
-    }
-
-    pub(super) fn socks_addr(&self, default_addr: SocketAddr) -> Result<SocketAddr> {
-        self.socks_listener
-            .as_ref()
-            .map_or(Ok(default_addr), |listener| {
-                listener
-                    .local_addr()
-                    .context("failed to read reserved SOCKS5 proxy address")
-            })
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    fn into_reserved_listeners(self) -> Arc<ReservedListeners> {
-        Arc::new(ReservedListeners::new(
-            self.http_listener,
-            self.socks_listener,
-        ))
-    }
-
-    #[cfg(target_os = "windows")]
-    pub(super) fn into_listeners(self) -> (StdTcpListener, Option<StdTcpListener>) {
-        (self.http_listener, self.socks_listener)
-    }
-}
 
 #[derive(Clone)]
 pub struct NetworkProxyBuilder {
@@ -207,208 +108,23 @@ impl NetworkProxyBuilder {
             .set_blocked_request_observer(self.blocked_request_observer.clone())
             .await;
         let current_cfg = state.current_cfg().await?;
-        #[cfg(target_os = "windows")]
-        let (current_cfg, runtime_settings, mut windows_ingress) = {
-            let current_cfg = config::NetworkProxyConfig {
-                dangerously_allow_all_unix_sockets: false,
-                unix_sockets: None,
-                ..current_cfg
-            };
-            let runtime_settings = NetworkProxyRuntimeSettings::from_config(&current_cfg)?;
-            (current_cfg, runtime_settings, None)
-        };
-        let (requested_http_addr, requested_socks_addr, reserved_listeners) = if self
-            .managed_by_codex
-        {
-            let runtime = config::resolve_runtime(&current_cfg)?;
-            #[cfg(target_os = "windows")]
-            {
-                let (managed_http_addr, managed_socks_addr) =
-                    config::clamp_bind_addrs(runtime.http_addr, runtime.socks_addr, &current_cfg);
-                let ingress = WindowsProxyIngress::shared(
-                    managed_http_addr,
-                    managed_socks_addr,
-                    current_cfg.enable_socks5,
-                )?;
-                let http_addr = ingress.http_addr();
-                let socks_addr = ingress.socks_addr();
-                windows_ingress = Some(ingress);
-                (http_addr, socks_addr, None)
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                let reserved = reserve_loopback_ephemeral_listeners(current_cfg.enable_socks5)
-                    .context("reserve managed loopback proxy listeners")?;
-                let http_addr = reserved.http_addr()?;
-                let socks_addr = reserved.socks_addr(runtime.socks_addr)?;
-                (
-                    http_addr,
-                    socks_addr,
-                    Some(reserved.into_reserved_listeners()),
-                )
-            }
-        } else {
-            let runtime = config::resolve_runtime(&current_cfg)?;
-            (
-                self.http_addr.unwrap_or(runtime.http_addr),
-                self.socks_addr.unwrap_or(runtime.socks_addr),
-                None,
-            )
-        };
-
-        // Reapply bind clamping for caller overrides so unix-socket proxying stays loopback-only.
+        let runtime = config::resolve_runtime(&current_cfg)?;
+        let requested_http_addr = self.http_addr.unwrap_or(runtime.http_addr);
+        let requested_socks_addr = self.socks_addr.unwrap_or(runtime.socks_addr);
         let (http_addr, socks_addr) =
             config::clamp_bind_addrs(requested_http_addr, requested_socks_addr, &current_cfg);
-
-        #[cfg(target_os = "windows")]
-        let windows_runtime = windows_ingress.map(|ingress| {
-            let http = http_proxy::http_proxy_service(
-                Arc::clone(&state),
-                self.policy_decider.clone(),
-                /*environment_id*/ None,
-            );
-            let socks = current_cfg.enable_socks5.then(|| {
-                socks5::socks5_proxy_service(
-                    Arc::clone(&state),
-                    self.policy_decider.clone(),
-                    /*environment_id*/ None,
-                    current_cfg.enable_socks5_udp,
-                )
-            });
-            Arc::new(WindowsSharedProxyRuntime {
-                ingress,
-                http_service: http,
-                socks_service: socks,
-                active_route: Arc::new(Mutex::new(None)),
-            })
-        });
-
-        #[cfg(not(target_os = "windows"))]
-        let runtime_settings = NetworkProxyRuntimeSettings::from_config(&current_cfg)?;
+        let runtime_settings = NetworkProxyRuntimeSettings::from_config(&current_cfg);
 
         Ok(NetworkProxy {
             state,
             http_addr,
             socks_addr,
             socks_enabled: current_cfg.enable_socks5,
-            socks5_udp_enabled: current_cfg.enable_socks5_udp,
             runtime_settings: Arc::new(RwLock::new(runtime_settings)),
-            reserved_listeners,
             policy_decider: self.policy_decider,
-            environment_proxies: Arc::new(Mutex::new(HashMap::new())),
             execution_scope: None,
-            #[cfg(target_os = "windows")]
-            windows_runtime,
         })
     }
-}
-
-fn reserve_loopback_ephemeral_listeners(
-    reserve_socks_listener: bool,
-) -> Result<ReservedListenerSet> {
-    let http_listener =
-        reserve_loopback_ephemeral_listener().context("reserve HTTP proxy listener")?;
-    let socks_listener = if reserve_socks_listener {
-        Some(reserve_loopback_ephemeral_listener().context("reserve SOCKS5 proxy listener")?)
-    } else {
-        None
-    };
-    Ok(ReservedListenerSet::new(http_listener, socks_listener))
-}
-
-#[cfg(target_os = "windows")]
-pub(super) fn reserve_windows_managed_listeners(
-    http_addr: SocketAddr,
-    socks_addr: SocketAddr,
-    reserve_socks_listener: bool,
-) -> Result<ReservedListenerSet> {
-    let http_addr = windows_managed_loopback_addr(http_addr);
-    let socks_addr = windows_managed_loopback_addr(socks_addr);
-    let http_listener =
-        reserve_windows_managed_listener(http_addr, WINDOWS_MANAGED_HTTP_PROXY_PORTS, "HTTP")?;
-    let socks_listener = if reserve_socks_listener {
-        Some(reserve_windows_managed_listener(
-            socks_addr,
-            WINDOWS_MANAGED_SOCKS_PROXY_PORTS,
-            "SOCKS5",
-        )?)
-    } else {
-        None
-    };
-    Ok(ReservedListenerSet::new(http_listener, socks_listener))
-}
-
-#[cfg(target_os = "windows")]
-pub(super) fn reserve_windows_managed_socks_listener(
-    socks_addr: SocketAddr,
-) -> Result<StdTcpListener> {
-    reserve_windows_managed_listener(
-        windows_managed_loopback_addr(socks_addr),
-        WINDOWS_MANAGED_SOCKS_PROXY_PORTS,
-        "SOCKS5",
-    )
-}
-
-#[cfg(target_os = "windows")]
-fn reserve_windows_managed_listener(
-    requested_addr: SocketAddr,
-    ports: RangeInclusive<u16>,
-    protocol: &str,
-) -> Result<StdTcpListener> {
-    let requested_port = requested_addr.port();
-    anyhow::ensure!(
-        requested_port != 0,
-        "managed Windows {protocol} proxy must use a fixed non-zero port"
-    );
-    let start = *ports.start();
-    let end = *ports.end();
-
-    for port in std::iter::once(requested_port).chain(ports.filter(|port| *port != requested_port))
-    {
-        let addr = SocketAddr::new(requested_addr.ip(), port);
-        match StdTcpListener::bind(addr) {
-            Ok(listener) => {
-                if port != requested_port {
-                    warn!(
-                        "managed Windows {protocol} proxy port {requested_port} is unavailable; using bounded fallback port {port}"
-                    );
-                }
-                return Ok(listener);
-            }
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
-                ) => {}
-            Err(err) => {
-                return Err(err).with_context(|| {
-                    format!("reserve managed Windows {protocol} proxy listener on {addr}")
-                });
-            }
-        }
-    }
-
-    warn!(
-        "managed Windows {protocol} proxy port {requested_port} and preferred ports {start}-{end} are unavailable; falling back to an ephemeral loopback port"
-    );
-    reserve_loopback_ephemeral_listener()
-        .with_context(|| format!("reserve fallback loopback Windows {protocol} proxy listener"))
-}
-
-#[cfg(target_os = "windows")]
-pub(super) fn windows_managed_loopback_addr(addr: SocketAddr) -> SocketAddr {
-    if !addr.ip().is_loopback() {
-        warn!(
-            "managed Windows proxies must bind to loopback; clamping {addr} to 127.0.0.1:{}",
-            addr.port()
-        );
-    }
-    SocketAddr::from(([127, 0, 0, 1], addr.port()))
-}
-
-fn reserve_loopback_ephemeral_listener() -> Result<StdTcpListener> {
-    StdTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .context("bind loopback ephemeral port")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -416,18 +132,11 @@ struct NetworkProxyRuntimeSettings {
     allow_local_binding: bool,
     allow_unix_sockets: Arc<[String]>,
     dangerously_allow_all_unix_sockets: bool,
-    mitm_ca_trust_bundle: Option<crate::certs::ManagedMitmCaTrustBundle>,
 }
 
 impl NetworkProxyRuntimeSettings {
-    fn from_config(config: &config::NetworkProxyConfig) -> Result<Self> {
-        let mitm_ca_trust_bundle = if config.mitm {
-            let env = crate::certs::ca_env_from_process();
-            Some(crate::certs::managed_ca_trust_bundle(&env)?)
-        } else {
-            None
-        };
-        Ok(Self {
+    fn from_config(config: &config::NetworkProxyConfig) -> Self {
+        Self {
             allow_local_binding: config.allow_local_binding,
             allow_unix_sockets: if cfg!(target_os = "windows") {
                 Arc::default()
@@ -436,15 +145,23 @@ impl NetworkProxyRuntimeSettings {
             },
             dangerously_allow_all_unix_sockets: !cfg!(target_os = "windows")
                 && config.dangerously_allow_all_unix_sockets,
-            mitm_ca_trust_bundle,
-        })
+        }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct EnvironmentProxyAddrs {
-    http_addr: SocketAddr,
-    socks_addr: SocketAddr,
+struct ExecutionScope {
+    environment_id: String,
+    execution_id: String,
+    attribution_token: String,
+    environment_policy: Option<crate::EnvironmentNetworkPolicy>,
+    lifetime_tx: tokio::sync::watch::Sender<()>,
+    state: Arc<NetworkProxyState>,
+}
+
+impl Drop for ExecutionScope {
+    fn drop(&mut self) {
+        self.state.unregister_execution(&self.attribution_token);
+    }
 }
 
 /// Portable managed-network facts needed by an operating-system sandbox.
@@ -468,64 +185,19 @@ pub struct PreparedManagedNetwork {
     pub sandbox_context: ManagedNetworkSandboxContext,
 }
 
-struct EnvironmentProxy {
-    addrs: EnvironmentProxyAddrs,
-    runtime: EnvironmentProxyRuntime,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EnvironmentProxyClient {
-    SandboxedProcess,
-    TrustedBridge,
-}
-
-enum EnvironmentProxyRuntime {
-    ListenerTasks {
-        http_task: JoinHandle<Result<()>>,
-        socks_task: Option<JoinHandle<Result<()>>>,
-    },
-    #[cfg(target_os = "windows")]
-    SharedIngress { _route: Arc<WindowsProxyRoute> },
-}
-
-impl EnvironmentProxyRuntime {
-    #[cfg(target_os = "windows")]
-    fn network_proxy_restricting_sid(&self) -> Option<String> {
-        match self {
-            Self::ListenerTasks { .. } => None,
-            Self::SharedIngress { _route: route } => Some(route.sid().to_string()),
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-struct WindowsSharedProxyRuntime {
-    ingress: Arc<WindowsProxyIngress>,
-    http_service: WindowsRouteService,
-    socks_service: Option<WindowsRouteService>,
-    active_route: Arc<Mutex<Option<Arc<WindowsProxyRoute>>>>,
-}
-
 #[derive(Clone)]
 pub struct NetworkProxy {
     state: Arc<NetworkProxyState>,
     http_addr: SocketAddr,
     socks_addr: SocketAddr,
     socks_enabled: bool,
-    socks5_udp_enabled: bool,
     runtime_settings: Arc<RwLock<NetworkProxyRuntimeSettings>>,
-    reserved_listeners: Option<Arc<ReservedListeners>>,
     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
-    environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
     execution_scope: Option<Arc<ExecutionScope>>,
-    #[cfg(target_os = "windows")]
-    windows_runtime: Option<Arc<WindowsSharedProxyRuntime>>,
 }
 
 impl std::fmt::Debug for NetworkProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Avoid logging internal state (config contents, derived globsets, etc.) which can be noisy
-        // and may contain sensitive paths.
         f.debug_struct("NetworkProxy")
             .field("http_addr", &self.http_addr)
             .field("socks_addr", &self.socks_addr())
@@ -565,14 +237,11 @@ pub const PROXY_URL_ENV_KEYS: &[&str] = &[
 pub const ALL_PROXY_ENV_KEYS: &[&str] = &["ALL_PROXY", "all_proxy"];
 pub const PROXY_ACTIVE_ENV_KEY: &str = "CODEX_NETWORK_PROXY_ACTIVE";
 pub const ALLOW_LOCAL_BINDING_ENV_KEY: &str = "CODEX_NETWORK_ALLOW_LOCAL_BINDING";
-// Internal wire format shared with windows-sandbox-rs/src/setup.rs. The value is a
-// comma-separated, sorted list of non-zero loopback proxy ports used only when computing the
-// Windows offline sandbox setup marker.
 #[cfg(target_os = "windows")]
 const WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY: &str = "CODEX_WINDOWS_SANDBOX_PROXY_PORTS";
 const ELECTRON_GET_USE_PROXY_ENV_KEY: &str = "ELECTRON_GET_USE_PROXY";
 const NODE_USE_ENV_PROXY_ENV_KEY: &str = "NODE_USE_ENV_PROXY";
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const GIT_SSH_COMMAND_ENV_KEY: &str = "GIT_SSH_COMMAND";
 pub const PROXY_ENV_KEYS: &[&str] = &[
     PROXY_ACTIVE_ENV_KEY,
@@ -713,7 +382,6 @@ fn apply_proxy_env_overrides(
     socks_addr: SocketAddr,
     socks_enabled: bool,
     allow_local_binding: bool,
-    mitm_ca_trust_bundle: Option<&crate::certs::ManagedMitmCaTrustBundle>,
 ) {
     let http_proxy_url = format!("http://{http_addr}");
     let socks_proxy_url = format!("socks5h://{socks_addr}");
@@ -727,7 +395,6 @@ fn apply_proxy_env_overrides(
         },
     );
 
-    // HTTP-based clients are best served by explicit HTTP proxy URLs.
     set_env_keys(
         env,
         &[
@@ -751,12 +418,8 @@ fn apply_proxy_env_overrides(
         ],
         &http_proxy_url,
     );
-    // Some websocket clients look for dedicated WS/WSS proxy environment variables instead of
-    // HTTP(S)_PROXY. Keep them aligned with the managed HTTP proxy endpoint.
     set_env_keys(env, WEBSOCKET_PROXY_ENV_KEYS, &http_proxy_url);
 
-    // Keep local targets direct only when local binding is enabled. Otherwise route them through
-    // the proxy so explicit literal allowlists and local-network restrictions can be enforced.
     let no_proxy = if allow_local_binding {
         DEFAULT_NO_PROXY_VALUE
     } else {
@@ -768,12 +431,8 @@ fn apply_proxy_env_overrides(
         ELECTRON_GET_USE_PROXY_ENV_KEY.to_string(),
         "true".to_string(),
     );
-    // Node.js built-in HTTP clients only honor proxy environment variables when this is enabled.
     env.insert(NODE_USE_ENV_PROXY_ENV_KEY.to_string(), "1".to_string());
 
-    // Keep HTTP_PROXY/HTTPS_PROXY as HTTP endpoints. A lot of clients break if
-    // those vars contain SOCKS URLs. We only switch ALL_PROXY here.
-    //
     if socks_enabled {
         set_env_keys(env, ALL_PROXY_ENV_KEYS, &socks_proxy_url);
         set_env_keys(env, FTP_PROXY_ENV_KEYS, &socks_proxy_url);
@@ -784,9 +443,6 @@ fn apply_proxy_env_overrides(
 
     #[cfg(target_os = "macos")]
     if socks_enabled {
-        // Preserve existing SSH wrappers (for example: Secretive/Teleport setups)
-        // but refresh a previously injected Codex fallback so it cannot point
-        // at a stale proxy port after the proxy is restarted.
         match env.get(GIT_SSH_COMMAND_ENV_KEY) {
             Some(command) if !is_codex_proxy_git_ssh_command(command) => {}
             _ => {
@@ -795,27 +451,6 @@ fn apply_proxy_env_overrides(
                     codex_proxy_git_ssh_command(socks_addr),
                 );
             }
-        }
-    }
-
-    if let Some(mitm_ca_trust_bundle) = mitm_ca_trust_bundle {
-        let managed_path = mitm_ca_trust_bundle.path.to_string_lossy().into_owned();
-        for key in crate::certs::CUSTOM_CA_ENV_KEYS {
-            if env
-                .get(key)
-                .filter(|value| !value.is_empty())
-                .is_some_and(|value| {
-                    value != &managed_path
-                        && mitm_ca_trust_bundle.startup_env_values.get(key) != Some(value)
-                })
-            {
-                // TODO(winston): Materialize policy-checked per-child bundles for readable
-                // startup and command-scoped CA overrides. For now startup overrides are
-                // replaced with the default bundle and later command-scoped overrides are
-                // preserved, either of which can make intercepted TLS fail.
-                continue;
-            }
-            env.insert(key.to_string(), managed_path.clone());
         }
     }
 }
@@ -830,44 +465,53 @@ impl NetworkProxy {
     }
 
     pub fn socks_addr(&self) -> SocketAddr {
-        #[cfg(target_os = "windows")]
-        if let Some(runtime) = self.windows_runtime.as_ref() {
-            return runtime.ingress.socks_addr();
-        }
         self.socks_addr
     }
 
-    /// Returns the restricting SID that identifies this logical proxy route to the shared
-    /// Windows ingress. Environment routes are available after their proxy settings are prepared.
     #[cfg(target_os = "windows")]
-    pub fn network_proxy_restricting_sid(&self, environment_id: Option<&str>) -> Option<String> {
-        match environment_id {
-            Some(environment_id) => self
-                .environment_proxies
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(environment_id)
-                .and_then(|proxy| proxy.runtime.network_proxy_restricting_sid()),
-            None => self.windows_runtime.as_ref().and_then(|runtime| {
-                runtime
-                    .active_route
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_ref()
-                    .map(|route| route.sid().to_string())
-            }),
-        }
+    pub fn network_proxy_restricting_sid(&self, _environment_id: Option<&str>) -> Option<String> {
+        None
     }
 
     pub async fn current_cfg(&self) -> Result<config::NetworkProxyConfig> {
         self.state.current_cfg().await
     }
 
-    /// Captures the static inputs needed to launch a matching executor-local proxy.
+    pub fn for_execution(
+        &self,
+        environment_id: &str,
+        execution_id: &str,
+        attribution_token: String,
+        environment_policy: Option<crate::EnvironmentNetworkPolicy>,
+        fallback_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
+    ) -> Result<Self> {
+        anyhow::ensure!(
+            self.execution_scope.is_none(),
+            "cannot scope an execution-scoped network proxy"
+        );
+        self.state
+            .register_execution(&attribution_token, environment_id, execution_id);
+
+        let (lifetime_tx, _) = tokio::sync::watch::channel(());
+        let mut proxy = self.clone();
+        proxy.policy_decider = proxy.policy_decider.or(fallback_policy_decider);
+        if matches!(&environment_policy, Some(policy) if policy.managed_allowed_domains_only) {
+            proxy.policy_decider = None;
+        }
+        proxy.execution_scope = Some(Arc::new(ExecutionScope {
+            environment_id: environment_id.to_string(),
+            execution_id: execution_id.to_string(),
+            attribution_token,
+            environment_policy,
+            lifetime_tx,
+            state: Arc::clone(&self.state),
+        }));
+        Ok(proxy)
+    }
+
     pub async fn remote_launch_config(&self) -> Result<crate::RemoteNetworkProxyLaunchConfig> {
         let (mut config, brokerage_created_default_allowlist) =
             self.state.current_cfg_with_brokerage_provenance().await?;
-        // Proxy enablement and credential brokerage remain controller-owned.
         let mut broker_only_config = config::NetworkProxyConfig {
             enabled: config.enabled,
             credential_broker_openai_host: config.credential_broker_openai_host.clone(),
@@ -918,7 +562,6 @@ impl NetworkProxy {
         })
     }
 
-    /// Returns the policy decider with trusted execution attribution restored.
     pub fn remote_policy_decider(&self) -> Option<Arc<dyn NetworkPolicyDecider>> {
         let scope = self.execution_scope.as_ref()?;
         self.state.for_execution_token(&scope.attribution_token)?;
@@ -942,7 +585,6 @@ impl NetworkProxy {
                     }
                     decision = async {
                         match state.host_blocked(&request.host, request.port).await {
-                            // Controller approval alone cannot bypass attachment policy.
                             Ok(HostBlockDecision::Allowed) if !environment_policy_applies => {
                                 NetworkDecision::Allow
                             }
@@ -990,47 +632,18 @@ impl NetworkProxy {
         self.runtime_settings().dangerously_allow_all_unix_sockets
     }
 
-    /// Returns the generated MITM CA bundle path child sandboxes should expose to TLS clients.
     pub fn managed_mitm_ca_trust_bundle_path(&self) -> Option<AbsolutePathBuf> {
-        self.runtime_settings()
-            .mitm_ca_trust_bundle
-            .and_then(|bundle| {
-                AbsolutePathBuf::from_absolute_path(bundle.path)
-                    .map_err(|err| warn!("managed MITM CA trust bundle path is invalid: {err}"))
-                    .ok()
-            })
+        None
     }
 
-    fn prepare_for_addrs(
-        &self,
-        mut env: HashMap<String, String>,
-        addrs: EnvironmentProxyAddrs,
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
-        client: EnvironmentProxyClient,
-    ) -> PreparedManagedNetwork {
-        #[cfg(target_os = "windows")]
-        let shared_socks_addr = (client == EnvironmentProxyClient::SandboxedProcess)
-            .then(|| {
-                self.windows_runtime
-                    .as_ref()
-                    .and_then(|runtime| runtime.ingress.active_socks_addr())
-            })
-            .flatten();
-        #[cfg(target_os = "windows")]
-        let addrs = EnvironmentProxyAddrs {
-            socks_addr: shared_socks_addr.unwrap_or(addrs.socks_addr),
-            ..addrs
-        };
+    fn prepare_for_addrs(&self, mut env: HashMap<String, String>) -> PreparedManagedNetwork {
         let runtime_settings = self.runtime_settings();
-        // Enforce proxying for child processes. Proxy endpoint values are always rewritten;
-        // managed MITM CA vars preserve child-scoped overrides after proxy startup.
         apply_proxy_env_overrides(
             &mut env,
-            addrs.http_addr,
-            addrs.socks_addr,
+            self.http_addr,
+            self.socks_addr,
             self.socks_enabled,
             runtime_settings.allow_local_binding,
-            runtime_settings.mitm_ca_trust_bundle.as_ref(),
         );
         self.state.virtualize_child_credentials(&mut env);
         if let Some(execution_scope) = self.execution_scope.as_ref() {
@@ -1041,12 +654,9 @@ impl NetworkProxy {
         } else {
             env.remove(PROXY_ATTRIBUTION_TOKEN_ENV_KEY);
         }
-        let expose_socks_port = self.socks_enabled;
-        #[cfg(target_os = "windows")]
-        let expose_socks_port = expose_socks_port || shared_socks_addr.is_some();
         let mut loopback_ports = [
-            Some(addrs.http_addr),
-            expose_socks_port.then_some(addrs.socks_addr),
+            Some(self.http_addr),
+            self.socks_enabled.then_some(self.socks_addr),
         ]
         .into_iter()
         .flatten()
@@ -1056,18 +666,7 @@ impl NetworkProxy {
         loopback_ports.sort_unstable();
         loopback_ports.dedup();
         #[cfg(target_os = "windows")]
-        if client == EnvironmentProxyClient::SandboxedProcess && self.windows_runtime.is_some() {
-            env.insert(
-                WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY.to_string(),
-                loopback_ports
-                    .iter()
-                    .map(u16::to_string)
-                    .collect::<Vec<_>>()
-                    .join(","),
-            );
-        } else {
-            env.remove(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY);
-        }
+        env.remove(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY);
         PreparedManagedNetwork {
             env,
             sandbox_context: ManagedNetworkSandboxContext {
@@ -1077,30 +676,11 @@ impl NetworkProxy {
         }
     }
 
-    fn apply_to_env_for_addrs(
-        &self,
-        env: &mut HashMap<String, String>,
-        addrs: EnvironmentProxyAddrs,
-    ) {
-        let prepared = self.prepare_for_addrs(
-            std::mem::take(env),
-            addrs,
-            EnvironmentProxyClient::SandboxedProcess,
-        );
+    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) {
+        let prepared = self.prepare_for_addrs(std::mem::take(env));
         *env = prepared.env;
     }
 
-    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) {
-        self.apply_to_env_for_addrs(
-            env,
-            EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
-            },
-        );
-    }
-
-    /// Restores known dummy credentials before a child intentionally leaves managed networking.
     pub fn restore_brokered_credentials(
         &self,
         env: &mut HashMap<String, String>,
@@ -1109,7 +689,6 @@ impl NetworkProxy {
         self.state.restore_child_credentials(env, command);
     }
 
-    /// Replaces allowed credentials and removes credentials excluded from the environment.
     pub fn virtualize_brokered_text(
         &self,
         text: &mut String,
@@ -1121,11 +700,9 @@ impl NetworkProxy {
     pub fn apply_to_env_for_environment(
         &self,
         env: &mut HashMap<String, String>,
-        environment_id: &str,
+        _environment_id: &str,
     ) -> Result<()> {
-        let addrs =
-            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::SandboxedProcess)?;
-        self.apply_to_env_for_addrs(env, addrs);
+        self.apply_to_env(env);
         Ok(())
     }
 
@@ -1143,181 +720,20 @@ impl NetworkProxy {
         }
     }
 
-    /// Applies the environment-specific proxy settings and returns the matching portable sandbox
-    /// projection from the same runtime configuration snapshot.
     pub fn prepare_for_optional_environment(
         &self,
         env: HashMap<String, String>,
-        environment_id: Option<&str>,
+        _environment_id: Option<&str>,
     ) -> Result<PreparedManagedNetwork> {
-        let addrs = match environment_id {
-            Some(environment_id) => self.environment_proxy_addrs(
-                environment_id,
-                EnvironmentProxyClient::SandboxedProcess,
-            )?,
-            None => EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
-            },
-        };
-        Ok(self.prepare_for_addrs(env, addrs, EnvironmentProxyClient::SandboxedProcess))
+        Ok(self.prepare_for_addrs(env))
     }
 
-    /// Prepares proxy settings for a remote executor whose connection reaches this process through
-    /// the trusted proxy bridge rather than directly from a locally spawned sandbox process.
     pub fn prepare_for_remote_environment(
         &self,
         env: HashMap<String, String>,
-        environment_id: &str,
+        _environment_id: &str,
     ) -> Result<PreparedManagedNetwork> {
-        let addrs =
-            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::TrustedBridge)?;
-        Ok(self.prepare_for_addrs(env, addrs, EnvironmentProxyClient::TrustedBridge))
-    }
-
-    fn environment_proxy_addrs(
-        &self,
-        environment_id: &str,
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
-        client: EnvironmentProxyClient,
-    ) -> Result<EnvironmentProxyAddrs> {
-        if let Some(execution_scope) = self.execution_scope.as_ref() {
-            anyhow::ensure!(
-                execution_scope.environment_id == environment_id,
-                "execution-scoped network proxy belongs to environment `{}`, not `{environment_id}`",
-                execution_scope.environment_id
-            );
-        }
-
-        let mut proxies = self
-            .environment_proxies
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(proxy) = proxies.get(environment_id) {
-            #[cfg(target_os = "windows")]
-            let uses_shared_ingress = client == EnvironmentProxyClient::SandboxedProcess
-                && self.windows_runtime.is_some();
-            #[cfg(target_os = "windows")]
-            anyhow::ensure!(
-                matches!(
-                    (&proxy.runtime, uses_shared_ingress),
-                    (EnvironmentProxyRuntime::SharedIngress { .. }, true)
-                        | (EnvironmentProxyRuntime::ListenerTasks { .. }, false)
-                ),
-                "network proxy for environment `{environment_id}` was prepared for a different client type"
-            );
-            return Ok(proxy.addrs);
-        }
-
-        #[cfg(target_os = "windows")]
-        if client == EnvironmentProxyClient::SandboxedProcess
-            && let Some(windows_runtime) = self.windows_runtime.as_ref()
-        {
-            let active_route = windows_runtime
-                .active_route
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            anyhow::ensure!(
-                active_route.is_some(),
-                "shared managed Windows proxy route is not running"
-            );
-            let environment_id = environment_id.to_string();
-            let http = http_proxy::http_proxy_service(
-                Arc::clone(&self.state),
-                self.policy_decider.clone(),
-                Some(environment_id.clone()),
-            );
-            let socks = self.socks_enabled.then(|| {
-                socks5::socks5_proxy_service(
-                    Arc::clone(&self.state),
-                    self.policy_decider.clone(),
-                    Some(environment_id.clone()),
-                    self.socks5_udp_enabled,
-                )
-            });
-            let route = Arc::new(windows_runtime.ingress.register_route(http, socks));
-            let addrs = EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
-            };
-            proxies.insert(
-                environment_id,
-                EnvironmentProxy {
-                    addrs,
-                    runtime: EnvironmentProxyRuntime::SharedIngress { _route: route },
-                },
-            );
-            return Ok(addrs);
-        }
-
-        let runtime = tokio::runtime::Handle::try_current().with_context(|| {
-            format!("failed to create network proxy for environment `{environment_id}`")
-        })?;
-        let listeners =
-            reserve_loopback_ephemeral_listeners(self.socks_enabled).with_context(|| {
-                format!("failed to reserve network proxy for environment `{environment_id}`")
-            })?;
-        let http_addr = listeners.http_addr().with_context(|| {
-            format!("failed to read HTTP proxy address for environment `{environment_id}`")
-        })?;
-        let socks_addr = listeners.socks_addr(self.socks_addr).with_context(|| {
-            format!("failed to read SOCKS proxy address for environment `{environment_id}`")
-        })?;
-        let addrs = EnvironmentProxyAddrs {
-            http_addr,
-            socks_addr,
-        };
-        let ReservedListenerSet {
-            http_listener,
-            socks_listener,
-        } = listeners;
-
-        let environment_id = environment_id.to_string();
-        let http_state = self.state.clone();
-        let http_decider = self.policy_decider.clone();
-        let http_environment_id = Some(environment_id.clone());
-        let http_task = runtime.spawn(async move {
-            http_proxy::run_http_proxy_with_std_listener(
-                http_state,
-                http_listener,
-                http_decider,
-                http_environment_id,
-            )
-            .await
-        });
-
-        let socks_task = if self.socks_enabled {
-            let socks_state = self.state.clone();
-            let socks_decider = self.policy_decider.clone();
-            let socks_environment_id = Some(environment_id.clone());
-            let socks5_udp_enabled = self.socks5_udp_enabled;
-            socks_listener.map(|listener| {
-                runtime.spawn(async move {
-                    socks5::run_socks5_with_std_listener(
-                        socks_state,
-                        listener,
-                        socks_decider,
-                        socks_environment_id,
-                        socks5_udp_enabled,
-                    )
-                    .await
-                })
-            })
-        } else {
-            None
-        };
-
-        proxies.insert(
-            environment_id,
-            EnvironmentProxy {
-                addrs,
-                runtime: EnvironmentProxyRuntime::ListenerTasks {
-                    http_task,
-                    socks_task,
-                },
-            },
-        );
-        Ok(addrs)
+        Ok(self.prepare_for_addrs(env))
     }
 
     pub async fn replace_config_state(&self, new_state: ConfigState) -> Result<()> {
@@ -1342,7 +758,7 @@ impl NetworkProxy {
             new_state.config.enable_socks5_udp == current_cfg.enable_socks5_udp,
             "cannot update network.enable_socks5_udp on a running proxy"
         );
-        let settings = NetworkProxyRuntimeSettings::from_config(&new_state.config)?;
+        let settings = NetworkProxyRuntimeSettings::from_config(&new_state.config);
         self.state.replace_config_state(new_state).await?;
         let mut guard = self
             .runtime_settings
@@ -1366,262 +782,20 @@ impl NetworkProxy {
         );
         let current_cfg = self.state.current_cfg().await?;
         if !current_cfg.enabled {
-            warn!("network.enabled is false; skipping proxy listeners");
-            return Ok(NetworkProxyHandle::noop());
+            return Ok(NetworkProxyHandle);
         }
-
-        if !cfg!(target_os = "windows") && !unix_socket_permissions_supported() {
-            warn!(
-                "allowUnixSockets and dangerouslyAllowAllUnixSockets are macOS-only; requests will be rejected on this platform"
-            );
-        }
-
-        #[cfg(target_os = "windows")]
-        if let Some(windows_runtime) = self.windows_runtime.as_ref() {
-            let mut active_route = windows_runtime
-                .active_route
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            anyhow::ensure!(
-                active_route.is_none(),
-                "shared managed Windows proxy route is already running"
-            );
-            *active_route = Some(Arc::new(windows_runtime.ingress.register_route(
-                windows_runtime.http_service.clone(),
-                windows_runtime.socks_service.clone(),
-            )));
-            drop(active_route);
-            return Ok(NetworkProxyHandle::windows_shared(
-                Arc::clone(&windows_runtime.active_route),
-                Arc::clone(&self.environment_proxies),
-            ));
-        }
-
-        let reserved_listeners = self.reserved_listeners.as_ref();
-        let http_listener = reserved_listeners.and_then(|listeners| listeners.take_http());
-        let socks_listener = reserved_listeners.and_then(|listeners| listeners.take_socks());
-
-        let http_state = self.state.clone();
-        let http_decider = self.policy_decider.clone();
-        let http_addr = self.http_addr;
-        let http_task = tokio::spawn(async move {
-            match http_listener {
-                Some(listener) => {
-                    http_proxy::run_http_proxy_with_std_listener(
-                        http_state,
-                        listener,
-                        http_decider,
-                        /*environment_id*/ None,
-                    )
-                    .await
-                }
-                None => {
-                    http_proxy::run_http_proxy(
-                        http_state,
-                        http_addr,
-                        http_decider,
-                        /*environment_id*/ None,
-                    )
-                    .await
-                }
-            }
-        });
-
-        let socks_task = if current_cfg.enable_socks5 {
-            let socks_state = self.state.clone();
-            let socks_decider = self.policy_decider.clone();
-            let socks_addr = self.socks_addr;
-            let enable_socks5_udp = current_cfg.enable_socks5_udp;
-            Some(tokio::spawn(async move {
-                match socks_listener {
-                    Some(listener) => {
-                        socks5::run_socks5_with_std_listener(
-                            socks_state,
-                            listener,
-                            socks_decider,
-                            /*environment_id*/ None,
-                            enable_socks5_udp,
-                        )
-                        .await
-                    }
-                    None => {
-                        socks5::run_socks5(
-                            socks_state,
-                            socks_addr,
-                            socks_decider,
-                            /*environment_id*/ None,
-                            enable_socks5_udp,
-                        )
-                        .await
-                    }
-                }
-            }))
-        } else {
-            None
-        };
-
-        Ok(NetworkProxyHandle {
-            http_task: Some(http_task),
-            socks_task,
-            environment_proxies: self.environment_proxies.clone(),
-            completed: false,
-            #[cfg(target_os = "windows")]
-            windows_active_route: None,
-        })
+        anyhow::bail!("managed network proxy runtime is disabled in this build")
     }
 }
 
-pub struct NetworkProxyHandle {
-    http_task: Option<JoinHandle<Result<()>>>,
-    socks_task: Option<JoinHandle<Result<()>>>,
-    environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
-    completed: bool,
-    #[cfg(target_os = "windows")]
-    windows_active_route: Option<Arc<Mutex<Option<Arc<WindowsProxyRoute>>>>>,
-}
+pub struct NetworkProxyHandle;
 
 impl NetworkProxyHandle {
-    fn noop() -> Self {
-        Self {
-            http_task: Some(tokio::spawn(async { Ok(()) })),
-            socks_task: None,
-            environment_proxies: Arc::new(Mutex::new(HashMap::new())),
-            completed: true,
-            #[cfg(target_os = "windows")]
-            windows_active_route: None,
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    fn windows_shared(
-        active_route: Arc<Mutex<Option<Arc<WindowsProxyRoute>>>>,
-        environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
-    ) -> Self {
-        Self {
-            http_task: Some(tokio::spawn(async {
-                std::future::pending::<()>().await;
-                Ok(())
-            })),
-            socks_task: None,
-            environment_proxies,
-            completed: false,
-            windows_active_route: Some(active_route),
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    fn deactivate_windows_route(&mut self) {
-        if let Some(active_route) = self.windows_active_route.take() {
-            active_route
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-        }
-    }
-
-    pub async fn wait(mut self) -> Result<()> {
-        let http_task = self.http_task.take().context("missing http proxy task")?;
-        let socks_task = self.socks_task.take();
-        let http_result = http_task.await;
-        let socks_result = match socks_task {
-            Some(task) => Some(task.await),
-            None => None,
-        };
-        #[cfg(target_os = "windows")]
-        self.deactivate_windows_route();
-        self.completed = true;
-        abort_environment_proxies(self.environment_proxies.clone()).await;
-        http_result??;
-        if let Some(socks_result) = socks_result {
-            socks_result??;
-        }
+    pub async fn wait(self) -> Result<()> {
         Ok(())
     }
 
-    pub async fn shutdown(mut self) -> Result<()> {
-        #[cfg(target_os = "windows")]
-        self.deactivate_windows_route();
-        abort_tasks(self.http_task.take(), self.socks_task.take()).await;
-        abort_environment_proxies(self.environment_proxies.clone()).await;
-        self.completed = true;
+    pub async fn shutdown(self) -> Result<()> {
         Ok(())
     }
 }
-
-async fn abort_task(task: Option<JoinHandle<Result<()>>>) {
-    if let Some(task) = task {
-        task.abort();
-        let _ = task.await;
-    }
-}
-
-async fn abort_tasks(
-    http_task: Option<JoinHandle<Result<()>>>,
-    socks_task: Option<JoinHandle<Result<()>>>,
-) {
-    abort_task(http_task).await;
-    abort_task(socks_task).await;
-}
-
-async fn abort_environment_proxies(
-    environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
-) {
-    let proxies = {
-        let mut guard = environment_proxies
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.drain().map(|(_, proxy)| proxy).collect::<Vec<_>>()
-    };
-    for proxy in proxies {
-        match proxy.runtime {
-            EnvironmentProxyRuntime::ListenerTasks {
-                http_task,
-                socks_task,
-            } => {
-                abort_task(Some(http_task)).await;
-                abort_task(socks_task).await;
-            }
-            #[cfg(target_os = "windows")]
-            EnvironmentProxyRuntime::SharedIngress { .. } => {}
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn unregister_windows_ingress_environment_routes(
-    environment_proxies: &Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
-) {
-    environment_proxies
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(|_, proxy| {
-            matches!(
-                &proxy.runtime,
-                EnvironmentProxyRuntime::ListenerTasks { .. }
-            )
-        });
-}
-
-impl Drop for NetworkProxyHandle {
-    fn drop(&mut self) {
-        if self.completed {
-            return;
-        }
-        let http_task = self.http_task.take();
-        let socks_task = self.socks_task.take();
-        let environment_proxies = self.environment_proxies.clone();
-        #[cfg(target_os = "windows")]
-        {
-            self.deactivate_windows_route();
-            unregister_windows_ingress_environment_routes(&environment_proxies);
-        }
-        tokio::spawn(async move {
-            abort_tasks(http_task, socks_task).await;
-            abort_environment_proxies(environment_proxies).await;
-        });
-    }
-}
-
-#[cfg(test)]
-#[path = "../test/proxy_tests.rs"]
-mod tests;

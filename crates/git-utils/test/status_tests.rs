@@ -18,7 +18,12 @@ use super::share_git_status_run;
 #[tokio::test]
 async fn status_requests_from_sibling_directories_use_the_known_worktree_root() {
     let repository = TempDir::new().expect("create repository");
-    gix::init(repository.path()).expect("initialize repository");
+    let status = std::process::Command::new("git")
+        .arg("init")
+        .current_dir(repository.path())
+        .status()
+        .expect("run git init");
+    assert!(status.success(), "git init failed");
     let first_directory = repository.path().join("first");
     let second_directory = repository.path().join("second");
     std::fs::create_dir(&first_directory).expect("create first directory");

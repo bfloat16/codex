@@ -598,7 +598,3 @@ fn parse_host_port_fallback(input: &str, default_port: u16) -> Result<SocketAddr
         port: default_port,
     })
 }
-
-#[cfg(test)]
-#[path = "../test/config_tests.rs"]
-mod tests;

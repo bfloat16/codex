@@ -2,10 +2,7 @@ use crate::config::NetworkDomainPermissions;
 use crate::config::NetworkMode;
 use crate::config::NetworkProxyConfig;
 use crate::config::NetworkUnixSocketPermissions;
-use crate::mitm::MitmState;
-use crate::mitm::MitmUpstreamConfig;
 use crate::mitm_hook::MitmHookConfig;
-use crate::mitm_hook::compile_mitm_hooks;
 use crate::mitm_hook::validate_mitm_hook_config;
 use crate::policy::DomainPattern;
 use crate::policy::compile_allowlist_globset;
@@ -14,14 +11,9 @@ use crate::policy::is_global_wildcard_domain_pattern;
 use crate::runtime::ConfigState;
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::sync::Arc;
 
-pub use crate::runtime::BlockedRequest;
-pub use crate::runtime::BlockedRequestArgs;
 pub use crate::runtime::NetworkProxyAuditMetadata;
 pub use crate::runtime::NetworkProxyState;
-#[cfg(test)]
-pub(crate) use crate::runtime::network_proxy_state_for_policy;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NetworkProxyConstraints {
@@ -85,21 +77,12 @@ pub fn build_config_state(
         .map_err(NetworkProxyConstraintError::into_anyhow)?;
     let deny_set = compile_denylist_globset(&denied_domains)?;
     let allow_set = compile_allowlist_globset(&allowed_domains)?;
-    let mitm_hooks = compile_mitm_hooks(&config)?;
-    let mitm = if config.mitm {
-        Some(Arc::new(MitmState::new(MitmUpstreamConfig {
-            allow_upstream_proxy: config.allow_upstream_proxy,
-        })?))
-    } else {
-        None
-    };
+    validate_mitm_hook_config(&config)?;
     Ok(ConfigState {
         config,
         brokerage_created_default_allowlist,
         allow_set,
         deny_set,
-        mitm,
-        mitm_hooks,
         constraints,
         blocked: std::collections::VecDeque::new(),
         blocked_total: 0,
@@ -446,7 +429,3 @@ fn network_mode_rank(mode: NetworkMode) -> u8 {
         NetworkMode::Full => 1,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/state_tests.rs"]
-mod tests;

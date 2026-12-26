@@ -431,14 +431,6 @@ impl ToolRegistry {
         Self::from_tools(std::iter::empty())
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_handler_for_test<T>(handler: Arc<T>) -> Self
-    where
-        T: CoreToolRuntime + 'static,
-    {
-        Self::from_tools([handler as Arc<dyn CoreToolRuntime>])
-    }
-
     pub(crate) fn tool(&self, name: &ToolName) -> Option<Arc<dyn CoreToolRuntime>> {
         self.tools
             .get(&name.clone().with_default_namespace())

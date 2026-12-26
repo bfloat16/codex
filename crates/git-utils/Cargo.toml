@@ -16,8 +16,7 @@ codex-protocol = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-path-uri = { workspace = true }
 codex-utils-pty = { workspace = true }
-futures = { workspace = true, features = ["alloc"] }
-gix = { workspace = true }
+futures = { workspace = true, features = ["std"] }
 once_cell = { workspace = true }
 regex = "1"
 schemars = { workspace = true }

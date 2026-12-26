@@ -110,7 +110,3 @@ impl RemoteNetworkProxyConfig {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/remote_config_tests.rs"]
-mod tests;

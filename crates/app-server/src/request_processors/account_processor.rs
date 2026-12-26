@@ -1,6 +1,5 @@
 use super::*;
 use crate::auth_mode::auth_mode_to_api;
-use chrono::DateTime;
 use codex_app_server_protocol::DesktopOnboardingEntrypoint;
 use codex_app_server_protocol::GetAccountRateLimitsParams;
 use codex_login::LoginOnboardingEntrypoint;
@@ -9,10 +8,6 @@ mod rate_limit_resets;
 
 // Duration before a browser ChatGPT login attempt is abandoned.
 const LOGIN_CHATGPT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const ACCOUNT_TOKEN_USAGE_FETCH_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 10);
-const THREAD_USAGE_FETCH_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 60);
-const ACCOUNT_WORKSPACE_MESSAGES_FETCH_TIMEOUT: Duration =
-    Duration::from_millis(/*millis*/ 1000);
 // Packaged clients use this together with the OAuth client ID override for staging login.
 const LOGIN_ISSUER_OVERRIDE_ENV_VAR: &str = "CODEX_APP_SERVER_LOGIN_ISSUER";
 // The development success-page redirect remains debug-only.
@@ -743,369 +738,37 @@ impl AccountRequestProcessor {
 
     async fn get_account_rate_limits_response(
         &self,
-        params: GetAccountRateLimitsParams,
+        _params: GetAccountRateLimitsParams,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
-        let Some(auth) = self.auth_manager.auth().await else {
-            return Err(invalid_request(
-                "codex account authentication required to read rate limits",
-            ));
-        };
-
-        if !auth.uses_codex_backend() {
-            return Err(invalid_request(
-                "chatgpt authentication required to read rate limits",
-            ));
-        }
-
-        let client = BackendClient::from_auth(
-            self.config.chatgpt_base_url.clone(),
-            &auth,
-            self.config.http_client_factory(),
-        );
-
-        let usage_request = client.get_rate_limits_with_reset_credits();
-        let (response, detailed_rate_limit_reset_credits) = tokio::join!(usage_request, async {
-            if params.exclude_reset_credit_details {
-                None
-            } else {
-                Self::detailed_rate_limit_reset_credits(&client).await
-            }
-        },);
-        let response = response
-            .map_err(|err| internal_error(format!("failed to fetch codex rate limits: {err}")))?;
-        if response.rate_limits.is_empty() {
-            return Err(internal_error(
-                "failed to fetch codex rate limits: no snapshots returned",
-            ));
-        }
-
-        let rate_limits_by_limit_id: HashMap<_, _> = response
-            .rate_limits
-            .iter()
-            .cloned()
-            .map(|snapshot| {
-                let limit_id = snapshot
-                    .limit_id
-                    .clone()
-                    .unwrap_or_else(|| "codex".to_string());
-                (limit_id, snapshot)
-            })
-            .collect();
-        let rate_limits = response
-            .rate_limits
-            .iter()
-            .find(|snapshot| snapshot.limit_id.as_deref() == Some("codex"))
-            .cloned()
-            .unwrap_or_else(|| response.rate_limits[0].clone());
-
-        let rate_limit_reset_credits = detailed_rate_limit_reset_credits.or_else(|| {
-            response
-                .rate_limit_reset_credits
-                .map(|summary| RateLimitResetCreditsSummary {
-                    available_count: summary.available_count,
-                    credits: None,
-                })
-        });
-
-        // Match desktop's account readiness check before exposing account-bound CTA content.
-        // Normal rate limits remain available when older backends omit identity or banner data.
-        let matches_active_account = !auth.is_fedramp_account()
-            && response.account_id.is_some()
-            && response.account_id == auth.get_account_id()
-            && response.user_id.is_some()
-            && response.user_id == auth.get_chatgpt_user_id();
-        let rate_limit_upsell = response
-            .rate_limit_upsell
-            .filter(|_| matches_active_account);
-
-        Ok(GetAccountRateLimitsResponse {
-            ordinary_usage_allowed: response
-                .ordinary_usage_allowed
-                .filter(|_| matches_active_account),
-            rate_limits: rate_limits.into(),
-            rate_limits_by_limit_id: Some(
-                rate_limits_by_limit_id
-                    .into_iter()
-                    .map(|(limit_id, snapshot)| (limit_id, snapshot.into()))
-                    .collect(),
-            ),
-            rate_limit_reset_credits,
-            account_id: response.account_id,
-            rate_limit_upsell,
-        })
+        Err(invalid_request(
+            "backend rate limit queries are disabled in this build",
+        ))
     }
 
     async fn get_account_token_usage_response(
         &self,
-        params: Option<GetAccountTokenUsageParams>,
+        _params: Option<GetAccountTokenUsageParams>,
     ) -> Result<GetAccountTokenUsageResponse, JSONRPCErrorError> {
-        let thread_id = params
-            .and_then(|params| params.thread_id)
-            .map(|thread_id| {
-                ThreadId::from_string(&thread_id)
-                    .map_err(|err| invalid_request(format!("invalid thread id: {err}")))
-            })
-            .transpose()?;
-
-        let Some(auth) = self.auth_manager.auth().await else {
-            return Err(invalid_request(
-                "codex account authentication required to read token usage",
-            ));
-        };
-
-        if !auth.uses_codex_backend() {
-            return Err(invalid_request(
-                "chatgpt authentication required to read token usage",
-            ));
-        }
-
-        let client = BackendClient::from_auth(
-            self.config.chatgpt_base_url.clone(),
-            &auth,
-            self.config.http_client_factory(),
-        );
-        if let Some(thread_id) = thread_id {
-            let thread_id = thread_id.to_string();
-            let usage = tokio::time::timeout(
-                THREAD_USAGE_FETCH_TIMEOUT,
-                client.get_thread_usage(&thread_id),
-            )
-            .await
-            .map_err(|_| internal_error("thread usage fetch timed out"))?;
-            let thread_usage = match usage {
-                Ok(usage) => Some(codex_app_server_protocol::ThreadUsage {
-                    thread_id: usage.thread_id,
-                    estimated_usage_credits_micros: usage.estimated_usage_credits_micros,
-                    estimated_usage_usd_micros: usage.estimated_usage_usd_micros,
-                    groups: usage
-                        .groups
-                        .into_iter()
-                        .map(
-                            |group| codex_app_server_protocol::ThreadUsageBreakdownGroup {
-                                model: group.model,
-                                reasoning_effort: group.reasoning_effort,
-                                speed: group.speed,
-                                estimated_usage_credits_micros: group
-                                    .estimated_usage_credits_micros,
-                                net_new_input_tokens: group.net_new_input_tokens,
-                                cached_input_tokens: group.cached_input_tokens,
-                                input_tokens: group.input_tokens,
-                                output_tokens: group.output_tokens,
-                                total_tokens: group.total_tokens,
-                            },
-                        )
-                        .collect(),
-                }),
-                Err(err)
-                    if matches!(err.status().map(|status| status.as_u16()), Some(403 | 404)) =>
-                {
-                    None
-                }
-                Err(err) => {
-                    return Err(internal_error(format!(
-                        "failed to fetch thread usage: {err}"
-                    )));
-                }
-            };
-            return Ok(GetAccountTokenUsageResponse {
-                summary: AccountTokenUsageSummary {
-                    lifetime_tokens: None,
-                    peak_daily_tokens: None,
-                    longest_running_turn_sec: None,
-                    current_streak_days: None,
-                    longest_streak_days: None,
-                },
-                daily_usage_buckets: None,
-                thread_usage,
-            });
-        }
-        let profile = tokio::time::timeout(
-            ACCOUNT_TOKEN_USAGE_FETCH_TIMEOUT,
-            client.get_token_usage_profile(),
-        )
-        .await
-        .map_err(|_| internal_error("token usage profile fetch timed out"))?
-        .map_err(|err| internal_error(format!("failed to fetch token usage profile: {err}")))?;
-        Ok(Self::account_token_usage_response(profile))
+        Err(invalid_request(
+            "backend token usage queries are disabled in this build",
+        ))
     }
 
     async fn get_workspace_messages_response(
         &self,
     ) -> Result<GetWorkspaceMessagesResponse, JSONRPCErrorError> {
-        let Some(auth) = self.auth_manager.auth().await else {
-            return Err(invalid_request(
-                "codex account authentication required to read workspace messages",
-            ));
-        };
-
-        if !auth.uses_codex_backend() {
-            return Err(invalid_request(
-                "chatgpt authentication required to read workspace messages",
-            ));
-        }
-
-        let client = BackendClient::from_auth(
-            self.config.chatgpt_base_url.clone(),
-            &auth,
-            self.config.http_client_factory(),
-        );
-        let messages = tokio::time::timeout(
-            ACCOUNT_WORKSPACE_MESSAGES_FETCH_TIMEOUT,
-            client.list_workspace_messages(),
-        )
-        .await
-        .map_err(|_| internal_error("workspace messages fetch timed out"))?;
-
-        match messages {
-            Ok(messages) => {
-                Self::workspace_messages_response(messages, /*feature_enabled*/ true)
-            }
-            Err(err) if workspace_messages_feature_disabled(&err) => {
-                Self::workspace_messages_response(
-                    BackendWorkspaceMessagesResponse {
-                        messages: Vec::new(),
-                    },
-                    /*feature_enabled*/ false,
-                )
-            }
-            Err(err) => Err(internal_error(format!(
-                "failed to fetch workspace messages: {err}"
-            ))),
-        }
-    }
-
-    fn account_token_usage_response(profile: TokenUsageProfile) -> GetAccountTokenUsageResponse {
-        let stats = profile.stats;
-        GetAccountTokenUsageResponse {
-            summary: AccountTokenUsageSummary {
-                lifetime_tokens: stats.lifetime_tokens,
-                peak_daily_tokens: stats.peak_daily_tokens,
-                longest_running_turn_sec: stats.longest_running_turn_sec,
-                current_streak_days: stats.current_streak_days,
-                longest_streak_days: stats.longest_streak_days,
-            },
-            daily_usage_buckets: stats.daily_usage_buckets.map(|buckets| {
-                buckets
-                    .into_iter()
-                    .map(|bucket| AccountTokenUsageDailyBucket {
-                        start_date: bucket.start_date,
-                        tokens: bucket.tokens,
-                    })
-                    .collect()
-            }),
-            thread_usage: None,
-        }
-    }
-
-    fn workspace_messages_response(
-        messages: BackendWorkspaceMessagesResponse,
-        feature_enabled: bool,
-    ) -> Result<GetWorkspaceMessagesResponse, JSONRPCErrorError> {
         Ok(GetWorkspaceMessagesResponse {
-            feature_enabled,
-            messages: messages
-                .messages
-                .into_iter()
-                .map(workspace_message_from_backend)
-                .collect::<Result<Vec<_>, _>>()?,
+            feature_enabled: false,
+            messages: Vec::new(),
         })
     }
 
     async fn send_add_credits_nudge_email_response(
         &self,
-        params: SendAddCreditsNudgeEmailParams,
+        _params: SendAddCreditsNudgeEmailParams,
     ) -> Result<SendAddCreditsNudgeEmailResponse, JSONRPCErrorError> {
-        self.send_add_credits_nudge_email_inner(params)
-            .await
-            .map(|status| SendAddCreditsNudgeEmailResponse { status })
-    }
-
-    async fn send_add_credits_nudge_email_inner(
-        &self,
-        params: SendAddCreditsNudgeEmailParams,
-    ) -> Result<AddCreditsNudgeEmailStatus, JSONRPCErrorError> {
-        let Some(auth) = self.auth_manager.auth().await else {
-            return Err(invalid_request(
-                "codex account authentication required to notify workspace owner",
-            ));
-        };
-
-        if !auth.uses_codex_backend() {
-            return Err(invalid_request(
-                "chatgpt authentication required to notify workspace owner",
-            ));
-        }
-
-        let client = BackendClient::from_auth(
-            self.config.chatgpt_base_url.clone(),
-            &auth,
-            self.config.http_client_factory(),
-        );
-
-        match client
-            .send_add_credits_nudge_email(Self::backend_credit_type(params.credit_type))
-            .await
-        {
-            Ok(()) => Ok(AddCreditsNudgeEmailStatus::Sent),
-            Err(err) if err.status().is_some_and(|status| status.as_u16() == 429) => {
-                Ok(AddCreditsNudgeEmailStatus::CooldownActive)
-            }
-            Err(err) => Err(internal_error(format!(
-                "failed to notify workspace owner: {err}"
-            ))),
-        }
-    }
-
-    fn backend_credit_type(value: AddCreditsNudgeCreditType) -> BackendAddCreditsNudgeCreditType {
-        match value {
-            AddCreditsNudgeCreditType::Credits => BackendAddCreditsNudgeCreditType::Credits,
-            AddCreditsNudgeCreditType::UsageLimit => BackendAddCreditsNudgeCreditType::UsageLimit,
-        }
+        Err(invalid_request(
+            "credits nudge emails are disabled in this build",
+        ))
     }
 }
-
-fn workspace_message_from_backend(
-    message: BackendWorkspaceMessage,
-) -> Result<WorkspaceMessage, JSONRPCErrorError> {
-    Ok(WorkspaceMessage {
-        message_id: message.message_id,
-        message_type: workspace_message_type_from_backend(message.message_type),
-        message_body: message.message_body,
-        created_at: workspace_message_timestamp_from_backend(message.created_at)?,
-        archived_at: workspace_message_timestamp_from_backend(message.archived_at)?,
-    })
-}
-
-fn workspace_message_timestamp_from_backend(
-    timestamp: Option<String>,
-) -> Result<Option<i64>, JSONRPCErrorError> {
-    timestamp
-        .map(|timestamp| {
-            DateTime::parse_from_rfc3339(&timestamp)
-                .map(|timestamp| timestamp.timestamp())
-                .map_err(|err| {
-                    internal_error(format!(
-                        "failed to parse workspace message timestamp `{timestamp}`: {err}"
-                    ))
-                })
-        })
-        .transpose()
-}
-
-fn workspace_message_type_from_backend(
-    message_type: BackendWorkspaceMessageType,
-) -> WorkspaceMessageType {
-    match message_type {
-        BackendWorkspaceMessageType::Headline => WorkspaceMessageType::Headline,
-        BackendWorkspaceMessageType::Announcement => WorkspaceMessageType::Announcement,
-        BackendWorkspaceMessageType::Unknown => WorkspaceMessageType::Unknown,
-    }
-}
-
-fn workspace_messages_feature_disabled(err: &BackendRequestError) -> bool {
-    err.status().is_some_and(|status| status.as_u16() == 404)
-}
-
-#[cfg(test)]
-#[path = "../../test/request_processors/account_processor_tests.rs"]
-mod tests;

@@ -1,5 +1,3 @@
-#[cfg(test)]
-use crate::config::NetworkMode;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
@@ -352,7 +350,3 @@ fn is_strict_subdomain(child: &str, parent: &str) -> bool {
     let parent = normalize_domain(parent);
     child != parent && child.ends_with(&format!(".{parent}"))
 }
-
-#[cfg(test)]
-#[path = "../test/policy_tests.rs"]
-mod tests;

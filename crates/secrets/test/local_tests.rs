@@ -127,17 +127,17 @@ fn local_namespaces_write_separate_files() -> Result<()> {
         codex_home
             .path()
             .join("secrets")
-            .join("codex_auth.age")
+            .join("codex_auth.enc")
             .exists()
     );
     assert!(
         codex_home
             .path()
             .join("secrets")
-            .join("mcp_oauth.age")
+            .join("mcp_oauth.enc")
             .exists()
     );
-    assert!(!codex_home.path().join("secrets").join("local.age").exists());
+    assert!(!codex_home.path().join("secrets").join("local.enc").exists());
     Ok(())
 }
 

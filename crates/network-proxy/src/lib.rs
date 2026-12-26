@@ -1,16 +1,11 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 mod attribution;
-mod authorization_path;
 mod certs;
 mod config;
-mod connect_policy;
 mod credential_broker;
 mod environment_policy;
-mod http_proxy;
-mod mitm;
 mod mitm_hook;
-mod native_certs;
 mod network_policy;
 mod policy;
 mod process_log_metadata;
@@ -19,15 +14,8 @@ mod reasons;
 mod remote_config;
 mod request_cancellation;
 mod request_disconnect;
-mod responses;
 mod runtime;
-mod socks5;
 mod state;
-mod upstream;
-#[cfg(target_os = "windows")]
-mod windows_proxy_ingress;
-#[cfg(target_os = "windows")]
-mod windows_tcp_attribution;
 
 pub use attribution::PROXY_ATTRIBUTION_TOKEN_ENV_KEY;
 pub use attribution::write_attribution_frame;

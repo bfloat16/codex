@@ -15,8 +15,6 @@ use codex_exec::Cli as ExecCli;
 use codex_exec::Command as ExecCommand;
 use codex_exec::ReviewArgs;
 use codex_execpolicy::ExecPolicyCheckCommand;
-use codex_rollout_trace::REDUCED_STATE_FILE_NAME;
-use codex_rollout_trace::replay_bundle;
 use codex_state::StateRuntime;
 use codex_tui::AppExitInfo;
 use codex_tui::Cli as TuiCli;
@@ -67,7 +65,6 @@ use codex_features::Stage;
 use codex_features::is_known_feature_key;
 use codex_home::CodexHomeUserInstructionsProvider;
 use codex_login::AuthManager;
-use codex_memories_write::clear_memory_roots_contents;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::user_input::UserInput;
@@ -182,10 +179,6 @@ enum DebugSubcommand {
     /// Render the model-visible prompt input list as JSON.
     PromptInput(DebugPromptInputCommand),
 
-    /// Replay a rollout trace bundle and write reduced state JSON.
-    #[clap(hide = true)]
-    TraceReduce(DebugTraceReduceCommand),
-
     /// Internal: reset local memory state for a fresh start.
     #[clap(hide = true)]
     ClearMemories,
@@ -213,17 +206,6 @@ struct ReviewCommand {
 
     #[clap(flatten)]
     args: ReviewArgs,
-}
-
-#[derive(Debug, Parser)]
-struct DebugTraceReduceCommand {
-    /// Trace bundle directory containing manifest.json and trace.jsonl.
-    #[arg(value_name = "TRACE_BUNDLE")]
-    trace_bundle: PathBuf,
-
-    /// Output path for reduced RolloutTrace JSON. Defaults to TRACE_BUNDLE/state.json.
-    #[arg(long = "output", short = 'o', value_name = "FILE")]
-    output: Option<PathBuf>,
 }
 
 #[derive(Debug, Parser)]
@@ -822,9 +804,6 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 )
                 .await?;
             }
-            DebugSubcommand::TraceReduce(cmd) => {
-                run_debug_trace_reduce_command(cmd).await?;
-            }
             DebugSubcommand::ClearMemories => {
                 run_debug_clear_memories_command(&root_config_overrides).await?;
             }
@@ -968,19 +947,6 @@ fn maybe_print_under_development_feature_warning(codex_home: &std::path::Path, f
     );
 }
 
-async fn run_debug_trace_reduce_command(cmd: DebugTraceReduceCommand) -> anyhow::Result<()> {
-    let output = cmd
-        .output
-        .unwrap_or_else(|| cmd.trace_bundle.join(REDUCED_STATE_FILE_NAME));
-
-    let trace = replay_bundle(&cmd.trace_bundle)?;
-    let reduced_json = serde_json::to_vec_pretty(&trace)?;
-    tokio::fs::write(&output, reduced_json).await?;
-    println!("{}", output.display());
-
-    Ok(())
-}
-
 async fn run_debug_prompt_input_command(
     cmd: DebugPromptInputCommand,
     root_config_overrides: CliConfigOverrides,
@@ -1045,15 +1011,7 @@ async fn run_debug_prompt_input_command(
     let user_instructions_provider = Arc::new(CodexHomeUserInstructionsProvider::new(
         config.codex_home.clone(),
     ));
-    let auth_manager =
-        AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ false).await?;
     let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
-    codex_git_attribution::install(
-        &mut extensions,
-        auth_manager,
-        config.chatgpt_base_url.clone(),
-        config.http_client_factory(),
-    );
     codex_skills_extension::install(&mut extensions, |config: &Config| {
         codex_skills_extension::SkillsExtensionConfig {
             include_instructions: config.include_skill_instructions,
@@ -1119,7 +1077,10 @@ async fn run_debug_clear_memories_command(
     let cleared_memories_db =
         StateRuntime::clear_memory_data_in_sqlite_home(config.sqlite_config()).await?;
 
-    clear_memory_roots_contents(&config.codex_home).await?;
+    let memories_dir = config.codex_home.join("memories");
+    if tokio::fs::try_exists(&memories_dir).await.unwrap_or(false) {
+        let _ = tokio::fs::remove_dir_all(&memories_dir).await;
+    }
 
     let mut message = if cleared_memories_db {
         format!("Cleared memory state from {}.", memories_path.display())

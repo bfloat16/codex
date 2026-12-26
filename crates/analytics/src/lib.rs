@@ -1,17 +1,14 @@
-mod accepted_lines;
-#[cfg(debug_assertions)]
-mod analytics_capture;
+#![allow(dead_code)]
+
 mod client;
 mod events;
 mod facts;
 mod guardian_v2;
-mod reducer;
 mod thread_hint;
 
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-pub use accepted_lines::fingerprint_hash;
 pub use client::AnalyticsEventsClient;
 pub use events::AppServerRpcTransport;
 pub use events::GuardianApprovalRequestSource;

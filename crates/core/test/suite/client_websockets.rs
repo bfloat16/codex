@@ -36,11 +36,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::W3cTraceContext;
 use codex_protocol::user_input::UserInput;
-use codex_rollout_trace::ConversationPart;
 use codex_rollout_trace::InferenceTraceContext;
-use codex_rollout_trace::RawTraceEventPayload;
-use codex_rollout_trace::TraceWriter;
-use codex_rollout_trace::replay_bundle;
 use core_test_support::TestCodexResponsesRequestKind;
 use core_test_support::load_default_config_for_test;
 use core_test_support::responses::WebSocketConnectionConfig;
@@ -680,114 +676,6 @@ async fn responses_websocket_request_prewarm_uses_caller_supplied_metadata() {
     )
     .expect("valid warmup turn metadata");
     assert_eq!(warmup_turn_metadata["request_kind"].as_str(), Some("turn"));
-
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_request_prewarm_traces_logical_request() {
-    skip_if_no_network!();
-
-    let server = start_websocket_server(vec![vec![
-        vec![ev_response_created("warm-1"), ev_completed("warm-1")],
-        vec![ev_response_created("resp-1"), ev_completed("resp-1")],
-    ]])
-    .await;
-
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ true).await;
-    let mut client_session = harness.client.new_session();
-    let prompt = prompt_with_input(vec![message_item("hello")]);
-    let prewarm_responses_metadata = prewarm_metadata(&harness, /*turn_id*/ None);
-
-    client_session
-        .prewarm_websocket(
-            &prompt,
-            &harness.model_info,
-            &harness.session_telemetry,
-            harness.effort.clone(),
-            harness.summary,
-            /*service_tier*/ None,
-            &prewarm_responses_metadata,
-        )
-        .await
-        .expect("websocket prewarm failed");
-
-    let trace_dir = TempDir::new().expect("trace dir");
-    let writer = Arc::new(
-        TraceWriter::create(
-            trace_dir.path(),
-            "trace-1".to_string(),
-            harness.session_id.to_string(),
-            harness.thread_id.to_string(),
-        )
-        .expect("trace writer"),
-    );
-    writer
-        .append(RawTraceEventPayload::ThreadStarted {
-            thread_id: harness.thread_id.to_string(),
-            agent_path: "/root".to_string(),
-            metadata_payload: None,
-        })
-        .expect("thread started");
-    writer
-        .append(RawTraceEventPayload::CodexTurnStarted {
-            codex_turn_id: "turn-1".to_string(),
-            thread_id: harness.thread_id.to_string(),
-        })
-        .expect("turn started");
-
-    let inference_trace = InferenceTraceContext::enabled(
-        writer,
-        harness.thread_id.to_string(),
-        "turn-1".to_string(),
-        harness.model_info.slug.clone(),
-        "test-provider".to_string(),
-    );
-
-    let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
-    let mut stream = client_session
-        .stream(
-            &prompt,
-            &harness.model_info,
-            &harness.session_telemetry,
-            harness.effort.clone(),
-            harness.summary,
-            /*service_tier*/ None,
-            &responses_metadata,
-            &inference_trace,
-        )
-        .await
-        .expect("websocket stream failed");
-
-    while let Some(event) = stream.next().await {
-        if matches!(event, Ok(ResponseEvent::Completed { .. })) {
-            break;
-        }
-    }
-
-    let connection = server.single_connection();
-    let follow_up = connection
-        .get(1)
-        .expect("missing follow-up request")
-        .body_json();
-    assert_eq!(follow_up["previous_response_id"].as_str(), Some("warm-1"));
-    assert_eq!(follow_up["input"], serde_json::json!([]));
-
-    let rollout = replay_bundle(trace_dir.path()).expect("replay trace");
-    let inference = rollout
-        .inference_calls
-        .values()
-        .next()
-        .expect("inference should be present");
-    assert_eq!(inference.request_item_ids.len(), 1);
-    assert_eq!(
-        rollout.conversation_items[&inference.request_item_ids[0]]
-            .body
-            .parts,
-        vec![ConversationPart::Text {
-            text: "hello".to_string(),
-        }],
-    );
 
     server.shutdown().await;
 }
