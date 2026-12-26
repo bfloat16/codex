@@ -609,7 +609,7 @@ impl AppServerSession {
             })
             .or_else(|| available_models.first().map(|model| model.model.clone()))
             .wrap_err(
-                "model/list returned no models for TUI bootstrap (place models.json in CODEX_HOME or set model_catalog_json)",
+                "model/list returned no models for TUI bootstrap (place models.json next to codex, in CODEX_HOME, or set model_catalog_json)",
             )?;
         self.default_model = Some(default_model.clone());
         self.available_models = available_models.clone();

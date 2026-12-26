@@ -16,12 +16,63 @@ pub use config::ModelsManagerConfig;
 pub use manager::is_open_source_model;
 pub use manager::is_open_source_preset;
 
-/// Default filename for the external model catalog located under `CODEX_HOME`.
+/// Default filename for the external model catalog located under `CODEX_HOME` or package roots.
 pub const MODELS_CATALOG_FILENAME: &str = "models.json";
 
-/// Returns the default external model catalog path (`<codex_home>/models.json`).
+/// Returns the user-scoped external model catalog path (`<codex_home>/models.json`).
 pub fn codex_home_models_path(codex_home: &Path) -> PathBuf {
     codex_home.join(MODELS_CATALOG_FILENAME)
+}
+
+/// Returns candidate paths searched when `model_catalog_json` is not explicitly configured.
+///
+/// Search order (first existing file wins):
+/// 1. `<codex_home>/models.json` (user override)
+/// 2. `<exe_dir>/models.json` (flat install next to the executable)
+/// 3. `<exe_dir>/../models.json` (packaged release layout: `bin/codex` + `models.json`)
+/// 4. `<exe_dir>/codex-resources/models.json`
+/// 5. `<exe_dir>/../codex-resources/models.json`
+/// 6. `<exe_dir>/../../crates/models-manager/models.json` (direct Cargo `target/{debug,release}` run)
+pub fn default_models_catalog_candidates(
+    codex_home: &Path,
+    current_exe: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::with_capacity(6);
+    push_unique_path(&mut candidates, codex_home_models_path(codex_home));
+
+    if let Some(exe_dir) = current_exe.and_then(Path::parent) {
+        push_unique_path(&mut candidates, exe_dir.join(MODELS_CATALOG_FILENAME));
+        if let Some(parent) = exe_dir.parent() {
+            push_unique_path(&mut candidates, parent.join(MODELS_CATALOG_FILENAME));
+            push_unique_path(
+                &mut candidates,
+                parent.join("codex-resources").join(MODELS_CATALOG_FILENAME),
+            );
+            if let Some(grandparent) = parent.parent() {
+                push_unique_path(
+                    &mut candidates,
+                    grandparent
+                        .join("crates")
+                        .join("models-manager")
+                        .join(MODELS_CATALOG_FILENAME),
+                );
+            }
+        }
+        push_unique_path(
+            &mut candidates,
+            exe_dir
+                .join("codex-resources")
+                .join(MODELS_CATALOG_FILENAME),
+        );
+    }
+
+    candidates
+}
+
+fn push_unique_path(paths: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !paths.contains(&candidate) {
+        paths.push(candidate);
+    }
 }
 
 /// Loads and validates a model catalog JSON file from disk.
@@ -48,19 +99,32 @@ pub fn load_models_response_from_path(path: &Path) -> std::io::Result<ModelsResp
     Ok(catalog)
 }
 
-/// Loads `<codex_home>/models.json` when present.
+/// Loads the first existing model catalog from `candidates`.
 ///
-/// Returns `Ok(None)` when the file does not exist, and propagates I/O or JSON
-/// validation errors when the file exists but cannot be read or parsed.
+/// Missing files are skipped; I/O or JSON validation errors on an existing file are propagated.
+pub fn load_models_response_from_candidates(
+    candidates: &[PathBuf],
+) -> std::io::Result<Option<ModelsResponse>> {
+    for path in candidates {
+        match load_models_response_from_path(path) {
+            Ok(catalog) => return Ok(Some(catalog)),
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(None)
+}
+
+/// Loads `models.json` from `<codex_home>/models.json` or default executable/package locations.
+///
+/// Returns `Ok(None)` when no catalog file exists in any default location, and propagates I/O or
+/// JSON validation errors when an existing catalog file cannot be read or parsed.
 pub fn load_models_response_from_codex_home(
     codex_home: &Path,
 ) -> std::io::Result<Option<ModelsResponse>> {
-    let path = codex_home_models_path(codex_home);
-    match load_models_response_from_path(&path) {
-        Ok(catalog) => Ok(Some(catalog)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
-    }
+    let current_exe = std::env::current_exe().ok();
+    let candidates = default_models_catalog_candidates(codex_home, current_exe.as_deref());
+    load_models_response_from_candidates(&candidates)
 }
 
 /// Convert the client version string to a whole version string (e.g. "1.2.3-alpha.4" -> "1.2.3").
@@ -72,3 +136,7 @@ pub fn client_version_to_whole() -> String {
         env!("CARGO_PKG_VERSION_PATCH")
     )
 }
+
+#[cfg(test)]
+#[path = "../test/lib_tests.rs"]
+mod tests;

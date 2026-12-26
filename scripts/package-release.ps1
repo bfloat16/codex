@@ -220,7 +220,7 @@ foreach ($doc in @("LICENSE", "NOTICE")) {
 $modelsJsonSrc = Join-Path $repoRoot "crates\models-manager\models.json"
 if (Test-Path -LiteralPath $modelsJsonSrc -PathType Leaf) {
     Copy-Item -LiteralPath $modelsJsonSrc -Destination (Join-Path $stageDir "models.json")
-    Write-Host "[package-release] included reference catalog: models.json (copy to CODEX_HOME/models.json)"
+    Write-Host "[package-release] included default catalog: models.json (auto-loaded; override via CODEX_HOME/models.json)"
 }
 
 $manifestObj = [ordered]@{

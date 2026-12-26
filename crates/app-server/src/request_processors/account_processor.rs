@@ -5,6 +5,9 @@ use codex_app_server_protocol::GetAccountRateLimitsParams;
 use codex_login::LoginOnboardingEntrypoint;
 
 mod rate_limit_resets;
+mod rate_limits;
+mod token_usage;
+mod usage_client;
 
 // Duration before a browser ChatGPT login attempt is abandoned.
 const LOGIN_CHATGPT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -738,20 +741,16 @@ impl AccountRequestProcessor {
 
     async fn get_account_rate_limits_response(
         &self,
-        _params: GetAccountRateLimitsParams,
+        params: GetAccountRateLimitsParams,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
-        Err(invalid_request(
-            "backend rate limit queries are disabled in this build",
-        ))
+        rate_limits::fetch_account_rate_limits(&self.config, &self.auth_manager, params).await
     }
 
     async fn get_account_token_usage_response(
         &self,
-        _params: Option<GetAccountTokenUsageParams>,
+        params: Option<GetAccountTokenUsageParams>,
     ) -> Result<GetAccountTokenUsageResponse, JSONRPCErrorError> {
-        Err(invalid_request(
-            "backend token usage queries are disabled in this build",
-        ))
+        token_usage::fetch_account_token_usage(&self.config, &self.auth_manager, params).await
     }
 
     async fn get_workspace_messages_response(

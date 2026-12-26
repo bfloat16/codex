@@ -254,7 +254,7 @@ done
 MODELS_JSON_SRC="$REPO_ROOT/crates/models-manager/models.json"
 if [[ -f "$MODELS_JSON_SRC" ]]; then
     cp "$MODELS_JSON_SRC" "$STAGE_DIR/models.json"
-    echo "[package-release] included reference catalog: models.json (copy to CODEX_HOME/models.json)"
+    echo "[package-release] included default catalog: models.json (auto-loaded; override via CODEX_HOME/models.json)"
 fi
 
 MANIFEST_PATH="$STAGE_DIR/codex-package.json"
