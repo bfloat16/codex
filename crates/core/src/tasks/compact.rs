@@ -35,7 +35,7 @@ impl SessionTask for CompactTask {
         session: Arc<Session>,
         ctx: Arc<TurnContext>,
         _input: Vec<TurnInput>,
-        _cancellation_token: CancellationToken,
+        cancellation_token: CancellationToken,
     ) -> SessionTaskResult {
         let _profile_guard = ctx.turn_timing_state.begin_compaction();
         session
@@ -69,54 +69,62 @@ impl SessionTask for CompactTask {
             Some(CompactionMode::RemoteV2) => RemoteCompactionSupport::V2,
             None => ctx.provider.capabilities().remote_compaction,
         };
-        if ctx.config.features.enabled(Feature::TokenBudget)
-            && !matches!(
-                mode,
-                Some(CompactionMode::RemoteV1 | CompactionMode::RemoteV2)
-            )
-        {
-            crate::compact_token_budget::run_manual_compact_task(session, ctx).await?;
-            return Ok(None);
-        }
-
-        let result = match support {
-            RemoteCompactionSupport::V2
-                if ctx.config.features.enabled(Feature::RemoteCompactionV2)
-                    || mode == Some(CompactionMode::RemoteV2) =>
+        let compact_fut = async {
+            if ctx.config.features.enabled(Feature::TokenBudget)
+                && !matches!(
+                    mode,
+                    Some(CompactionMode::RemoteV1 | CompactionMode::RemoteV2)
+                )
             {
-                emit_compact_metric(
-                    &session.services.session_telemetry,
-                    "remote_v2",
-                    /*manual*/ true,
-                );
-                crate::compact_remote_v2::run_remote_compact_task(session.clone(), ctx).await
+                return crate::compact_token_budget::run_manual_compact_task(session, ctx).await;
             }
-            RemoteCompactionSupport::V2 | RemoteCompactionSupport::V1 => {
-                emit_compact_metric(
-                    &session.services.session_telemetry,
-                    "remote",
-                    /*manual*/ true,
-                );
-                crate::compact_remote::run_remote_compact_task(session.clone(), ctx).await
+
+            match support {
+                RemoteCompactionSupport::V2
+                    if ctx.config.features.enabled(Feature::RemoteCompactionV2)
+                        || mode == Some(CompactionMode::RemoteV2) =>
+                {
+                    emit_compact_metric(
+                        &session.services.session_telemetry,
+                        "remote_v2",
+                        /*manual*/ true,
+                    );
+                    crate::compact_remote_v2::run_remote_compact_task(session.clone(), ctx).await
+                }
+                RemoteCompactionSupport::V2 | RemoteCompactionSupport::V1 => {
+                    emit_compact_metric(
+                        &session.services.session_telemetry,
+                        "remote",
+                        /*manual*/ true,
+                    );
+                    crate::compact_remote::run_remote_compact_task(session.clone(), ctx).await
+                }
+                RemoteCompactionSupport::Unsupported => {
+                    emit_compact_metric(
+                        &session.services.session_telemetry,
+                        "local",
+                        /*manual*/ true,
+                    );
+                    let input = vec![UserInput::Text {
+                        text: ctx
+                            .config
+                            .compact_prompt
+                            .as_deref()
+                            .unwrap_or(crate::compact::SUMMARIZATION_PROMPT)
+                            .to_string(),
+                        // Compaction prompt is synthesized; no UI element ranges to preserve.
+                        text_elements: Vec::new(),
+                    }];
+                    crate::compact::run_compact_task(session.clone(), ctx, input).await
+                }
             }
-            RemoteCompactionSupport::Unsupported => {
-                emit_compact_metric(
-                    &session.services.session_telemetry,
-                    "local",
-                    /*manual*/ true,
-                );
-                let input = vec![UserInput::Text {
-                    text: ctx
-                        .config
-                        .compact_prompt
-                        .as_deref()
-                        .unwrap_or(crate::compact::SUMMARIZATION_PROMPT)
-                        .to_string(),
-                    // Compaction prompt is synthesized; no UI element ranges to preserve.
-                    text_elements: Vec::new(),
-                }];
-                crate::compact::run_compact_task(session.clone(), ctx, input).await
+        };
+        let result = tokio::select! {
+            biased;
+            _ = cancellation_token.cancelled() => {
+                Err(codex_protocol::error::CodexErr::TurnAborted)
             }
+            res = compact_fut => res,
         };
         if let Err(err) = result
             && matches!(err.details(), CodexErrorDetails::TurnAborted)

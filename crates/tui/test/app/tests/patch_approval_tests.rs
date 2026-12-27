@@ -152,6 +152,11 @@ fn assert_decision(
         Ok(Some(AppServerRequestResolution {
             request_id: AppServerRequestId::Integer(17),
             result: serde_json::json!({ "decision": decision }),
+            resolved:
+                crate::app::app_server_requests::ResolvedAppServerRequest::FileChangeApproval {
+                    thread_id: thread_id.clone(),
+                    id: ITEM_ID.to_string(),
+                },
         }))
     );
     assert_eq!(

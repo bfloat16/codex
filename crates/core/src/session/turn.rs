@@ -501,6 +501,7 @@ pub(crate) async fn run_turn(
                         },
                         CompactionReason::ContextLimit,
                         CompactionPhase::MidTurn,
+                        &cancellation_token,
                     )
                     .await
                     {
@@ -948,6 +949,7 @@ async fn run_pre_sampling_compact(
             InitialContextInjection::DoNotInject,
             CompactionReason::ContextLimit,
             CompactionPhase::PreTurn,
+            cancellation_token,
         )
         .await?;
     }
@@ -1030,6 +1032,7 @@ async fn maybe_run_previous_model_inline_compact(
             InitialContextInjection::DoNotInject,
             CompactionReason::CompHashChanged,
             CompactionPhase::PreTurn,
+            cancellation_token,
         )
         .await?;
         return Ok(());
@@ -1078,12 +1081,14 @@ async fn maybe_run_previous_model_inline_compact(
             InitialContextInjection::DoNotInject,
             CompactionReason::ModelDownshift,
             CompactionPhase::PreTurn,
+            cancellation_token,
         )
         .await?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 #[instrument(
     level = "trace",
     skip_all,
@@ -1097,8 +1102,9 @@ async fn run_auto_compact(
     initial_context_injection: InitialContextInjection,
     reason: CompactionReason,
     phase: CompactionPhase,
+    cancellation_token: &CancellationToken,
 ) -> CodexResult<()> {
-    let turn_context = &step_context.turn;
+    let turn_context = Arc::clone(&step_context.turn);
     let _profile_guard = turn_context.turn_timing_state.begin_compaction();
     let mode = if turn_context.model_info().open_source {
         Some(CompactionMode::Local)
@@ -1110,81 +1116,88 @@ async fn run_auto_compact(
     } else {
         turn_context.provider.capabilities().remote_compaction
     };
-    if turn_context.config.features.enabled(Feature::TokenBudget)
-        && !matches!(
-            mode,
-            Some(CompactionMode::RemoteV1 | CompactionMode::RemoteV2)
-        )
-    {
-        // Compaction is the reset request, so force a new context window
-        // instead of consuming a pending `new_context` tool request.
-        crate::compact_token_budget::run_inline_auto_compact_task(
-            Arc::clone(sess),
-            step_context,
-            initial_context_injection,
-        )
-        .await?;
-        return Ok(());
-    }
-
-    match support {
-        RemoteCompactionSupport::V2
-            if turn_context
-                .config
-                .features
-                .enabled(Feature::RemoteCompactionV2)
-                || mode == Some(CompactionMode::RemoteV2) =>
+    let compact_fut = async {
+        if turn_context.config.features.enabled(Feature::TokenBudget)
+            && !matches!(
+                mode,
+                Some(CompactionMode::RemoteV1 | CompactionMode::RemoteV2)
+            )
         {
-            emit_compact_metric(
-                &sess.services.session_telemetry,
-                "remote_v2",
-                /*manual*/ false,
-            );
-            run_inline_remote_auto_compact_task_v2(
+            // Compaction is the reset request, so force a new context window
+            // instead of consuming a pending `new_context` tool request.
+            crate::compact_token_budget::run_inline_auto_compact_task(
                 Arc::clone(sess),
                 step_context,
-                fallback_step_context,
-                client_session,
                 initial_context_injection,
-                reason,
-                phase,
             )
             .await?;
+            return Ok(());
         }
-        RemoteCompactionSupport::V2 | RemoteCompactionSupport::V1 => {
-            emit_compact_metric(
-                &sess.services.session_telemetry,
-                "remote",
-                /*manual*/ false,
-            );
-            run_inline_remote_auto_compact_task(
-                Arc::clone(sess),
-                step_context,
-                fallback_step_context,
-                client_session.turn_state(),
-                initial_context_injection,
-                reason,
-                phase,
-            )
-            .await?;
+
+        match support {
+            RemoteCompactionSupport::V2
+                if turn_context
+                    .config
+                    .features
+                    .enabled(Feature::RemoteCompactionV2)
+                    || mode == Some(CompactionMode::RemoteV2) =>
+            {
+                emit_compact_metric(
+                    &sess.services.session_telemetry,
+                    "remote_v2",
+                    /*manual*/ false,
+                );
+                run_inline_remote_auto_compact_task_v2(
+                    Arc::clone(sess),
+                    step_context,
+                    fallback_step_context,
+                    client_session,
+                    initial_context_injection,
+                    reason,
+                    phase,
+                )
+                .await?;
+            }
+            RemoteCompactionSupport::V2 | RemoteCompactionSupport::V1 => {
+                emit_compact_metric(
+                    &sess.services.session_telemetry,
+                    "remote",
+                    /*manual*/ false,
+                );
+                run_inline_remote_auto_compact_task(
+                    Arc::clone(sess),
+                    step_context,
+                    fallback_step_context,
+                    client_session.turn_state(),
+                    initial_context_injection,
+                    reason,
+                    phase,
+                )
+                .await?;
+            }
+            RemoteCompactionSupport::Unsupported => {
+                emit_compact_metric(
+                    &sess.services.session_telemetry,
+                    "local",
+                    /*manual*/ false,
+                );
+                run_inline_auto_compact_task(
+                    Arc::clone(sess),
+                    Arc::clone(&turn_context),
+                    initial_context_injection,
+                    reason,
+                    phase,
+                )
+                .await?;
+            }
         }
-        RemoteCompactionSupport::Unsupported => {
-            emit_compact_metric(
-                &sess.services.session_telemetry,
-                "local",
-                /*manual*/ false,
-            );
-            run_inline_auto_compact_task(
-                Arc::clone(sess),
-                Arc::clone(turn_context),
-                initial_context_injection,
-                reason,
-                phase,
-            )
-            .await?;
-        }
+        Ok(())
+    };
+    tokio::select! {
+        biased;
+        _ = cancellation_token.cancelled() => Err(CodexErr::TurnAborted),
+        res = compact_fut => res,
     }
-    Ok(())
 }
 
 #[instrument(level = "trace", skip_all)]

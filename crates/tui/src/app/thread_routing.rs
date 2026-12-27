@@ -958,11 +958,16 @@ impl App {
             return Ok(false);
         };
 
+        let resolved = resolution.resolved;
         match app_server
             .resolve_server_request(resolution.request_id, resolution.result)
             .await
         {
             Ok(()) => {
+                if Some(thread_id) == self.active_thread_id {
+                    self.chat_widget
+                        .finish_waiting_for_resolved_request(&resolved);
+                }
                 if ThreadEventStore::op_can_change_pending_replay_state(op) {
                     self.note_thread_outbound_op(thread_id, op).await;
                     self.refresh_pending_thread_approvals().await;

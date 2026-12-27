@@ -181,10 +181,12 @@ impl ChatWidget {
             self.refresh_thread_usage_after_turn();
         }
         // Mark task stopped and request redraw now that all content is in history.
+        self.finish_compaction_status();
         self.clear_context_compaction();
         self.clear_waiting();
+        self.status_state.reset_model_transfer();
+        self.bottom_pane.update_model_transfer(/*transfer*/ None);
         self.status_state.pending_status_indicator_restore = false;
-        self.finish_compaction_status();
         self.input_queue.user_turn_pending_start = false;
         self.clear_active_hook_cell();
         self.clear_guardian_review_status();
@@ -320,8 +322,11 @@ impl ChatWidget {
     /// This does not clear MCP startup tracking, because MCP startup can overlap with turn cleanup
     /// and should continue to drive the bottom-pane running indicator while it is in progress.
     pub(super) fn finalize_turn(&mut self) {
+        self.finish_compaction_status();
         self.clear_context_compaction();
         self.clear_waiting();
+        self.status_state.reset_model_transfer();
+        self.bottom_pane.update_model_transfer(/*transfer*/ None);
         // Drop preview-only stream tail content on any termination path before
         // failed-cell finalization, so transient tail cells are never persisted.
         self.clear_active_stream_tail();
@@ -337,7 +342,6 @@ impl ChatWidget {
         self.clear_guardian_review_status();
         self.turn_lifecycle.finish();
         self.update_task_running_state();
-        self.finish_compaction_status();
         self.running_commands.clear();
         self.suppressed_exec_calls.clear();
         self.unified_exec_wait_streak = None;

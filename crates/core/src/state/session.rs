@@ -122,7 +122,7 @@ impl SessionState {
             context_checkpoints: ContextCheckpointStore::default(),
             latest_rate_limits: None,
             latest_token_usage_record: None,
-            server_reasoning_included: false,
+            server_reasoning_included: true,
             mcp_dependency_prompted: HashSet::new(),
             additional_context: AdditionalContextStore::default(),
             previous_turn_settings: None,

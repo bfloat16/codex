@@ -115,3 +115,69 @@ async fn idle_background_command_completion_flushes_to_history_and_clears_count(
         "idle background command completion should flush a history cell rather than stranding or dropping it"
     );
 }
+
+#[tokio::test]
+async fn interrupted_turn_during_compaction_clears_waiting_and_hides_status_indicator() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = test_thread_id(&chat);
+
+    handle_turn_started(&mut chat, "turn-1");
+    chat.handle_server_notification(
+        ServerNotification::ModelRequestProgress(
+            codex_app_server_protocol::ModelRequestProgressNotification {
+                thread_id: thread_id.clone(),
+                turn_id: "turn-1".to_string(),
+                phase: codex_app_server_protocol::ModelRequestProgressPhase::Sending,
+                sent_bytes: 2_800_000,
+                received_bytes: 108_000,
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+
+    // Simulate an approval entering "Waiting" and then being resolved locally.
+    chat.begin_waiting_request("exec", "call-1");
+    assert_eq!(chat.status_state.current_status.header, "Waiting");
+    chat.finish_waiting_for_resolved_request(&ResolvedAppServerRequest::ExecApproval {
+        thread_id: thread_id.clone(),
+        id: "call-1".to_string(),
+    });
+    assert_ne!(chat.status_state.current_status.header, "Waiting");
+
+    // Now also simulate an unresolved waiter when compaction starts, then interrupt mid-compaction.
+    chat.begin_waiting_request("exec", "call-2");
+    chat.handle_server_notification(
+        ServerNotification::ItemStarted(ItemStartedNotification {
+            thread_id: thread_id.clone(),
+            turn_id: "turn-1".to_string(),
+            started_at_ms: 0,
+            item: AppServerThreadItem::ContextCompaction {
+                id: "compact-1".to_string(),
+            },
+        }),
+        /*replay_kind*/ None,
+    );
+    assert!(chat.status_state.active_compaction.is_some());
+
+    chat.handle_server_notification(
+        ServerNotification::TurnCompleted(TurnCompletedNotification {
+            thread_id,
+            turn: AppServerTurn {
+                id: "turn-1".to_string(),
+                items: Vec::new(),
+                items_view: Default::default(),
+                status: AppServerTurnStatus::Interrupted,
+                error: None,
+                started_at: None,
+                completed_at: None,
+                duration_ms: None,
+            },
+        }),
+        /*replay_kind*/ None,
+    );
+
+    assert!(!chat.bottom_pane.is_task_running());
+    assert!(chat.status_state.active_compaction.is_none());
+    assert!(chat.status_state.waiting_status.is_none());
+    assert_eq!(chat.status_state.current_status.header, "Working");
+}

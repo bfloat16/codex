@@ -1095,18 +1095,10 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(crate) fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) {
-        // A remotely resolved request must not remain user-actionable. It may be
-        // materialized in the bottom pane or still deferred behind active streaming.
-        let request_thread_id = match request {
-            ResolvedAppServerRequest::ExecApproval { thread_id, .. }
-            | ResolvedAppServerRequest::FileChangeApproval { thread_id, .. }
-            | ResolvedAppServerRequest::PermissionsApproval { thread_id, .. } => {
-                Some(thread_id.as_str())
-            }
-            ResolvedAppServerRequest::UserInput { .. }
-            | ResolvedAppServerRequest::McpElicitation { .. } => None,
-        };
+    pub(crate) fn finish_waiting_for_resolved_request(
+        &mut self,
+        request: &ResolvedAppServerRequest,
+    ) {
         match request {
             ResolvedAppServerRequest::ExecApproval { id, .. } => {
                 self.finish_waiting_request("exec", id);
@@ -1124,6 +1116,21 @@ impl ChatWidget {
                 self.finish_waiting_request("mcp-elicitation", &request_id.to_string());
             }
         }
+    }
+
+    pub(crate) fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) {
+        // A remotely resolved request must not remain user-actionable. It may be
+        // materialized in the bottom pane or still deferred behind active streaming.
+        let request_thread_id = match request {
+            ResolvedAppServerRequest::ExecApproval { thread_id, .. }
+            | ResolvedAppServerRequest::FileChangeApproval { thread_id, .. }
+            | ResolvedAppServerRequest::PermissionsApproval { thread_id, .. } => {
+                Some(thread_id.as_str())
+            }
+            ResolvedAppServerRequest::UserInput { .. }
+            | ResolvedAppServerRequest::McpElicitation { .. } => None,
+        };
+        self.finish_waiting_for_resolved_request(request);
         let removed_deferred = request_thread_id.is_none_or(|request_thread_id| {
             self.thread_id
                 .is_some_and(|thread_id| thread_id.to_string() == request_thread_id)

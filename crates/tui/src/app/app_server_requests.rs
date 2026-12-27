@@ -39,6 +39,7 @@ impl App {
 pub(super) struct AppServerRequestResolution {
     pub(super) request_id: AppServerRequestId,
     pub(super) result: serde_json::Value,
+    pub(super) resolved: ResolvedAppServerRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,7 +192,7 @@ impl PendingAppServerRequests {
         let resolution = match &op {
             AppCommand::ExecApproval { id, decision, .. } => self
                 .exec_approvals
-                .remove(&(thread_id, id.clone()))
+                .remove(&(thread_id.clone(), id.clone()))
                 .map(|request_id| {
                     Ok::<AppServerRequestResolution, String>(AppServerRequestResolution {
                         request_id,
@@ -203,12 +204,16 @@ impl PendingAppServerRequests {
                                 "failed to serialize command execution approval response: {err}"
                             )
                         })?,
+                        resolved: ResolvedAppServerRequest::ExecApproval {
+                            thread_id,
+                            id: id.clone(),
+                        },
                     })
                 })
                 .transpose()?,
             AppCommand::PatchApproval { id, decision } => self
                 .file_change_approvals
-                .remove(&(thread_id, id.clone()))
+                .remove(&(thread_id.clone(), id.clone()))
                 .map(|request_id| {
                     Ok::<AppServerRequestResolution, String>(AppServerRequestResolution {
                         request_id,
@@ -218,12 +223,16 @@ impl PendingAppServerRequests {
                         .map_err(|err| {
                             format!("failed to serialize file change approval response: {err}")
                         })?,
+                        resolved: ResolvedAppServerRequest::FileChangeApproval {
+                            thread_id,
+                            id: id.clone(),
+                        },
                     })
                 })
                 .transpose()?,
             AppCommand::RequestPermissionsResponse { id, response } => self
                 .permissions_approvals
-                .remove(&(thread_id, id.clone()))
+                .remove(&(thread_id.clone(), id.clone()))
                 .map(|request_id| {
                     Ok::<AppServerRequestResolution, String>(AppServerRequestResolution {
                         request_id,
@@ -237,6 +246,10 @@ impl PendingAppServerRequests {
                         .map_err(|err| {
                             format!("failed to serialize permissions approval response: {err}")
                         })?,
+                        resolved: ResolvedAppServerRequest::PermissionsApproval {
+                            thread_id,
+                            id: id.clone(),
+                        },
                     })
                 })
                 .transpose()?,
@@ -248,6 +261,9 @@ impl PendingAppServerRequests {
                         result: serde_json::to_value(response).map_err(|err| {
                             format!("failed to serialize request_user_input response: {err}")
                         })?,
+                        resolved: ResolvedAppServerRequest::UserInput {
+                            call_id: pending.item_id,
+                        },
                     })
                 })
                 .transpose()?,
@@ -263,9 +279,9 @@ impl PendingAppServerRequests {
                     server_name: server_name.to_string(),
                     request_id: request_id.clone(),
                 })
-                .map(|request_id| {
+                .map(|pending_request_id| {
                     Ok::<AppServerRequestResolution, String>(AppServerRequestResolution {
-                        request_id,
+                        request_id: pending_request_id,
                         result: serde_json::to_value(McpServerElicitationRequestResponse {
                             action: *decision,
                             content: content.clone(),
@@ -274,6 +290,10 @@ impl PendingAppServerRequests {
                         .map_err(|err| {
                             format!("failed to serialize MCP elicitation response: {err}")
                         })?,
+                        resolved: ResolvedAppServerRequest::McpElicitation {
+                            server_name: server_name.to_string(),
+                            request_id: request_id.clone(),
+                        },
                     })
                 })
                 .transpose()?,
