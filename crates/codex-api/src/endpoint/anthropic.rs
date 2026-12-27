@@ -19,6 +19,7 @@ use crate::endpoint::responses::ResponsesOptions;
 use crate::endpoint::session::EndpointSession;
 use crate::error::ApiError;
 use crate::provider::Provider;
+use crate::requests::anthropic::AnthropicThinkingReplay;
 use crate::requests::anthropic::build_anthropic_messages_request;
 use crate::requests::headers::build_session_headers;
 use crate::sse::anthropic::spawn_anthropic_response_stream;
@@ -32,6 +33,7 @@ const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
 pub struct AnthropicMessagesClient<T: HttpTransport> {
     session: EndpointSession<T>,
     sse_telemetry: Option<Arc<dyn SseTelemetry>>,
+    thinking_replay: AnthropicThinkingReplay,
 }
 
 impl<T: HttpTransport> AnthropicMessagesClient<T> {
@@ -39,7 +41,13 @@ impl<T: HttpTransport> AnthropicMessagesClient<T> {
         Self {
             session: EndpointSession::new(transport, provider, auth),
             sse_telemetry: None,
+            thinking_replay: AnthropicThinkingReplay::SignedOnly,
         }
+    }
+
+    pub fn with_thinking_replay(mut self, thinking_replay: AnthropicThinkingReplay) -> Self {
+        self.thinking_replay = thinking_replay;
+        self
     }
 
     pub fn with_telemetry(
@@ -50,6 +58,7 @@ impl<T: HttpTransport> AnthropicMessagesClient<T> {
         Self {
             session: self.session.with_request_telemetry(request),
             sse_telemetry: sse,
+            thinking_replay: self.thinking_replay,
         }
     }
 
@@ -68,7 +77,7 @@ impl<T: HttpTransport> AnthropicMessagesClient<T> {
         request: ResponsesApiRequest,
         options: ResponsesOptions,
     ) -> Result<ResponseStream, ApiError> {
-        let built = build_anthropic_messages_request(&request);
+        let built = build_anthropic_messages_request(&request, self.thinking_replay);
         let body = EncodedJsonBody::encode(&built.body).map_err(|err| {
             ApiError::Stream(format!(
                 "failed to encode Anthropic messages request: {err}"

@@ -47,6 +47,16 @@ pub(crate) struct AnthropicThinking {
     pub(crate) budget_tokens: u32,
 }
 
+/// Policy for replaying historical reasoning items to Anthropic-style endpoints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AnthropicThinkingReplay {
+    /// Closed-source Anthropic Claude API: only replay signed `thinking` and `redacted_thinking`.
+    #[default]
+    SignedOnly,
+    /// Open-source Anthropic-compatible endpoints: also replay unsigned plaintext `thinking`.
+    AllowUnsigned,
+}
+
 pub(crate) struct BuiltAnthropicRequest {
     pub(crate) body: AnthropicMessagesRequest,
     pub(crate) freeform_tool_names: HashSet<String>,
@@ -54,6 +64,7 @@ pub(crate) struct BuiltAnthropicRequest {
 
 pub(crate) fn build_anthropic_messages_request(
     request: &ResponsesApiRequest,
+    thinking_replay: AnthropicThinkingReplay,
 ) -> BuiltAnthropicRequest {
     let mut system_blocks: Vec<Value> = Vec::new();
     if !request.instructions.trim().is_empty() {
@@ -126,14 +137,25 @@ pub(crate) fn build_anthropic_messages_request(
                 encrypted_content,
                 ..
             } => {
-                // Anthropic requires a valid signature on replayed `thinking` blocks, and
-                // preserves opaque `redacted_thinking` blocks verbatim via their `data` payload.
+                // Closed-source Anthropic requires a signature on replayed `thinking` blocks and
+                // preserves `redacted_thinking` blocks verbatim via `data`. Open-source
+                // Anthropic-compatible endpoints emit unsigned plaintext `thinking` blocks that
+                // should be replayed as `{"type": "thinking", "thinking": ...}`.
                 if let Some(encrypted) = encrypted_content
                     .as_deref()
                     .filter(|value| !value.trim().is_empty())
                 {
-                    let thinking = reasoning_to_text(summary, content.as_deref());
-                    if !thinking.is_empty() {
+                    if content.is_none() && summary.is_empty() {
+                        push_message_blocks(
+                            &mut messages,
+                            "assistant",
+                            vec![json!({
+                                "type": "redacted_thinking",
+                                "data": encrypted,
+                            })],
+                        );
+                    } else {
+                        let thinking = reasoning_to_text(summary, content.as_deref());
                         push_message_blocks(
                             &mut messages,
                             "assistant",
@@ -143,13 +165,16 @@ pub(crate) fn build_anthropic_messages_request(
                                 "signature": encrypted,
                             })],
                         );
-                    } else {
+                    }
+                } else if thinking_replay == AnthropicThinkingReplay::AllowUnsigned {
+                    let thinking = reasoning_to_text(summary, content.as_deref());
+                    if !thinking.is_empty() {
                         push_message_blocks(
                             &mut messages,
                             "assistant",
                             vec![json!({
-                                "type": "redacted_thinking",
-                                "data": encrypted,
+                                "type": "thinking",
+                                "thinking": thinking,
                             })],
                         );
                     }

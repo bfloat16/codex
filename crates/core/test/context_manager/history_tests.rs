@@ -2917,3 +2917,70 @@ fn reasoning_byte_estimate_handles_all_four_provider_shapes() {
         "concise reasoning".len() as i64
     );
 }
+
+#[test]
+fn reasoning_items_preserve_all_four_shapes_across_session_json_round_trip() {
+    let items = vec![
+        // 1. OpenAI encrypted reasoning
+        reasoning_with_encrypted_content(/*len*/ 1_000),
+        // 2a. OpenAI unencrypted reasoning with ReasoningText
+        ResponseItem::Reasoning {
+            id: None,
+            summary: Vec::new(),
+            content: Some(vec![ReasoningItemContent::ReasoningText {
+                text: "oss reasoning_text".to_string(),
+            }]),
+            encrypted_content: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+        // 2b. OpenAI unencrypted reasoning with Text
+        ResponseItem::Reasoning {
+            id: None,
+            summary: Vec::new(),
+            content: Some(vec![ReasoningItemContent::Text {
+                text: "oss plain text reasoning".to_string(),
+            }]),
+            encrypted_content: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+        // 3a. Anthropic Claude signed thinking
+        ResponseItem::Reasoning {
+            id: None,
+            summary: vec![ReasoningItemReasoningSummary::SummaryText {
+                text: "claude thinking".to_string(),
+            }],
+            content: Some(vec![ReasoningItemContent::ReasoningText {
+                text: "claude thinking".to_string(),
+            }]),
+            encrypted_content: Some("sig_claude_123".to_string()),
+            internal_chat_message_metadata_passthrough: None,
+        },
+        // 3b. Anthropic Claude redacted_thinking
+        ResponseItem::Reasoning {
+            id: None,
+            summary: Vec::new(),
+            content: None,
+            encrypted_content: Some("EmwKAhgB_redacted".to_string()),
+            internal_chat_message_metadata_passthrough: None,
+        },
+        // 4. Anthropic open-source unsigned thinking
+        ResponseItem::Reasoning {
+            id: None,
+            summary: vec![ReasoningItemReasoningSummary::SummaryText {
+                text: "oss anthropic thinking".to_string(),
+            }],
+            content: Some(vec![ReasoningItemContent::ReasoningText {
+                text: "oss anthropic thinking".to_string(),
+            }]),
+            encrypted_content: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+    ];
+
+    for item in items {
+        let serialized = serde_json::to_string(&item).expect("serialize reasoning item");
+        let deserialized: ResponseItem =
+            serde_json::from_str(&serialized).expect("deserialize reasoning item");
+        assert_eq!(deserialized, item);
+    }
+}

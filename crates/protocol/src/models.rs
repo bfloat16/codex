@@ -1591,9 +1591,7 @@ fn render_command_prefix(prefix: &[String]) -> String {
 
 fn should_serialize_reasoning_content(content: &Option<Vec<ReasoningItemContent>>) -> bool {
     match content {
-        Some(content) => !content
-            .iter()
-            .any(|c| matches!(c, ReasoningItemContent::ReasoningText { .. })),
+        Some(content) => content.is_empty(),
         None => false,
     }
 }

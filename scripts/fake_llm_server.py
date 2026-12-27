@@ -17,10 +17,12 @@ Supports:
 """
 
 import argparse
+import base64
 from dataclasses import dataclass
 from dataclasses import field
 import datetime as dt
 import hashlib
+import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -36,7 +38,23 @@ import uuid
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 DEFAULT_MODEL = "gpt-6.3-astra"
+DEFAULT_OSS_MODEL = "oss-reasoning-demo"
 DEMO_ARTIFACT_FILE = "fake_rewind_demo.txt"
+FAKE_CRYPTO_SECRET = b"codex-fake-llm-server-hmac-key-v1"
+OPENAI_ENCRYPTED_PREFIX = "gAAAAA"
+ANTHROPIC_SIGNATURE_PREFIX = "EqoBCgIY"
+ANTHROPIC_REDACTED_PREFIX = "EmwKAhgB"
+OSS_MODEL_HINTS = (
+    "oss",
+    "open",
+    "deepseek",
+    "qwen",
+    "kimi",
+    "glm",
+    "minimax",
+    "llama",
+    "mistral",
+)
 
 FIXED_FLOW_SCENARIOS = [
     "edit",
@@ -88,7 +106,125 @@ def short_hash(value: Any) -> str:
 
 
 def make_id(prefix: str) -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:10]}"
+    return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
+
+def _sign_blob(prefix: str, payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    mac = hmac.new(FAKE_CRYPTO_SECRET, raw, hashlib.sha256).digest()
+    encoded = base64.b64encode(mac + raw).decode("ascii")
+    return f"{prefix}{encoded}"
+
+
+def _verify_blob(prefix: str, token: str) -> tuple[bool, dict[str, Any] | str]:
+    if not isinstance(token, str) or not token.startswith(prefix):
+        return False, f"missing prefix `{prefix}`"
+    try:
+        decoded = base64.b64decode(token[len(prefix) :], validate=True)
+    except Exception as err:
+        return False, f"invalid base64: {err}"
+    if len(decoded) <= 32:
+        return False, "payload too short"
+    mac, raw = decoded[:32], decoded[32:]
+    expected = hmac.new(FAKE_CRYPTO_SECRET, raw, hashlib.sha256).digest()
+    if not hmac.compare_digest(mac, expected):
+        return False, "HMAC mismatch"
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception as err:
+        return False, f"invalid JSON payload: {err}"
+    if not isinstance(payload, dict):
+        return False, "payload is not an object"
+    return True, payload
+
+
+def encrypt_openai_reasoning(plaintext: str) -> str:
+    return _sign_blob(
+        OPENAI_ENCRYPTED_PREFIX,
+        {
+            "v": 1,
+            "kind": "openai_reasoning",
+            "text": plaintext,
+            "nonce": uuid.uuid4().hex[:8],
+        },
+    )
+
+
+def verify_openai_reasoning(blob: str) -> tuple[bool, str]:
+    ok, payload = _verify_blob(OPENAI_ENCRYPTED_PREFIX, blob)
+    if not ok or not isinstance(payload, dict):
+        return False, str(payload)
+    if payload.get("kind") != "openai_reasoning":
+        return False, f"unexpected kind `{payload.get('kind')}`"
+    return True, str(payload.get("text", ""))
+
+
+def sign_anthropic_thinking(thinking: str) -> str:
+    mac = hmac.new(
+        FAKE_CRYPTO_SECRET, thinking.encode("utf-8"), hashlib.sha256
+    ).digest()
+    return f"{ANTHROPIC_SIGNATURE_PREFIX}{base64.b64encode(mac).decode('ascii')}"
+
+
+def verify_anthropic_thinking_signature(thinking: str, signature: str) -> bool:
+    if not isinstance(signature, str) or not signature:
+        return False
+    expected = sign_anthropic_thinking(thinking)
+    return hmac.compare_digest(expected, signature)
+
+
+def encrypt_anthropic_redacted_thinking(plaintext: str) -> str:
+    return _sign_blob(
+        ANTHROPIC_REDACTED_PREFIX,
+        {
+            "v": 1,
+            "kind": "anthropic_redacted_thinking",
+            "text": plaintext,
+            "nonce": uuid.uuid4().hex[:8],
+        },
+    )
+
+
+def verify_anthropic_redacted_thinking(data: str) -> tuple[bool, str]:
+    ok, payload = _verify_blob(ANTHROPIC_REDACTED_PREFIX, data)
+    if not ok or not isinstance(payload, dict):
+        return False, str(payload)
+    if payload.get("kind") != "anthropic_redacted_thinking":
+        return False, f"unexpected kind `{payload.get('kind')}`"
+    return True, str(payload.get("text", ""))
+
+
+def resolve_reasoning_mode(
+    path: str,
+    api_style: str,
+    body: dict[str, Any],
+    configured_mode: str,
+) -> tuple[str, bool]:
+    """Resolve `(mode_label, encrypted)` for the current request."""
+    if "/encrypted/" in path:
+        encrypted = True
+    elif "/unencrypted/" in path:
+        encrypted = False
+    elif configured_mode == "encrypted":
+        encrypted = True
+    elif configured_mode == "unencrypted":
+        encrypted = False
+    elif api_style == "openai_style":
+        include = body.get("include")
+        encrypted = (
+            isinstance(include, list) and "reasoning.encrypted_content" in include
+        )
+    else:
+        model = str(body.get("model", "")).lower()
+        encrypted = not any(hint in model for hint in OSS_MODEL_HINTS)
+
+    prefix = "anthropic" if api_style == "anthropic_style" else "openai"
+    suffix = "encrypted" if encrypted else "unencrypted"
+    return f"{prefix}_{suffix}", encrypted
+
+
+def estimate_request_input_tokens(raw_body: bytes) -> int:
+    return max(128, (len(raw_body) + 3) // 4)
 
 
 def extract_text_from_content(content: Any) -> str:
@@ -229,6 +365,11 @@ class ParsedRequest:
     all_output_ids: set[str]
     item_counts: dict[str, int]
     api_style: str = "openai_style"
+    reasoning_mode: str = "openai_encrypted"
+    reasoning_encrypted: bool = True
+    include: list[str] = field(default_factory=list)
+    replayed_reasoning: list[dict[str, Any]] = field(default_factory=list)
+    estimated_input_tokens: int = 128
 
     @property
     def turn_index(self) -> int:
@@ -243,6 +384,10 @@ def parse_anthropic_request(
     req_num: int,
     headers: dict[str, str],
     body: dict[str, Any],
+    *,
+    reasoning_mode: str = "anthropic_encrypted",
+    reasoning_encrypted: bool = True,
+    estimated_input_tokens: int = 128,
 ) -> ParsedRequest:
     caps = ToolCapabilities()
     raw_tools = body.get("tools")
@@ -294,6 +439,7 @@ def parse_anthropic_request(
     all_call_ids: set[str] = set()
     all_output_ids: set[str] = set()
     item_counts: dict[str, int] = {}
+    replayed_reasoning: list[dict[str, Any]] = []
 
     for msg in messages:
         role = str(msg.get("role", "user"))
@@ -323,8 +469,21 @@ def parse_anthropic_request(
                     if not is_contextual_user_text(text):
                         user_turns.append((idx, text.strip()))
             elif btype == "thinking":
+                replayed_reasoning.append(block)
                 normalized_items.append(
-                    {"type": "reasoning", "text": str(block.get("thinking", ""))}
+                    {
+                        "type": "reasoning",
+                        "text": str(block.get("thinking", "")),
+                        "signature": block.get("signature"),
+                    }
+                )
+            elif btype == "redacted_thinking":
+                replayed_reasoning.append(block)
+                normalized_items.append(
+                    {
+                        "type": "redacted_thinking",
+                        "data": block.get("data"),
+                    }
                 )
             elif btype == "tool_use":
                 call_id = str(block.get("id", ""))
@@ -407,6 +566,10 @@ def parse_anthropic_request(
         all_output_ids=all_output_ids,
         item_counts=item_counts,
         api_style="anthropic_style",
+        reasoning_mode=reasoning_mode,
+        reasoning_encrypted=reasoning_encrypted,
+        replayed_reasoning=replayed_reasoning,
+        estimated_input_tokens=estimated_input_tokens,
     )
 
 
@@ -414,6 +577,10 @@ def parse_request(
     req_num: int,
     headers: dict[str, str],
     body: dict[str, Any],
+    *,
+    reasoning_mode: str = "openai_encrypted",
+    reasoning_encrypted: bool = True,
+    estimated_input_tokens: int = 128,
 ) -> ParsedRequest:
     raw_input = body.get("input")
     items = (
@@ -427,6 +594,13 @@ def parse_request(
     all_call_ids: set[str] = set()
     all_output_ids: set[str] = set()
     item_counts: dict[str, int] = {}
+    replayed_reasoning: list[dict[str, Any]] = []
+    raw_include = body.get("include")
+    include = (
+        [str(v) for v in raw_include if isinstance(v, str)]
+        if isinstance(raw_include, list)
+        else []
+    )
 
     for idx, item in enumerate(items):
         item_type = str(item.get("type", "unknown"))
@@ -441,6 +615,8 @@ def parse_request(
                 subagent_tag = tag_match.group(1)
             if not is_contextual_user_text(text):
                 user_turns.append((idx, text.strip()))
+        elif item_type == "reasoning":
+            replayed_reasoning.append(item)
         elif item_type in ("function_call", "custom_tool_call"):
             call_id = item.get("call_id")
             if isinstance(call_id, str) and call_id:
@@ -513,6 +689,12 @@ def parse_request(
         all_call_ids=all_call_ids,
         all_output_ids=all_output_ids,
         item_counts=item_counts,
+        api_style="openai_style",
+        reasoning_mode=reasoning_mode,
+        reasoning_encrypted=reasoning_encrypted,
+        include=include,
+        replayed_reasoning=replayed_reasoning,
+        estimated_input_tokens=estimated_input_tokens,
     )
 
 
@@ -531,15 +713,21 @@ class AuditReport:
     prefix_ok: bool
     leaked_future_markers: list[str]
     leaked_interrupted_markers: list[str]
+    reasoning_mode: str
+    reasoning_items_received: int
+    reasoning_verified_count: int
+    reasoning_redacted_count: int
+    reasoning_errors: list[str]
     passed: bool
 
     def format_inline_block(self) -> str:
         status = "PASS" if self.passed else "FAIL"
         lines = [
             "---",
-            f"[FakeServer Audit: {status}] req=#{self.req_num} | user_turns={self.turn_index} | digest={self.history_digest}",
+            f"[FakeServer Audit: {status}] req=#{self.req_num} | mode={self.reasoning_mode} | user_turns={self.turn_index} | digest={self.history_digest}",
             f"  prompts={self.user_prompts}",
             f"  orphan_tool_calls={len(self.orphan_tool_calls)} | orphan_tool_outputs={len(self.orphan_tool_outputs)}",
+            f"  reasoning_replayed={self.reasoning_items_received} | verified={self.reasoning_verified_count} | redacted={self.reasoning_redacted_count} | errors={len(self.reasoning_errors)}",
         ]
         if self.rewind_detected:
             lines.append(
@@ -563,6 +751,8 @@ class AuditReport:
                 lines.append(
                     f"  ! leaked_interrupted_markers={self.leaked_interrupted_markers}"
                 )
+            if self.reasoning_errors:
+                lines.append(f"  ! reasoning_errors={self.reasoning_errors}")
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -580,8 +770,100 @@ class AuditReport:
             "prefix_ok": self.prefix_ok,
             "leaked_future_markers": self.leaked_future_markers,
             "leaked_interrupted_markers": self.leaked_interrupted_markers,
+            "reasoning_mode": self.reasoning_mode,
+            "reasoning_items_received": self.reasoning_items_received,
+            "reasoning_verified_count": self.reasoning_verified_count,
+            "reasoning_redacted_count": self.reasoning_redacted_count,
+            "reasoning_errors": self.reasoning_errors,
             "passed": self.passed,
         }
+
+
+def audit_replayed_reasoning(parsed: ParsedRequest) -> tuple[int, int, list[str]]:
+    """Verify every replayed reasoning/thinking item matches the active mode's contract."""
+    verified = 0
+    redacted = 0
+    errors: list[str] = []
+
+    for idx, item in enumerate(parsed.replayed_reasoning):
+        if parsed.reasoning_mode == "openai_encrypted":
+            enc = item.get("encrypted_content")
+            if not isinstance(enc, str) or not enc:
+                errors.append(f"openai_encrypted item[{idx}] missing encrypted_content")
+                continue
+            ok, detail = verify_openai_reasoning(enc)
+            if ok:
+                verified += 1
+            else:
+                errors.append(f"openai_encrypted item[{idx}] invalid blob: {detail}")
+        elif parsed.reasoning_mode == "openai_unencrypted":
+            enc = item.get("encrypted_content")
+            if isinstance(enc, str) and enc:
+                errors.append(
+                    f"openai_unencrypted item[{idx}] unexpectedly had encrypted_content"
+                )
+                continue
+            content_text = extract_text_from_content(item.get("content"))
+            summary_text = extract_text_from_content(item.get("summary"))
+            if content_text.strip() or summary_text.strip():
+                verified += 1
+            else:
+                errors.append(
+                    f"openai_unencrypted item[{idx}] had empty content and summary"
+                )
+        elif parsed.reasoning_mode == "anthropic_encrypted":
+            btype = item.get("type")
+            if btype == "thinking":
+                thinking = item.get("thinking")
+                sig = item.get("signature")
+                if not isinstance(thinking, str) or not isinstance(sig, str) or not sig:
+                    errors.append(
+                        f"anthropic_encrypted item[{idx}] thinking missing signature"
+                    )
+                    continue
+                if verify_anthropic_thinking_signature(thinking, sig):
+                    verified += 1
+                else:
+                    errors.append(
+                        f"anthropic_encrypted item[{idx}] invalid thinking signature"
+                    )
+            elif btype == "redacted_thinking":
+                data = item.get("data")
+                if not isinstance(data, str) or not data:
+                    errors.append(
+                        f"anthropic_encrypted item[{idx}] redacted_thinking missing data"
+                    )
+                    continue
+                ok, detail = verify_anthropic_redacted_thinking(data)
+                if ok:
+                    verified += 1
+                    redacted += 1
+                else:
+                    errors.append(
+                        f"anthropic_encrypted item[{idx}] invalid redacted_thinking: {detail}"
+                    )
+        elif parsed.reasoning_mode == "anthropic_unencrypted":
+            btype = item.get("type")
+            if btype != "thinking":
+                errors.append(
+                    f"anthropic_unencrypted item[{idx}] unexpected block type `{btype}`"
+                )
+                continue
+            sig = item.get("signature")
+            if isinstance(sig, str) and sig:
+                errors.append(
+                    f"anthropic_unencrypted item[{idx}] unexpectedly had signature"
+                )
+                continue
+            thinking = str(item.get("thinking", ""))
+            if thinking.strip():
+                verified += 1
+            else:
+                errors.append(
+                    f"anthropic_unencrypted item[{idx}] had empty thinking text"
+                )
+
+    return verified, redacted, errors
 
 
 @dataclass
@@ -715,12 +997,19 @@ class ConversationAuditor:
                 state.last_input_len = len(parsed.input_items)
                 state.max_turns_seen = max(state.max_turns_seen, cur_len)
 
+            (
+                reasoning_verified_count,
+                reasoning_redacted_count,
+                reasoning_errors,
+            ) = audit_replayed_reasoning(parsed)
+
             passed = (
                 not orphan_calls
                 and not orphan_outputs
                 and prefix_ok
                 and not leaked_future
                 and not leaked_interrupted
+                and not reasoning_errors
             )
 
             report = AuditReport(
@@ -737,12 +1026,19 @@ class ConversationAuditor:
                 prefix_ok=prefix_ok,
                 leaked_future_markers=leaked_future,
                 leaked_interrupted_markers=leaked_interrupted,
+                reasoning_mode=parsed.reasoning_mode,
+                reasoning_items_received=len(parsed.replayed_reasoning),
+                reasoning_verified_count=reasoning_verified_count,
+                reasoning_redacted_count=reasoning_redacted_count,
+                reasoning_errors=reasoning_errors,
                 passed=passed,
             )
 
             record = {
                 "ts": utc_now(),
                 "api_style": parsed.api_style,
+                "reasoning_mode": parsed.reasoning_mode,
+                "include": parsed.include,
                 "subagent": parsed.subagent_tag,
                 "model": parsed.model,
                 "item_counts": parsed.item_counts,
@@ -763,9 +1059,19 @@ class ClientDisconnectedError(Exception):
 
 
 class SseWriter:
-    def __init__(self, handler: BaseHTTPRequestHandler, response_id: str) -> None:
+    def __init__(
+        self,
+        handler: BaseHTTPRequestHandler,
+        response_id: str,
+        *,
+        encrypted: bool = True,
+        input_tokens: int = 128,
+    ) -> None:
         self._handler = handler
         self.response_id = response_id
+        self.encrypted = encrypted
+        self.input_tokens = input_tokens
+        self.reasoning_tokens = 0
         self.headers_sent = False
 
     def start(self) -> None:
@@ -797,8 +1103,15 @@ class SseWriter:
         ) as err:
             raise ClientDisconnectedError(str(err)) from err
 
-    def send_reasoning(self, summary: str) -> None:
+    def send_reasoning(
+        self,
+        summary: str,
+        *,
+        content_type: str = "reasoning_text",
+        omit_summary: bool = False,
+    ) -> None:
         reasoning_id = make_id("rs")
+        self.reasoning_tokens += max(16, (len(summary) + 3) // 4)
         self.send_event(
             {
                 "type": "response.output_item.added",
@@ -809,29 +1122,53 @@ class SseWriter:
                 },
             }
         )
-        self.send_event(
-            {
-                "type": "response.reasoning_summary_part.added",
-                "summary_index": 0,
+        if not omit_summary:
+            self.send_event(
+                {
+                    "type": "response.reasoning_summary_part.added",
+                    "summary_index": 0,
+                }
+            )
+            self.send_event(
+                {
+                    "type": "response.reasoning_summary_text.delta",
+                    "summary_index": 0,
+                    "delta": summary,
+                }
+            )
+        if self.encrypted:
+            done_item: dict[str, Any] = {
+                "type": "reasoning",
+                "id": reasoning_id,
+                "summary": [{"type": "summary_text", "text": summary}],
+                "encrypted_content": encrypt_openai_reasoning(summary),
             }
-        )
-        self.send_event(
-            {
-                "type": "response.reasoning_summary_text.delta",
-                "summary_index": 0,
-                "delta": summary,
+        else:
+            cot_text = f"Plaintext CoT: {summary}"
+            self.send_event(
+                {
+                    "type": "response.reasoning_text.delta",
+                    "content_index": 0,
+                    "delta": cot_text,
+                }
+            )
+            done_item = {
+                "type": "reasoning",
+                "id": reasoning_id,
+                "content": [{"type": content_type, "text": cot_text}],
+                "encrypted_content": None,
             }
-        )
+            if not omit_summary:
+                done_item["summary"] = [{"type": "summary_text", "text": summary}]
         self.send_event(
             {
                 "type": "response.output_item.done",
-                "item": {
-                    "type": "reasoning",
-                    "id": reasoning_id,
-                    "summary": [{"type": "summary_text", "text": summary}],
-                },
+                "item": done_item,
             }
         )
+
+    def send_redacted_reasoning(self, _note: str) -> None:
+        return
 
     def stream_assistant_chunks(
         self,
@@ -923,19 +1260,24 @@ class SseWriter:
         )
 
     def send_completed(
-        self, *, input_tokens: int = 128, output_tokens: int = 64
+        self, *, input_tokens: int | None = None, output_tokens: int = 64
     ) -> None:
+        in_tokens = self.input_tokens if input_tokens is None else input_tokens
+        cached_tokens = in_tokens // 2
+        total_out = output_tokens + self.reasoning_tokens
         self.send_event(
             {
                 "type": "response.completed",
                 "response": {
                     "id": self.response_id,
                     "usage": {
-                        "input_tokens": input_tokens,
-                        "input_tokens_details": None,
-                        "output_tokens": output_tokens,
-                        "output_tokens_details": None,
-                        "total_tokens": input_tokens + output_tokens,
+                        "input_tokens": in_tokens,
+                        "input_tokens_details": {"cached_tokens": cached_tokens},
+                        "output_tokens": total_out,
+                        "output_tokens_details": {
+                            "reasoning_tokens": self.reasoning_tokens
+                        },
+                        "total_tokens": in_tokens + total_out,
                     },
                 },
             }
@@ -957,14 +1299,29 @@ class AnthropicSseWriter:
     """Emits Anthropic Messages API SSE (`POST /v1/messages`) frames."""
 
     def __init__(
-        self, handler: BaseHTTPRequestHandler, message_id: str, model: str
+        self,
+        handler: BaseHTTPRequestHandler,
+        message_id: str,
+        model: str,
+        *,
+        encrypted: bool = True,
+        input_tokens: int = 128,
     ) -> None:
         self._handler = handler
         self.response_id = message_id
         self.model = model
+        self.encrypted = encrypted
+        self.input_tokens = input_tokens
+        self.reasoning_tokens = 0
         self.headers_sent = False
         self._block_index = 0
         self._has_tool_use = False
+
+    def _split_input_tokens(self) -> tuple[int, int, int]:
+        cache_read = self.input_tokens // 2
+        cache_create = self.input_tokens // 8
+        uncached = max(1, self.input_tokens - cache_read - cache_create)
+        return uncached, cache_read, cache_create
 
     def start(self) -> None:
         if self.headers_sent:
@@ -975,6 +1332,23 @@ class AnthropicSseWriter:
         self._handler.send_header("Connection", "close")
         self._handler.end_headers()
         self.headers_sent = True
+        if self.encrypted:
+            uncached, cache_read, cache_create = self._split_input_tokens()
+            start_usage = {
+                "input_tokens": uncached,
+                "cache_read_input_tokens": cache_read,
+                "cache_creation_input_tokens": cache_create,
+                "output_tokens": 0,
+            }
+        else:
+            # Mirror open-source Anthropic-compatible gateways that emit 0 in
+            # message_start and deliver final input/cache counts in message_delta.
+            start_usage = {
+                "input_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "output_tokens": 0,
+            }
         self.send_event(
             "message_start",
             {
@@ -987,12 +1361,7 @@ class AnthropicSseWriter:
                     "model": self.model,
                     "stop_reason": None,
                     "stop_sequence": None,
-                    "usage": {
-                        "input_tokens": 128,
-                        "cache_read_input_tokens": 0,
-                        "cache_creation_input_tokens": 0,
-                        "output_tokens": 0,
-                    },
+                    "usage": start_usage,
                 },
             },
         )
@@ -1013,7 +1382,15 @@ class AnthropicSseWriter:
         ) as err:
             raise ClientDisconnectedError(str(err)) from err
 
-    def send_reasoning(self, summary: str) -> None:
+    def send_reasoning(
+        self,
+        summary: str,
+        *,
+        content_type: str = "reasoning_text",
+        omit_summary: bool = False,
+    ) -> None:
+        _ = (content_type, omit_summary)
+        self.reasoning_tokens += max(16, (len(summary) + 3) // 4)
         idx = self._block_index
         self._block_index += 1
         self.send_event(
@@ -1024,22 +1401,46 @@ class AnthropicSseWriter:
                 "content_block": {"type": "thinking", "thinking": ""},
             },
         )
+        if summary:
+            self.send_event(
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": idx,
+                    "delta": {"type": "thinking_delta", "thinking": summary},
+                },
+            )
+        if self.encrypted:
+            self.send_event(
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": idx,
+                    "delta": {
+                        "type": "signature_delta",
+                        "signature": sign_anthropic_thinking(summary),
+                    },
+                },
+            )
         self.send_event(
-            "content_block_delta",
-            {
-                "type": "content_block_delta",
-                "index": idx,
-                "delta": {"type": "thinking_delta", "thinking": summary},
-            },
+            "content_block_stop",
+            {"type": "content_block_stop", "index": idx},
         )
+
+    def send_redacted_reasoning(self, note: str) -> None:
+        if not self.encrypted:
+            return
+        self.reasoning_tokens += max(16, (len(note) + 3) // 4)
+        idx = self._block_index
+        self._block_index += 1
         self.send_event(
-            "content_block_delta",
+            "content_block_start",
             {
-                "type": "content_block_delta",
+                "type": "content_block_start",
                 "index": idx,
-                "delta": {
-                    "type": "signature_delta",
-                    "signature": f"fake-sig-{uuid.uuid4().hex[:8]}",
+                "content_block": {
+                    "type": "redacted_thinking",
+                    "data": encrypt_anthropic_redacted_thinking(note),
                 },
             },
         )
@@ -1132,16 +1533,28 @@ class AnthropicSseWriter:
         self.send_function_call(call_id, name, {"input": input_text})
 
     def send_completed(
-        self, *, input_tokens: int = 128, output_tokens: int = 64
+        self, *, input_tokens: int | None = None, output_tokens: int = 64
     ) -> None:
-        _ = input_tokens
+        if input_tokens is not None:
+            self.input_tokens = input_tokens
         stop_reason = "tool_use" if self._has_tool_use else "end_turn"
+        total_out = output_tokens + self.reasoning_tokens
+        if self.encrypted:
+            delta_usage: dict[str, Any] = {"output_tokens": total_out}
+        else:
+            uncached, cache_read, cache_create = self._split_input_tokens()
+            delta_usage = {
+                "input_tokens": uncached,
+                "cache_read_input_tokens": cache_read,
+                "cache_creation_input_tokens": cache_create,
+                "output_tokens": total_out,
+            }
         self.send_event(
             "message_delta",
             {
                 "type": "message_delta",
                 "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-                "usage": {"output_tokens": output_tokens},
+                "usage": delta_usage,
             },
         )
         self.send_event("message_stop", {"type": "message_stop"})
@@ -1164,6 +1577,7 @@ class ServerConfig:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     model: str = DEFAULT_MODEL
+    reasoning_mode: str = "auto"
     chunk_delay: float = 0.35
     bg_sleep_seconds: int = 14
     verbose: bool = False
@@ -1203,6 +1617,8 @@ class ScenarioEngine:
             "stream-incomplete": "stream-incomplete",
             "incomplete": "stream-incomplete",
             "plan": "plan",
+            "reasoning": "reasoning",
+            "thinking": "reasoning",
             "echo": "echo",
         }
         if first in explicit_aliases:
@@ -1334,6 +1750,8 @@ class ScenarioEngine:
             self._run_stream_incomplete(parsed, sse)
         elif scenario == "plan":
             self._run_plan(parsed, audit, turn_marker, sse)
+        elif scenario == "reasoning":
+            self._run_reasoning(parsed, audit, turn_marker, sse)
         else:
             self._run_echo(parsed, audit, turn_marker, sse)
 
@@ -1396,7 +1814,7 @@ class ScenarioEngine:
             "2) Explicit Trigger Keywords (type at any turn, including after rewind):\n"
             "   `help`, `edit`, `edit2`, `bg-timeout`, `bg-kill`, `subagent`, `subagent-kill`,\n"
             "   `slow [chunks] [delay_s]`, `stream-drop`, `stream-drop-once`, `stream-incomplete`,\n"
-            "   `plan`, `echo <text>`\n\n"
+            "   `plan`, `reasoning`, `echo <text>`\n\n"
             f"Detected tools: {', '.join(parsed.tools.tool_names) or '(none)'}\n"
             f"{audit.format_inline_block()}"
         )
@@ -1924,14 +2342,71 @@ class ScenarioEngine:
         )
         sse.send_completed()
 
+    def _run_reasoning(
+        self,
+        parsed: ParsedRequest,
+        audit: AuditReport,
+        turn_marker: str,
+        sse: Any,
+    ) -> None:
+        sse.start()
+        if not parsed.current_turn_calls:
+            sse.send_reasoning(
+                f"Scenario reasoning ({parsed.reasoning_mode}) turn={parsed.turn_index} step=1"
+            )
+            if parsed.reasoning_mode == "anthropic_encrypted":
+                sse.send_redacted_reasoning(f"redacted turn={parsed.turn_index} step=1")
+            call_id = make_id("call-reasoning")
+            self.auditor.record_emitted_marker(
+                parsed.session_key, parsed.turn_index, call_id
+            )
+            sse.send_function_call(
+                call_id,
+                parsed.tools.shell_tool,
+                self._shell_args(
+                    parsed.tools,
+                    "python -c \"print('reasoning-roundtrip-ok')\"",
+                ),
+            )
+            sse.send_completed()
+            return
+
+        if parsed.reasoning_mode == "openai_unencrypted":
+            # Also exercise open-source Responses items that omit `summary` and use type="text".
+            sse.send_reasoning(
+                f"Scenario reasoning ({parsed.reasoning_mode}) turn={parsed.turn_index} step=2",
+                content_type="text",
+                omit_summary=True,
+            )
+        elif parsed.reasoning_mode == "anthropic_encrypted":
+            # Also exercise empty-text signed thinking blocks (Claude 4 adaptive thinking).
+            sse.send_reasoning("")
+        else:
+            sse.send_reasoning(
+                f"Scenario reasoning ({parsed.reasoning_mode}) turn={parsed.turn_index} step=2"
+            )
+
+        last_call = parsed.current_turn_calls[-1]
+        last_out = parsed.current_turn_outputs.get(last_call.call_id, "").strip()
+        text = (
+            f"[{turn_marker}] Scenario `reasoning` ({parsed.reasoning_mode}) completed.\n"
+            f"- Tool output: `{last_out}`\n"
+            f"{audit.format_inline_block()}"
+        )
+        sse.send_assistant_text(text)
+        sse.send_completed()
+
     def _run_echo(
         self,
         parsed: ParsedRequest,
         audit: AuditReport,
         turn_marker: str,
-        sse: SseWriter,
+        sse: Any,
     ) -> None:
         sse.start()
+        sse.send_reasoning(
+            f"Echo reasoning ({parsed.reasoning_mode}) turn={parsed.turn_index}"
+        )
         text = (
             f"[{turn_marker}] Echo (turn #{parsed.turn_index}): {parsed.latest_prompt}\n"
             f"{audit.format_inline_block()}"
@@ -2008,10 +2483,20 @@ class FakeLlmRequestHandler(BaseHTTPRequestHandler):
         if path not in (
             "/v1/responses",
             "/responses",
+            "/v1/encrypted/responses",
+            "/encrypted/responses",
+            "/v1/unencrypted/responses",
+            "/unencrypted/responses",
             "/v1/responses/compact",
             "/responses/compact",
+            "/v1/encrypted/responses/compact",
+            "/v1/unencrypted/responses/compact",
             "/v1/messages",
             "/messages",
+            "/v1/encrypted/messages",
+            "/encrypted/messages",
+            "/v1/unencrypted/messages",
+            "/unencrypted/messages",
         ):
             self._send_json(
                 HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"}
@@ -2048,13 +2533,46 @@ class FakeLlmRequestHandler(BaseHTTPRequestHandler):
 
         req_num = self.server.auditor.next_req_num()
         headers_lower = {k.lower(): v for k, v in self.headers.items()}
-        is_anthropic = path in ("/v1/messages", "/messages")
+        is_anthropic = path.endswith("/messages")
+        api_style = "anthropic_style" if is_anthropic else "openai_style"
+        reasoning_mode, reasoning_encrypted = resolve_reasoning_mode(
+            path,
+            api_style,
+            body,
+            self.server.fake_config.reasoning_mode,
+        )
+        estimated_input_tokens = estimate_request_input_tokens(raw)
         if is_anthropic:
-            parsed = parse_anthropic_request(req_num, headers_lower, body)
-            sse: Any = AnthropicSseWriter(self, make_id("msg"), parsed.model)
+            parsed = parse_anthropic_request(
+                req_num,
+                headers_lower,
+                body,
+                reasoning_mode=reasoning_mode,
+                reasoning_encrypted=reasoning_encrypted,
+                estimated_input_tokens=estimated_input_tokens,
+            )
+            sse: Any = AnthropicSseWriter(
+                self,
+                make_id("msg"),
+                parsed.model,
+                encrypted=reasoning_encrypted,
+                input_tokens=estimated_input_tokens,
+            )
         else:
-            parsed = parse_request(req_num, headers_lower, body)
-            sse = SseWriter(self, make_id("resp"))
+            parsed = parse_request(
+                req_num,
+                headers_lower,
+                body,
+                reasoning_mode=reasoning_mode,
+                reasoning_encrypted=reasoning_encrypted,
+                estimated_input_tokens=estimated_input_tokens,
+            )
+            sse = SseWriter(
+                self,
+                make_id("resp"),
+                encrypted=reasoning_encrypted,
+                input_tokens=estimated_input_tokens,
+            )
 
         if self.server.fake_config.verbose:
             print(
@@ -2098,12 +2616,16 @@ def render_codex_config(
     model: str,
     *,
     api_style: str = "openai_style",
+    reasoning_mode: str = "auto",
 ) -> str:
     provider_id = "fake_anthropic" if api_style == "anthropic_style" else "fake_local"
     provider_name = (
         "Fake Local Anthropic Server"
         if api_style == "anthropic_style"
         else "Fake Local OpenAI Server"
+    )
+    path_suffix = (
+        f"/{reasoning_mode}" if reasoning_mode in ("encrypted", "unencrypted") else ""
     )
     return (
         f'model = "{model}"\n'
@@ -2112,7 +2634,7 @@ def render_codex_config(
         f"[model_providers.{provider_id}]\n"
         f'name = "{provider_name}"\n'
         f'type = "{api_style}"\n'
-        f'base_url = "http://{host}:{port}/v1"\n'
+        f'base_url = "http://{host}:{port}/v1{path_suffix}"\n'
         'wire_api = "responses"\n'
         "requires_openai_auth = false\n"
         "stream_max_retries = 0\n"
@@ -2124,7 +2646,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Fake dual-protocol LLM server (OpenAI Responses API + Anthropic Messages API)\n"
-            "for end-to-end testing of Codex CLI (long-running commands, subagents, interrupts, rewind)."
+            "for end-to-end testing of Codex CLI (long-running commands, subagents, interrupts, rewind,\n"
+            "and encrypted/unencrypted reasoning across OpenAI & Anthropic protocols)."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -2147,6 +2670,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=("openai", "anthropic"),
         default="openai",
         help="API style written to config.toml when using --write-config (server always serves BOTH).",
+    )
+    parser.add_argument(
+        "--reasoning-mode",
+        choices=("auto", "encrypted", "unencrypted"),
+        default="auto",
+        help=(
+            "Reasoning wire format mode (default: auto).\n"
+            "  auto:        OpenAI checks `include` for reasoning.encrypted_content;\n"
+            "               Anthropic checks model slug for open-source hints.\n"
+            "  encrypted:   OpenAI encrypted_content / Anthropic signed thinking + redacted_thinking.\n"
+            "  unencrypted: OpenAI plaintext reasoning / Anthropic unsigned thinking."
+        ),
     )
     parser.add_argument(
         "--write-config",
@@ -2186,6 +2721,7 @@ def main() -> int:
         host=args.host,
         port=args.port,
         model=args.model,
+        reasoning_mode=args.reasoning_mode,
         chunk_delay=args.chunk_delay,
         bg_sleep_seconds=args.bg_sleep,
         verbose=args.verbose,
@@ -2204,13 +2740,21 @@ def main() -> int:
     bound_port = server.server_address[1]
     selected_style = "anthropic_style" if args.style == "anthropic" else "openai_style"
     config_toml = render_codex_config(
-        config.host, bound_port, config.model, api_style=selected_style
+        config.host,
+        bound_port,
+        config.model,
+        api_style=selected_style,
+        reasoning_mode=config.reasoning_mode,
     )
     alt_style = (
         "openai_style" if selected_style == "anthropic_style" else "anthropic_style"
     )
     alt_config_toml = render_codex_config(
-        config.host, bound_port, config.model, api_style=alt_style
+        config.host,
+        bound_port,
+        config.model,
+        api_style=alt_style,
+        reasoning_mode=config.reasoning_mode,
     )
 
     if args.write_config is not None:

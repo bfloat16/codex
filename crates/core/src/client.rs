@@ -33,6 +33,7 @@ use std::sync::atomic::Ordering;
 use async_channel::Sender;
 use codex_api::ANTHROPIC_MESSAGES_PATH;
 use codex_api::AnthropicMessagesClient as ApiAnthropicMessagesClient;
+use codex_api::AnthropicThinkingReplay;
 use codex_api::ApiError;
 use codex_api::AuthProvider;
 use codex_api::CompactClient as ApiCompactClient;
@@ -838,7 +839,11 @@ impl ModelClient {
         .then_some(StreamOptions {
             reasoning_summary_delivery: codex_api::ReasoningSummaryDelivery::SequentialCutoff,
         });
-        let include = vec!["reasoning.encrypted_content".to_string()];
+        let include = if model_info.open_source {
+            Vec::new()
+        } else {
+            vec!["reasoning.encrypted_content".to_string()]
+        };
         let verbosity = if model_info.support_verbosity {
             self.state.model_verbosity.or(model_info.default_verbosity)
         } else {
@@ -1496,11 +1501,17 @@ impl ModelClientSession {
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             inference_trace_attempt.record_started(&request);
             let stream_result = if is_anthropic {
+                let thinking_replay = if model_info.open_source {
+                    AnthropicThinkingReplay::AllowUnsigned
+                } else {
+                    AnthropicThinkingReplay::SignedOnly
+                };
                 let client = ApiAnthropicMessagesClient::new(
                     transport,
                     client_setup.api_provider,
                     client_setup.api_auth,
                 )
+                .with_thinking_replay(thinking_replay)
                 .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
                 client.stream_request(request, options).await
             } else {

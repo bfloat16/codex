@@ -14,6 +14,7 @@ use crate::common::Reasoning;
 use crate::common::ResponseEvent;
 use crate::common::ResponsesApiRequest;
 use crate::error::ApiError;
+use crate::requests::anthropic::AnthropicThinkingReplay;
 use crate::requests::anthropic::build_anthropic_messages_request;
 use crate::sse::anthropic::AnthropicSseState;
 
@@ -129,7 +130,7 @@ fn translates_tools_namespaces_freeform_and_merges_same_role_messages() {
         },
     ]);
 
-    let built = build_anthropic_messages_request(&request);
+    let built = build_anthropic_messages_request(&request, AnthropicThinkingReplay::SignedOnly);
     assert!(built.freeform_tool_names.contains("apply_patch"));
     assert!(!built.freeform_tool_names.contains("exec_command"));
     assert_eq!(built.body.system.len(), 2);
@@ -445,6 +446,27 @@ fn sse_state_merges_message_delta_usage_and_handles_redacted_and_unsigned_thinki
 
     // 3) Replaying both items back into build_anthropic_messages_request:
     //    unsigned reasoning is omitted; redacted_thinking is replayed as redacted_thinking.
+    let empty_signed_thinking = ResponseItem::Reasoning {
+        id: None,
+        summary: vec![ReasoningItemReasoningSummary::SummaryText {
+            text: String::new(),
+        }],
+        content: Some(vec![ReasoningItemContent::ReasoningText {
+            text: String::new(),
+        }]),
+        encrypted_content: Some("sig_empty_thinking".to_string()),
+        internal_chat_message_metadata_passthrough: None,
+    };
+
+    // Round-trip every reasoning item through JSON (as persisted in rollout JSONL) before replay.
+    let round_trip = |item: ResponseItem| -> ResponseItem {
+        let json = serde_json::to_string(&item).expect("serialize reasoning");
+        serde_json::from_str(&json).expect("deserialize reasoning")
+    };
+    let oss_reasoning_item = round_trip(oss_reasoning_item);
+    let redacted_item = round_trip(redacted_item);
+    let empty_signed_thinking = round_trip(empty_signed_thinking);
+
     let request = ResponsesApiRequest {
         model: "claude-opus-4-6".to_string(),
         instructions: "System.".to_string(),
@@ -459,6 +481,7 @@ fn sse_state_merges_message_delta_usage_and_handles_redacted_and_unsigned_thinki
                 internal_chat_message_metadata_passthrough: None,
             },
             oss_reasoning_item,
+            empty_signed_thinking,
             redacted_item,
             ResponseItem::Message {
                 id: None,
@@ -484,17 +507,49 @@ fn sse_state_merges_message_delta_usage_and_handles_redacted_and_unsigned_thinki
         client_metadata: None,
         access_programs: None,
     };
-    let built = build_anthropic_messages_request(&request);
-    assert_eq!(built.body.messages.len(), 2);
-    assert_eq!(built.body.messages[1].role, "assistant");
-    assert_eq!(built.body.messages[1].content.len(), 2);
+
+    // SignedOnly (closed-source Claude): omits unsigned thinking, replays empty-text signed
+    // thinking as `thinking` (not `redacted_thinking`), and replays `redacted_thinking` verbatim.
+    let signed_only =
+        build_anthropic_messages_request(&request, AnthropicThinkingReplay::SignedOnly);
+    assert_eq!(signed_only.body.messages.len(), 2);
+    assert_eq!(signed_only.body.messages[1].role, "assistant");
+    assert_eq!(signed_only.body.messages[1].content.len(), 3);
+    assert_eq!(signed_only.body.messages[1].content[0]["type"], "thinking");
+    assert_eq!(signed_only.body.messages[1].content[0]["thinking"], "");
     assert_eq!(
-        built.body.messages[1].content[0]["type"],
+        signed_only.body.messages[1].content[0]["signature"],
+        "sig_empty_thinking"
+    );
+    assert_eq!(
+        signed_only.body.messages[1].content[1]["type"],
         "redacted_thinking"
     );
     assert_eq!(
-        built.body.messages[1].content[0]["data"],
+        signed_only.body.messages[1].content[1]["data"],
         "EmwKAhgB_encrypted_blob"
     );
-    assert_eq!(built.body.messages[1].content[1]["type"], "text");
+    assert_eq!(signed_only.body.messages[1].content[2]["type"], "text");
+
+    // AllowUnsigned (open-source Anthropic-compatible models): replays unsigned plaintext
+    // thinking without requiring a signature.
+    let allow_unsigned =
+        build_anthropic_messages_request(&request, AnthropicThinkingReplay::AllowUnsigned);
+    assert_eq!(allow_unsigned.body.messages[1].content.len(), 4);
+    assert_eq!(
+        allow_unsigned.body.messages[1].content[0],
+        json!({
+            "type": "thinking",
+            "thinking": "open-source thinking",
+        })
+    );
+    assert_eq!(
+        allow_unsigned.body.messages[1].content[1]["type"],
+        "thinking"
+    );
+    assert_eq!(
+        allow_unsigned.body.messages[1].content[2]["type"],
+        "redacted_thinking"
+    );
+    assert_eq!(allow_unsigned.body.messages[1].content[3]["type"], "text");
 }
