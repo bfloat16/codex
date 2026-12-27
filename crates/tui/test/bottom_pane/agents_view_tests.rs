@@ -172,3 +172,37 @@ fn agents_view_running_library_and_detail_snapshots_and_navigation() {
     view.handle_key_event(key(KeyCode::Char('q')));
     assert!(view.is_complete());
 }
+
+#[test]
+fn agents_view_descriptions_only_elide_when_screen_overflows() {
+    let (tx, _rx) = unbounded_channel();
+    let long_task_desc =
+        "Review all bottom-pane views so subagent descriptions never truncate prematurely";
+    let long_role_desc =
+        "Comprehensive codebase research and architecture analysis agent with full read-only tools";
+
+    let mut tasks = sample_tasks();
+    tasks[0].description = long_task_desc.to_string();
+    let mut roles = sample_roles();
+    roles[0].description = long_role_desc.to_string();
+
+    let mut view = AgentsView::new(tasks, roles, AppEventSender::new(tx));
+
+    // Wide terminal on Running tab: full description and stats fit with no ellipsis.
+    let running_wide = render_view(&view, /*width*/ 160);
+    assert!(running_wide.contains(long_task_desc), "{running_wide}");
+    assert!(!running_wide.contains('…'), "{running_wide}");
+    assert!(!running_wide.contains("..."), "{running_wide}");
+
+    // Narrow terminal on Running tab: elides description with '…' while keeping stats intact.
+    let running_narrow = render_view(&view, /*width*/ 76);
+    assert!(running_narrow.contains('…'), "{running_narrow}");
+    assert!(running_narrow.contains("4 tools"), "{running_narrow}");
+
+    // Wide terminal on Library tab: full role description fits with no ellipsis.
+    view.handle_key_event(key(KeyCode::Tab));
+    let library_wide = render_view(&view, /*width*/ 160);
+    assert!(library_wide.contains(long_role_desc), "{library_wide}");
+    assert!(!library_wide.contains('…'), "{library_wide}");
+    assert!(!library_wide.contains("..."), "{library_wide}");
+}

@@ -2,6 +2,12 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::width::display_width;
 
+/// Collapses any runs of ASCII/Unicode whitespace (including newlines and tabs)
+/// into single spaces and trims leading/trailing whitespace for single-line UI display.
+pub(crate) fn collapse_inline(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(crate) fn capitalize_first(input: &str) -> String {
     let mut chars = input.chars();
     match chars.next() {

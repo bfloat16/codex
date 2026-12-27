@@ -22,6 +22,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app_event_sender::AppEventSender;
 use crate::line_truncation::line_width;
+use crate::line_truncation::truncate_line_to_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::motion::MotionMode;
 use crate::motion::ReducedMotionIndicator;
@@ -200,13 +201,24 @@ impl StatusIndicatorWidget {
 
         if out.len() > self.details_max_lines {
             out.truncate(self.details_max_lines);
-            let content_width = usize::from(width).saturating_sub(prefix_width).max(1);
-            let max_base_len = content_width.saturating_sub(1);
-            if let Some(last) = out.last_mut()
-                && let Some(span) = last.spans.last_mut()
-            {
-                let trimmed: String = span.content.as_ref().chars().take(max_base_len).collect();
-                *span = format!("{trimmed}…").dim();
+            if let Some(last) = out.last_mut() {
+                let target_width = usize::from(width);
+                let line = std::mem::take(last);
+                let mut truncated = if line_width(&line) >= target_width {
+                    truncate_line_to_width(line, target_width.saturating_sub(1))
+                } else {
+                    line
+                };
+                if truncated.spans.len() > 1
+                    && let Some(span) = truncated.spans.last_mut()
+                {
+                    let mut text = span.content.as_ref().to_string();
+                    text.push('…');
+                    *span = Span::styled(text, span.style);
+                } else {
+                    truncated.push_span("…".dim());
+                }
+                *last = truncated;
             }
         }
 
@@ -398,8 +410,8 @@ fn fmt_bytes(bytes: u64) -> String {
         return format!("{bytes} B");
     };
     let whole = bytes / divisor;
-    let hundredths = bytes % divisor * 100 / divisor;
-    format!("{whole}.{hundredths:03} {unit}")
+    let thousandths = bytes % divisor * 1000 / divisor;
+    format!("{whole}.{thousandths:03} {unit}")
 }
 
 #[cfg(test)]

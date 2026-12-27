@@ -14,7 +14,6 @@ use super::selection_popup_common::render_rows_single_line;
 use crate::key_hint;
 use crate::render::Insets;
 use crate::render::RectExt;
-use crate::text_formatting::truncate_text;
 use codex_utils_fuzzy_match::fuzzy_match;
 
 #[derive(Clone, Debug)]
@@ -57,8 +56,6 @@ impl MentionItem {
         }
     }
 }
-
-const MENTION_NAME_TRUNCATE_LEN: usize = 28;
 
 pub(crate) struct SkillPopup {
     query: String,
@@ -128,7 +125,7 @@ impl SkillPopup {
             .into_iter()
             .map(|(idx, indices, _score)| {
                 let mention = &self.mentions[idx];
-                let name = truncate_text(&mention.display_name, MENTION_NAME_TRUNCATE_LEN);
+                let name = mention.display_name.clone();
                 let description = match (
                     mention.category_tag.as_deref(),
                     mention.description.as_deref(),

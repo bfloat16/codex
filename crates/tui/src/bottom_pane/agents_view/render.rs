@@ -4,10 +4,10 @@ use super::AgentsView;
 use super::AgentsViewScreen;
 use super::AgentsViewTab;
 use crate::bottom_pane::selection_popup_common::render_menu_surface;
-use crate::history_cell::format_compact_duration_ms;
-use crate::history_cell::format_compact_tokens;
+use crate::bottom_pane::subagent_render::build_subagent_detail_sections;
+use crate::bottom_pane::subagent_render::render_subagent_row;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::text_formatting::truncate_text;
+use crate::text_formatting::collapse_inline;
 use codex_app_server_protocol::SubagentTaskStatus;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -18,12 +18,12 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
-const MAX_VIEW_HEIGHT: u16 = 20;
-// Menu surface consumes 2 vertical rows of padding, leaving at most 18 content rows.
+const MAX_VIEW_HEIGHT: u16 = 22;
+// Menu surface consumes 2 vertical rows of padding, leaving at most 20 content rows.
 const MAX_CONTENT_ROWS: usize = (MAX_VIEW_HEIGHT as usize).saturating_sub(2);
 
 pub(super) fn desired_height(view: &AgentsView, width: u16) -> u16 {
-    let lines = build_lines(view, width.saturating_sub(4) as usize);
+    let lines = build_lines(view, width.saturating_sub(4) as usize, MAX_CONTENT_ROWS);
     // +2 for menu surface vertical padding
     (lines.len() as u16).saturating_add(2).min(MAX_VIEW_HEIGHT)
 }
@@ -36,11 +36,15 @@ pub(super) fn render(view: &AgentsView, area: Rect, buf: &mut Buffer) {
     if content_area.height == 0 || content_area.width == 0 {
         return;
     }
-    let lines = build_lines(view, content_area.width as usize);
+    let lines = build_lines(
+        view,
+        content_area.width as usize,
+        content_area.height as usize,
+    );
     Paragraph::new(lines).render(content_area, buf);
 }
 
-fn build_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
+fn build_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec<Line<'static>> {
     match &view.screen {
         AgentsViewScreen::List => build_list_lines(view, max_width),
         AgentsViewScreen::TaskDetail {
@@ -57,6 +61,7 @@ fn build_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
             error.as_deref(),
             *scroll,
             max_width,
+            max_rows,
         ),
         AgentsViewScreen::RoleDetail { agent_type } => {
             build_role_detail_lines(view, agent_type, max_width)
@@ -85,13 +90,16 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
     };
 
     let mut lines = vec![
-        Line::from(vec![
-            "Agents".bold(),
-            "  ".into(),
-            running_span,
-            "  ".into(),
-            library_span,
-        ]),
+        truncate_line_with_ellipsis_if_overflow(
+            Line::from(vec![
+                "Agents".bold(),
+                "  ".into(),
+                running_span,
+                "  ".into(),
+                library_span,
+            ]),
+            max_width,
+        ),
         Line::from(""),
     ];
 
@@ -124,54 +132,12 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
                         lines.push(Line::from("  Recently completed".dim().bold()));
                     }
                     let is_selected = idx == selected;
-                    let prefix = if is_selected { "› " } else { "  " };
-                    let (icon, icon_style) = match task.status {
-                        SubagentTaskStatus::Running => ("▶", "running"),
-                        SubagentTaskStatus::Completed => ("✓", "completed"),
-                        SubagentTaskStatus::Failed => ("✗", "failed"),
-                        SubagentTaskStatus::Killed => ("■", "killed"),
+                    let prefix = if is_selected {
+                        "› ".cyan().bold()
+                    } else {
+                        "  ".into()
                     };
-                    let icon_span = match icon_style {
-                        "running" => icon.cyan(),
-                        "completed" => icon.green(),
-                        "failed" => icon.red(),
-                        _ => icon.dim(),
-                    };
-                    let (label, type_suffix) = match task.name.as_deref() {
-                        Some(name) if !name.trim().is_empty() && name != task.agent_type => {
-                            (name.to_string(), format!(" ({}) ", task.agent_type))
-                        }
-                        _ => (task.agent_type.clone(), " ".to_string()),
-                    };
-                    let mode_tag = if task.is_backgrounded { "bg" } else { "fg" };
-                    let stats = format!(
-                        "{} · {} tools · {} tok",
-                        mode_tag,
-                        task.tool_use_count,
-                        format_compact_tokens(task.total_tokens)
-                    );
-                    let spans = vec![
-                        if is_selected {
-                            prefix.cyan().bold()
-                        } else {
-                            prefix.into()
-                        },
-                        icon_span,
-                        " ".into(),
-                        if is_selected {
-                            label.bold()
-                        } else {
-                            label.into()
-                        },
-                        type_suffix.dim(),
-                        truncate_text(&task.description, 36).into(),
-                        " · ".dim(),
-                        stats.dim(),
-                    ];
-                    lines.push(truncate_line_with_ellipsis_if_overflow(
-                        Line::from(spans),
-                        max_width,
-                    ));
+                    lines.push(render_subagent_row(task, prefix, is_selected, max_width));
                 }
             }
             lines.push(Line::from(""));
@@ -236,8 +202,11 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
                     if let Some(model) = role.model.as_deref() {
                         spans.push(format!(" · {model}").dim());
                     }
-                    spans.push(" · ".dim());
-                    spans.push(truncate_text(&role.description, 44).dim());
+                    let description = collapse_inline(&role.description);
+                    if !description.is_empty() {
+                        spans.push(" · ".dim());
+                        spans.push(description.dim());
+                    }
                     lines.push(truncate_line_with_ellipsis_if_overflow(
                         Line::from(spans),
                         max_width,
@@ -262,6 +231,7 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
     lines
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_task_detail_lines(
     view: &AgentsView,
     agent_id: &str,
@@ -270,124 +240,23 @@ fn build_task_detail_lines(
     error: Option<&str>,
     scroll: usize,
     max_width: usize,
+    max_rows: usize,
 ) -> Vec<Line<'static>> {
     let Some(task) = view.tasks.iter().find(|t| t.agent_id == agent_id) else {
+        view.last_detail_max_scroll.set(0);
         return vec![
             Line::from("Subagent not found.".red()),
             Line::from("Press Esc to go back.".dim()),
         ];
     };
 
-    let title = task.name.as_deref().unwrap_or(task.agent_type.as_str());
-    let status_span = match task.status {
-        SubagentTaskStatus::Running => "running".cyan().bold(),
-        SubagentTaskStatus::Completed => "completed".green().bold(),
-        SubagentTaskStatus::Failed => "failed".red().bold(),
-        SubagentTaskStatus::Killed => "stopped".dim().bold(),
-    };
-    let mut lines = vec![
-        truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![
-                "Agent: ".dim(),
-                title.to_string().bold(),
-                format!(" ({}) · ", task.agent_type).dim(),
-                status_span,
-            ]),
-            max_width,
-        ),
-        truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Task: ".dim(), task.description.clone().into()]),
-            max_width,
-        ),
-    ];
-
-    let mut meta = vec![
-        format!("id {}", truncate_text(&task.agent_id, 12)),
-        format!("{} tool uses", task.tool_use_count),
-        format!("{} tokens", format_compact_tokens(task.total_tokens)),
-    ];
-    if let Some(ended_at) = task.ended_at_ms {
-        meta.push(format_compact_duration_ms(
-            ended_at.saturating_sub(task.started_at_ms),
-        ));
-    }
-    if let Some(model) = task.model.as_deref() {
-        meta.push(model.to_string());
-    }
-    lines.push(truncate_line_with_ellipsis_if_overflow(
-        Line::from(meta.join(" · ").dim()),
-        max_width,
-    ));
-
-    if let Some(wt) = task.worktree_path.as_deref() {
-        lines.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Worktree: ".dim(), wt.to_string().cyan()]),
-            max_width,
-        ));
-    }
-
-    lines.push(Line::from(""));
-
-    let mut body: Vec<Line<'static>> = Vec::new();
-    if let Some(err) = error {
-        body.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Error: ".red(), err.to_string().red()]),
-            max_width,
-        ));
-    } else if loading {
-        body.push(Line::from("Loading transcript…".dim()));
-    } else {
-        if !task.recent_activities.is_empty() && task.status == SubagentTaskStatus::Running {
-            body.push(Line::from("Recent activity".dim().bold()));
-            for act in &task.recent_activities {
-                body.push(truncate_line_with_ellipsis_if_overflow(
-                    Line::from(vec!["  • ".dim(), act.clone().into()]),
-                    max_width,
-                ));
-            }
-            body.push(Line::from(""));
-        }
-        if !transcript.is_empty() {
-            body.push(Line::from("Transcript".dim().bold()));
-            for entry in transcript {
-                let role_label = if entry.role == "assistant" {
-                    "assistant: ".cyan()
-                } else {
-                    "user: ".dim()
-                };
-                for (i, line_str) in entry.text.lines().take(4).enumerate() {
-                    let prefix = if i == 0 {
-                        role_label.clone()
-                    } else {
-                        "  ".into()
-                    };
-                    body.push(truncate_line_with_ellipsis_if_overflow(
-                        Line::from(vec![prefix, line_str.to_string().into()]),
-                        max_width,
-                    ));
-                }
-            }
-        } else if let Some(result) = task.result_preview.as_deref() {
-            body.push(Line::from("Result".dim().bold()));
-            for line_str in result.lines().take(8) {
-                body.push(truncate_line_with_ellipsis_if_overflow(
-                    Line::from(line_str.to_string()),
-                    max_width,
-                ));
-            }
-        } else if let Some(err) = task.error.as_deref() {
-            body.push(truncate_line_with_ellipsis_if_overflow(
-                Line::from(vec!["Error: ".red(), err.to_string().red()]),
-                max_width,
-            ));
-        } else {
-            body.push(Line::from("No transcript entries yet.".dim()));
-        }
-    }
+    let (mut lines, body) =
+        build_subagent_detail_sections(task, loading, transcript, error, max_width);
 
     // Reserve 2 rows for the blank separator + keyboard hint footer so the footer is never clipped.
     let footer_rows = 2usize;
-    let body_budget = MAX_CONTENT_ROWS
+    let body_budget = max_rows
+        .min(MAX_CONTENT_ROWS)
         .saturating_sub(lines.len().saturating_add(footer_rows))
         .max(1);
     let max_scroll = body.len().saturating_sub(body_budget);
@@ -396,17 +265,18 @@ fn build_task_detail_lines(
     lines.extend(body.into_iter().skip(offset).take(body_budget));
 
     lines.push(Line::from(""));
-    let mut hints = vec![
+    let mut hints = vec!["↑/↓".bold(), " scroll · ".dim()];
+    if task.status == SubagentTaskStatus::Running {
+        hints.extend(["x".bold(), " stop · ".dim()]);
+    }
+    hints.extend([
+        "r".bold(),
+        " refresh · ".dim(),
         "←/Esc".bold(),
         " back · ".dim(),
-        "↑/↓".bold(),
-        " scroll".dim(),
-    ];
-    if task.status == SubagentTaskStatus::Running {
-        hints.push(" · ".dim());
-        hints.push("x".bold());
-        hints.push(" stop".dim());
-    }
+        "q".bold(),
+        " close".dim(),
+    ]);
     lines.push(truncate_line_with_ellipsis_if_overflow(
         Line::from(hints),
         max_width,
@@ -451,7 +321,10 @@ fn build_role_detail_lines(
         ]),
         Line::from(""),
         truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Description: ".dim(), role.description.clone().into()]),
+            Line::from(vec![
+                "Description: ".dim(),
+                collapse_inline(&role.description).into(),
+            ]),
             max_width,
         ),
         truncate_line_with_ellipsis_if_overflow(

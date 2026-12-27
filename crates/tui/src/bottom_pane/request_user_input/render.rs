@@ -5,7 +5,6 @@ use ratatui::text::Line;
 use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
-use std::borrow::Cow;
 use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -18,6 +17,7 @@ use crate::bottom_pane::selection_popup_common::render_menu_surface;
 use crate::bottom_pane::selection_popup_common::render_rows;
 use crate::bottom_pane::selection_popup_common::wrap_styled_line;
 use crate::line_truncation::line_width;
+use crate::render::line_utils::line_to_static;
 use crate::render::renderable::Renderable;
 use crate::width::display_width;
 
@@ -43,21 +43,6 @@ struct UnansweredConfirmationLayout {
     hint_lines: Vec<Line<'static>>,
     rows: Vec<crate::bottom_pane::selection_popup_common::GenericDisplayRow>,
     state: ScrollState,
-}
-
-fn line_to_owned(line: Line<'_>) -> Line<'static> {
-    Line {
-        style: line.style,
-        alignment: line.alignment,
-        spans: line
-            .spans
-            .into_iter()
-            .map(|span| Span {
-                style: span.style,
-                content: Cow::Owned(span.content.into_owned()),
-            })
-            .collect(),
-    }
 }
 
 impl Renderable for RequestUserInputOverlay {
@@ -137,10 +122,13 @@ impl RequestUserInputOverlay {
         let mut header_lines = wrap_styled_line(&data.title_line, content_width);
         let mut subtitle_lines = wrap_styled_line(&data.subtitle_line, content_width);
         header_lines.append(&mut subtitle_lines);
-        let header_lines = header_lines.into_iter().map(line_to_owned).collect();
+        let header_lines = header_lines
+            .into_iter()
+            .map(|line| line_to_static(&line))
+            .collect();
         let hint_lines = wrap_styled_line(&data.hint_line, content_width)
             .into_iter()
-            .map(line_to_owned)
+            .map(|line| line_to_static(&line))
             .collect();
         UnansweredConfirmationLayout {
             header_lines,

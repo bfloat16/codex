@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
@@ -7,6 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::selection_popup_common::GenericDisplayRow;
 use crate::line_truncation::line_width;
+use crate::render::line_utils::line_to_static;
 use crate::width::display_width;
 use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_line;
@@ -32,21 +31,6 @@ impl SelectionDescriptionLayout {
         };
         let desc_col = desc_col.min(width as usize) as u16;
         width.saturating_sub(desc_col) < min_description_width
-    }
-}
-
-pub(super) fn line_to_owned(line: Line<'_>) -> Line<'static> {
-    Line {
-        style: line.style,
-        alignment: line.alignment,
-        spans: line
-            .spans
-            .into_iter()
-            .map(|span| Span {
-                style: span.style,
-                content: Cow::Owned(span.content.into_owned()),
-            })
-            .collect(),
     }
 }
 
@@ -81,15 +65,19 @@ fn stacked_description(row: &GenericDisplayRow) -> Option<String> {
 
 fn build_name_spans(row: &GenericDisplayRow, name_limit: usize) -> Vec<Span<'static>> {
     let mut name_spans = Vec::with_capacity(row.name.len());
+    let overflows = display_width(&row.name) > name_limit;
+    let content_limit = if overflows {
+        name_limit.saturating_sub(1)
+    } else {
+        name_limit
+    };
     let mut used_width = 0usize;
-    let mut truncated = false;
 
     let mut match_indices = row.match_indices.iter().flatten().peekable();
     let mut char_idx = 0usize;
     for grapheme in row.name.graphemes(/*is_extended*/ true) {
         let next_width = used_width.saturating_add(display_width(grapheme));
-        if next_width > name_limit {
-            truncated = true;
+        if next_width > content_limit {
             break;
         }
         used_width = next_width;
@@ -108,7 +96,7 @@ fn build_name_spans(row: &GenericDisplayRow, name_limit: usize) -> Vec<Span<'sta
         });
     }
 
-    if truncated {
+    if overflows && name_limit > 0 {
         name_spans.push("…".into());
     }
     if row.disabled_reason.is_some() {
@@ -179,7 +167,7 @@ pub(super) fn wrap_stacked_row(row: &GenericDisplayRow, width: u16) -> Vec<Line<
         .subsequent_indent(Line::from(indent.clone()));
     let mut lines = word_wrap_line(&label, label_options)
         .into_iter()
-        .map(line_to_owned)
+        .map(|line| line_to_static(&line))
         .collect::<Vec<_>>();
 
     if let Some(description) = stacked_description(row) {
@@ -190,7 +178,7 @@ pub(super) fn wrap_stacked_row(row: &GenericDisplayRow, width: u16) -> Vec<Line<
         lines.extend(
             word_wrap_line(&description, description_options)
                 .into_iter()
-                .map(line_to_owned),
+                .map(|line| line_to_static(&line)),
         );
     }
     lines

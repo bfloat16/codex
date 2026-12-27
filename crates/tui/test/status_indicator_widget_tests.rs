@@ -339,3 +339,31 @@ fn details_args_can_disable_capitalization_and_limit_lines() {
         "expected one-line details to be ellipsized, got {last:?}"
     );
 }
+
+#[test]
+fn fmt_bytes_formats_fractional_kib_and_mib_accurately() {
+    assert_eq!(fmt_bytes(/*bytes*/ 512), "512 B");
+    assert_eq!(fmt_bytes(/*bytes*/ 1_536), "1.500 KiB");
+    assert_eq!(fmt_bytes(/*bytes*/ 1_572_864), "1.500 MiB");
+}
+
+#[test]
+fn wrapped_details_cjk_truncation_stays_within_width() {
+    let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
+    let tx = AppEventSender::new(tx_raw);
+    let mut w = StatusIndicatorWidget::new(
+        tx,
+        crate::tui::FrameRequester::test_dummy(),
+        /*animations_enabled*/ false,
+    );
+    w.update_details(
+        Some("正在执行非常长的中文任务描述用于验证窄屏截断宽度不会溢出终端列数".to_string()),
+        StatusDetailsCapitalization::Preserve,
+        /*max_lines*/ 1,
+    );
+
+    let lines = w.wrapped_details_lines(/*width*/ 20);
+    assert_eq!(lines.len(), 1);
+    assert!(crate::line_truncation::line_width(&lines[0]) <= 20);
+    assert!(lines[0].to_string().ends_with('…'));
+}

@@ -72,10 +72,6 @@ use crate::render::RectExt;
 use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
 use crate::style::user_message_style;
-use crate::text_formatting::truncate_text;
-
-/// Maximum display length for item names before truncation.
-const ITEM_NAME_TRUNCATE_LEN: usize = 21;
 
 /// Placeholder text shown in the search input when empty.
 const SEARCH_PLACEHOLDER: &str = "Type to search";
@@ -310,8 +306,7 @@ impl MultiSelectPicker {
             let is_selected = self.state.selected_idx == Some(visible_idx);
             let prefix = if is_selected { '›' } else { ' ' };
             let marker = if item.enabled { 'x' } else { ' ' };
-            let item_name = truncate_text(&item.name, ITEM_NAME_TRUNCATE_LEN);
-            let name = format!("{prefix} [{marker}] {item_name}");
+            let name = format!("{prefix} [{marker}] {}", item.name);
             rows.push(GenericDisplayRow {
                 name,
                 description: item.description.clone(),

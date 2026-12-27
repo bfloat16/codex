@@ -17,6 +17,7 @@ use crate::keymap::RuntimeChordKeymap;
 use crate::keymap::RuntimeKeymap;
 use crate::legacy_core::config::Config;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
+use crate::line_truncation::truncate_str_to_width;
 use crate::markdown_render::render_streaming_markdown_lines_with_width_and_cwd as render_assistant;
 use crate::pager_overlay::Overlay;
 use crate::status::format_directory_display;
@@ -24,7 +25,6 @@ use crate::style::footer_hint_key_style;
 use crate::style::footer_hint_label_style;
 use crate::terminal_palette::best_color;
 use crate::terminal_palette::default_bg;
-use crate::text_formatting::truncate_text;
 use crate::thread_transcript::RawReasoningVisibility;
 use crate::thread_transcript::TranscriptCells;
 use crate::thread_transcript::load_session_transcript;
@@ -2181,7 +2181,7 @@ fn search_line(state: &PickerState, width: u16) -> Line<'_> {
         .saturating_sub(toolbar_width as u16)
         .saturating_sub(spacer_width as u16) as usize;
     let search = if search_width > available_search_width {
-        let truncated = truncate_text(search.content.as_ref(), available_search_width);
+        let truncated = truncate_str_to_width(search.content.as_ref(), available_search_width);
         if state.query.is_empty() {
             truncated.dim()
         } else {
@@ -2628,7 +2628,7 @@ fn render_transcript_loading_overlay(frame: &mut crate::custom_terminal::Frame, 
         }
     }
 
-    let message = truncate_text(message, overlay.width as usize);
+    let message = truncate_str_to_width(message, overlay.width as usize);
     let message_width = UnicodeWidthStr::width(message.as_str()) as u16;
     let line = Rect::new(
         overlay.x + overlay.width.saturating_sub(message_width) / 2,
@@ -2839,7 +2839,7 @@ fn render_comfortable_session_lines(
     width: u16,
 ) -> Vec<Line<'static>> {
     let marker = selection_marker(is_selected, is_expanded);
-    let title = truncate_text(row.display_preview(), width.saturating_sub(2) as usize);
+    let title = truncate_str_to_width(row.display_preview(), width.saturating_sub(2) as usize);
     let title = if is_selected {
         selected_session_title_span(title)
     } else {
@@ -3026,7 +3026,7 @@ fn dense_row_background_style(selected: bool) -> Style {
 }
 
 fn dense_column_text(text: &str, width: usize) -> String {
-    let text = truncate_text(text, width.saturating_sub(1));
+    let text = truncate_str_to_width(text, width.saturating_sub(1));
     let padding = width.saturating_sub(UnicodeWidthStr::width(text.as_str()));
     format!("{text}{}", " ".repeat(padding))
 }
@@ -3198,7 +3198,7 @@ fn push_footer_part(
 ) -> usize {
     let text = part.text().to_string();
     let Some(prefix) = part.prefix() else {
-        let text = truncate_text(&text, available_width);
+        let text = truncate_str_to_width(&text, available_width);
         let width = UnicodeWidthStr::width(text.as_str());
         spans.push(text.dim());
         return width;
@@ -3206,7 +3206,7 @@ fn push_footer_part(
 
     let prefix_width = UnicodeWidthStr::width(prefix);
     if available_width <= prefix_width {
-        let prefix = truncate_text(prefix, available_width);
+        let prefix = truncate_str_to_width(prefix, available_width);
         let width = UnicodeWidthStr::width(prefix.as_str());
         spans.push(prefix.dim());
         return width;
@@ -3222,7 +3222,7 @@ fn push_footer_part(
         .unwrap_or(available_width)
         .saturating_sub(used_width)
         .min(available_width.saturating_sub(used_width));
-    let text = truncate_text(&text, text_width);
+    let text = truncate_str_to_width(&text, text_width);
     let rendered_text_width = UnicodeWidthStr::width(text.as_str());
     match part {
         FooterPart::Branch(None) | FooterPart::Cwd(None) => spans.push(text.dim().italic()),
@@ -3418,7 +3418,7 @@ fn expanded_detail_line(label: &'static str, value: &str, width: u16) -> Line<'s
         "  │ ".dim(),
         format!("{label:<LABEL_WIDTH$}").dim(),
         "  ".dim(),
-        truncate_text(value, value_width).into(),
+        truncate_str_to_width(value, value_width).into(),
     ]
     .into()
 }

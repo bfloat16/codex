@@ -269,11 +269,8 @@ impl HistoryCell for ImageGenerationCell {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
         {
-            let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
-            spans.extend([
-                ": ".into(),
-                truncate_text(&collapsed, /*max_graphemes*/ 80).into(),
-            ]);
+            let collapsed = crate::text_formatting::collapse_inline(prompt);
+            spans.extend([": ".into(), collapsed.into()]);
         }
         vec![spans.into()]
     }

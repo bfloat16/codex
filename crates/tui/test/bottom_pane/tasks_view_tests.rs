@@ -197,3 +197,66 @@ fn live_shell_output_trim_handles_multibyte_utf8_without_panicking() {
     assert!(text.contains("Shell details"));
     assert!(text.contains("scroll"));
 }
+
+#[test]
+fn long_descriptions_avoid_ellipsis_when_screen_fits_and_truncate_on_overflow() {
+    let (tx, _rx) = unbounded_channel();
+    let long_cmd = "cargo test -p codex-tui --test all_background_tasks_rendering_and_layout";
+    let long_desc = "Audit every background task renderer in bottom_pane for premature truncation";
+    let long_progress = "Indexing workspace crate dependency graph across 42 crates (step 3/4)";
+    let long_args = r#"{"query":"full text without arbitrary 100 char limit when terminal is wide enough","limit":50,"include_archived":true}"#;
+
+    let mut shell = sample_shell("101");
+    shell.command = long_cmd.to_string();
+    let mut agent = sample_agent("ag-1", SubagentTaskStatus::Running);
+    agent.description = long_desc.to_string();
+    let mut mcp = sample_mcp(
+        "019a0000-0000-7000-8000-000000000099",
+        McpTaskStatus::Running,
+    );
+    mcp.progress_message = Some(long_progress.to_string());
+    mcp.arguments_preview = Some(long_args.to_string());
+
+    let mut view = TasksView::new(
+        vec![shell],
+        vec![agent],
+        vec![mcp],
+        TasksViewTab::All,
+        AppEventSender::new(tx),
+    );
+
+    // Wide terminal: full command, agent description, and MCP progress fit without ellipsis.
+    let wide = render_view_text(&view, /*width*/ 160, /*height*/ 20);
+    assert!(wide.contains(long_cmd), "wide render:\n{wide}");
+    assert!(wide.contains(long_desc), "wide render:\n{wide}");
+    assert!(wide.contains(long_progress), "wide render:\n{wide}");
+    assert!(!wide.contains('…'), "wide render should not elide:\n{wide}");
+    assert!(
+        !wide.contains("..."),
+        "wide render should not use ASCII ellipsis:\n{wide}"
+    );
+
+    // Narrow terminal: long descriptions elide with '…' while keeping trailing stats visible.
+    let narrow = render_view_text(&view, /*width*/ 76, /*height*/ 20);
+    assert!(narrow.contains('…'), "narrow render:\n{narrow}");
+    assert!(narrow.contains("pid 101"), "narrow render:\n{narrow}");
+    assert!(narrow.contains("4 tools"), "narrow render:\n{narrow}");
+
+    // Inspect MCP detail on wide terminal: full task_id and full Args fit without ellipsis.
+    view.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    view.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let detail_wide = render_view_text(&view, /*width*/ 160, /*height*/ 20);
+    assert!(
+        detail_wide.contains("019a0000-0000-7000-8000-000000000099"),
+        "detail wide:\n{detail_wide}"
+    );
+    assert!(
+        detail_wide.contains(long_args),
+        "detail wide:\n{detail_wide}"
+    );
+    assert!(
+        !detail_wide.contains("..."),
+        "detail wide should not use ASCII ellipsis:\n{detail_wide}"
+    );
+}

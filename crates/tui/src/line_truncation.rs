@@ -5,7 +5,12 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::width::display_width;
 
 pub(crate) fn line_width(line: &Line<'_>) -> usize {
-    line.iter()
+    spans_width(&line.spans)
+}
+
+fn spans_width(spans: &[Span<'_>]) -> usize {
+    spans
+        .iter()
         .map(|span| display_width(span.content.as_ref()))
         .sum()
 }
@@ -98,6 +103,98 @@ pub(crate) fn truncate_line_with_ellipsis_if_overflow(
         alignment,
         spans,
     }
+}
+
+/// Builds a single styled line from `prefix`, a flexible `middle` span (such as a task
+/// description, shell command, or task ID), and `suffix`, truncating `middle` with `"…"`
+/// only when the combined display width exceeds `max_width`.
+///
+/// When the full line fits within `max_width`, no ellipsis is inserted. When it overflows,
+/// `middle` shrinks to use all remaining columns between `prefix` and `suffix` so trailing
+/// metadata stays visible; if `prefix` and `suffix` alone leave no room for at least one
+/// grapheme of `middle` plus `"…"`, the full line falls back to right-edge truncation.
+pub(crate) fn fit_line_with_flexible_middle(
+    mut prefix: Vec<Span<'static>>,
+    middle: Span<'static>,
+    suffix: Vec<Span<'static>>,
+    max_width: usize,
+) -> Line<'static> {
+    if max_width == 0 {
+        return Line::from(Vec::<Span<'static>>::new());
+    }
+
+    let prefix_width = spans_width(&prefix);
+    let middle_width = display_width(middle.content.as_ref());
+    let suffix_width = spans_width(&suffix);
+
+    if prefix_width
+        .saturating_add(middle_width)
+        .saturating_add(suffix_width)
+        <= max_width
+    {
+        prefix.push(middle);
+        prefix.extend(suffix);
+        return Line::from(prefix);
+    }
+
+    let available_middle = max_width.saturating_sub(prefix_width.saturating_add(suffix_width));
+    if available_middle >= 2 && middle_width > 0 {
+        let budget = available_middle.saturating_sub(1);
+        let text = middle.content.as_ref();
+        let mut used = 0usize;
+        let mut end_idx = 0usize;
+        for (idx, grapheme) in text.grapheme_indices(/*is_extended*/ true) {
+            let grapheme_width = display_width(grapheme);
+            if used + grapheme_width > budget {
+                break;
+            }
+            used += grapheme_width;
+            end_idx = idx + grapheme.len();
+        }
+        if end_idx > 0 {
+            let slice = &text[..end_idx];
+            let trimmed = slice.trim_end();
+            let kept = if trimmed.is_empty() { slice } else { trimmed };
+            prefix.push(Span::styled(format!("{kept}…"), middle.style));
+            prefix.extend(suffix);
+            return Line::from(prefix);
+        }
+    }
+
+    prefix.push(middle);
+    prefix.extend(suffix);
+    truncate_line_with_ellipsis_if_overflow(Line::from(prefix), max_width)
+}
+
+/// Truncate `text` to fit within `max_width` terminal display columns, appending `"…"`
+/// only when `display_width(text) > max_width`.
+pub(crate) fn truncate_str_to_width(text: &str, max_width: usize) -> String {
+    if max_width == 0 {
+        return String::new();
+    }
+    if display_width(text) <= max_width {
+        return text.to_string();
+    }
+    if max_width == 1 {
+        return "…".to_string();
+    }
+
+    let budget = max_width - 1;
+    let mut used = 0usize;
+    let mut end_idx = 0usize;
+    for (idx, grapheme) in text.grapheme_indices(/*is_extended*/ true) {
+        let grapheme_width = display_width(grapheme);
+        if used + grapheme_width > budget {
+            break;
+        }
+        used += grapheme_width;
+        end_idx = idx + grapheme.len();
+    }
+
+    let mut out = String::with_capacity(end_idx + "…".len());
+    out.push_str(&text[..end_idx]);
+    out.push('…');
+    out
 }
 
 #[cfg(test)]

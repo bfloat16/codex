@@ -20,8 +20,8 @@ use crate::width::display_width;
 use super::scroll_state::ScrollState;
 use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_row_layout::build_full_line;
-use super::selection_row_layout::line_to_owned;
 use super::selection_row_layout::wrap_stacked_row;
+use crate::render::line_utils::line_to_static;
 
 /// Render-ready representation of one row in a selection popup.
 ///
@@ -303,7 +303,7 @@ fn wrap_standard_row(
         .subsequent_indent(Line::from(" ".repeat(continuation_indent)));
     word_wrap_line(&full_line, options)
         .into_iter()
-        .map(line_to_owned)
+        .map(|line| line_to_static(&line))
         .collect()
 }
 

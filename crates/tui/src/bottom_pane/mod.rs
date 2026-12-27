@@ -72,6 +72,7 @@ mod rewind_view;
 mod status_line_setup;
 mod status_line_style;
 mod status_surface_preview;
+mod subagent_render;
 mod tasks_view;
 mod title_setup;
 pub(crate) use action_required_title::ACTION_REQUIRED_PREVIEW_PREFIX;

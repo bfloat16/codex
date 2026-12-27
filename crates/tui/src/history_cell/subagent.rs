@@ -551,10 +551,7 @@ impl HistoryCell for SubagentCell {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                 {
-                    spans.extend([
-                        " · ".dim(),
-                        truncate_text(&sanitize_inline(activity), /*max_graphemes*/ 60).dim(),
-                    ]);
+                    spans.extend([" · ".dim(), sanitize_inline(activity).dim()]);
                 }
                 spans.into()
             })
@@ -603,7 +600,7 @@ impl HistoryCell for SubagentCell {
 }
 
 fn sanitize_inline(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::text_formatting::collapse_inline(text)
 }
 
 /// Formats token counts compactly (`950`, `12.4k`, `1.2M`).

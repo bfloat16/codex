@@ -726,14 +726,20 @@ impl BottomPaneView for TasksView {
                     KeyCode::Char('q') if no_ctrl_or_alt => {
                         self.complete = true;
                     }
-                    KeyCode::Up => *scroll = scroll.saturating_sub(1),
-                    KeyCode::Char('k') if no_ctrl_or_alt => *scroll = scroll.saturating_sub(1),
+                    KeyCode::Up => *scroll = (*scroll).min(max_detail_scroll).saturating_sub(1),
+                    KeyCode::Char('k') if no_ctrl_or_alt => {
+                        *scroll = (*scroll).min(max_detail_scroll).saturating_sub(1);
+                    }
                     KeyCode::Down => *scroll = scroll.saturating_add(1).min(max_detail_scroll),
                     KeyCode::Char('j') if no_ctrl_or_alt => {
                         *scroll = scroll.saturating_add(1).min(max_detail_scroll)
                     }
-                    KeyCode::PageUp => *scroll = scroll.saturating_sub(6),
-                    KeyCode::PageDown => *scroll = scroll.saturating_add(6).min(max_detail_scroll),
+                    KeyCode::PageUp => {
+                        *scroll = (*scroll).min(max_detail_scroll).saturating_sub(6);
+                    }
+                    KeyCode::PageDown => {
+                        *scroll = scroll.saturating_add(6).min(max_detail_scroll);
+                    }
                     KeyCode::Char('x') if no_ctrl_or_alt => {
                         self.stop_selected_task();
                     }

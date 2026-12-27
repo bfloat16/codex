@@ -1131,16 +1131,13 @@ impl ChatWidget {
         if max_chars == 0 {
             return String::new();
         }
-
-        let mut graphemes = value.graphemes(true);
-        let head: String = graphemes.by_ref().take(max_chars).collect();
-        if graphemes.next().is_none() || max_chars <= 3 {
-            return head;
+        if max_chars <= 3 {
+            return value
+                .graphemes(/*is_extended*/ true)
+                .take(max_chars)
+                .collect();
         }
-
-        let mut truncated = head.graphemes(true).take(max_chars - 3).collect::<String>();
-        truncated.push_str("...");
-        truncated
+        crate::text_formatting::truncate_text(&value, max_chars)
     }
 }
 

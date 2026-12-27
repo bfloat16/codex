@@ -16,10 +16,12 @@ use super::TasksView;
 use super::TasksViewScreen;
 use super::TasksViewTab;
 use crate::bottom_pane::selection_popup_common::render_menu_surface;
+use crate::bottom_pane::subagent_render::build_subagent_detail_sections;
+use crate::bottom_pane::subagent_render::render_subagent_row;
 use crate::history_cell::format_compact_duration_ms;
-use crate::history_cell::format_compact_tokens;
+use crate::line_truncation::fit_line_with_flexible_middle;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::text_formatting::truncate_text;
+use crate::text_formatting::collapse_inline;
 
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
 const MAX_VIEW_HEIGHT: u16 = 22;
@@ -169,11 +171,13 @@ fn build_list_lines(view: &TasksView, max_width: usize) -> Vec<Line<'static>> {
             };
 
             let row_line = match row_id {
-                TaskRowId::Shell(pid) => render_shell_row(view, pid, prefix, is_selected),
-                TaskRowId::Agent(id) => render_agent_row(view, id, prefix, is_selected),
-                TaskRowId::Mcp(id) => render_mcp_row(view, id, prefix, is_selected),
+                TaskRowId::Shell(pid) => {
+                    render_shell_row(view, pid, prefix, is_selected, max_width)
+                }
+                TaskRowId::Agent(id) => render_agent_row(view, id, prefix, is_selected, max_width),
+                TaskRowId::Mcp(id) => render_mcp_row(view, id, prefix, is_selected, max_width),
             };
-            lines.push(truncate_line_with_ellipsis_if_overflow(row_line, max_width));
+            lines.push(row_line);
         }
     }
 
@@ -202,33 +206,26 @@ fn render_shell_row(
     process_id: &str,
     prefix: Span<'static>,
     is_selected: bool,
+    max_width: usize,
 ) -> Line<'static> {
     let Some(shell) = view.shells.iter().find(|s| s.process_id == process_id) else {
-        return Line::from(vec![prefix, format!("shell #{process_id}").dim()]);
+        return truncate_line_with_ellipsis_if_overflow(
+            Line::from(vec![prefix, format!("shell #{process_id}").dim()]),
+            max_width,
+        );
     };
-    let cmd = truncate_text(
-        &shell
-            .command
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-        48,
-    );
+    let cmd = collapse_inline(&shell.command);
     let elapsed = shell
         .started_at_ms
         .map(|ts| format_elapsed_ms(ts, /*ended_at_ms*/ None));
-    let mut spans = vec![
-        prefix,
-        "▶".cyan(),
-        " ".into(),
-        if is_selected { cmd.bold() } else { cmd.into() },
-        format!(" · pid {}", shell.process_id).dim(),
-    ];
+    let prefix_spans = vec![prefix, "▶".cyan(), " ".into()];
+    let middle = if is_selected { cmd.bold() } else { cmd.into() };
+    let mut suffix_spans = vec![format!(" · pid {}", shell.process_id).dim()];
     if let Some(elapsed) = elapsed {
-        spans.push(format!(" · {elapsed}").dim());
+        suffix_spans.push(format!(" · {elapsed}").dim());
     }
-    spans.push(" (running)".cyan());
-    Line::from(spans)
+    suffix_spans.push(" (running)".cyan());
+    fit_line_with_flexible_middle(prefix_spans, middle, suffix_spans, max_width)
 }
 
 fn render_agent_row(
@@ -236,42 +233,15 @@ fn render_agent_row(
     agent_id: &str,
     prefix: Span<'static>,
     is_selected: bool,
+    max_width: usize,
 ) -> Line<'static> {
     let Some(task) = view.agents.iter().find(|t| t.agent_id == agent_id) else {
-        return Line::from(vec![prefix, format!("agent {agent_id}").dim()]);
+        return truncate_line_with_ellipsis_if_overflow(
+            Line::from(vec![prefix, format!("agent {agent_id}").dim()]),
+            max_width,
+        );
     };
-    let icon = match task.status {
-        SubagentTaskStatus::Running => "▶".cyan(),
-        SubagentTaskStatus::Completed => "✓".green(),
-        SubagentTaskStatus::Failed => "✗".red(),
-        SubagentTaskStatus::Killed => "■".dim(),
-    };
-    let label = match task.name.as_deref() {
-        Some(name) if !name.trim().is_empty() && name != task.agent_type => {
-            format!("{name} ({})", task.agent_type)
-        }
-        _ => task.agent_type.clone(),
-    };
-    let elapsed = format_elapsed_ms(task.started_at_ms, task.ended_at_ms);
-    let stats = format!(
-        "{} tools · {} tok · {elapsed}",
-        task.tool_use_count,
-        format_compact_tokens(task.total_tokens)
-    );
-    Line::from(vec![
-        prefix,
-        icon,
-        " ".into(),
-        if is_selected {
-            label.bold()
-        } else {
-            label.into()
-        },
-        " ".into(),
-        truncate_text(&task.description, 32).into(),
-        " · ".dim(),
-        stats.dim(),
-    ])
+    render_subagent_row(task, prefix, is_selected, max_width)
 }
 
 fn render_mcp_row(
@@ -279,9 +249,13 @@ fn render_mcp_row(
     task_id: &str,
     prefix: Span<'static>,
     is_selected: bool,
+    max_width: usize,
 ) -> Line<'static> {
     let Some(task) = view.mcp_tasks.iter().find(|t| t.task_id == task_id) else {
-        return Line::from(vec![prefix, format!("mcp {task_id}").dim()]);
+        return truncate_line_with_ellipsis_if_overflow(
+            Line::from(vec![prefix, format!("mcp {task_id}").dim()]),
+            max_width,
+        );
     };
     let icon = match task.status {
         McpTaskStatus::Running => "▶".cyan(),
@@ -302,10 +276,15 @@ fn render_mcp_row(
         },
         format!(" · {elapsed}").dim(),
     ];
-    if let Some(progress) = task.progress_message.as_deref()
+    let progress = task
+        .progress_message
+        .as_deref()
+        .map(collapse_inline)
+        .filter(|msg| !msg.is_empty());
+    if let Some(progress) = progress
         && task.status == McpTaskStatus::Running
     {
-        spans.push(format!(" · {}", truncate_text(progress, 32)).cyan());
+        spans.push(format!(" · {progress}").cyan());
     } else {
         let status_label = match task.status {
             McpTaskStatus::Running => " (running)".cyan(),
@@ -315,7 +294,7 @@ fn render_mcp_row(
         };
         spans.push(status_label);
     }
-    Line::from(spans)
+    truncate_line_with_ellipsis_if_overflow(Line::from(spans), max_width)
 }
 
 fn build_detail_lines(
@@ -417,12 +396,7 @@ fn build_shell_detail_lines(
         header.push(truncate_line_with_ellipsis_if_overflow(
             Line::from(vec![
                 "Command: ".dim(),
-                shell
-                    .command
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .into(),
+                collapse_inline(&shell.command).into(),
             ]),
             max_width,
         ));
@@ -503,113 +477,8 @@ fn build_agent_detail_lines(
         ];
     };
     let is_running = task.status == SubagentTaskStatus::Running;
-    let status_span = match task.status {
-        SubagentTaskStatus::Running => "running".cyan().bold(),
-        SubagentTaskStatus::Completed => "completed".green().bold(),
-        SubagentTaskStatus::Failed => "failed".red().bold(),
-        SubagentTaskStatus::Killed => "stopped".dim().bold(),
-    };
-    let title = task.name.as_deref().unwrap_or(task.agent_type.as_str());
-    let mut header = vec![
-        truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![
-                "Agent details · ".bold(),
-                title.to_string().bold(),
-                format!(" ({}) · ", task.agent_type).dim(),
-                status_span,
-            ]),
-            max_width,
-        ),
-        truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Task: ".dim(), task.description.clone().into()]),
-            max_width,
-        ),
-        truncate_line_with_ellipsis_if_overflow(
-            Line::from(
-                format!(
-                    "{} tools · {} tokens · {}",
-                    task.tool_use_count,
-                    format_compact_tokens(task.total_tokens),
-                    format_elapsed_ms(task.started_at_ms, task.ended_at_ms)
-                )
-                .dim(),
-            ),
-            max_width,
-        ),
-        Line::from(""),
-    ];
-
-    let mut body = Vec::new();
-    if let Some(err) = error {
-        body.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Error: ".red(), err.to_string().red()]),
-            max_width,
-        ));
-    } else if loading && transcript.is_empty() && task.recent_activities.is_empty() {
-        body.push(Line::from("Loading transcript…".dim()));
-    } else {
-        if !task.recent_activities.is_empty() && is_running {
-            body.push(Line::from("Progress".dim().bold()));
-            let count = task.recent_activities.len();
-            for (idx, act) in task.recent_activities.iter().enumerate() {
-                let is_latest = idx + 1 == count;
-                let line = if is_latest {
-                    Line::from(vec!["  › ".cyan(), act.clone().into()])
-                } else {
-                    Line::from(vec!["    ".into(), act.clone().dim()])
-                };
-                body.push(truncate_line_with_ellipsis_if_overflow(line, max_width));
-            }
-            body.push(Line::from(""));
-        }
-        if !transcript.is_empty() {
-            body.push(Line::from("Transcript".dim().bold()));
-            for entry in transcript {
-                let role_label = if entry.role == "assistant" {
-                    "assistant: ".cyan()
-                } else {
-                    "user: ".dim()
-                };
-                for (idx, line_str) in entry.text.lines().take(6).enumerate() {
-                    let prefix = if idx == 0 {
-                        role_label.clone()
-                    } else {
-                        "  ".into()
-                    };
-                    body.push(truncate_line_with_ellipsis_if_overflow(
-                        Line::from(vec![prefix, line_str.to_string().into()]),
-                        max_width,
-                    ));
-                }
-            }
-        } else if let Some(result) = task.result_preview.as_deref() {
-            body.push(Line::from("Result".dim().bold()));
-            for line_str in result.lines().take(10) {
-                body.push(truncate_line_with_ellipsis_if_overflow(
-                    Line::from(line_str.to_string()),
-                    max_width,
-                ));
-            }
-        } else if let Some(err) = task.error.as_deref() {
-            body.push(truncate_line_with_ellipsis_if_overflow(
-                Line::from(vec!["Error: ".red(), err.to_string().red()]),
-                max_width,
-            ));
-        } else if !is_running {
-            body.push(Line::from("No transcript entries recorded.".dim()));
-        }
-    }
-
-    if let Some(wt) = task.worktree_path.as_deref() {
-        header.insert(
-            header.len().saturating_sub(1),
-            truncate_line_with_ellipsis_if_overflow(
-                Line::from(vec!["Worktree: ".dim(), wt.to_string().cyan()]),
-                max_width,
-            ),
-        );
-    }
-
+    let (header, body) =
+        build_subagent_detail_sections(task, loading, transcript, error, max_width);
     finalize_detail_screen(view, header, body, scroll, is_running, max_width, max_rows)
 }
 
@@ -650,18 +519,17 @@ fn build_mcp_detail_lines(
         max_width,
     )];
 
-    let mut meta = vec![
-        format!("id {}", truncate_text(&task.task_id, 16)),
-        format!(
-            "runtime {}",
-            format_elapsed_ms(task.started_at_ms, task.ended_at_ms)
-        ),
-    ];
+    let mut meta = vec![format!(
+        "runtime {}",
+        format_elapsed_ms(task.started_at_ms, task.ended_at_ms)
+    )];
     if total_bytes > 0 {
         meta.push(format!("output {}", format_bytes(total_bytes)));
     }
-    header.push(truncate_line_with_ellipsis_if_overflow(
-        Line::from(meta.join(" · ").dim()),
+    header.push(fit_line_with_flexible_middle(
+        vec!["id ".dim()],
+        task.task_id.clone().dim(),
+        vec![format!(" · {}", meta.join(" · ")).dim()],
         max_width,
     ));
 
@@ -669,7 +537,7 @@ fn build_mcp_detail_lines(
         && !args.trim().is_empty()
     {
         header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Args: ".dim(), truncate_text(args, 100).dim()]),
+            Line::from(vec!["Args: ".dim(), collapse_inline(args).dim()]),
             max_width,
         ));
     }
@@ -678,7 +546,7 @@ fn build_mcp_detail_lines(
         && is_running
     {
         header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Progress: ".dim(), progress.to_string().cyan()]),
+            Line::from(vec!["Progress: ".dim(), collapse_inline(progress).cyan()]),
             max_width,
         ));
     }
