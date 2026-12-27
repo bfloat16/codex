@@ -134,10 +134,13 @@ struct ResponseCompleted {
 #[derive(Debug, Deserialize)]
 struct ResponseCompletedUsage {
     input_tokens: i64,
+    #[serde(default)]
     input_tokens_details: Option<ResponseCompletedInputTokensDetails>,
     output_tokens: i64,
+    #[serde(default)]
     output_tokens_details: Option<ResponseCompletedOutputTokensDetails>,
-    total_tokens: i64,
+    #[serde(default)]
+    total_tokens: Option<i64>,
     #[serde(default)]
     codex_rollout_budget_units: Option<serde_json::Number>,
 }
@@ -145,16 +148,19 @@ struct ResponseCompletedUsage {
 impl From<ResponseCompletedUsage> for TokenUsage {
     fn from(val: ResponseCompletedUsage) -> Self {
         let input_tokens_details = val.input_tokens_details.unwrap_or_default();
+        let output_tokens_details = val.output_tokens_details.unwrap_or_default();
+        let fallback_total = val.input_tokens.saturating_add(val.output_tokens);
+        let total_tokens = match val.total_tokens {
+            Some(total) if total > 0 || fallback_total == 0 => total,
+            _ => fallback_total,
+        };
         TokenUsage {
             input_tokens: val.input_tokens,
-            cached_input_tokens: input_tokens_details.cached_tokens,
-            cache_write_input_tokens: input_tokens_details.cache_write_tokens,
+            cached_input_tokens: input_tokens_details.cached_tokens.unwrap_or(0),
+            cache_write_input_tokens: input_tokens_details.cache_write_tokens.unwrap_or(0),
             output_tokens: val.output_tokens,
-            reasoning_output_tokens: val
-                .output_tokens_details
-                .map(|d| d.reasoning_tokens)
-                .unwrap_or(0),
-            total_tokens: val.total_tokens,
+            reasoning_output_tokens: output_tokens_details.reasoning_tokens.unwrap_or(0),
+            total_tokens,
             codex_rollout_budget_units: val.codex_rollout_budget_units,
         }
     }
@@ -162,14 +168,16 @@ impl From<ResponseCompletedUsage> for TokenUsage {
 
 #[derive(Debug, Default, Deserialize)]
 struct ResponseCompletedInputTokensDetails {
-    cached_tokens: i64,
     #[serde(default)]
-    cache_write_tokens: i64,
+    cached_tokens: Option<i64>,
+    #[serde(default)]
+    cache_write_tokens: Option<i64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct ResponseCompletedOutputTokensDetails {
-    reasoning_tokens: i64,
+    #[serde(default)]
+    reasoning_tokens: Option<i64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -357,13 +365,23 @@ impl ResponsesEventError {
     }
 }
 
+fn parse_response_item(mut item_val: Value) -> Result<ResponseItem, serde_json::Error> {
+    if let Some(obj) = item_val.as_object_mut()
+        && obj.get("type").and_then(Value::as_str) == Some("reasoning")
+        && obj.get("summary").is_none_or(Value::is_null)
+    {
+        obj.insert("summary".to_string(), Value::Array(Vec::new()));
+    }
+    serde_json::from_value::<ResponseItem>(item_val)
+}
+
 pub fn process_responses_event(
     event: ResponsesStreamEvent,
 ) -> std::result::Result<Option<ResponseEvent>, ResponsesEventError> {
     match event.kind.as_str() {
         "response.output_item.done" => {
             if let Some(item_val) = event.item {
-                if let Ok(item) = serde_json::from_value::<ResponseItem>(item_val) {
+                if let Ok(item) = parse_response_item(item_val) {
                     return Ok(Some(ResponseEvent::OutputItemDone(item)));
                 }
                 debug!("failed to parse ResponseItem from output_item.done");
@@ -515,7 +533,7 @@ pub fn process_responses_event(
         }
         "response.output_item.added" => {
             if let Some(item_val) = event.item {
-                if let Ok(item) = serde_json::from_value::<ResponseItem>(item_val) {
+                if let Ok(item) = parse_response_item(item_val) {
                     return Ok(Some(ResponseEvent::OutputItemAdded(item)));
                 }
                 debug!("failed to parse ResponseItem from output_item.added");

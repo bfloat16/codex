@@ -41,6 +41,8 @@ use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::ImageDetail;
+use codex_protocol::models::ReasoningItemContent;
+use codex_protocol::models::ReasoningItemReasoningSummary;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::protocol::SessionSource;
@@ -880,13 +882,49 @@ static ORIGINAL_IMAGE_ESTIMATE_CACHE: LazyLock<BlockingLruCache<[u8; 20], Option
         )
     });
 
+fn estimate_reasoning_item_bytes(
+    summary: &[ReasoningItemReasoningSummary],
+    content: Option<&[ReasoningItemContent]>,
+    encrypted_content: Option<&str>,
+) -> i64 {
+    if let Some(parts) = content {
+        let content_bytes = parts
+            .iter()
+            .map(|part| match part {
+                ReasoningItemContent::ReasoningText { text }
+                | ReasoningItemContent::Text { text } => {
+                    i64::try_from(text.len()).unwrap_or(i64::MAX)
+                }
+            })
+            .fold(0i64, i64::saturating_add);
+        if content_bytes > 0 {
+            return content_bytes;
+        }
+    }
+    if let Some(encrypted) = encrypted_content.filter(|value| !value.is_empty()) {
+        return i64::try_from(estimate_reasoning_length(encrypted.len())).unwrap_or(i64::MAX);
+    }
+    summary
+        .iter()
+        .map(|part| match part {
+            ReasoningItemReasoningSummary::SummaryText { text } => {
+                i64::try_from(text.len()).unwrap_or(i64::MAX)
+            }
+        })
+        .fold(0i64, i64::saturating_add)
+}
+
 fn estimate_response_item_model_visible_bytes(item: &ResponseItem) -> i64 {
     match item {
         ResponseItem::Reasoning {
-            encrypted_content: Some(content),
+            summary,
+            content,
+            encrypted_content,
             ..
+        } => {
+            estimate_reasoning_item_bytes(summary, content.as_deref(), encrypted_content.as_deref())
         }
-        | ResponseItem::Compaction {
+        ResponseItem::Compaction {
             encrypted_content: content,
             ..
         }

@@ -56,13 +56,11 @@ use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::mount_compact_json_once;
-use core_test_support::responses::mount_response_sequence;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
 use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_failed;
-use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -3958,14 +3956,10 @@ async fn auto_compact_body_after_prefix_still_caps_at_context_window() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
+async fn auto_compact_does_not_double_count_encrypted_reasoning() {
     skip_if_no_network!();
 
     let server = start_mock_server().await;
-
-    let first_user = "COUNT_PRE_LAST_REASONING";
-    let second_user = "TRIGGER_COMPACT_AT_LIMIT";
-    let third_user = "AFTER_REMOTE_COMPACT";
 
     let pre_last_reasoning_content = "a".repeat(2_400);
     let post_last_reasoning_content = "b".repeat(4_000);
@@ -3979,20 +3973,17 @@ async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
         ev_completed_with_tokens("r2", /*total_tokens*/ 80),
     ]);
     let third_turn = sse(vec![
+        ev_assistant_message("m3", "AT_LIMIT_REPLY"),
+        ev_completed_with_tokens("r3", /*total_tokens*/ 81),
+    ]);
+    let fourth_turn = sse(vec![
         ev_assistant_message("m4", FINAL_REPLY),
         ev_completed_with_tokens("r4", /*total_tokens*/ 1),
     ]);
 
     let request_log = mount_sse_sequence(
         &server,
-        vec![
-            // Turn 1: reasoning before last user (should count).
-            first_turn,
-            // Turn 2: reasoning after last user (should be ignored for compaction).
-            second_turn,
-            // Turn 3: next user turn after remote compaction.
-            third_turn,
-        ],
+        vec![first_turn, second_turn, third_turn, fourth_turn],
     )
     .await;
 
@@ -4021,7 +4012,7 @@ async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
         .with_config(move |config| {
             config.chatgpt_base_url = chatgpt_base_url;
             set_test_compact_prompt(config);
-            config.model_auto_compact_token_limit = Some(300);
+            config.model_auto_compact_token_limit = Some(81);
             let _ = config.features.disable(Feature::RemoteCompactionV2);
         })
         .build(&server)
@@ -4029,9 +4020,14 @@ async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
         .expect("build codex")
         .codex;
 
-    for (idx, user) in [first_user, second_user, third_user]
-        .into_iter()
-        .enumerate()
+    for (idx, user) in [
+        "FIRST_REASONING",
+        "SECOND_REASONING",
+        "BELOW_COMPACT_LIMIT",
+        "AT_COMPACT_LIMIT",
+    ]
+    .into_iter()
+    .enumerate()
     {
         codex
             .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
@@ -4042,10 +4038,10 @@ async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
             .unwrap();
         wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
-        if idx < 2 {
+        if idx < 3 {
             assert!(
                 compact_mock.requests().is_empty(),
-                "remote compaction should not run before the next user turn"
+                "server-reported 80 tokens must stay below the 81-token limit without double-counting encrypted reasoning"
             );
         }
     }
@@ -4054,7 +4050,7 @@ async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
     assert_eq!(
         compact_requests.len(),
         1,
-        "remote compaction should run once after the second turn"
+        "remote compaction should run once after server usage reaches 81 tokens"
     );
     assert_eq!(
         compact_requests[0].path(),
@@ -4065,106 +4061,18 @@ async fn auto_compact_counts_encrypted_reasoning_before_last_user() {
     let requests = request_log.requests();
     assert_eq!(
         requests.len(),
-        3,
-        "conversation should include three user turns"
-    );
-    let second_request_body = requests[1].body_json().to_string();
-    assert!(
-        !second_request_body.contains("REMOTE_COMPACT_SUMMARY"),
-        "second turn should not include compacted history"
+        4,
+        "conversation should include four user turns"
     );
     let third_request_body = requests[2].body_json().to_string();
     assert!(
-        third_request_body.contains("REMOTE_COMPACT_SUMMARY")
-            || third_request_body.contains(FINAL_REPLY),
-        "third turn should include compacted history"
+        !third_request_body.contains("REMOTE_COMPACT_SUMMARY"),
+        "third turn at 80 tokens must not compact prematurely"
     );
+    let fourth_request_body = requests[3].body_json().to_string();
     assert!(
-        third_request_body.contains("ENCRYPTED_COMPACTION_SUMMARY"),
-        "third turn should include compaction summary item"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn auto_compact_runs_when_reasoning_header_clears_between_turns() {
-    skip_if_no_network!();
-
-    let server = start_mock_server().await;
-
-    let first_user = "SERVER_INCLUDED_FIRST";
-    let second_user = "SERVER_INCLUDED_SECOND";
-    let third_user = "SERVER_INCLUDED_THIRD";
-
-    let pre_last_reasoning_content = "a".repeat(2_400);
-    let post_last_reasoning_content = "b".repeat(4_000);
-
-    let first_turn = sse(vec![
-        ev_reasoning_item("pre-reasoning", &["pre"], &[&pre_last_reasoning_content]),
-        ev_completed_with_tokens("r1", /*total_tokens*/ 10),
-    ]);
-    let second_turn = sse(vec![
-        ev_reasoning_item("post-reasoning", &["post"], &[&post_last_reasoning_content]),
-        ev_completed_with_tokens("r2", /*total_tokens*/ 80),
-    ]);
-    let third_turn = sse(vec![
-        ev_assistant_message("m4", FINAL_REPLY),
-        ev_completed_with_tokens("r4", /*total_tokens*/ 1),
-    ]);
-
-    let responses = vec![
-        sse_response(first_turn).insert_header("X-Reasoning-Included", "true"),
-        sse_response(second_turn),
-        sse_response(third_turn),
-    ];
-    mount_response_sequence(&server, responses).await;
-
-    let compacted_history = vec![
-        codex_protocol::models::ResponseItem::Message {
-            id: None,
-            role: "assistant".to_string(),
-            content: vec![codex_protocol::models::ContentItem::OutputText {
-                text: "REMOTE_COMPACT_SUMMARY".to_string(),
-            }],
-            phase: None,
-            internal_chat_message_metadata_passthrough: None,
-        },
-        codex_protocol::models::ResponseItem::Compaction {
-            id: None,
-            encrypted_content: "ENCRYPTED_COMPACTION_SUMMARY".to_string(),
-            internal_chat_message_metadata_passthrough: None,
-        },
-    ];
-    let compact_mock =
-        mount_compact_json_once(&server, serde_json::json!({ "output": compacted_history })).await;
-
-    let codex = test_codex()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| {
-            set_test_compact_prompt(config);
-            config.model_auto_compact_token_limit = Some(300);
-            let _ = config.features.disable(Feature::RemoteCompactionV2);
-        })
-        .build(&server)
-        .await
-        .expect("build codex")
-        .codex;
-
-    for user in [first_user, second_user, third_user] {
-        codex
-            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-                text: user.into(),
-                text_elements: Vec::new(),
-            }]))
-            .await
-            .unwrap();
-        wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
-    }
-
-    let compact_requests = compact_mock.requests();
-    assert_eq!(
-        compact_requests.len(),
-        1,
-        "remote compaction should run once after the reasoning header clears"
+        fourth_request_body.contains("ENCRYPTED_COMPACTION_SUMMARY"),
+        "fourth turn should include compacted history after crossing 81 tokens"
     );
 }
 

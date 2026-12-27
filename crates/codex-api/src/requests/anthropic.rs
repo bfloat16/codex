@@ -126,10 +126,11 @@ pub(crate) fn build_anthropic_messages_request(
                 encrypted_content,
                 ..
             } => {
-                // Anthropic requires a valid signature on replayed `thinking` blocks.
-                if let Some(signature) = encrypted_content
+                // Anthropic requires a valid signature on replayed `thinking` blocks, and
+                // preserves opaque `redacted_thinking` blocks verbatim via their `data` payload.
+                if let Some(encrypted) = encrypted_content
                     .as_deref()
-                    .filter(|sig| !sig.trim().is_empty())
+                    .filter(|value| !value.trim().is_empty())
                 {
                     let thinking = reasoning_to_text(summary, content.as_deref());
                     if !thinking.is_empty() {
@@ -139,7 +140,16 @@ pub(crate) fn build_anthropic_messages_request(
                             vec![json!({
                                 "type": "thinking",
                                 "thinking": thinking,
-                                "signature": signature,
+                                "signature": encrypted,
+                            })],
+                        );
+                    } else {
+                        push_message_blocks(
+                            &mut messages,
+                            "assistant",
+                            vec![json!({
+                                "type": "redacted_thinking",
+                                "data": encrypted,
                             })],
                         );
                     }

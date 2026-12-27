@@ -79,6 +79,10 @@ enum ActiveBlock {
         thinking: String,
         signature: String,
     },
+    RedactedThinking {
+        id: String,
+        data: String,
+    },
     ToolUse {
         id: String,
         name: String,
@@ -250,6 +254,24 @@ impl AnthropicSseState {
                 );
                 Ok(events)
             }
+            "redacted_thinking" => {
+                let id = format!("{}-redacted-thinking-{index}", self.message_id);
+                let data = block
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let events = vec![ResponseEvent::OutputItemAdded(ResponseItem::Reasoning {
+                    id: Some(ResponseItemId::from_server(id.clone())),
+                    summary: Vec::new(),
+                    content: None,
+                    encrypted_content: (!data.is_empty()).then_some(data.clone()),
+                    internal_chat_message_metadata_passthrough: None,
+                })];
+                self.active_blocks
+                    .insert(index, ActiveBlock::RedactedThinking { id, data });
+                Ok(events)
+            }
             "tool_use" => {
                 let id = block
                     .get("id")
@@ -383,6 +405,21 @@ impl AnthropicSseState {
                     internal_chat_message_metadata_passthrough: None,
                 }),
             ]),
+            ActiveBlock::RedactedThinking { id, data } => {
+                if data.is_empty() {
+                    Ok(Vec::new())
+                } else {
+                    Ok(vec![ResponseEvent::OutputItemDone(
+                        ResponseItem::Reasoning {
+                            id: Some(ResponseItemId::from_server(id)),
+                            summary: Vec::new(),
+                            content: None,
+                            encrypted_content: Some(data),
+                            internal_chat_message_metadata_passthrough: None,
+                        },
+                    )])
+                }
+            }
             ActiveBlock::ToolUse {
                 id,
                 name,
@@ -430,10 +467,27 @@ impl AnthropicSseState {
         {
             self.stop_reason = Some(reason.to_string());
         }
-        if let Some(usage) = value.get("usage")
-            && let Some(out) = usage.get("output_tokens").and_then(Value::as_i64)
-        {
-            self.output_tokens = out;
+        if let Some(usage) = value.get("usage") {
+            if let Some(input) = usage.get("input_tokens").and_then(Value::as_i64)
+                && input > 0
+            {
+                self.input_tokens = input;
+            }
+            if let Some(cache_read) = usage.get("cache_read_input_tokens").and_then(Value::as_i64)
+                && cache_read > 0
+            {
+                self.cached_input_tokens = cache_read;
+            }
+            if let Some(cache_creation) = usage
+                .get("cache_creation_input_tokens")
+                .and_then(Value::as_i64)
+                && cache_creation > 0
+            {
+                self.cache_creation_input_tokens = cache_creation;
+            }
+            if let Some(out) = usage.get("output_tokens").and_then(Value::as_i64) {
+                self.output_tokens = out;
+            }
         }
         Ok(Vec::new())
     }

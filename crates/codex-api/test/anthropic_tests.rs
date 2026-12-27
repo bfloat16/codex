@@ -312,3 +312,189 @@ fn sse_state_maps_anthropic_errors_and_max_tokens() {
         .expect_err("max_tokens should surface as incomplete stream error");
     assert!(incomplete.to_string().contains("max_tokens"));
 }
+
+#[test]
+fn sse_state_merges_message_delta_usage_and_handles_redacted_and_unsigned_thinking() {
+    // 1) Open-source Anthropic-compatible endpoint: usage arrives in message_delta,
+    //    and thinking block has no signature (unencrypted reasoning).
+    let mut oss_state = AnthropicSseState::new(HashSet::new());
+    oss_state
+        .handle_event(
+            "message_start",
+            r#"{"type":"message_start","message":{"id":"msg_oss","usage":{"input_tokens":0,"output_tokens":0}}}"#,
+        )
+        .expect("message_start");
+    oss_state
+        .handle_event(
+            "content_block_start",
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+        )
+        .expect("thinking start");
+    oss_state
+        .handle_event(
+            "content_block_delta",
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"open-source thinking"}}"#,
+        )
+        .expect("thinking delta");
+    let oss_thinking_done = oss_state
+        .handle_event(
+            "content_block_stop",
+            r#"{"type":"content_block_stop","index":0}"#,
+        )
+        .expect("thinking stop");
+    let oss_reasoning_item = oss_thinking_done
+        .into_iter()
+        .find_map(|ev| match ev {
+            ResponseEvent::OutputItemDone(item @ ResponseItem::Reasoning { .. }) => Some(item),
+            _ => None,
+        })
+        .expect("reasoning item");
+    assert!(matches!(
+        &oss_reasoning_item,
+        ResponseItem::Reasoning {
+            encrypted_content: None,
+            ..
+        }
+    ));
+    oss_state
+        .handle_event(
+            "message_delta",
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":1200,"cache_read_input_tokens":800,"cache_creation_input_tokens":300,"output_tokens":450}}"#,
+        )
+        .expect("message_delta");
+    let oss_stop = oss_state
+        .handle_event("message_stop", r#"{"type":"message_stop"}"#)
+        .expect("message_stop");
+    match oss_stop.as_slice() {
+        [
+            ResponseEvent::Completed {
+                token_usage: Some(usage),
+                ..
+            },
+        ] => {
+            assert_eq!(usage.input_tokens, 2_300);
+            assert_eq!(usage.cached_input_tokens, 800);
+            assert_eq!(usage.cache_write_input_tokens, 300);
+            assert_eq!(usage.output_tokens, 450);
+            assert_eq!(usage.total_tokens, 2_750);
+        }
+        other => panic!("unexpected oss completion events: {other:?}"),
+    }
+
+    // 2) Claude redacted_thinking block + message_delta with zero input_tokens must not
+    //    clobber message_start input_tokens.
+    let mut claude_state = AnthropicSseState::new(HashSet::new());
+    claude_state
+        .handle_event(
+            "message_start",
+            r#"{"type":"message_start","message":{"id":"msg_claude","usage":{"input_tokens":1000,"cache_read_input_tokens":500,"cache_creation_input_tokens":200,"output_tokens":0}}}"#,
+        )
+        .expect("message_start");
+    claude_state
+        .handle_event(
+            "content_block_start",
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"EmwKAhgB_encrypted_blob"}}"#,
+        )
+        .expect("redacted_thinking start");
+    let redacted_done = claude_state
+        .handle_event(
+            "content_block_stop",
+            r#"{"type":"content_block_stop","index":0}"#,
+        )
+        .expect("redacted_thinking stop");
+    let redacted_item = redacted_done
+        .into_iter()
+        .find_map(|ev| match ev {
+            ResponseEvent::OutputItemDone(item @ ResponseItem::Reasoning { .. }) => Some(item),
+            _ => None,
+        })
+        .expect("redacted reasoning item");
+    assert!(matches!(
+        &redacted_item,
+        ResponseItem::Reasoning {
+            summary,
+            content: None,
+            encrypted_content: Some(data),
+            ..
+        } if summary.is_empty() && data == "EmwKAhgB_encrypted_blob"
+    ));
+    claude_state
+        .handle_event(
+            "message_delta",
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":0,"output_tokens":300}}"#,
+        )
+        .expect("message_delta");
+    let claude_stop = claude_state
+        .handle_event("message_stop", r#"{"type":"message_stop"}"#)
+        .expect("message_stop");
+    match claude_stop.as_slice() {
+        [
+            ResponseEvent::Completed {
+                token_usage: Some(usage),
+                ..
+            },
+        ] => {
+            assert_eq!(usage.input_tokens, 1_700);
+            assert_eq!(usage.cached_input_tokens, 500);
+            assert_eq!(usage.cache_write_input_tokens, 200);
+            assert_eq!(usage.output_tokens, 300);
+            assert_eq!(usage.total_tokens, 2_000);
+        }
+        other => panic!("unexpected claude completion events: {other:?}"),
+    }
+
+    // 3) Replaying both items back into build_anthropic_messages_request:
+    //    unsigned reasoning is omitted; redacted_thinking is replayed as redacted_thinking.
+    let request = ResponsesApiRequest {
+        model: "claude-opus-4-6".to_string(),
+        instructions: "System.".to_string(),
+        input: vec![
+            ResponseItem::Message {
+                id: None,
+                role: "user".to_string(),
+                content: vec![ContentItem::InputText {
+                    text: "hi".to_string(),
+                }],
+                phase: None,
+                internal_chat_message_metadata_passthrough: None,
+            },
+            oss_reasoning_item,
+            redacted_item,
+            ResponseItem::Message {
+                id: None,
+                role: "assistant".to_string(),
+                content: vec![ContentItem::OutputText {
+                    text: "done".to_string(),
+                }],
+                phase: None,
+                internal_chat_message_metadata_passthrough: None,
+            },
+        ],
+        tools: None,
+        tool_choice: "auto".to_string(),
+        parallel_tool_calls: true,
+        reasoning: None,
+        store: false,
+        stream: true,
+        stream_options: None,
+        include: vec![],
+        service_tier: None,
+        prompt_cache_key: None,
+        text: None,
+        client_metadata: None,
+        access_programs: None,
+    };
+    let built = build_anthropic_messages_request(&request);
+    assert_eq!(built.body.messages.len(), 2);
+    assert_eq!(built.body.messages[1].role, "assistant");
+    assert_eq!(built.body.messages[1].content.len(), 2);
+    assert_eq!(
+        built.body.messages[1].content[0]["type"],
+        "redacted_thinking"
+    );
+    assert_eq!(
+        built.body.messages[1].content[0]["data"],
+        "EmwKAhgB_encrypted_blob"
+    );
+    assert_eq!(built.body.messages[1].content[1]["type"], "text");
+}

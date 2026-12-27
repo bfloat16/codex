@@ -2843,3 +2843,77 @@ fn text_only_items_unchanged() {
 
     assert_eq!(estimated, raw_len);
 }
+
+#[test]
+fn reasoning_byte_estimate_handles_all_four_provider_shapes() {
+    // 1. OpenAI encrypted reasoning: content is None, ciphertext in encrypted_content.
+    let openai_encrypted = reasoning_with_encrypted_content(/*len*/ 2_000);
+    assert_eq!(
+        estimate_response_item_model_visible_bytes(&openai_encrypted),
+        850
+    );
+
+    // 2. OpenAI unencrypted (open-source): plaintext in content + optional duplicate summary.
+    let reasoning_text = "step ".repeat(400);
+    let openai_unencrypted = ResponseItem::Reasoning {
+        id: None,
+        summary: vec![ReasoningItemReasoningSummary::SummaryText {
+            text: reasoning_text.clone(),
+        }],
+        content: Some(vec![ReasoningItemContent::ReasoningText {
+            text: reasoning_text.clone(),
+        }]),
+        encrypted_content: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+    assert_eq!(
+        estimate_response_item_model_visible_bytes(&openai_unencrypted),
+        reasoning_text.len() as i64
+    );
+
+    // 3a. Anthropic Claude signed thinking: plaintext in content, short signature in encrypted_content.
+    // Must measure plaintext thinking bytes instead of treating signature as ciphertext.
+    let claude_signed = ResponseItem::Reasoning {
+        id: None,
+        summary: vec![ReasoningItemReasoningSummary::SummaryText {
+            text: reasoning_text.clone(),
+        }],
+        content: Some(vec![ReasoningItemContent::ReasoningText {
+            text: reasoning_text.clone(),
+        }]),
+        encrypted_content: Some("sig_short_base64".to_string()),
+        internal_chat_message_metadata_passthrough: None,
+    };
+    assert_eq!(
+        estimate_response_item_model_visible_bytes(&claude_signed),
+        reasoning_text.len() as i64
+    );
+
+    // 3b. Anthropic Claude redacted_thinking: no plaintext content, opaque data in encrypted_content.
+    let claude_redacted = ResponseItem::Reasoning {
+        id: None,
+        summary: Vec::new(),
+        content: None,
+        encrypted_content: Some("x".repeat(2_000)),
+        internal_chat_message_metadata_passthrough: None,
+    };
+    assert_eq!(
+        estimate_response_item_model_visible_bytes(&claude_redacted),
+        850
+    );
+
+    // 4. Summary-only unencrypted reasoning (no content, no encrypted_content).
+    let summary_only = ResponseItem::Reasoning {
+        id: None,
+        summary: vec![ReasoningItemReasoningSummary::SummaryText {
+            text: "concise reasoning".to_string(),
+        }],
+        content: None,
+        encrypted_content: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+    assert_eq!(
+        estimate_response_item_model_visible_bytes(&summary_only),
+        "concise reasoning".len() as i64
+    );
+}

@@ -171,6 +171,74 @@ fn parses_cache_write_token_usage() {
     );
 }
 
+#[test]
+fn parses_usage_with_missing_details_and_fallback_total_tokens() {
+    let usage: ResponseCompletedUsage = serde_json::from_value(json!({
+        "input_tokens": 3_200,
+        "input_tokens_details": {},
+        "output_tokens": 800,
+        "output_tokens_details": {}
+    }))
+    .expect("valid usage without total_tokens");
+
+    assert_eq!(
+        TokenUsage::from(usage),
+        TokenUsage {
+            input_tokens: 3_200,
+            cached_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            output_tokens: 800,
+            reasoning_output_tokens: 0,
+            total_tokens: 4_000,
+            codex_rollout_budget_units: None,
+        }
+    );
+
+    let zero_total_usage: ResponseCompletedUsage = serde_json::from_value(json!({
+        "input_tokens": 1_500,
+        "output_tokens": 500,
+        "total_tokens": 0
+    }))
+    .expect("valid usage with zero total_tokens");
+    assert_eq!(TokenUsage::from(zero_total_usage).total_tokens, 2_000);
+}
+
+#[tokio::test]
+async fn parses_unencrypted_reasoning_item_without_summary_field() {
+    let events = run_sse(vec![
+        json!({
+            "type": "response.output_item.done",
+            "item": {
+                "type": "reasoning",
+                "id": "rs_oss_1",
+                "content": [{ "type": "reasoning_text", "text": "open-source chain of thought" }]
+            }
+        }),
+        json!({
+            "type": "response.completed",
+            "response": {
+                "id": "resp_oss_1",
+                "usage": {
+                    "input_tokens": 500,
+                    "output_tokens": 120,
+                    "total_tokens": 620
+                }
+            }
+        }),
+    ])
+    .await;
+
+    assert_matches!(
+        &events[0],
+        ResponseEvent::OutputItemDone(ResponseItem::Reasoning {
+            summary,
+            content: Some(parts),
+            encrypted_content: None,
+            ..
+        }) if summary.is_empty() && parts.len() == 1
+    );
+}
+
 #[tokio::test]
 async fn parses_reasoning_summary_done() {
     let events = run_sse(vec![
