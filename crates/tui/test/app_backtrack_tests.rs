@@ -65,6 +65,38 @@ fn backtrack_target_requires_user_message() {
 }
 
 #[test]
+fn backtrack_blocks_prompts_before_compaction_boundary() {
+    let mut cells: Vec<Arc<dyn HistoryCell>> = vec![
+        Arc::new(UserHistoryCell {
+            message: "before compact".to_string(),
+            text_elements: Vec::new(),
+            local_image_paths: Vec::new(),
+            remote_image_urls: Vec::new(),
+            turn_id: Some("turn-1".to_string()),
+        }) as Arc<dyn HistoryCell>,
+        Arc::new(CompactionBoundaryCell::new("Context compacted".to_string()))
+            as Arc<dyn HistoryCell>,
+    ];
+
+    assert!(has_compaction_boundary(&cells));
+    assert!(!has_backtrack_target(&cells));
+    assert_eq!(user_count(&cells), 0);
+
+    cells.push(Arc::new(UserHistoryCell {
+        message: "after compact".to_string(),
+        text_elements: Vec::new(),
+        local_image_paths: Vec::new(),
+        remote_image_urls: Vec::new(),
+        turn_id: Some("turn-2".to_string()),
+    }) as Arc<dyn HistoryCell>);
+
+    assert!(has_backtrack_target(&cells));
+    assert_eq!(user_count(&cells), 1);
+    assert_eq!(user_position_by_turn_id(&cells, "turn-1"), None);
+    assert_eq!(user_position_by_turn_id(&cells, "turn-2"), Some(2));
+}
+
+#[test]
 fn format_checkpoint_summary_aggregates_multiple_file_changes() {
     let summary = format_checkpoint_summary(&ThreadRewindCheckpointSummary {
         checkpoint_id: "turn-1".to_string(),

@@ -1543,7 +1543,22 @@ impl Session {
                     .initial_model
                     .get_or_insert_with(|| prev.model.clone());
             }
+            let surviving_checkpoint_ids: HashSet<String> = checkpoints
+                .iter()
+                .map(|checkpoint| checkpoint.turn_id.clone())
+                .collect();
             state.replace_context_checkpoints(checkpoints);
+            drop(state);
+            if window_number > 0
+                && let Some(store) = &self.services.file_checkpoints
+                && let Err(err) = store.retain_in_memory_snapshots(&surviving_checkpoint_ids)
+            {
+                warn!(
+                    error = %err,
+                    "failed to prune pre-compaction file history snapshots on resume"
+                );
+            }
+            let mut state = self.state.lock().await;
             if let Some(token_info) = token_info {
                 state.set_token_info(Some(token_info));
             }
@@ -3563,6 +3578,9 @@ impl Session {
                 reference_context_item.clone(),
                 HistoryReplacement::Compaction,
             );
+            // Compaction establishes a hard rewind boundary: drop pre-compaction checkpoints to
+            // reclaim memory and disallow rewinding before the latest compaction.
+            state.clear_context_checkpoints();
             compacted_item.guardian_history = state.history.guardian_history_checkpoint();
             compacted_item.retained_context = Some(state.history.retained_context().clone());
             state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
@@ -3586,6 +3604,14 @@ impl Session {
             thread_settings::applied_event(self).await,
         ));
         self.persist_rollout_items(&rollout_items).await;
+        if let Some(store) = &self.services.file_checkpoints
+            && let Err(err) = store.prune_all_snapshots().await
+        {
+            warn!(
+                error = %err,
+                "failed to prune pre-compaction file history snapshots after compaction"
+            );
+        }
         {
             let mut state = self.state.lock().await;
             state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);

@@ -117,9 +117,11 @@ impl Session {
             turn_id: String,
             has_user: bool,
             compaction_count: u64,
+            compaction_checkpoint_floor: usize,
             saw_legacy_compaction: bool,
             previous_collaboration_mode: Option<codex_protocol::config_types::ModeKind>,
         }
+        let mut compaction_checkpoint_floor: usize = 0;
         let mut replay_turns: Vec<ReplayTurnMeta> = Vec::new();
         let mut current_collaboration_mode: Option<codex_protocol::config_types::ModeKind> = None;
         let mut saw_legacy_compaction_without_replacement_history = false;
@@ -155,6 +157,7 @@ impl Session {
                         turn_id: event.turn_id.clone(),
                         has_user: false,
                         compaction_count,
+                        compaction_checkpoint_floor,
                         saw_legacy_compaction: saw_legacy_compaction_without_replacement_history,
                         previous_collaboration_mode: current_collaboration_mode,
                     });
@@ -192,6 +195,7 @@ impl Session {
                                     turn_id: synthetic_id,
                                     has_user: true,
                                     compaction_count,
+                                    compaction_checkpoint_floor,
                                     saw_legacy_compaction:
                                         saw_legacy_compaction_without_replacement_history,
                                     previous_collaboration_mode: current_collaboration_mode,
@@ -239,6 +243,7 @@ impl Session {
                                         turn_id: synthetic_id.clone(),
                                         has_user: true,
                                         compaction_count,
+                                        compaction_checkpoint_floor,
                                         saw_legacy_compaction:
                                             saw_legacy_compaction_without_replacement_history,
                                         previous_collaboration_mode: current_collaboration_mode,
@@ -285,6 +290,11 @@ impl Session {
                 }
                 RolloutItem::Compacted(compacted) => {
                     compaction_count = compaction_count.saturating_add(1);
+                    // Record the checkpoint floor at this compaction so pre-compaction checkpoints
+                    // are pruned once replay finishes (while still allowing historical rollback
+                    // markers in legacy rollouts to replay accurately).
+                    compaction_checkpoint_floor = checkpoints.turn_ids().len();
+                    next_turn_is_first = false;
                     if let Some(items) = &compacted.replacement_history {
                         history.replace_annotated(items.clone());
                         history.restore_review_context(
@@ -370,6 +380,8 @@ impl Session {
                             .rposition(|meta| meta.turn_id == rewound.before_turn_id)
                         {
                             compaction_count = replay_turns[cut].compaction_count;
+                            compaction_checkpoint_floor =
+                                replay_turns[cut].compaction_checkpoint_floor;
                             saw_legacy_compaction_without_replacement_history =
                                 replay_turns[cut].saw_legacy_compaction;
                             current_collaboration_mode =
@@ -411,6 +423,8 @@ impl Session {
                         latest_token_usage_record = checkpoint.latest_token_usage_record;
                         next_turn_is_first = checkpoint.next_turn_is_first;
                         compaction_count = replay_turns[cut_idx].compaction_count;
+                        compaction_checkpoint_floor =
+                            replay_turns[cut_idx].compaction_checkpoint_floor;
                         saw_legacy_compaction_without_replacement_history =
                             replay_turns[cut_idx].saw_legacy_compaction;
                         current_collaboration_mode =
@@ -449,6 +463,7 @@ impl Session {
         let surviving_checkpoints = checkpoints
             .turn_ids()
             .into_iter()
+            .skip(compaction_checkpoint_floor)
             .filter_map(|turn_id| checkpoints.find(&turn_id).cloned())
             .collect();
 

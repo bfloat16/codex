@@ -291,6 +291,47 @@ impl FileCheckpointStore {
             .is_ok_and(|state| state.find_snapshot(checkpoint_id).is_some())
     }
 
+    /// Clears all snapshots in memory and removes the persisted snapshot log at a compaction
+    /// boundary so pre-compaction file checkpoints cannot be restored and are not loaded on resume.
+    pub async fn prune_all_snapshots(&self) -> Result<(), FileCheckpointError> {
+        let _permit = self
+            .operation_lock
+            .acquire()
+            .await
+            .map_err(|_| FileCheckpointError::OperationLockClosed)?;
+
+        {
+            let mut state = self.state()?;
+            state.snapshots.clear();
+            state.tracked_files.clear();
+            state.snapshot_sequence = 0;
+        }
+
+        match tokio::fs::remove_file(self.snapshots_log_path.as_path()).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(FileCheckpointError::Io(err)),
+        }
+    }
+
+    /// Drops any in-memory snapshots whose checkpoint IDs are not in `surviving_ids`.
+    ///
+    /// Used on cold resume after a compaction boundary so pre-compaction snapshots from older
+    /// logs cannot be restored.
+    pub fn retain_in_memory_snapshots(
+        &self,
+        surviving_ids: &std::collections::HashSet<String>,
+    ) -> Result<(), FileCheckpointError> {
+        let mut state = self.state()?;
+        state
+            .snapshots
+            .retain(|snapshot| surviving_ids.contains(&snapshot.checkpoint_id));
+        if state.snapshots.is_empty() {
+            state.tracked_files.clear();
+        }
+        Ok(())
+    }
+
     /// Computes diff stats describing what files and lines would change if rewinding from the
     /// current filesystem state to `checkpoint_id`.
     pub async fn diff_stats(

@@ -31,6 +31,7 @@ use crate::bottom_pane::RewindViewParams;
 use crate::chatwidget::UserMessage;
 #[cfg(test)]
 use crate::history_cell::AgentMessageCell;
+use crate::history_cell::CompactionBoundaryCell;
 use crate::history_cell::SessionInfoCell;
 use crate::history_cell::UserHistoryCell;
 use crate::pager_overlay::Overlay;
@@ -151,10 +152,11 @@ impl App {
         self.chat_widget.clear_reverted_turn();
         if let Some(cut_idx) = user_position_by_turn_id(&self.transcript_cells, before_turn_id) {
             self.transcript_cells.truncate(cut_idx);
-            if !self
-                .transcript_cells
-                .iter()
-                .any(|cell| cell.as_any().is::<UserHistoryCell>())
+            if !has_compaction_boundary(&self.transcript_cells)
+                && !self
+                    .transcript_cells
+                    .iter()
+                    .any(|cell| cell.as_any().is::<UserHistoryCell>())
             {
                 self.chat_widget.clear_initial_thread_model();
             }
@@ -189,10 +191,11 @@ impl App {
             return;
         };
         self.transcript_cells.truncate(cut_idx);
-        if !self
-            .transcript_cells
-            .iter()
-            .any(|cell| cell.as_any().is::<UserHistoryCell>())
+        if !has_compaction_boundary(&self.transcript_cells)
+            && !self
+                .transcript_cells
+                .iter()
+                .any(|cell| cell.as_any().is::<UserHistoryCell>())
         {
             self.chat_widget.clear_initial_thread_model();
         }
@@ -294,8 +297,12 @@ impl App {
         }
         if !has_backtrack_target(&self.transcript_cells) {
             self.reset_backtrack_state();
-            self.chat_widget
-                .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
+            let message = if has_compaction_boundary(&self.transcript_cells) {
+                "Cannot rewind before the latest compaction.".to_string()
+            } else {
+                NO_PREVIOUS_MESSAGE_TO_EDIT.to_string()
+            };
+            self.chat_widget.add_info_message(message, /*hint*/ None);
             tui.frame_requester().schedule_frame();
             return;
         }
@@ -356,8 +363,12 @@ impl App {
         }
         if !has_backtrack_target(&self.transcript_cells) {
             self.reset_backtrack_state();
-            self.chat_widget
-                .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
+            let message = if has_compaction_boundary(&self.transcript_cells) {
+                "Cannot rewind before the latest compaction.".to_string()
+            } else {
+                NO_PREVIOUS_MESSAGE_TO_EDIT.to_string()
+            };
+            self.chat_widget.add_info_message(message, /*hint*/ None);
             tui.frame_requester().schedule_frame();
             return;
         }
@@ -730,16 +741,35 @@ fn user_position_by_turn_id(
     })
 }
 
+fn has_compaction_boundary(cells: &[Arc<dyn crate::history_cell::HistoryCell>]) -> bool {
+    let session_start_type = TypeId::of::<SessionInfoCell>();
+    let compaction_boundary_type = TypeId::of::<CompactionBoundaryCell>();
+    let type_of = |cell: &Arc<dyn crate::history_cell::HistoryCell>| cell.as_any().type_id();
+
+    let session_start = cells
+        .iter()
+        .rposition(|cell| type_of(cell) == session_start_type)
+        .map_or(0, |idx| idx + 1);
+
+    cells[session_start..]
+        .iter()
+        .any(|cell| type_of(cell) == compaction_boundary_type)
+}
+
 fn user_positions_iter(
     cells: &[Arc<dyn crate::history_cell::HistoryCell>],
 ) -> impl Iterator<Item = usize> + '_ {
     let session_start_type = TypeId::of::<SessionInfoCell>();
+    let compaction_boundary_type = TypeId::of::<CompactionBoundaryCell>();
     let user_type = TypeId::of::<UserHistoryCell>();
     let type_of = |cell: &Arc<dyn crate::history_cell::HistoryCell>| cell.as_any().type_id();
 
     let start = cells
         .iter()
-        .rposition(|cell| type_of(cell) == session_start_type)
+        .rposition(|cell| {
+            let id = type_of(cell);
+            id == session_start_type || id == compaction_boundary_type
+        })
         .map_or(0, |idx| idx + 1);
 
     cells

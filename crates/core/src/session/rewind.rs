@@ -26,7 +26,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ThreadRewoundEvent;
 use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::WarningEvent;
-use codex_thread_store::LoadThreadHistoryParams;
 use tracing::warn;
 
 use crate::context::NodeReplReviewEvidence;
@@ -84,52 +83,12 @@ impl Session {
         state.find_context_checkpoint(turn_id)
     }
 
-    /// Ensures `before_turn_id` exists in `state.context_checkpoints`.
+    /// Returns whether `before_turn_id` exists in the active post-compaction checkpoints.
     ///
-    /// On paginated cold resume after compaction, `ModelContextScan` stops at the latest
-    /// compaction boundary, so pre-compaction checkpoints are not hydrated upfront. When a user
-    /// rewinds across that compaction boundary, we lazily reconstruct the full rollout history
-    /// once and merge any missing earlier checkpoints without disturbing the active live state.
+    /// Pre-compaction checkpoints are intentionally dropped on compaction and on resume so
+    /// sessions cannot rewind across the latest compaction boundary.
     pub(crate) async fn ensure_context_checkpoint(&self, before_turn_id: &str) -> bool {
-        if self.find_context_checkpoint(before_turn_id).await.is_some() {
-            return true;
-        }
-        self.hydrate_checkpoints_from_rollout().await;
         self.find_context_checkpoint(before_turn_id).await.is_some()
-    }
-
-    async fn hydrate_checkpoints_from_rollout(&self) {
-        let _ = self.flush_rollout().await;
-        let Ok(stored) = self
-            .services
-            .thread_store
-            .load_history(LoadThreadHistoryParams {
-                thread_id: self.thread_id(),
-                include_archived: false,
-            })
-            .await
-        else {
-            return;
-        };
-        if stored.items.is_empty() {
-            return;
-        }
-        let turn_context = self
-            .new_turn_with_default_settings(uuid::Uuid::now_v7().to_string(), Default::default())
-            .await;
-        let reconstructed = self
-            .reconstruct_history_from_rollout(turn_context.as_ref(), &stored.items)
-            .await;
-        let mut state = self.state.lock().await;
-        let mut merged = reconstructed.checkpoints;
-        for live_id in state.context_checkpoint_turn_ids() {
-            if !merged.iter().any(|cp| cp.turn_id == live_id)
-                && let Some(live_cp) = state.find_context_checkpoint(&live_id)
-            {
-                merged.push(live_cp);
-            }
-        }
-        state.replace_context_checkpoints(merged);
     }
 
     pub(crate) async fn install_partial_compaction(
@@ -157,12 +116,23 @@ impl Session {
             reference_context_item,
             crate::context_manager::HistoryReplacement::Compaction,
         );
+        // Compaction establishes a hard rewind boundary; drop pre-compaction checkpoints.
+        state.clear_context_checkpoints();
         if let Some(baseline) = world_state_baseline {
             state.history.set_world_state_baseline(baseline);
         }
         compacted_item.guardian_history = state.history.guardian_history_checkpoint();
         compacted_item.retained_context = Some(state.history.retained_context().clone());
         state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
+        drop(state);
+        if let Some(store) = &self.services.file_checkpoints
+            && let Err(err) = store.prune_all_snapshots().await
+        {
+            warn!(
+                error = %err,
+                "failed to prune pre-compaction file history snapshots after partial compaction"
+            );
+        }
     }
 
     /// Snapshots all tracked workspace files for `turn_id` before any tool in the turn runs.
@@ -253,10 +223,19 @@ impl Session {
                 .ensure_context_checkpoint(&request.before_turn_id)
                 .await
         {
-            return Err(CodexErr::InvalidRequest(format!(
-                "rewind target turn `{}` was not found in thread context",
-                request.before_turn_id
-            )));
+            let has_compaction = self.state.lock().await.auto_compact_window_number() > 0;
+            let message = if has_compaction {
+                format!(
+                    "cannot rewind before the latest compaction boundary (turn `{}` is no longer rewindable)",
+                    request.before_turn_id
+                )
+            } else {
+                format!(
+                    "rewind target turn `{}` was not found in thread context",
+                    request.before_turn_id
+                )
+            };
+            return Err(CodexErr::InvalidRequest(message));
         }
         if needs_code {
             let Some(store) = &self.services.file_checkpoints else {
@@ -431,13 +410,11 @@ impl Session {
             return;
         }
 
-        if !self.state.lock().await.has_context_checkpoints() {
-            self.hydrate_checkpoints_from_rollout().await;
-        }
-        let (has_checkpoints, target_turn_id) = {
+        let (has_checkpoints, has_compaction, target_turn_id) = {
             let state = self.state.lock().await;
             (
                 state.has_context_checkpoints(),
+                state.auto_compact_window_number() > 0,
                 state.nth_checkpoint_turn_id_from_end(num_turns),
             )
         };
@@ -460,6 +437,19 @@ impl Session {
             self.deliver_event_raw(Event {
                 id: sub_id,
                 msg: EventMsg::ThreadRolledBack(ThreadRolledBackEvent { num_turns }),
+            })
+            .await;
+            return;
+        }
+
+        if has_compaction {
+            self.send_event_raw(Event {
+                id: sub_id,
+                msg: EventMsg::Error(ErrorEvent {
+                    misalignment: None,
+                    message: "Cannot rollback before the latest compaction boundary.".to_string(),
+                    codex_error_info: Some(CodexErrorInfo::ThreadRollbackFailed),
+                }),
             })
             .await;
             return;
@@ -514,7 +504,15 @@ impl Session {
                     .items
                     .iter()
                     .any(|env| crate::context_manager::is_user_turn_boundary(&env.item));
-                if cp.items.is_empty() || !has_surviving_user_turn {
+                let has_compaction_boundary = cp.auto_compact_window.window_number() > 0
+                    || cp.items.iter().any(|env| {
+                        matches!(
+                            env.item,
+                            codex_protocol::models::ResponseItem::Compaction { .. }
+                                | codex_protocol::models::ResponseItem::ContextCompaction { .. }
+                        )
+                    });
+                if !has_compaction_boundary && (cp.items.is_empty() || !has_surviving_user_turn) {
                     state.reasoning_effort_pin = crate::state::ReasoningEffortPin::UseFirstRequest;
                     state.session_configuration.initial_model = None;
                 } else if cp.auto_compact_window.ids().window_id != previous_window_id {

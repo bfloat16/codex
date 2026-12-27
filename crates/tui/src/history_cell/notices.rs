@@ -140,6 +140,31 @@ pub(crate) fn new_info_event(message: String, hint: Option<String>) -> PlainHist
     PlainHistoryCell { lines }
 }
 
+/// Marker cell inserted when context compaction completes.
+///
+/// Renders like an info notice while giving the rewind/backtrack picker an unambiguous
+/// compaction boundary so users cannot rewind to prompts before the latest compaction.
+#[derive(Debug)]
+pub(crate) struct CompactionBoundaryCell {
+    message: String,
+}
+
+impl CompactionBoundaryCell {
+    pub(crate) fn new(message: String) -> Self {
+        Self { message }
+    }
+}
+
+impl HistoryCell for CompactionBoundaryCell {
+    fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
+        vec![vec!["• ".dim(), self.message.clone().into()].into()]
+    }
+
+    fn raw_lines(&self) -> Vec<Line<'static>> {
+        vec![Line::from(self.message.clone())]
+    }
+}
+
 pub(crate) fn new_error_event(message: String) -> PlainHistoryCell {
     // Use a hair space (U+200A) to create a subtle, near-invisible separation
     // before the text. VS16 is intentionally omitted to keep spacing tighter

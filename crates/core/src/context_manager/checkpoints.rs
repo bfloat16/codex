@@ -109,6 +109,10 @@ impl ContextCheckpointStore {
         self.checkpoints.is_empty()
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.checkpoints.clear();
+    }
+
     pub(crate) fn replace_all(&mut self, checkpoints: Vec<ContextCheckpoint>) {
         self.checkpoints = checkpoints;
         if self.checkpoints.len() > MAX_CONTEXT_CHECKPOINTS {

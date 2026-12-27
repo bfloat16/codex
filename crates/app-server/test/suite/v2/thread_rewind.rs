@@ -10,6 +10,7 @@ use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_request_user_input_sse_response;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::CompactionMode;
+use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
@@ -89,6 +90,29 @@ async fn rewind(
         assert_eq!(notification.mode, mode);
     }
     Ok(response)
+}
+
+async fn rewind_expect_error(
+    mcp: &mut TestAppServer,
+    thread_id: &str,
+    before_turn_id: &str,
+    mode: ThreadRewindMode,
+) -> Result<String> {
+    let params = ThreadRewindParams {
+        thread_id: thread_id.to_string(),
+        before_turn_id: before_turn_id.to_string(),
+        mode,
+        feedback: None,
+    };
+    let req_id = mcp
+        .send_request("thread/rewind", Some(serde_json::to_value(params)?))
+        .await?;
+    let err = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_error_message(RequestId::Integer(req_id)),
+    )
+    .await??;
+    Ok(err.error.message)
 }
 
 async fn restart_and_resume(
@@ -222,6 +246,7 @@ async fn rewind_across_compactions_matches_cold_resume_context_without_restartin
     .await??;
 
     // Rewind directly while `pending` is still active (must cancel cleanly without error!).
+    // Post-compaction turns remain rewindable both warm and after cold resume.
     for (target, expected_markers, forbidden_markers) in [
         (
             pending.id.clone(),
@@ -232,11 +257,6 @@ async fn rewind_across_compactions_matches_cold_resume_context_without_restartin
             turn_2.clone(),
             vec!["RW_SUMMARY_1"],
             vec!["RW_SECOND", "RW_REPLY_2", "RW_ACTIVE_PROMPT"],
-        ),
-        (
-            turn_1.clone(),
-            vec![],
-            vec!["RW_FIRST", "RW_SUMMARY_1", "RW_SECOND"],
         ),
     ] {
         rewind(
@@ -296,6 +316,32 @@ async fn rewind_across_compactions_matches_cold_resume_context_without_restartin
         )
         .await?;
     }
+
+    // Rewinding to a turn BEFORE the latest compaction boundary must be rejected (both live and
+    // after cold resume) so pre-compaction history stays pruned.
+    let err_msg = rewind_expect_error(
+        &mut mcp,
+        &thread.id,
+        &turn_1,
+        ThreadRewindMode::Conversation,
+    )
+    .await?;
+    assert!(
+        err_msg.contains("compaction boundary"),
+        "unexpected rewind error: {err_msg}"
+    );
+    restart_and_resume(&mut mcp, &home, &thread.id).await?;
+    let cold_err_msg = rewind_expect_error(
+        &mut mcp,
+        &thread.id,
+        &turn_1,
+        ThreadRewindMode::Conversation,
+    )
+    .await?;
+    assert!(
+        cold_err_msg.contains("compaction boundary"),
+        "unexpected cold rewind error: {cold_err_msg}"
+    );
 
     Ok(())
 }

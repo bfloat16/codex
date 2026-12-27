@@ -51,6 +51,9 @@ impl ChatWidget {
             }
             self.clear_context_compaction();
         }
-        self.add_info_message(message, /*hint*/ None);
+        if self.initial_thread_model.is_none() {
+            self.initial_thread_model = Some(self.current_model().to_string());
+        }
+        self.add_to_history(history_cell::CompactionBoundaryCell::new(message));
     }
 }

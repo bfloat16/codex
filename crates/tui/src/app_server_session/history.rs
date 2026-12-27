@@ -168,6 +168,7 @@ impl AppServerSession {
         );
         let mut items = Vec::new();
         for entry in page.data {
+            let is_compaction_boundary = matches!(entry.item, ThreadItem::ContextCompaction { .. });
             while !turns.iter().any(|turn| turn.id == entry.turn_id) {
                 let Some(cursor) = state.next_turn_cursor.take() else {
                     break;
@@ -188,6 +189,18 @@ impl AppServerSession {
                 items.push((Some(entry.turn_id.clone()), entry.item.clone()));
                 turn.items.insert(/*index*/ 0, entry.item);
                 turn.items_view = TurnItemsView::Summary;
+            }
+            if is_compaction_boundary {
+                // Match Claude Code: stop history hydration at the latest compaction boundary so
+                // resumed sessions skip pre-compaction turns and save memory.
+                if let Some(boundary_turn_idx) =
+                    turns.iter().position(|turn| turn.id == entry.turn_id)
+                {
+                    turns.drain(0..boundary_turn_idx);
+                }
+                state.next_item_cursor = None;
+                state.next_turn_cursor = None;
+                break;
             }
         }
         items.reverse();
@@ -215,6 +228,7 @@ impl AppServerSession {
                     .await?
                     .turns;
             }
+            truncate_turns_at_latest_compaction(&mut thread.turns);
             self.history_pagination.entry(thread_id).or_default();
             return Ok(());
         }
@@ -293,6 +307,21 @@ impl AppServerSession {
             self.history_pagination.insert(thread_id, state);
         }
         Ok(())
+    }
+}
+
+fn truncate_turns_at_latest_compaction(turns: &mut Vec<Turn>) {
+    let latest_boundary = turns.iter().enumerate().rev().find_map(|(turn_idx, turn)| {
+        turn.items
+            .iter()
+            .rposition(|item| matches!(item, ThreadItem::ContextCompaction { .. }))
+            .map(|item_idx| (turn_idx, item_idx))
+    });
+    if let Some((turn_idx, item_idx)) = latest_boundary {
+        turns.drain(0..turn_idx);
+        if let Some(first_turn) = turns.first_mut() {
+            first_turn.items.drain(0..item_idx);
+        }
     }
 }
 
