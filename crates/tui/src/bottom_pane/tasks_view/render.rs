@@ -21,6 +21,7 @@ use crate::bottom_pane::subagent_render::render_subagent_row;
 use crate::history_cell::format_compact_duration_ms;
 use crate::line_truncation::fit_line_with_flexible_middle;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::style::accent_style;
 use crate::text_formatting::collapse_inline;
 
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
@@ -57,7 +58,7 @@ fn build_lines(view: &TasksView, max_width: usize, max_rows: usize) -> Vec<Line<
 
 fn tab_span(label: String, active: bool) -> Span<'static> {
     if active {
-        format!("[{label}]").cyan().bold()
+        format!("[{label}]").bold().patch_style(accent_style())
     } else {
         label.dim()
     }
@@ -165,7 +166,7 @@ fn build_list_lines(view: &TasksView, max_width: usize) -> Vec<Line<'static>> {
 
             let is_selected = idx == selected;
             let prefix = if is_selected {
-                "› ".cyan().bold()
+                "› ".bold().patch_style(accent_style())
             } else {
                 "  ".into()
             };

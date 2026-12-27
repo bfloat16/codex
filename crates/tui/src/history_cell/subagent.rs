@@ -306,13 +306,13 @@ impl SubagentCell {
                 motion,
                 ReducedMotionIndicator::StaticBullet,
             )
-            .unwrap_or_else(|| "•".cyan())
+            .unwrap_or_else(|| "●".dim())
         } else if failed {
-            "•".red()
+            "●".red().bold()
         } else if completed {
-            "•".green()
+            "●".green().bold()
         } else {
-            "•".cyan()
+            "●".cyan()
         }
     }
 
@@ -541,11 +541,39 @@ impl HistoryCell for SubagentCell {
         self.entries
             .iter()
             .map(|entry| {
-                let mut spans = vec![
-                    "Agent".cyan(),
-                    " ".into(),
-                    sanitize_inline(&entry.header_label()).into(),
-                ];
+                let mut spans = match entry.tool {
+                    SubagentToolKind::Agent => vec![
+                        "Agent".cyan(),
+                        " ".into(),
+                        sanitize_inline(&entry.header_label()).into(),
+                    ],
+                    SubagentToolKind::SendMessage => {
+                        let target = if !entry.description.is_empty() {
+                            entry.description.as_str()
+                        } else if let Some(id) = entry.agent_id.as_deref() {
+                            id
+                        } else {
+                            "agent"
+                        };
+                        vec![
+                            "SendMessage".cyan(),
+                            format!("({})", sanitize_inline(target)).into(),
+                        ]
+                    }
+                    SubagentToolKind::TaskStop => {
+                        let target = entry
+                            .agent_id
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .or((!entry.description.is_empty())
+                                .then_some(entry.description.as_str()))
+                            .unwrap_or("task");
+                        vec![
+                            "TaskStop".cyan(),
+                            format!("({})", sanitize_inline(target)).into(),
+                        ]
+                    }
+                };
                 if let Some(activity) = entry
                     .last_activity
                     .as_deref()

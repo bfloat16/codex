@@ -1,5 +1,6 @@
 use crate::render::renderable::Renderable;
 use crate::render::renderable::RowRenderable;
+use crate::style::accent_style;
 use ratatui::style::Style;
 use ratatui::style::Styled as _;
 use ratatui::widgets::Paragraph;
@@ -26,7 +27,7 @@ pub(crate) fn selection_option_row_with_dim(
         format!("  {}. ", index + 1)
     };
     let style = if is_selected {
-        Style::default().cyan()
+        accent_style()
     } else if dim {
         Style::default().dim()
     } else {
@@ -37,9 +38,7 @@ pub(crate) fn selection_option_row_with_dim(
     row.push(prefix_width, prefix.set_style(style));
     row.push(
         u16::MAX,
-        Paragraph::new(label)
-            .style(style)
-            .wrap(Wrap { trim: false }),
+        Paragraph::new(ratatui::text::Line::from(label).style(style)).wrap(Wrap { trim: false }),
     );
     row.into()
 }

@@ -7,6 +7,7 @@ use crate::bottom_pane::selection_popup_common::render_menu_surface;
 use crate::bottom_pane::subagent_render::build_subagent_detail_sections;
 use crate::bottom_pane::subagent_render::render_subagent_row;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::style::accent_style;
 use crate::text_formatting::collapse_inline;
 use codex_app_server_protocol::SubagentTaskStatus;
 use ratatui::buffer::Buffer;
@@ -79,12 +80,16 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
     let library_tab_label = format!("Library ({})", view.available_agents.len());
 
     let running_span = if view.active_tab == AgentsViewTab::Running {
-        format!("[{running_tab_label}]").cyan().bold()
+        format!("[{running_tab_label}]")
+            .bold()
+            .patch_style(accent_style())
     } else {
         running_tab_label.dim()
     };
     let library_span = if view.active_tab == AgentsViewTab::Library {
-        format!("[{library_tab_label}]").cyan().bold()
+        format!("[{library_tab_label}]")
+            .bold()
+            .patch_style(accent_style())
     } else {
         library_tab_label.dim()
     };
@@ -133,7 +138,7 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
                     }
                     let is_selected = idx == selected;
                     let prefix = if is_selected {
-                        "› ".cyan().bold()
+                        "› ".bold().patch_style(accent_style())
                     } else {
                         "  ".into()
                     };
@@ -185,7 +190,7 @@ fn build_list_lines(view: &AgentsView, max_width: usize) -> Vec<Line<'static>> {
                     };
                     let mut spans: Vec<Span<'static>> = vec![
                         if is_selected {
-                            prefix.cyan().bold()
+                            prefix.bold().patch_style(accent_style())
                         } else {
                             prefix.into()
                         },

@@ -3,6 +3,7 @@
 use crate::diff_model::FileChange;
 use crate::diff_render::create_file_diff_body;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::style::accent_style;
 use crate::tui::MouseScrollDirection;
 use crate::width::display_width;
 use ratatui::buffer::Buffer;
@@ -395,7 +396,7 @@ impl DiffPanel {
             let stats = format!("+{} -{}", file.added, file.removed);
             let selected = self.selected_file == Some(index);
             let hovered = self.hovered_file == Some(index);
-            let prefix = if selected { "▶ " } else { "  " };
+            let prefix = if selected { "› " } else { "  " };
             let reserved = display_width(prefix).saturating_add(display_width(&stats));
             let path_width = usize::from(self.file_list_area.width).saturating_sub(reserved);
             let path = truncate_line_with_ellipsis_if_overflow(
@@ -409,7 +410,7 @@ impl DiffPanel {
                 .collect::<String>();
             let padding = " ".repeat(path_width.saturating_sub(display_width(&path_text)));
             let prefix = if selected {
-                prefix.bold().cyan()
+                prefix.bold().patch_style(accent_style())
             } else {
                 prefix.into()
             };

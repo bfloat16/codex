@@ -135,7 +135,7 @@ impl WidgetRef for &FileSearchPopup {
         };
 
         let empty_message = if self.waiting {
-            "loading..."
+            "loading…"
         } else {
             "no matches"
         };

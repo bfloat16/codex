@@ -106,12 +106,20 @@ impl HistoryCell for LiveToolCell {
         self.lock().tool_activity()
     }
 
+    fn tool_group_preview_lines(&self) -> Vec<Line<'static>> {
+        self.lock().tool_group_preview_lines()
+    }
+
     fn tool_group_previews(&self) -> Vec<ToolPreview> {
         self.lock().tool_group_previews()
     }
 
     fn tool_group_preview_is_active(&self) -> bool {
         self.lock().tool_group_preview_is_active()
+    }
+
+    fn transcript_animation_tick(&self) -> Option<u64> {
+        self.lock().transcript_animation_tick()
     }
 
     fn has_stable_transcript_height(&self) -> bool {

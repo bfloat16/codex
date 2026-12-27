@@ -20,7 +20,6 @@ use ratatui::layout::Layout;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::widgets::Block;
 use ratatui::widgets::Widget;
 
 use crate::app_event::AppEvent;
@@ -29,11 +28,8 @@ use crate::key_hint;
 use crate::key_hint::KeyBindingListExt;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
-use crate::render::Insets;
-use crate::render::RectExt as _;
 use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
-use crate::style::user_message_style;
 
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
@@ -41,6 +37,7 @@ use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height;
+use super::selection_popup_common::render_menu_surface;
 use super::selection_popup_common::render_rows;
 
 pub(crate) struct ExperimentalFeatureItem {
@@ -407,12 +404,10 @@ impl Renderable for ExperimentalFeaturesView {
         let [content_area, footer_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
 
-        Block::default()
-            .style(user_message_style())
-            .render(content_area, buf);
+        let inner_area = render_menu_surface(content_area, buf);
 
-        let header = self.header(content_area.width.saturating_sub(4));
-        let header_height = header.desired_height(content_area.width.saturating_sub(4));
+        let header = self.header(inner_area.width);
+        let header_height = header.desired_height(inner_area.width);
         let rows = self.build_rows();
         let rows_width = Self::rows_width(content_area.width);
         let rows_height = measure_rows_height(
@@ -426,7 +421,7 @@ impl Renderable for ExperimentalFeaturesView {
             Constraint::Max(1),
             Constraint::Length(rows_height),
         ])
-        .areas(content_area.inset(Insets::vh(/*v*/ 1, /*h*/ 2)));
+        .areas(inner_area);
 
         header.render(header_area, buf);
 

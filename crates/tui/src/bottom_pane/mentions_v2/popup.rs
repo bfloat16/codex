@@ -161,7 +161,7 @@ impl FileSearch {
 
     fn empty_message(&self) -> &'static str {
         if self.waiting {
-            "loading..."
+            "loading…"
         } else {
             "no matches"
         }

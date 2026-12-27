@@ -1289,7 +1289,6 @@ impl Renderable for ListSelectionView {
 
         // -- Search bar --
         if self.is_searchable {
-            Line::from(self.search_query.clone()).render(search_area, buf);
             let query_span: Span<'static> = if self.search_query.is_empty() {
                 self.search_placeholder
                     .as_ref()

@@ -54,7 +54,7 @@ impl PendingThreadApprovals {
         }
 
         if self.threads.len() > 3 {
-            lines.push(Line::from("    ...".dim().italic()));
+            lines.push(Line::from("    …".dim().italic()));
         }
 
         lines.push(

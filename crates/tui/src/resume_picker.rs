@@ -3242,7 +3242,7 @@ fn render_transcript_preview_lines(
     };
     let preview_lines = match state.transcript_previews.get(&thread_id) {
         Some(TranscriptPreviewState::Loading) => {
-            vec![vec!["  │ ".dim(), "Loading recent transcript...".italic().dim()].into()]
+            vec![vec!["  │ ".dim(), "Loading recent transcript…".italic().dim()].into()]
         }
         Some(TranscriptPreviewState::Failed) => vec![
             vec![

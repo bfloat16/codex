@@ -316,11 +316,12 @@ impl HooksBrowserView {
     }
 
     #[allow(clippy::disallowed_methods)]
-    fn event_table_lines(&self) -> Vec<Line<'static>> {
+    fn event_table_lines(&self, width: usize) -> Vec<Line<'static>> {
         let rows = self.event_rows();
         let show_review = rows.iter().any(|row| row.needs_review > 0);
         let mut lines = Vec::new();
         let mut header = vec![
+            Span::from("  "),
             format!("{:<EVENT_COLUMN_WIDTH$}", "Event").into(),
             format!("{:<COUNT_COLUMN_WIDTH$}", "Installed").into(),
             format!("{:<COUNT_COLUMN_WIDTH$}", "Active").into(),
@@ -329,11 +330,21 @@ impl HooksBrowserView {
             header.push(format!("{:<COUNT_COLUMN_WIDTH$}", "Review").into());
         }
         header.push("Description".into());
-        lines.push(Line::from(header));
-        for (idx, row) in rows.into_iter().enumerate() {
+        lines.push(truncate_line_with_ellipsis_if_overflow(
+            Line::from(header),
+            width,
+        ));
+        let visible_start = self.state.scroll_top.min(rows.len());
+        for (idx, row) in rows
+            .into_iter()
+            .enumerate()
+            .skip(visible_start)
+            .take(MAX_POPUP_ROWS)
+        {
             let selected = self.state.selected_idx == Some(idx);
             let needs_review = row.needs_review > 0;
             let mut row_line = vec![
+                Span::from(if selected { "› " } else { "  " }),
                 Span::from(format!(
                     "{:<EVENT_COLUMN_WIDTH$}",
                     event_label(row.event_name)
@@ -357,15 +368,18 @@ impl HooksBrowserView {
                     *span = span.clone().set_style(style);
                 }
             } else {
-                row_line[1] = row_line[1].clone().dim();
                 row_line[2] = row_line[2].clone().dim();
+                row_line[3] = row_line[3].clone().dim();
                 if show_review && !needs_review {
-                    row_line[3] = row_line[3].clone().dim();
+                    row_line[4] = row_line[4].clone().dim();
                 }
                 let description_idx = row_line.len() - 1;
                 row_line[description_idx] = row_line[description_idx].clone().dim();
             }
-            lines.push(Line::from(row_line));
+            lines.push(truncate_line_with_ellipsis_if_overflow(
+                Line::from(row_line),
+                width,
+            ));
         }
         lines
     }
@@ -392,7 +406,7 @@ impl HooksBrowserView {
     }
 
     #[allow(clippy::disallowed_methods)]
-    fn event_page_lines(&self) -> Vec<Line<'static>> {
+    fn event_page_lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut lines = Self::event_header_lines();
         lines.push(Line::default());
 
@@ -407,7 +421,7 @@ impl HooksBrowserView {
             lines.push(Line::default());
         }
 
-        lines.extend(self.event_table_lines());
+        lines.extend(self.event_table_lines(width));
         lines
     }
 
@@ -416,6 +430,8 @@ impl HooksBrowserView {
         self.handlers_for_event(event_name)
             .enumerate()
             .map(|(idx, hook)| {
+                let selected = self.state.selected_idx == Some(idx);
+                let cursor = if selected { "› " } else { "  " };
                 let marker = if hook_needs_review(hook) {
                     '!'
                 } else if hook_is_active(hook) {
@@ -425,17 +441,19 @@ impl HooksBrowserView {
                 };
                 let row = match hook.trust_status {
                     HookTrustStatus::Modified => {
-                        format!("[{marker}] {} · modified", hook_title(idx))
+                        format!("{cursor}[{marker}] {} · modified", hook_title(idx))
                     }
-                    HookTrustStatus::Untrusted => format!("[{marker}] {} · new", hook_title(idx)),
+                    HookTrustStatus::Untrusted => {
+                        format!("{cursor}[{marker}] {} · new", hook_title(idx))
+                    }
                     HookTrustStatus::Managed | HookTrustStatus::Trusted => {
-                        format!("[{marker}] {}", hook_title(idx))
+                        format!("{cursor}[{marker}] {}", hook_title(idx))
                     }
                 };
                 let mut line = Line::from(row);
                 line = truncate_line_with_ellipsis_if_overflow(line, width);
                 let needs_review = hook_needs_review(hook);
-                if self.state.selected_idx == Some(idx) {
+                if selected {
                     if needs_review {
                         line = line.yellow().bold();
                     } else {
@@ -641,7 +659,7 @@ impl Renderable for HooksBrowserView {
     fn desired_height(&self, width: u16) -> u16 {
         let content_width = width.saturating_sub(4) as usize;
         let height = match self.page {
-            HooksBrowserPage::Events => self.event_page_lines().len(),
+            HooksBrowserPage::Events => self.event_page_lines(content_width).len(),
             HooksBrowserPage::Handlers(event_name) => {
                 let row_count = self.handler_row_lines(event_name, content_width).len();
                 let header_line_count =
@@ -672,7 +690,7 @@ impl Renderable for HooksBrowserView {
         let content_area = render_menu_surface(content_area, buf);
         let width = content_area.width as usize;
         let lines = match self.page {
-            HooksBrowserPage::Events => self.event_page_lines(),
+            HooksBrowserPage::Events => self.event_page_lines(width),
             HooksBrowserPage::Handlers(event_name) => {
                 let mut lines =
                     Self::handler_header_lines(event_name, self.review_needed_count(event_name));

@@ -8,7 +8,6 @@ use ratatui::layout::Layout;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::widgets::Block;
 use ratatui::widgets::Widget;
 
 use crate::app_event::AppEvent;
@@ -19,18 +18,16 @@ use crate::key_hint::ShortcutHint;
 use crate::key_hint::is_plain_text_key_event;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
-use crate::render::Insets;
-use crate::render::RectExt as _;
 use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
 use crate::skills_helpers::match_skill;
-use crate::style::user_message_style;
 
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
+use super::selection_popup_common::render_menu_surface;
 use super::selection_popup_common::render_rows_single_line;
 
 const SEARCH_PLACEHOLDER: &str = "Type to search skills";
@@ -321,13 +318,9 @@ impl Renderable for SkillsToggleView {
         let [content_area, footer_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
 
-        Block::default()
-            .style(user_message_style())
-            .render(content_area, buf);
+        let inner_area = render_menu_surface(content_area, buf);
 
-        let header_height = self
-            .header
-            .desired_height(content_area.width.saturating_sub(4));
+        let header_height = self.header.desired_height(inner_area.width);
         let rows = self.build_rows();
         let rows_width = Self::rows_width(content_area.width);
         let rows_height = self.rows_height(&rows);
@@ -337,7 +330,7 @@ impl Renderable for SkillsToggleView {
             Constraint::Length(2),
             Constraint::Length(rows_height),
         ])
-        .areas(content_area.inset(Insets::vh(/*v*/ 1, /*h*/ 2)));
+        .areas(inner_area);
 
         self.header.render(header_area, buf);
 

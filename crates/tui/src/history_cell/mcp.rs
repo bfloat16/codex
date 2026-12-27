@@ -600,7 +600,7 @@ impl HistoryCell for McpInventoryLoadingCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        vec![Line::from("Loading MCP inventory...")]
+        vec![Line::from("Loading MCP inventory…")]
     }
 
     fn transcript_animation_tick(&self) -> Option<u64> {

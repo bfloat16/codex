@@ -24,7 +24,7 @@ impl ViewImageCell {
 
 impl HistoryCell for ViewImageCell {
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let heading = Line::from(vec!["• ".dim(), "Viewed Image".bold()]);
+        let heading = Line::from(vec!["● ".dim(), "Viewed Image".bold()]);
         let path_line = Line::from(self.display_path.clone().dim());
         let wrapped = adaptive_wrap_line(
             &path_line,

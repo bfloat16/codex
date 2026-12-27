@@ -182,7 +182,7 @@ impl HistoryCell for ThreadRecapLoadingCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        vec![Line::from("Generating conversation recap...")]
+        vec![Line::from("Generating conversation recap…")]
     }
 
     fn transcript_animation_tick(&self) -> Option<u64> {

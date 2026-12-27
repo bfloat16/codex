@@ -22,7 +22,7 @@ use crate::chatwidget::ActiveToolGroupState;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::HistoryRenderMode;
 use crate::history_cell::ToolActivity;
-use crate::line_truncation::truncate_line_to_width;
+use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::motion::MotionMode;
 use crate::motion::ReducedMotionIndicator;
 use crate::motion::activity_indicator;
@@ -540,21 +540,14 @@ impl ToolActivityGroupRenderable {
                 let mut line = preview.line;
                 for span in &mut line.spans {
                     span.content = span.content.replace(['\n', '\r'], " ").into();
-                    if !preview.running {
+                    if !preview.running
+                        && !matches!(span.style.fg, Some(Color::Red | Color::LightRed))
+                    {
                         span.style = Style::default().dim();
                     }
                 }
                 line.spans.insert(0, "  └ ".dim());
-                let budget = usize::from(width.max(1));
-                if line.width() > budget {
-                    line = truncate_line_to_width(line, budget.saturating_sub(1));
-                    line.push_span(if preview.running {
-                        "…".into()
-                    } else {
-                        "…".dim()
-                    });
-                }
-                line
+                truncate_line_with_ellipsis_if_overflow(line, usize::from(width.max(1)))
             })
             .collect()
     }
