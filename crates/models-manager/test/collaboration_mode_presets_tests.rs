@@ -22,9 +22,9 @@ fn default_mode_instructions_follow_user_input_tool_availability() {
         .expect("default instructions should be set");
 
     assert!(default_instructions.contains(
-        "Use the `request_user_input` tool only when it is listed in the available tools"
+        "Use the `ask_user_question` tool when you need to clarify ambiguous requirements"
     ));
-    assert!(
-        default_instructions.contains("Ask the user directly with one concise plain-text question")
-    );
+    assert!(default_instructions.contains(
+        "Never write multiple-choice questions as plain text when `ask_user_question` is available."
+    ));
 }

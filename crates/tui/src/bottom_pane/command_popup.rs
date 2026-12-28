@@ -37,6 +37,7 @@ pub(crate) struct CommandPopup {
     command_filter: String,
     commands: Vec<CommandItem>,
     state: ScrollState,
+    persistent_command_description: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -45,6 +46,7 @@ pub(crate) struct CommandPopupFlags {
     pub(crate) token_activity_command_enabled: bool,
     pub(crate) service_tier_commands_enabled: bool,
     pub(crate) goal_command_enabled: bool,
+    pub(crate) persistent_command_description: Option<&'static str>,
     pub(crate) personality_command_enabled: bool,
     pub(crate) worktrees_enabled: bool,
     pub(crate) windows_degraded_sandbox_active: bool,
@@ -58,6 +60,7 @@ impl From<CommandPopupFlags> for BuiltinCommandFlags {
             token_activity_command_enabled: value.token_activity_command_enabled,
             service_tier_commands_enabled: value.service_tier_commands_enabled,
             goal_command_enabled: value.goal_command_enabled,
+            persistent_command_description: value.persistent_command_description,
             personality_command_enabled: value.personality_command_enabled,
             worktrees_enabled: value.worktrees_enabled,
             allow_elevate_sandbox: value.windows_degraded_sandbox_active,
@@ -85,6 +88,7 @@ impl CommandPopup {
             command_filter: String::new(),
             commands,
             state: ScrollState::new(),
+            persistent_command_description: flags.persistent_command_description,
         }
     }
 
@@ -203,7 +207,13 @@ impl CommandPopup {
             .into_iter()
             .map(|(item, indices)| {
                 let name = format!("/{}", item.command());
-                let description = item.description().to_string();
+                let description = match item {
+                    CommandItem::Builtin(SlashCommand::Persistent) => self
+                        .persistent_command_description
+                        .unwrap_or_else(|| item.description()),
+                    _ => item.description(),
+                }
+                .to_string();
                 GenericDisplayRow {
                     name,
                     name_prefix_spans: Vec::new(),

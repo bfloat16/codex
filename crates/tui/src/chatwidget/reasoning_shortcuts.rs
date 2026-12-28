@@ -99,6 +99,14 @@ impl ChatWidget {
         let configured_effort = self
             .effective_reasoning_effort()
             .unwrap_or_else(|| preset.default_reasoning_effort.clone());
+        if configured_effort == ReasoningEffortConfig::Persistent {
+            self.add_info_message(
+                "Use /persistent to exit persistent mode, or /model to choose a reasoning level."
+                    .to_string(),
+                /*hint*/ None,
+            );
+            return true;
+        }
         let current_effort = if choices.contains(&configured_effort) {
             configured_effort
         } else if choices.contains(&preset.default_reasoning_effort) {
@@ -172,10 +180,13 @@ impl ChatWidget {
 }
 
 fn reasoning_choices(preset: &ModelPreset) -> Vec<ReasoningEffortConfig> {
+    // Persistent is a dedicated long-running mode toggled via /persistent or /model,
+    // not a linear step on the Alt+, / Alt+. effort scale.
     let (mut choices, mut advanced_choices): (Vec<_>, Vec<_>) = preset
         .supported_reasoning_efforts
         .iter()
         .map(|option| option.effort.clone())
+        .filter(|effort| *effort != ReasoningEffortConfig::Persistent)
         .partition(|effort| !ChatWidget::is_advanced_reasoning_effort(effort));
     advanced_choices.sort_by_key(|effort| matches!(effort, ReasoningEffortConfig::Ultra));
     choices.extend(advanced_choices);

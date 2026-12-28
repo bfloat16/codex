@@ -488,6 +488,12 @@ impl BottomPane {
         self.request_redraw();
     }
 
+    pub fn set_persistent_command_description(&mut self, description: Option<&'static str>) {
+        self.composer
+            .set_persistent_command_description(description);
+        self.request_redraw();
+    }
+
     pub(crate) fn set_side_conversation_active(&mut self, active: bool) {
         self.composer.set_side_conversation_active(active);
         self.request_redraw();

@@ -1666,6 +1666,19 @@ impl Session {
         should_commit: impl FnOnce(&SessionConfiguration, &SessionConfiguration) -> bool + Send,
     ) -> ConstraintResult<Option<SessionSettingsCommit>> {
         let notify_config_contributors = !self.services.extensions.config_contributors().is_empty();
+        let target_model_for_effort_normalization = if updates.step_settings.effort.is_none()
+            && updates.step_settings.collaboration_mode.is_none()
+            && let Some(model) = updates.step_settings.model.as_deref()
+        {
+            Some(
+                self.services
+                    .models_manager
+                    .get_model_info(model, &codex_models_manager::ModelsManagerConfig::default())
+                    .await,
+            )
+        } else {
+            None
+        };
         let (
             commit,
             previous_config,
@@ -1676,14 +1689,34 @@ impl Session {
             mcp_execution_authority_changed,
         ) = {
             let mut state = self.state.lock().await;
-            let updated = match self.apply_session_settings(&state.session_configuration, &updates)
+            let mut updated =
+                match self.apply_session_settings(&state.session_configuration, &updates) {
+                    Ok(updated) => updated,
+                    Err(err) => {
+                        warn!("rejected session settings update: {err}");
+                        return Err(err);
+                    }
+                };
+            if let Some(target_model_info) = target_model_for_effort_normalization.as_ref()
+                && state
+                    .session_configuration
+                    .step_settings
+                    .collaboration_mode
+                    .model()
+                    != updated.step_settings.collaboration_mode.model()
+                && let Some(effort) = updated
+                    .step_settings
+                    .collaboration_mode
+                    .settings
+                    .reasoning_effort
+                    .clone()
             {
-                Ok(updated) => updated,
-                Err(err) => {
-                    warn!("rejected session settings update: {err}");
-                    return Err(err);
-                }
-            };
+                let normalized = target_model_info.normalize_reasoning_effort(effort);
+                Arc::make_mut(&mut updated.step_settings)
+                    .collaboration_mode
+                    .settings
+                    .reasoning_effort = Some(normalized);
+            }
 
             if !should_commit(&state.session_configuration, &updated) {
                 return Ok(None);

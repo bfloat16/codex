@@ -1,0 +1,10 @@
+---
+source: crates/tui/src/../test/chatwidget/tests/persistent_mode.rs
+expression: popup
+---
+  Select a Model for Persistent Mode
+  Choose a model that supports persistent mode
+
+› 1. gpt-6.3-astra  Description for gpt-6.3-astra
+
+  Press enter to confirm or esc to go back

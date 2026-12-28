@@ -50,19 +50,9 @@ pub fn with_config_overrides(mut model: ModelInfo, config: &ModelsManagerConfig)
     }
 
     if let Some(base_instructions) = &config.base_instructions {
-        let model_messages = model.model_messages.get_or_insert(ModelMessages {
-            persistent_instructions: None,
-            tools: None,
-            instructions_template: None,
-            instructions_variables: None,
-            approvals: None,
-            collaboration_modes: None,
-            auto_review: None,
-            permissions: None,
-            token_budget: None,
-            confirmation_policies: None,
-            guardian_v2: None,
-        });
+        let model_messages = model
+            .model_messages
+            .get_or_insert_with(ModelMessages::default);
         model_messages.instructions_template = Some(base_instructions.clone());
         model_messages.instructions_variables = None;
     } else {
@@ -195,6 +185,7 @@ fn local_model_messages_for_slug(slug: &str) -> ModelMessages {
     match slug {
         "gpt-5.2-codex" | "exp-codex-personality" => ModelMessages {
             persistent_instructions: None,
+            persistent_turn_budget: None,
             tools: None,
             instructions_template: Some(format!(
                 "{DEFAULT_PERSONALITY_HEADER}\n\n{PERSONALITY_PLACEHOLDER}\n\n{BASE_INSTRUCTIONS}"
@@ -214,6 +205,7 @@ fn local_model_messages_for_slug(slug: &str) -> ModelMessages {
         },
         _ => ModelMessages {
             persistent_instructions: None,
+            persistent_turn_budget: None,
             tools: None,
             instructions_template: Some(BASE_INSTRUCTIONS.to_string()),
             instructions_variables: None,

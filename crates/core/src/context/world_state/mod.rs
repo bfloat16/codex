@@ -46,6 +46,7 @@ pub(crate) use mcp::McpState;
 pub(crate) use model::ModelInstructionsState;
 pub(crate) use permissions::PermissionsState;
 pub(crate) use persistent_mode::PersistentModeState;
+pub(crate) use persistent_mode::PersistentTurnBudgetState;
 pub(crate) use personality::PersonalityState;
 pub(crate) use tools::ToolsState;
 

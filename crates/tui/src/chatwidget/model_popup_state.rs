@@ -2,17 +2,22 @@
 
 use super::model_popups::ALL_MODELS_SELECTION_VIEW_ID;
 use super::model_popups::MODEL_SELECTION_VIEW_ID;
+use super::persistent_mode::PERSISTENT_MODEL_VIEW_ID;
 use super::*;
 
 impl ChatWidget {
     fn model_popup_view_id(&self) -> Option<&'static str> {
-        [MODEL_SELECTION_VIEW_ID, ALL_MODELS_SELECTION_VIEW_ID]
-            .into_iter()
-            .find(|view_id| {
-                self.bottom_pane
-                    .selected_index_for_present_view(view_id)
-                    .is_some()
-            })
+        [
+            MODEL_SELECTION_VIEW_ID,
+            ALL_MODELS_SELECTION_VIEW_ID,
+            PERSISTENT_MODEL_VIEW_ID,
+        ]
+        .into_iter()
+        .find(|view_id| {
+            self.bottom_pane
+                .selected_index_for_present_view(view_id)
+                .is_some()
+        })
     }
 
     pub(crate) fn model_popup_request_is_current(&self, request_id: uuid::Uuid) -> bool {
@@ -49,6 +54,7 @@ impl ChatWidget {
             Some(MODEL_SELECTION_VIEW_ID) => self.open_model_popup_with_presets(
                 self.model_catalog.try_list_models().unwrap_or_default(),
             ),
+            Some(PERSISTENT_MODEL_VIEW_ID) => self.open_persistent_model_picker(),
             Some(ALL_MODELS_SELECTION_VIEW_ID) => self.open_all_models_popup(),
             _ => {}
         }

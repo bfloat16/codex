@@ -329,6 +329,9 @@ impl ChatWidget {
                     );
                 }
             }
+            SlashCommand::Persistent => {
+                self.toggle_persistent_mode();
+            }
             SlashCommand::Side | SlashCommand::Btw => {
                 self.request_empty_side_conversation(cmd);
             }
@@ -1112,6 +1115,7 @@ impl ChatWidget {
             collaboration_modes_enabled: self.collaboration_modes_enabled(),
             token_activity_command_enabled: self.has_codex_backend_auth,
             goal_command_enabled: self.config.features.enabled(Feature::Goals),
+            persistent_command_description: self.persistent_command_description(),
             service_tier_commands_enabled: self.fast_mode_enabled(),
             personality_command_enabled: self.config.features.enabled(Feature::Personality),
             worktrees_enabled: self.config.features.enabled(Feature::Worktrees)
@@ -1178,6 +1182,7 @@ impl ChatWidget {
             | SlashCommand::Personality
             | SlashCommand::Plan
             | SlashCommand::Goal
+            | SlashCommand::Persistent
             | SlashCommand::Side
             | SlashCommand::Btw
             | SlashCommand::Keymap

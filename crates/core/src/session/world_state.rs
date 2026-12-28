@@ -15,6 +15,7 @@ use crate::context::world_state::McpState;
 use crate::context::world_state::ModelInstructionsState;
 use crate::context::world_state::PermissionsState;
 use crate::context::world_state::PersistentModeState;
+use crate::context::world_state::PersistentTurnBudgetState;
 use crate::context::world_state::PersonalityState;
 use crate::context::world_state::ToolsState;
 use crate::context::world_state::WorldState;
@@ -267,6 +268,22 @@ impl Session {
                     .additional_developer_instructions
                     .as_ref(),
             ));
+        }
+        // A child sees the root's budget through forked history.
+        if !turn_context.session_source.is_non_root_agent()
+            && !crate::guardian::is_basic_session_source(&turn_context.session_source)
+        {
+            if let Some(budget) = step_context.persistent_turn_budget()
+                && let Some(deadline) = self.persistent_deadline(turn_context, budget).await?
+            {
+                world_state.add_section(PersistentTurnBudgetState::new(
+                    &turn_context.sub_id,
+                    budget,
+                    &deadline,
+                ));
+            } else {
+                world_state.add_section(PersistentTurnBudgetState::default());
+            }
         }
         Ok(world_state)
     }

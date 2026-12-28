@@ -30,6 +30,7 @@ async fn catalog_permission_message_loaded_from_local_models_is_sent() -> Result
     let mut model = model_info_from_slug(model_slug);
     model.model_messages = Some(ModelMessages {
         persistent_instructions: None,
+        persistent_turn_budget: None,
         tools: None,
         instructions_template: None,
         instructions_variables: None,

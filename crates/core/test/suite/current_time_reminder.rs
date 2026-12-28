@@ -757,3 +757,146 @@ async fn sleep_tool_uses_configured_time_provider() -> Result<()> {
 
     Ok(())
 }
+
+struct AdvancingSleepTimeProvider {
+    current_time: AtomicI64,
+}
+
+impl AdvancingSleepTimeProvider {
+    fn new(start_unix_secs: i64) -> Self {
+        Self {
+            current_time: AtomicI64::new(start_unix_secs),
+        }
+    }
+}
+
+impl TimeProvider for AdvancingSleepTimeProvider {
+    fn current_time(&self, _thread_id: ThreadId) -> TimeFuture<'_> {
+        let timestamp = self.current_time.load(Ordering::Relaxed);
+        Box::pin(async move {
+            Ok(DateTime::<Utc>::from_timestamp(timestamp, 0)
+                .expect("test timestamp should be valid"))
+        })
+    }
+
+    fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
+        let delta = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
+        self.current_time.fetch_add(delta, Ordering::Relaxed);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_turn_budget_injects_deadline_renews_after_12h_and_retires_on_model_switch()
+-> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    const SLEEP_CALL_ID: &str = "sleep-12h";
+    const TWELVE_HOURS_MS: u64 = 12 * 60 * 60 * 1000;
+    const START_UNIX_SECS: i64 = 1_781_717_655; // 2026-06-17 17:34:15 UTC
+
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call_with_namespace(
+                    SLEEP_CALL_ID,
+                    "clock",
+                    "sleep",
+                    &json!({ "duration_ms": TWELVE_HOURS_MS }).to_string(),
+                ),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("msg-2", "still working"),
+                ev_completed("resp-2"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-3"),
+                ev_assistant_message("msg-3", "switched model"),
+                ev_completed("resp-3"),
+            ]),
+        ],
+    )
+    .await;
+
+    let time_provider = Arc::new(AdvancingSleepTimeProvider::new(START_UNIX_SECS));
+    let test = test_codex()
+        .with_model("gpt-6.3-astra")
+        .with_config(|config| {
+            enable_current_time_reminder(
+                config,
+                /*interval*/ 3_600,
+                CurrentTimeSource::External,
+            );
+            config
+                .current_time_reminder
+                .as_mut()
+                .expect("current-time reminder config should be present")
+                .sleep_tool = true;
+            config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
+        })
+        .with_external_time_provider(time_provider)
+        .build_with_auto_env(&server)
+        .await?;
+
+    test.submit_text_turn("long running task").await?;
+
+    // Switch to a model that does not support Persistent without explicitly specifying effort.
+    test.codex
+        .submit(Op::ThreadSettings {
+            thread_settings: codex_protocol::protocol::ThreadSettingsOverrides {
+                model: Some("gpt-6.2-sol".to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    test.submit_text_turn("normal follow up").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+
+    // First request: full 24h persistent turn budget (2026-06-18 17:34:15 UTC) and effort="disabled".
+    assert_eq!(
+        requests[0].body_json()["reasoning"]["effort"].as_str(),
+        Some("disabled")
+    );
+    let first_dev_texts = requests[0].message_input_texts("developer");
+    assert!(
+        first_dev_texts.iter().any(|text| {
+            text.contains("Use your 24-hour time budget fully")
+                && text.contains("The task deadline is 2026-06-18 17:34:15 UTC.")
+        }),
+        "expected initial 24h persistent turn budget in first request: {first_dev_texts:?}"
+    );
+
+    // Second request (after 12h sleep in same turn): renewed deadline (2026-06-19 05:34:15 UTC).
+    let second_dev_texts = requests[1].message_input_texts("developer");
+    assert!(
+        second_dev_texts.iter().any(|text| {
+            text.contains(
+                "<developer_instructions>The task deadline is 2026-06-19 05:34:15 UTC. This replaces the previous task deadline.</developer_instructions>",
+            )
+        }),
+        "expected 12h renewed persistent deadline in second request: {second_dev_texts:?}"
+    );
+
+    // Third request (after switching to gpt-6.2-sol): effort normalized to catalog default (`low`)
+    // and persistent turn budget retired.
+    assert_eq!(
+        requests[2].body_json()["reasoning"]["effort"].as_str(),
+        Some("low")
+    );
+    let third_dev_texts = requests[2].message_input_texts("developer");
+    assert!(
+        third_dev_texts.iter().any(
+            |text| text.contains("The previous reasoning budget and deadline no longer apply.")
+        ),
+        "expected retirement notice after leaving Persistent mode: {third_dev_texts:?}"
+    );
+
+    Ok(())
+}

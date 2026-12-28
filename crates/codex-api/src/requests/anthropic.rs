@@ -306,6 +306,7 @@ fn resolve_thinking_and_max_tokens(
         | ReasoningEffort::Max
         | ReasoningEffort::Ultra
         | ReasoningEffort::Persistent => 24_576,
+        ReasoningEffort::Custom(value) if value == "disabled" => 24_576,
         ReasoningEffort::Custom(_) => 8_192,
     };
 

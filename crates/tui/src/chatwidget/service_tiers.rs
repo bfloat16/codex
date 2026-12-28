@@ -74,6 +74,9 @@ impl ChatWidget {
     }
 
     pub(super) fn sync_service_tier_commands(&mut self) {
+        self.record_effort_before_persistent();
+        self.bottom_pane
+            .set_persistent_command_description(self.persistent_command_description());
         self.bottom_pane
             .set_service_tier_commands_enabled(self.fast_mode_enabled());
         self.bottom_pane

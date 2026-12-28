@@ -205,7 +205,7 @@ impl ChatWidget {
         self.open_all_models_popup_with_view_id(presets, ALL_MODELS_SELECTION_VIEW_ID);
     }
 
-    fn model_lock_disabled_reason(&self, preset: &ModelPreset) -> Option<String> {
+    pub(super) fn model_lock_disabled_reason(&self, preset: &ModelPreset) -> Option<String> {
         let initial_model = self.initial_thread_model.as_deref()?;
         let initial_open_source = is_open_source_preset(initial_model, &self.model_catalog.models);
         (preset.open_source != initial_open_source).then(|| {

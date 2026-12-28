@@ -346,6 +346,7 @@ use self::plan_implementation::PLAN_IMPLEMENTATION_TITLE;
 mod model_popup_state;
 mod model_popups;
 mod notifications;
+mod persistent_mode;
 use self::notifications::Notification;
 mod permission_discovery;
 mod permission_popups;
@@ -513,6 +514,8 @@ pub(crate) struct ChatWidget {
     raw_output_mode: bool,
     /// Runtime value resolved by core. `config.service_tier` remains the explicit user choice.
     effective_service_tier: Option<String>,
+    /// Last non-Persistent reasoning effort seen per mode, restored when disabling `/persistent`.
+    effort_before_persistent: HashMap<ModeKind, ReasoningEffortConfig>,
     /// The unmasked collaboration mode settings (always Default mode).
     ///
     /// Masks are applied on top of this base mode to derive the effective mode.

@@ -6,6 +6,7 @@ use super::WorldStateHash;
 use super::WorldStateSection;
 use crate::context::ContextualUserFragment;
 use codex_protocol::models::ContentItemKind;
+use codex_protocol::openai_models::PersistentTurnBudget;
 use codex_protocol::openai_models::ReasoningEffort;
 use serde::Deserialize;
 use serde::Serialize;
@@ -116,6 +117,125 @@ impl WorldStateSection for PersistentModeState {
             (instructions, false) => instructions.to_string(),
         };
         Some(Box::new(Self { instructions }))
+    }
+}
+
+/// Model-catalog time budget and deadline for a single root Persistent turn.
+///
+/// A fresh context window or new turn emits the full instructions and deadline; within a
+/// turn only deadline renewals are emitted. Leaving Persistent mode retires the budget.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum PersistentTurnBudgetState {
+    #[default]
+    Inactive,
+    Active {
+        turn_id: String,
+        instructions: String,
+        deadline_message: String,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PersistentTurnBudgetSnapshot {
+    instructions: Option<WorldStateHash>,
+    deadline: Option<WorldStateHash>,
+}
+
+#[derive(Clone, Debug)]
+struct PersistentTurnBudgetFragment(String);
+
+impl ContextualUserFragment for PersistentTurnBudgetFragment {
+    fn content_kind(&self) -> ContentItemKind {
+        ContentItemKind("persistent_mode.turn_budget".to_string())
+    }
+
+    fn role(&self) -> &'static str {
+        "developer"
+    }
+
+    fn markers(&self) -> (&'static str, &'static str) {
+        Self::type_markers()
+    }
+
+    fn type_markers() -> (&'static str, &'static str) {
+        ("", "")
+    }
+
+    fn body(&self) -> String {
+        self.0.clone()
+    }
+
+    fn requires_separate_message(&self) -> bool {
+        true
+    }
+}
+
+impl PersistentTurnBudgetState {
+    pub(crate) fn new(turn_id: &str, budget: &PersistentTurnBudget, deadline: &str) -> Self {
+        Self::Active {
+            turn_id: turn_id.to_owned(),
+            instructions: budget.instructions.clone(),
+            deadline_message: budget.deadline_template.replace("{{ deadline }}", deadline),
+        }
+    }
+}
+
+impl WorldStateSection for PersistentTurnBudgetState {
+    const ID: &'static str = "persistent_turn_budget";
+    type Snapshot = PersistentTurnBudgetSnapshot;
+
+    fn should_persist(&self) -> bool {
+        matches!(self, Self::Active { .. })
+    }
+
+    fn snapshot(&self) -> Self::Snapshot {
+        match self {
+            Self::Inactive => PersistentTurnBudgetSnapshot::default(),
+            Self::Active {
+                turn_id,
+                instructions,
+                deadline_message,
+            } => PersistentTurnBudgetSnapshot {
+                // Consecutive turns may start within the same clock second.
+                instructions: Some(WorldStateHash::from_text(&format!(
+                    "{turn_id}\0{instructions}"
+                ))),
+                deadline: Some(WorldStateHash::from_text(deadline_message)),
+            },
+        }
+    }
+
+    fn render_diff(
+        &self,
+        previous: PreviousSectionState<'_, Self::Snapshot>,
+    ) -> Option<Box<dyn ContextualUserFragment>> {
+        let current = self.snapshot();
+        let text = match self {
+            Self::Inactive => {
+                if matches!(previous, PreviousSectionState::Absent)
+                    || matches!(previous, PreviousSectionState::Known(old) if old == &current)
+                {
+                    return None;
+                }
+                "The previous reasoning budget and deadline no longer apply.".to_owned()
+            }
+            Self::Active {
+                instructions,
+                deadline_message,
+                ..
+            } => match previous {
+                PreviousSectionState::Known(old) if old == &current => return None,
+                PreviousSectionState::Known(old) if old.instructions == current.instructions => {
+                    format!(
+                        "<developer_instructions>{deadline_message} This replaces the previous task deadline.</developer_instructions>"
+                    )
+                }
+                _ => format!(
+                    "<developer_instructions>{instructions}</developer_instructions>\n\n{deadline_message}"
+                ),
+            },
+        };
+        Some(Box::new(PersistentTurnBudgetFragment(text)))
     }
 }
 

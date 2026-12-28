@@ -164,11 +164,10 @@ impl ResolvedStepSettings {
         personality_enabled: bool,
         fast_mode_enabled: bool,
     ) -> ConstraintResult<Self> {
-        let selected = self.selected.apply(update, constraints)?;
-        let model_info = if selected.collaboration_mode.model()
-            == self.selected.collaboration_mode.model()
-            && selected.personality == self.selected.personality
-        {
+        let mut selected = self.selected.apply(update, constraints)?;
+        let model_changed =
+            selected.collaboration_mode.model() != self.selected.collaboration_mode.model();
+        let model_info = if !model_changed && selected.personality == self.selected.personality {
             Arc::clone(&self.model_info)
         } else {
             Arc::new(
@@ -177,6 +176,18 @@ impl ResolvedStepSettings {
                     .await,
             )
         };
+        if model_changed
+            && update.effort.is_none()
+            && update.collaboration_mode.is_none()
+            && let Some(effort) = selected
+                .collaboration_mode
+                .settings
+                .reasoning_effort
+                .clone()
+        {
+            selected.collaboration_mode.settings.reasoning_effort =
+                Some(model_info.normalize_reasoning_effort(effort));
+        }
         let mut next = Self::new(Arc::new(selected), model_info, fast_mode_enabled);
         next.mcp_approvals_reviewer_override = update
             .approvals_reviewer

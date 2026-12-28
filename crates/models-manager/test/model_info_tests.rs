@@ -67,6 +67,7 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
     };
     model.model_messages = Some(ModelMessages {
         persistent_instructions: Some(persistent_instructions.to_string()),
+        persistent_turn_budget: None,
         tools: Some(ToolMessages {
             send_user_message_async: Some(ToolMessage {
                 description: Some(async_message_description.to_string()),
@@ -97,6 +98,7 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
         updated.model_messages,
         Some(ModelMessages {
             persistent_instructions: Some(persistent_instructions.to_string()),
+            persistent_turn_budget: None,
             tools: Some(ToolMessages {
                 send_user_message_async: Some(ToolMessage {
                     description: Some(async_message_description.to_string()),
@@ -130,6 +132,7 @@ fn disabled_personality_bakes_default_and_preserves_catalog_approval_messages() 
     };
     model.model_messages = Some(ModelMessages {
         persistent_instructions: Some(String::new()),
+        persistent_turn_budget: None,
         tools: Some(ToolMessages {
             send_user_message_async: Some(ToolMessage {
                 description: Some(String::new()),
@@ -160,6 +163,7 @@ fn disabled_personality_bakes_default_and_preserves_catalog_approval_messages() 
         updated.model_messages,
         Some(ModelMessages {
             persistent_instructions: Some(String::new()),
+            persistent_turn_budget: None,
             tools: Some(ToolMessages {
                 send_user_message_async: Some(ToolMessage {
                     description: Some(String::new()),
@@ -193,6 +197,7 @@ fn disabled_personality_uses_plain_base_instructions_for_local_personality_model
             updated.model_messages,
             Some(ModelMessages {
                 persistent_instructions: None,
+                persistent_turn_budget: None,
                 tools: None,
                 instructions_template: Some(BASE_INSTRUCTIONS.to_string()),
                 instructions_variables: None,
@@ -236,6 +241,7 @@ fn personality_none_strips_catalog_instruction_sources_through_the_next_h1() {
         let mut model = model_info_from_slug("unknown-model");
         model.model_messages = Some(ModelMessages {
             persistent_instructions: None,
+            persistent_turn_budget: None,
             tools: None,
             instructions_template: Some(instructions.to_string()),
             instructions_variables: None,

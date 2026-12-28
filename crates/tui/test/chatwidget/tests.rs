@@ -111,6 +111,8 @@ macro_rules! assert_chatwidget_snapshot {
 mod background_commands;
 #[path = "tests/helpers.rs"]
 pub(crate) mod helpers;
+#[path = "tests/persistent_mode.rs"]
+mod persistent_mode;
 #[path = "tests/provider_popup.rs"]
 mod provider_popup;
 

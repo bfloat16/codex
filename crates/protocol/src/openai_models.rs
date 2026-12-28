@@ -554,12 +554,15 @@ impl ModelInfo {
 ///
 /// When `instructions_variables` is absent, `instructions_template` is treated as literal text.
 /// When variables are present but incomplete, missing values render as empty strings.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
 pub struct ModelMessages {
     /// Additional developer instructions for persistent mode. Missing or null uses the built-in
     /// instructions; an empty string disables them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent_instructions: Option<String>,
+    /// Optional time budget for each root Persistent turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent_turn_budget: Option<PersistentTurnBudget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolMessages>,
     pub instructions_template: Option<String>,
@@ -575,6 +578,26 @@ pub struct ModelMessages {
     /// Replacement confirmation-policy documents forwarded in actor MCP request metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation_policies: Option<ConfirmationPolicies>,
+}
+
+/// Instructions and duration for one root Persistent turn.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
+pub struct PersistentTurnBudget {
+    /// Body enclosed in `<developer_instructions>` for this turn.
+    pub instructions: String,
+    /// Text following the tagged instructions. `{{ deadline }}` expands to a UTC timestamp.
+    pub deadline_template: String,
+    pub budget_seconds: u32,
+    /// Renew the deadline on the first model request at least this many seconds after
+    /// the turn started or last renewed. Missing, null, or zero keeps the deadline fixed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_interval_seconds: Option<u32>,
+}
+
+impl PersistentTurnBudget {
+    pub fn effective_refresh_interval_seconds(&self) -> Option<u32> {
+        self.refresh_interval_seconds.filter(|seconds| *seconds > 0)
+    }
 }
 
 /// Model-owned confirmation-policy Markdown, forwarded unchanged to actor tools.
@@ -808,19 +831,9 @@ where
                     .and_then(|messages| messages.instructions_template.as_ref())
                     .is_none()
             {
-                let messages = model.model_messages.get_or_insert(ModelMessages {
-                    persistent_instructions: None,
-                    tools: None,
-                    instructions_template: None,
-                    instructions_variables: None,
-                    approvals: None,
-                    collaboration_modes: None,
-                    auto_review: None,
-                    permissions: None,
-                    token_budget: None,
-                    confirmation_policies: None,
-                    guardian_v2: None,
-                });
+                let messages = model
+                    .model_messages
+                    .get_or_insert_with(ModelMessages::default);
                 messages.instructions_template = Some(base_instructions);
             }
             if model

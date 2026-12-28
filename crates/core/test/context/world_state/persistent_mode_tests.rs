@@ -88,3 +88,88 @@ fn retained_persistent_instructions_are_replaced_or_retired_without_a_snapshot()
         );
     }
 }
+
+#[test]
+fn persistent_turn_budget_tracks_new_turns_renewals_and_retirement() {
+    let budget = PersistentTurnBudget {
+        instructions: "# Instructions\nBe persistent.".to_string(),
+        deadline_template: "The task deadline is {{ deadline }}.".to_string(),
+        budget_seconds: 86_400,
+        refresh_interval_seconds: Some(43_200),
+    };
+    let mut previous = None;
+    let mut history = Vec::new();
+
+    let steps = [
+        (
+            PersistentTurnBudgetState::Inactive,
+            None,
+            /*expect_persisted*/ false,
+        ),
+        (
+            PersistentTurnBudgetState::new("turn-1", &budget, "2026-12-29 00:00:00 UTC"),
+            Some(
+                "<developer_instructions># Instructions\nBe persistent.</developer_instructions>\n\nThe task deadline is 2026-12-29 00:00:00 UTC.",
+            ),
+            /*expect_persisted*/ true,
+        ),
+        (
+            PersistentTurnBudgetState::new("turn-1", &budget, "2026-12-29 00:00:00 UTC"),
+            None,
+            /*expect_persisted*/ true,
+        ),
+        (
+            PersistentTurnBudgetState::new("turn-1", &budget, "2026-12-29 12:00:00 UTC"),
+            Some(
+                "<developer_instructions>The task deadline is 2026-12-29 12:00:00 UTC. This replaces the previous task deadline.</developer_instructions>",
+            ),
+            /*expect_persisted*/ true,
+        ),
+        (
+            PersistentTurnBudgetState::new("turn-2", &budget, "2026-12-29 12:00:00 UTC"),
+            Some(
+                "<developer_instructions># Instructions\nBe persistent.</developer_instructions>\n\nThe task deadline is 2026-12-29 12:00:00 UTC.",
+            ),
+            /*expect_persisted*/ true,
+        ),
+        (
+            PersistentTurnBudgetState::Inactive,
+            Some("The previous reasoning budget and deadline no longer apply."),
+            /*expect_persisted*/ false,
+        ),
+        (
+            PersistentTurnBudgetState::Inactive,
+            None,
+            /*expect_persisted*/ false,
+        ),
+    ];
+
+    for (section, expected, expect_persisted) in steps {
+        let mut world_state = WorldState::default();
+        world_state.add_section(section);
+        let updates = world_state
+            .render_history_diff(previous.as_ref(), &history)
+            .into_iter()
+            .map(ContextualUserFragment::into_boxed_response_item)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            updates,
+            expected
+                .map(|text| {
+                    ContextualUserFragment::into(PersistentTurnBudgetFragment(text.to_string()))
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        let snapshot = world_state.snapshot();
+        assert_eq!(
+            snapshot
+                .clone()
+                .into_object()
+                .contains_key(PersistentTurnBudgetState::ID),
+            expect_persisted
+        );
+        history.extend(updates);
+        previous = Some(snapshot);
+    }
+}

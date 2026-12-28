@@ -135,3 +135,79 @@ fn next_reasoning_effort_single_option_is_noop() {
         None
     );
 }
+
+#[test]
+fn reasoning_choices_excludes_persistent_from_shortcut_scale() {
+    use codex_protocol::openai_models::ReasoningEffortPreset;
+
+    let preset = ModelPreset {
+        id: "gpt-6.3-astra".to_string(),
+        model: "gpt-6.3-astra".to_string(),
+        display_name: "GPT-6.3-Astra".to_string(),
+        description: String::new(),
+        model_specialty: None,
+        default_reasoning_effort: ReasoningEffortConfig::Low,
+        supported_reasoning_efforts: vec![
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::Low,
+                description: String::new(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::Medium,
+                description: String::new(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::High,
+                description: String::new(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::XHigh,
+                description: String::new(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::Max,
+                description: String::new(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::Ultra,
+                description: String::new(),
+            },
+            ReasoningEffortPreset {
+                effort: ReasoningEffortConfig::Persistent,
+                description: String::new(),
+            },
+        ],
+        supports_personality: false,
+        is_default: true,
+        upgrade: None,
+        show_in_picker: true,
+        availability_nux: None,
+        supported_in_api: true,
+        open_source: false,
+        input_modalities: Vec::new(),
+        additional_speed_tiers: Vec::new(),
+        service_tiers: Vec::new(),
+        default_service_tier: None,
+    };
+
+    let choices = reasoning_choices(&preset);
+    assert_eq!(
+        choices,
+        vec![
+            ReasoningEffortConfig::Low,
+            ReasoningEffortConfig::Medium,
+            ReasoningEffortConfig::High,
+            ReasoningEffortConfig::XHigh,
+            ReasoningEffortConfig::Max,
+            ReasoningEffortConfig::Ultra,
+        ]
+    );
+    assert_eq!(
+        next_reasoning_effort(
+            &choices,
+            Some(ReasoningEffortConfig::XHigh),
+            ReasoningShortcutDirection::Raise,
+        ),
+        Some(ReasoningEffortConfig::Max)
+    );
+}

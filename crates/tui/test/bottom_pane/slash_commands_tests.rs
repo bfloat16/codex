@@ -8,6 +8,7 @@ fn all_enabled_flags() -> BuiltinCommandFlags {
         token_activity_command_enabled: true,
         service_tier_commands_enabled: true,
         goal_command_enabled: true,
+        persistent_command_description: Some("enable persistent mode"),
         personality_command_enabled: true,
         worktrees_enabled: true,
         allow_elevate_sandbox: true,
@@ -116,6 +117,17 @@ fn goal_command_is_hidden_when_disabled() {
     let mut flags = all_enabled_flags();
     flags.goal_command_enabled = false;
     assert_eq!(find_builtin_command("goal", flags), None);
+}
+
+#[test]
+fn persistent_command_requires_description_flag() {
+    let mut flags = all_enabled_flags();
+    assert_eq!(
+        find_builtin_command("persistent", flags),
+        Some(SlashCommand::Persistent)
+    );
+    flags.persistent_command_description = None;
+    assert_eq!(find_builtin_command("persistent", flags), None);
 }
 
 #[test]

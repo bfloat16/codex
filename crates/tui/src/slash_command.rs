@@ -42,6 +42,7 @@ pub enum SlashCommand {
     Recap,
     Plan,
     Goal,
+    Persistent,
     Agents,
     Tasks,
     Side,
@@ -118,6 +119,7 @@ impl SlashCommand {
             SlashCommand::Personality => "choose a communication style for Codex",
             SlashCommand::Plan => "switch to Plan mode",
             SlashCommand::Goal => "set or view the goal for a long-running task",
+            SlashCommand::Persistent => "enable persistent mode",
             SlashCommand::Agents => "view and manage running subagents and agent roles",
             SlashCommand::Tasks => "view and manage background shells, agents, and MCP tasks",
             SlashCommand::Side | SlashCommand::Btw => {
@@ -232,6 +234,7 @@ impl SlashCommand {
             | SlashCommand::Ps
             | SlashCommand::Stop
             | SlashCommand::Goal
+            | SlashCommand::Persistent
             | SlashCommand::Mcp
             | SlashCommand::Title
             | SlashCommand::Statusline

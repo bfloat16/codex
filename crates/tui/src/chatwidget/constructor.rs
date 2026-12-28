@@ -103,6 +103,7 @@ impl ChatWidget {
             config,
             local_settings,
             effective_service_tier,
+            effort_before_persistent: HashMap::new(),
             skills_all: Vec::new(),
             skills_initial_state: None,
             current_collaboration_mode,
