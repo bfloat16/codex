@@ -347,7 +347,8 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
         };
         let explicit_env_overrides = req.explicit_env_overrides.clone();
         #[cfg(unix)]
-        let runtime_path_prepends = {
+        let (env, runtime_path_prepends) = {
+            let mut env = env;
             let mut runtime_path_prepends = RuntimePathPrepends::default();
             if !environment_is_remote {
                 crate::tools::runtimes::apply_package_path_prepend(
@@ -362,7 +363,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
                     zsh_fork_config.shell_zsh_path.as_path(),
                 );
             }
-            runtime_path_prepends
+            (env, runtime_path_prepends)
         };
         #[cfg(not(unix))]
         let runtime_path_prepends = RuntimePathPrepends::default();

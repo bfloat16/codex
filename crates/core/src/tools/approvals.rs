@@ -817,7 +817,7 @@ impl Session {
                     Some(if ctx.force_user_approval {
                         vec![
                             ReviewDecision::Approved,
-                            ReviewDecision::Denied,
+                            ReviewDecision::denied("rejected by user"),
                             ReviewDecision::Abort,
                         ]
                     } else {
