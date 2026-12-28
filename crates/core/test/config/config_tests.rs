@@ -8696,6 +8696,88 @@ async fn codex_home_models_json_loads_by_default() -> std::io::Result<()> {
 }
 
 #[tokio::test]
+async fn codex_home_models_modified_json_overlays_default_and_custom_catalogs()
+-> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let mut catalog = repo_models_response()
+        .unwrap_or_else(|err| panic!("reference models.json should parse: {err}"));
+    catalog.models = catalog.models.into_iter().take(1).collect();
+    let existing_slug = catalog.models[0].slug.clone();
+    std::fs::write(
+        codex_home.path().join("models.json"),
+        serde_json::to_string(&catalog).expect("serialize catalog"),
+    )?;
+    std::fs::write(
+        codex_home.path().join("models_modified.json"),
+        serde_json::json!({
+            "models": [
+                {
+                    "slug": existing_slug,
+                    "context_window": 999_000,
+                    "auto_compact_token_limit": 800_000
+                },
+                {
+                    "slug": "local/my-model",
+                    "display_name": "My Local Model",
+                    "open_source": true,
+                    "context_window": 65_536
+                }
+            ]
+        })
+        .to_string(),
+    )?;
+
+    let config = Config::load_from_base_config_with_overrides(
+        ConfigToml::default(),
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    let merged = config
+        .model_catalog
+        .as_ref()
+        .expect("merged model catalog should be loaded");
+    assert_eq!(merged.models.len(), 2);
+    assert_eq!(merged.models[0].slug, catalog.models[0].slug);
+    assert_eq!(
+        merged.models[0].display_name,
+        catalog.models[0].display_name
+    );
+    assert_eq!(merged.models[0].context_window, Some(999_000));
+    assert_eq!(merged.models[0].auto_compact_token_limit, Some(800_000));
+    assert_eq!(merged.models[1].slug, "local/my-model");
+    assert!(merged.models[1].open_source);
+    assert_eq!(merged.models[1].context_window, Some(65_536));
+    assert!(!config.has_custom_model_catalog);
+
+    // Explicit `model_catalog_json` also receives CODEX_HOME/models_modified.json overrides.
+    let custom_catalog_path = codex_home.path().join("custom.json");
+    std::fs::write(
+        &custom_catalog_path,
+        serde_json::to_string(&catalog).expect("serialize custom catalog"),
+    )?;
+    let custom_config = Config::load_from_base_config_with_overrides(
+        ConfigToml {
+            model_catalog_json: Some(custom_catalog_path.abs()),
+            ..Default::default()
+        },
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+    let custom_merged = custom_config
+        .model_catalog
+        .as_ref()
+        .expect("custom merged model catalog should be loaded");
+    assert_eq!(custom_merged.models.len(), 2);
+    assert_eq!(custom_merged.models[0].context_window, Some(999_000));
+    assert_eq!(custom_merged.models[1].slug, "local/my-model");
+    assert!(custom_config.has_custom_model_catalog);
+    Ok(())
+}
+
+#[tokio::test]
 async fn model_catalog_json_rejects_empty_catalog() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     let catalog_path = codex_home.path().join("catalog.json");

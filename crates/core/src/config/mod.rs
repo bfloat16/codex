@@ -1792,7 +1792,8 @@ fn load_model_catalog(
 ) -> std::io::Result<Option<ModelsResponse>> {
     match model_catalog_json {
         Some(path) => {
-            codex_models_manager::load_models_response_from_path(path.as_path()).map(Some)
+            let base = codex_models_manager::load_models_response_from_path(path.as_path())?;
+            codex_models_manager::apply_models_modified_from_codex_home(Some(base), codex_home)
         }
         None => codex_models_manager::load_models_response_from_codex_home(codex_home),
     }

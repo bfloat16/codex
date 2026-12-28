@@ -4,6 +4,7 @@ pub(crate) mod config;
 pub mod manager;
 pub mod model_info;
 pub mod model_presets;
+pub mod models_modified;
 pub mod test_support;
 
 use std::io::ErrorKind;
@@ -15,6 +16,10 @@ use codex_protocol::openai_models::ModelsResponse;
 pub use config::ModelsManagerConfig;
 pub use manager::is_open_source_model;
 pub use manager::is_open_source_preset;
+pub use models_modified::MODELS_MODIFIED_FILENAME;
+pub use models_modified::apply_models_modified_from_codex_home;
+pub use models_modified::apply_models_modified_from_path;
+pub use models_modified::codex_home_models_modified_path;
 
 /// Default filename for the external model catalog located under `CODEX_HOME` or package roots.
 pub const MODELS_CATALOG_FILENAME: &str = "models.json";
@@ -115,16 +120,19 @@ pub fn load_models_response_from_candidates(
     Ok(None)
 }
 
-/// Loads `models.json` from `<codex_home>/models.json` or default executable/package locations.
+/// Loads `models.json` from `<codex_home>/models.json` or default executable/package locations,
+/// then applies `<codex_home>/models_modified.json` if present.
 ///
-/// Returns `Ok(None)` when no catalog file exists in any default location, and propagates I/O or
-/// JSON validation errors when an existing catalog file cannot be read or parsed.
+/// Returns `Ok(None)` when neither a base catalog nor a non-empty `models_modified.json` exists,
+/// and propagates I/O or JSON validation errors when an existing catalog or override file cannot
+/// be read or parsed.
 pub fn load_models_response_from_codex_home(
     codex_home: &Path,
 ) -> std::io::Result<Option<ModelsResponse>> {
     let current_exe = std::env::current_exe().ok();
     let candidates = default_models_catalog_candidates(codex_home, current_exe.as_deref());
-    load_models_response_from_candidates(&candidates)
+    let base = load_models_response_from_candidates(&candidates)?;
+    apply_models_modified_from_codex_home(base, codex_home)
 }
 
 /// Convert the client version string to a whole version string (e.g. "1.2.3-alpha.4" -> "1.2.3").

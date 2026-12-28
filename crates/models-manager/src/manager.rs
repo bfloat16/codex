@@ -471,6 +471,7 @@ impl OpenAiModelsManager {
                     .is_some_and(AuthMode::has_chatgpt_account)
             });
         if should_use_remote_models_only {
+            let models = self.apply_local_models_modified(models);
             *self.remote_models.write().await = models;
             return;
         }
@@ -487,7 +488,21 @@ impl OpenAiModelsManager {
                 existing_models.push(model);
             }
         }
+        let existing_models = self.apply_local_models_modified(existing_models);
         *self.remote_models.write().await = existing_models;
+    }
+
+    fn apply_local_models_modified(&self, models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+        let Some(codex_home) = self.codex_home.as_deref() else {
+            return models;
+        };
+        match crate::models_modified::apply_models_modified_to_vec(models.clone(), codex_home) {
+            Ok(merged) => merged,
+            Err(err) => {
+                error!("failed to apply models_modified.json overrides: {err}");
+                models
+            }
+        }
     }
 
     /// Attempt to satisfy the refresh from the cache when it matches the provider and TTL.

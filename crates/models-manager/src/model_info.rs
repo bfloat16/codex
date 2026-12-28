@@ -131,6 +131,14 @@ fn is_h1_heading(line: &str) -> bool {
 /// Build a minimal fallback model descriptor for missing/unknown slugs.
 pub fn model_info_from_slug(slug: &str) -> ModelInfo {
     warn!("Unknown model {slug} is used. This will use fallback model metadata.");
+    let mut info = default_catalog_model_info(slug);
+    info.visibility = ModelVisibility::None;
+    info.used_fallback_model_metadata = true; // this is the fallback model metadata
+    info
+}
+
+/// Build default metadata for a new catalog model entry without emitting fallback warnings.
+pub(crate) fn default_catalog_model_info(slug: &str) -> ModelInfo {
     ModelInfo {
         slug: slug.to_string(),
         display_name: slug.to_string(),
@@ -138,7 +146,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         default_reasoning_level: None,
         supported_reasoning_levels: Vec::new(),
         shell_type: ConfigShellToolType::UnifiedExec,
-        visibility: ModelVisibility::None,
+        visibility: ModelVisibility::List,
         supported_in_api: true,
         open_source: false,
         priority: 99,
@@ -166,7 +174,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         effective_context_window_percent: 95,
         experimental_supported_tools: Vec::new(),
         input_modalities: default_input_modalities(),
-        used_fallback_model_metadata: true, // this is the fallback model metadata
+        used_fallback_model_metadata: false,
         supports_search_tool: false,
         supports_experimental_context: false,
         use_responses_lite: false,
