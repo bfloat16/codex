@@ -103,50 +103,102 @@ impl AskUserQuestionOverlay {
     }
 
     fn build_tab_bar_line(&self, width: u16) -> Line<'static> {
-        let mut spans: Vec<Span<'static>> = vec!["← ".dim()];
-        let tab_count = self.total_tab_count();
-        let active_max = ((width as usize) / 2).max(TAB_HEADER_DEFAULT_MAX_CHARS);
-        let inactive_max = if tab_count > 3 {
+        let width_usize = width.max(1) as usize;
+        let q_count = self.request.questions.len();
+        let active_max = (width_usize / 2).max(TAB_HEADER_DEFAULT_MAX_CHARS);
+        let inactive_max = if q_count > 3 {
             TAB_HEADER_DEFAULT_MAX_CHARS
         } else {
             18
         };
 
-        for (idx, question) in self.request.questions.iter().enumerate() {
-            let answered = self
-                .states
-                .get(idx)
-                .is_some_and(QuestionAnswerState::is_answered);
-            let active = self.active_tab == idx;
-            let raw_label = if question.header.trim().is_empty() {
-                format!("Q{}", idx + 1)
-            } else {
-                question.header.trim().to_string()
-            };
-            let max_w = if active { active_max } else { inactive_max };
-            let label = truncate_plain(&raw_label, max_w);
-            let marker = if answered { "☑" } else { "☐" };
-            let chip = format!(" {marker} {label} ");
-            if active {
-                spans.push(Span::styled(chip, accent_style().bold()));
-            } else if answered {
-                spans.push(chip.green());
-            } else {
-                spans.push(chip.dim());
-            }
-            spans.push(" ".into());
-        }
+        let chips: Vec<(Span<'static>, usize)> = self
+            .request
+            .questions
+            .iter()
+            .enumerate()
+            .map(|(idx, question)| {
+                let answered = self
+                    .states
+                    .get(idx)
+                    .is_some_and(QuestionAnswerState::is_answered);
+                let active = self.active_tab == idx;
+                let raw_label = if question.header.trim().is_empty() {
+                    format!("Q{}", idx + 1)
+                } else {
+                    question.header.trim().to_string()
+                };
+                let max_w = if active { active_max } else { inactive_max };
+                let label = truncate_plain(&raw_label, max_w);
+                let marker = if answered { "☑" } else { "☐" };
+                let chip = format!(" {marker} {label} ");
+                let chip_width = display_width(&chip) + 1;
+                let span = if active {
+                    Span::styled(chip, accent_style().bold())
+                } else if answered {
+                    chip.green()
+                } else {
+                    chip.dim()
+                };
+                (span, chip_width)
+            })
+            .collect();
 
         let submit_active = self.is_review_tab();
         let submit_chip = " ✓ Submit ";
-        if submit_active {
-            spans.push(Span::styled(submit_chip, accent_style().bold()));
+        let submit_span = if submit_active {
+            Span::styled(submit_chip, accent_style().bold())
         } else {
-            spans.push(submit_chip.dim());
+            submit_chip.dim()
+        };
+        let fixed_cols = display_width("← ") + display_width(submit_chip) + display_width(" →");
+        let total_chips_cols: usize = chips.iter().map(|(_, w)| *w).sum();
+
+        let mut spans: Vec<Span<'static>> = vec!["← ".dim()];
+        if fixed_cols + total_chips_cols <= width_usize || q_count == 0 {
+            for (span, _) in chips {
+                spans.push(span);
+                spans.push(" ".into());
+            }
+        } else {
+            // Window around the active question so active + Submit always stay visible.
+            let budget = width_usize.saturating_sub(fixed_cols + 4);
+            let center = self.active_tab.min(q_count.saturating_sub(1));
+            let mut start = center;
+            let mut end = center + 1;
+            let mut used = chips[center].1;
+            loop {
+                let mut grew = false;
+                if start > 0 && used + chips[start - 1].1 <= budget {
+                    start -= 1;
+                    used += chips[start].1;
+                    grew = true;
+                }
+                if end < q_count && used + chips[end].1 <= budget {
+                    used += chips[end].1;
+                    end += 1;
+                    grew = true;
+                }
+                if !grew {
+                    break;
+                }
+            }
+            if start > 0 {
+                spans.push("… ".dim());
+            }
+            for (span, _) in chips.into_iter().skip(start).take(end - start) {
+                spans.push(span);
+                spans.push(" ".into());
+            }
+            if end < q_count {
+                spans.push("… ".dim());
+            }
         }
+
+        spans.push(submit_span);
         spans.push(" →".dim());
 
-        truncate_line_with_ellipsis_if_overflow(Line::from(spans), width as usize)
+        truncate_line_with_ellipsis_if_overflow(Line::from(spans), width_usize)
     }
 
     fn build_standard_question_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -428,17 +480,47 @@ impl AskUserQuestionOverlay {
         lines.push(Line::default());
         lines.push(Line::from("Review your answers".bold()));
 
-        let unanswered = self
+        let total = self.states.len();
+        let answered = self
             .states
             .iter()
-            .filter(|state| !state.is_answered())
+            .filter(|state| state.is_answered())
             .count();
-        if unanswered > 0 {
-            lines.push(Line::from("⚠ You have not answered all questions".yellow()));
+        if answered < total {
+            lines.push(Line::from(
+                format!("{answered}/{total} answered · unanswered questions will be skipped").dim(),
+            ));
         }
         lines.push(Line::default());
 
+        let compact = total > 4;
         for (question, state) in self.request.questions.iter().zip(self.states.iter()) {
+            if compact {
+                let answer_text = state
+                    .formatted_answer_preview(question)
+                    .unwrap_or_else(|| "(skipped)".to_string());
+                let label = if question.header.trim().is_empty() {
+                    question.question.as_str()
+                } else {
+                    question.header.trim()
+                };
+                let is_answered = state.is_answered();
+                let spans = vec![
+                    "• ".dim(),
+                    format!("{label}: ").into(),
+                    if is_answered {
+                        answer_text.green()
+                    } else {
+                        answer_text.dim()
+                    },
+                ];
+                lines.push(truncate_line_with_ellipsis_if_overflow(
+                    Line::from(spans),
+                    width_usize,
+                ));
+                continue;
+            }
+
             for wrapped in textwrap::wrap(&question.question, width_usize.saturating_sub(2).max(8))
             {
                 lines.push(Line::from(vec!["• ".dim(), wrapped.into_owned().into()]));
@@ -451,7 +533,7 @@ impl AskUserQuestionOverlay {
                     ]));
                 }
             } else {
-                lines.push(Line::from("  → (unanswered)".dim()));
+                lines.push(Line::from("  → (skipped)".dim()));
             }
             if !state.notes_text.is_empty() {
                 let note = state.notes_text.text().trim();

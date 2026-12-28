@@ -376,6 +376,9 @@ impl AskUserQuestionOverlay {
         let editing_notes = matches!(focused, QuestionFocus::Notes);
 
         match key_event.code {
+            KeyCode::Tab | KeyCode::BackTab if mode == QuestionDisplayMode::FreeformOnly => {
+                self.try_handle_tab_navigation(key_event);
+            }
             KeyCode::Esc => {
                 if mode == QuestionDisplayMode::FreeformOnly {
                     self.cancel_and_interrupt();
@@ -392,20 +395,16 @@ impl AskUserQuestionOverlay {
                 }
             }
             KeyCode::Up => {
-                if mode != QuestionDisplayMode::FreeformOnly {
-                    if let Some(state) = self.current_state_mut() {
-                        state.editing_text = false;
-                    }
-                    self.move_focus_vertical(/*down*/ false);
+                if let Some(state) = self.current_state_mut() {
+                    state.editing_text = false;
                 }
+                self.move_focus_vertical(/*down*/ false);
             }
             KeyCode::Down => {
-                if mode != QuestionDisplayMode::FreeformOnly {
-                    if let Some(state) = self.current_state_mut() {
-                        state.editing_text = false;
-                    }
-                    self.move_focus_vertical(/*down*/ true);
+                if let Some(state) = self.current_state_mut() {
+                    state.editing_text = false;
                 }
+                self.move_focus_vertical(/*down*/ true);
             }
             KeyCode::Enter => {
                 if editing_notes {

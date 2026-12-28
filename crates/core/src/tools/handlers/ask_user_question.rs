@@ -197,13 +197,16 @@ fn format_submitted_answers(
     response: &RequestUserInputResponse,
 ) -> String {
     let mut rendered_entries = Vec::new();
+    let mut skipped_questions = Vec::new();
 
     for question in questions {
         let Some(answer) = response.answers.get(&question.id) else {
+            skipped_questions.push(format!("\"{}\"", question.question));
             continue;
         };
         let (values, notes) = normalized_answer_entries(answer);
         if values.is_empty() && notes.is_none() {
+            skipped_questions.push(format!("\"{}\"", question.question));
             continue;
         }
         let joined = values.join(", ");
@@ -234,8 +237,17 @@ fn format_submitted_answers(
             .to_string();
     }
 
+    let skipped_suffix = if skipped_questions.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " Skipped/unanswered questions (use your best judgment without re-asking unless strictly blocked): {}.",
+            skipped_questions.join(", ")
+        )
+    };
+
     format!(
-        "User has answered your questions: {}. You can now continue with the user's answers in mind.",
+        "User has answered your questions: {}.{skipped_suffix} You can now continue with the user's answers in mind.",
         rendered_entries.join(", ")
     )
 }

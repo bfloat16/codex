@@ -430,6 +430,88 @@ async fn ask_user_question_parallel_calls_resolve_independently() -> anyhow::Res
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ask_user_question_partial_answers_report_skipped_questions() -> anyhow::Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let TestCodex { codex, .. } = test_codex().build(&server).await?;
+
+    let call_id = "ask-partial-call";
+    let request_args = json!({
+        "questions": [
+            {
+                "question": "Which database?",
+                "options": [
+                    { "label": "PostgreSQL" },
+                    { "label": "SQLite" }
+                ]
+            },
+            {
+                "question": "Any deployment notes?"
+            }
+        ]
+    })
+    .to_string();
+
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-1"),
+            ev_function_call(call_id, "ask_user_question", &request_args),
+            ev_completed("resp-1"),
+        ]),
+    )
+    .await;
+    let second_mock = responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-1", "done"),
+            ev_completed("resp-2"),
+        ]),
+    )
+    .await;
+
+    codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "ask optional".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+
+    let request = wait_for_event_match(&codex, |event| match event {
+        EventMsg::RequestUserInput(request) => Some(request.clone()),
+        _ => None,
+    })
+    .await;
+    let mut answers = HashMap::new();
+    answers.insert(
+        "Which database?".to_string(),
+        RequestUserInputAnswer {
+            answers: vec!["PostgreSQL".to_string()],
+            notes: None,
+        },
+    );
+    codex
+        .submit(Op::UserInputAnswer {
+            id: request.call_id,
+            response: RequestUserInputResponse {
+                answers,
+                outcome: RequestUserInputOutcome::Submitted,
+            },
+        })
+        .await?;
+
+    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    let req = second_mock.single_request();
+    let (output_text, _) = call_output_content_and_success(&req, call_id);
+    assert_eq!(
+        output_text,
+        "User has answered your questions: \"Which database?\"=\"PostgreSQL\". Skipped/unanswered questions (use your best judgment without re-asking unless strictly blocked): \"Any deployment notes?\". You can now continue with the user's answers in mind."
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn request_user_input_interrupt_emits_deferred_token_count() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 

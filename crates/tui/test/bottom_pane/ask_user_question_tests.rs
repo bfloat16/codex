@@ -368,3 +368,75 @@ fn plan_mode_footer_supports_skip_interview_and_chat_about_this() {
         ToolRequestUserInputOutcome::SkipInterview
     );
 }
+
+#[test]
+fn many_questions_allow_partial_answers_and_skipping_freeform() {
+    let (tx, mut rx) = unbounded_channel();
+    let questions = (1..=6)
+        .map(|i| ToolRequestUserInputQuestion {
+            id: format!("Question {i}?"),
+            header: format!("Topic {i}"),
+            question: format!("Question {i}?"),
+            is_other: true,
+            is_secret: false,
+            multi_select: false,
+            options: if i == 2 {
+                None
+            } else {
+                Some(vec![
+                    ToolRequestUserInputOption {
+                        label: format!("Opt {i}A"),
+                        description: String::new(),
+                        preview: None,
+                    },
+                    ToolRequestUserInputOption {
+                        label: format!("Opt {i}B"),
+                        description: String::new(),
+                        preview: None,
+                    },
+                ])
+            },
+        })
+        .collect();
+    let mut overlay = AskUserQuestionOverlay::new_with_keymap(
+        ToolRequestUserInputParams {
+            thread_id: "thread-1".to_string(),
+            turn_id: "turn-6".to_string(),
+            item_id: "call-6".to_string(),
+            questions,
+            is_blocking: true,
+            is_plan_mode: false,
+            auto_resolution_ms: None,
+        },
+        AppEventSender::new(tx),
+        RuntimeKeymap::defaults(),
+    );
+
+    // Answer Q1 only -> auto-advances to Q2 (freeform-only).
+    overlay.handle_key_event(press(KeyCode::Char('1')));
+    // Tab skips Q2..Q6 straight to the Review & Submit tab!
+    for _ in 0..5 {
+        overlay.handle_key_event(press(KeyCode::Tab));
+    }
+    assert!(overlay.is_review_tab());
+    let rendered = render_to_string(&overlay, 76);
+    assert!(rendered.contains("1/6 answered · unanswered questions will be skipped"));
+    assert!(rendered.contains("Topic 1: Opt 1A"));
+    assert!(rendered.contains("Topic 2: (skipped)"));
+    assert!(rendered.contains("Submit answers"));
+
+    // Confirm submit with only Q1 answered.
+    overlay.handle_key_event(press(KeyCode::Enter));
+    assert!(overlay.is_complete());
+
+    let mut submitted = None;
+    while let Ok(ev) = rx.try_recv() {
+        if let AppEvent::CodexOp(AppCommand::UserInputAnswer { response, .. }) = ev {
+            submitted = Some(response);
+        }
+    }
+    let response = submitted.expect("submitted partial response");
+    assert_eq!(response.outcome, ToolRequestUserInputOutcome::Submitted);
+    assert_eq!(response.answers.len(), 1);
+    assert_eq!(response.answers["Question 1?"].answers, vec!["Opt 1A"]);
+}

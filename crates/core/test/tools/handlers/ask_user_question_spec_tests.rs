@@ -3,7 +3,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 #[test]
-fn ask_user_question_schema_matches_claude_code_contract() {
+fn ask_user_question_schema_allows_relaxed_counts_and_optional_fields() {
     let ToolSpec::Function(tool) = create_ask_user_question_tool() else {
         panic!("expected function tool");
     };
@@ -19,39 +19,28 @@ fn ask_user_question_schema_matches_claude_code_contract() {
     assert_eq!(schema["required"], json!(["questions"]));
     let questions = &schema["properties"]["questions"];
     assert_eq!(questions["minItems"], json!(1));
-    assert_eq!(questions["maxItems"], json!(4));
-    assert_eq!(
-        questions["items"]["required"],
-        json!(["question", "header", "options", "multiSelect"])
-    );
+    assert_eq!(questions["maxItems"], json!(MAX_QUESTIONS));
+    assert_eq!(questions["items"]["required"], json!(["question"]));
     let options = &questions["items"]["properties"]["options"];
-    assert_eq!(options["minItems"], json!(2));
-    assert_eq!(options["maxItems"], json!(4));
-    assert_eq!(
-        options["items"]["required"],
-        json!(["label", "description"])
-    );
+    assert!(options.get("minItems").is_none());
+    assert_eq!(options["maxItems"], json!(MAX_OPTIONS));
+    assert_eq!(options["items"]["required"], json!(["label"]));
     assert!(options["items"]["properties"]["preview"].is_object());
 }
 
 #[test]
-fn validate_and_convert_accepts_standard_multi_and_preview_questions() {
+fn validate_and_convert_accepts_optional_fields_freeform_and_relaxed_counts() {
+    let many_options: Vec<_> = (1..=6)
+        .map(|i| json!({ "label": format!("Option {i}") }))
+        .collect();
     let args: AskUserQuestionToolArgs = serde_json::from_value(json!({
         "questions": [
             {
-                "question": "Which database should we use?",
-                "header": "Database",
-                "multiSelect": false,
-                "options": [
-                    {
-                        "label": "PostgreSQL (Recommended)",
-                        "description": "Strong ACID guarantees."
-                    },
-                    {
-                        "label": "SQLite",
-                        "description": "Single-file local storage."
-                    }
-                ]
+                "question": "Any custom constraints?"
+            },
+            {
+                "question": "Which preset?",
+                "options": many_options
             },
             {
                 "question": "Which features do you want?",
@@ -72,7 +61,6 @@ fn validate_and_convert_accepts_standard_multi_and_preview_questions() {
             {
                 "question": "Which layout do you prefer?",
                 "header": "Layout",
-                "multiSelect": false,
                 "options": [
                     {
                         "label": "Sidebar",
@@ -85,37 +73,46 @@ fn validate_and_convert_accepts_standard_multi_and_preview_questions() {
                         "preview": "```\n[tabs]\n[main]\n```"
                     }
                 ]
+            },
+            {
+                "question": "Single suggested choice?",
+                "options": [{ "label": "Use default" }]
             }
         ]
     }))
-    .expect("valid args");
+    .expect("valid relaxed args");
 
     let converted = validate_and_convert_ask_user_question_args(args).expect("should validate");
-    assert_eq!(converted.len(), 3);
-    assert_eq!(converted[0].id, "Which database should we use?");
-    assert_eq!(converted[0].header, "Database");
+    assert_eq!(converted.len(), 5);
+
+    // Freeform-only question with defaulted header.
+    assert_eq!(converted[0].header, "Q1");
+    assert_eq!(converted[0].options, None);
     assert!(converted[0].is_other);
     assert!(!converted[0].multi_select);
 
-    assert!(converted[1].multi_select);
-    assert!(converted[1].is_other);
+    // 6 options without descriptions.
+    assert_eq!(converted[1].header, "Q2");
+    assert_eq!(converted[1].options.as_ref().expect("options").len(), 6);
     assert_eq!(
-        converted[1].options.as_ref().expect("options")[0].preview,
-        None,
-        "preview must be ignored on multiSelect questions"
+        converted[1].options.as_ref().expect("options")[0].description,
+        ""
     );
 
-    assert!(!converted[2].multi_select);
-    assert!(
-        !converted[2].is_other,
-        "preview single-select questions use preview + Notes without Other"
-    );
+    // Multi-select ignores preview.
+    assert!(converted[2].multi_select);
+    assert!(converted[2].is_other);
     assert_eq!(
-        converted[2].options.as_ref().expect("options")[0]
-            .preview
-            .as_deref(),
-        Some("```\n[nav] | [main]\n```")
+        converted[2].options.as_ref().expect("options")[0].preview,
+        None
     );
+
+    // Preview single-select disables Other in favor of preview + Notes.
+    assert!(!converted[3].multi_select);
+    assert!(!converted[3].is_other);
+
+    // Single option is allowed.
+    assert_eq!(converted[4].options.as_ref().expect("options").len(), 1);
 }
 
 #[test]
@@ -124,37 +121,29 @@ fn validate_rejects_out_of_range_and_duplicate_inputs() {
         serde_json::from_value(json!({ "questions": [] })).expect("parse");
     assert!(validate_and_convert_ask_user_question_args(empty).is_err());
 
-    let too_few_options: AskUserQuestionToolArgs = serde_json::from_value(json!({
+    let too_many_questions: AskUserQuestionToolArgs = serde_json::from_value(json!({
+        "questions": (0..=MAX_QUESTIONS)
+            .map(|i| json!({ "question": format!("Question {i}?") }))
+            .collect::<Vec<_>>()
+    }))
+    .expect("parse");
+    assert!(validate_and_convert_ask_user_question_args(too_many_questions).is_err());
+
+    let too_many_options: AskUserQuestionToolArgs = serde_json::from_value(json!({
         "questions": [{
-            "question": "Pick one?",
-            "header": "Pick",
-            "multiSelect": false,
-            "options": [{ "label": "Only", "description": "One choice" }]
+            "question": "Too many?",
+            "options": (0..=MAX_OPTIONS)
+                .map(|i| json!({ "label": format!("Choice {i}") }))
+                .collect::<Vec<_>>()
         }]
     }))
     .expect("parse");
-    assert!(validate_and_convert_ask_user_question_args(too_few_options).is_err());
+    assert!(validate_and_convert_ask_user_question_args(too_many_options).is_err());
 
     let duplicate_questions: AskUserQuestionToolArgs = serde_json::from_value(json!({
         "questions": [
-            {
-                "question": "Same?",
-                "header": "One",
-                "multiSelect": false,
-                "options": [
-                    { "label": "A", "description": "A" },
-                    { "label": "B", "description": "B" }
-                ]
-            },
-            {
-                "question": "Same?",
-                "header": "Two",
-                "multiSelect": false,
-                "options": [
-                    { "label": "A", "description": "A" },
-                    { "label": "B", "description": "B" }
-                ]
-            }
+            { "question": "Same?" },
+            { "question": "Same?" }
         ]
     }))
     .expect("parse");
@@ -169,11 +158,9 @@ fn validate_rejects_out_of_range_and_duplicate_inputs() {
     let duplicate_labels: AskUserQuestionToolArgs = serde_json::from_value(json!({
         "questions": [{
             "question": "Pick?",
-            "header": "Pick",
-            "multiSelect": false,
             "options": [
-                { "label": "Same", "description": "First" },
-                { "label": "Same", "description": "Second" }
+                { "label": "Same" },
+                { "label": "Same" }
             ]
         }]
     }))
