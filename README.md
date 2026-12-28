@@ -24,11 +24,11 @@ just test                # run the full workspace test suite
 
 # Scope & Fork Cleanup
 
-Based on Codex `0.154.0`, this personal fork is streamlined for local CLI usage (`codex`, `codex exec`, `codex review`) and running Codex as a stdio MCP server (`codex mcp-server`):
+Based on Codex `0.154.0`, this personal fork is streamlined for local CLI usage (`codex`, `codex exec`, `codex review`), `codex app-server`, and `codex exec-server`:
 
 - **Authentication**: keeps only OpenAI official OAuth (browser login and `codex login --device-auth`), OpenAI official API keys (`codex login --with-api-key` / `OPENAI_API_KEY`), and custom `model_provider` entries in `config.toml`.
 - **Workspace & build**: flattened to a standard Cargo workspace under `crates/` with Bazel and GitHub Actions CI removed.
-- **Trimmed features**: removes Code Mode / V8 (`rusty_v8`), Plugins / Marketplaces, ChatGPT Apps / Connectors, Cloud tasks and cloud config sync, Voice / Desktop / Daemon / Remote Control, SDKs / npm wrappers, Ollama / LM Studio / OSS shortcuts, External Agent Migration, and TUI Pets.
+- **Trimmed features**: removes `codex mcp-server`, Code Mode / V8 (`rusty_v8`), Plugins / Marketplaces, ChatGPT Apps / Connectors, Cloud tasks and cloud config sync, Voice / Desktop / Daemon / Remote Control, SDKs / npm wrappers, Ollama / LM Studio / OSS shortcuts, External Agent Migration, and TUI Pets.
 - **Local model catalog**: loads model definitions from `model_catalog_json` or the bundled `crates/models-manager/models.json` without background remote catalog downloads.
 
 # Configuration (`config.toml`)

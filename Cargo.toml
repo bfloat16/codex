@@ -53,7 +53,6 @@ members = [
     "crates/linux-sandbox",
     "crates/login",
     "crates/codex-mcp",
-    "crates/mcp-server",
     "crates/model-provider-info",
     "crates/mxc-sandbox",
     "crates/models-manager",
@@ -170,7 +169,6 @@ codex-linux-sandbox = { path = "crates/linux-sandbox" }
 codex-login = { path = "crates/login" }
 codex-message-history = { path = "crates/message-history" }
 codex-mcp = { path = "crates/codex-mcp" }
-codex-mcp-server = { path = "crates/mcp-server" }
 codex-model-provider-info = { path = "crates/model-provider-info" }
 codex-models-manager = { path = "crates/models-manager" }
 codex-mxc-sandbox = { path = "crates/mxc-sandbox" }
@@ -224,7 +222,6 @@ codex-utils-string = { path = "crates/utils/string" }
 codex-utils-template = { path = "crates/utils/template" }
 codex-windows-sandbox = { path = "crates/windows-sandbox-rs" }
 core_test_support = { path = "crates/core/test/common" }
-mcp_test_support = { path = "crates/mcp-server/test/common" }
 
 # External
 mxc-sdk = { git = "https://github.com/microsoft/mxc", rev = "947f4f5f63b2de3cc814c05f6b992f0a22540e8b" }

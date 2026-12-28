@@ -147,6 +147,12 @@ fn profile_v2_is_rejected_for_config_management_subcommands() {
 #[test]
 fn profile_v2_is_allowed_for_runtime_subcommands() {
     assert_eq!(
+        profile_v2_for_args(&["codex", "--profile", "work", "app-server"])
+            .expect("app-server supports profile-v2")
+            .as_deref(),
+        Some("work")
+    );
+    assert_eq!(
         profile_v2_for_args(&["codex", "--profile", "work", "resume"])
             .expect("resume supports profile-v2")
             .as_deref(),
@@ -1061,6 +1067,66 @@ fn strict_config_parses_for_supported_commands() {
             ..
         }))
     );
+    let cli =
+        MultitoolCli::try_parse_from(["codex", "app-server", "--strict-config"]).expect("parse");
+    assert_matches!(
+        cli.subcommand,
+        Some(Subcommand::AppServer(AppServerCli {
+            strict_config: true,
+            ..
+        }))
+    );
+
+    let cli =
+        MultitoolCli::try_parse_from(["codex", "--strict-config", "app-server"]).expect("parse");
+    assert!(
+        reject_root_strict_config_for_subcommand(cli.interactive.strict_config, &cli.subcommand)
+            .is_ok()
+    );
+}
+
+#[test]
+fn app_server_accepts_root_and_subcommand_config_overrides() {
+    for args in [
+        [
+            "codex",
+            "-c",
+            "model=\"gpt-5\"",
+            "-c",
+            "sandbox_mode=\"read-only\"",
+            "app-server",
+            "--listen",
+            "off",
+        ],
+        [
+            "codex",
+            "app-server",
+            "-c",
+            "model=\"gpt-5\"",
+            "-c",
+            "sandbox_mode=\"read-only\"",
+            "--listen",
+            "off",
+        ],
+    ] {
+        let cli =
+            MultitoolCli::try_parse_from(args).expect("parse app-server with config overrides");
+
+        assert_matches!(
+            cli.subcommand,
+            Some(Subcommand::AppServer(AppServerCli {
+                listen: codex_app_server::AppServerTransport::Off,
+                ..
+            }))
+        );
+        assert_eq!(
+            cli.config_overrides.raw_overrides,
+            vec![
+                "model=\"gpt-5\"".to_string(),
+                "sandbox_mode=\"read-only\"".to_string(),
+            ]
+        );
+    }
 }
 
 #[test]

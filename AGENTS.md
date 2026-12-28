@@ -4,7 +4,7 @@ This repository is a standalone Rust Cargo workspace at the repository root (`Ca
 
 ## Fork Scope & Architecture
 
-This is a personal, independent fork based on Codex `0.154.0`, focused on the `codex` CLI (interactive TUI, `codex exec`, `codex review`) and running Codex itself as a stdio MCP server (`codex mcp-server`).
+This is a personal, independent fork based on Codex `0.154.0`, focused on the `codex` CLI (interactive TUI, `codex exec`, `codex review`), `codex app-server`, and `codex exec-server`.
 
 - **Supported authentication**: OpenAI official OAuth (browser callback and `--device-auth`), OpenAI official API key, and custom `model_provider` configurations in `config.toml`.
 - **Intentionally removed (do not reintroduce)**:
@@ -15,6 +15,7 @@ This is a personal, independent fork based on Codex `0.154.0`, focused on the `c
   - Cloud tasks and cloud config / requirements fetching
   - Voice / Realtime desktop integrations, Daemon / Remote Control, SDKs / npm wrapper
   - Ollama / LM Studio / OSS local provider shortcuts
+  - `codex mcp-server` (`crates/mcp-server`; use `codex app-server` or `codex exec` instead)
   - External agent migration and TUI pets
 - **Fork-specific runtime conventions**:
   - Model catalogs are loaded locally from `model_catalog_json` or the bundled `crates/models-manager/models.json` (no remote OAuth model catalog refresh).

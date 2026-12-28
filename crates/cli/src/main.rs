@@ -36,6 +36,7 @@ use supports_color::Stream;
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+mod app_server_cmd;
 mod cloud_config;
 mod doctor;
 mod exec_server_cmd;
@@ -47,6 +48,7 @@ mod state_db_recovery;
 #[cfg(not(windows))]
 mod wsl_paths;
 
+use crate::app_server_cmd::AppServerCli;
 use crate::exec_server_cmd::ExecServerCli;
 use crate::mcp_cmd::McpCli;
 use crate::queue_cmd::QueueCommand;
@@ -118,8 +120,8 @@ enum Subcommand {
     /// Manage external MCP servers for Codex.
     Mcp(McpCli),
 
-    /// Start Codex as an MCP server (stdio).
-    McpServer(McpServerCommand),
+    /// Start the Codex app-server (JSON-RPC over stdio, unix socket, or WebSocket).
+    AppServer(AppServerCli),
 
     /// Start a Codex exec-server for remote filesystem and command execution.
     ExecServer(ExecServerCli),
@@ -266,13 +268,6 @@ struct DeleteCommand {
     /// Delete without prompting. SESSION must be a UUID.
     #[arg(long, default_value_t = false)]
     force: bool,
-}
-
-#[derive(Debug, Parser)]
-struct McpServerCommand {
-    /// Error out when config.toml contains fields that are not recognized by this version of Codex.
-    #[arg(long = "strict-config", default_value_t = false)]
-    strict_config: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -602,11 +597,15 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
             );
             codex_exec::run_main(exec_cli, arg0_paths.clone()).await?;
         }
-        Some(Subcommand::McpServer(McpServerCommand { strict_config })) => {
-            codex_mcp_server::run_main(
+        Some(Subcommand::AppServer(app_server_cli)) => {
+            let loader_overrides =
+                loader_overrides_for_profile(interactive.config_profile_v2.as_ref())?;
+            app_server_cmd::run_app_server(
+                app_server_cli,
                 arg0_paths.clone(),
                 root_config_overrides,
-                strict_config || root_strict_config,
+                loader_overrides,
+                root_strict_config,
             )
             .await?;
         }
@@ -867,6 +866,7 @@ fn profile_v2_for_subcommand<'a>(
     match subcommand {
         Subcommand::Exec(_)
         | Subcommand::Review(_)
+        | Subcommand::AppServer(_)
         | Subcommand::Resume(_)
         | Subcommand::Queue(_)
         | Subcommand::Archive(_)
@@ -879,7 +879,7 @@ fn profile_v2_for_subcommand<'a>(
             subcommand: DebugSubcommand::PromptInput(_),
         }) => Ok(Some(profile_v2)),
         _ => anyhow::bail!(
-            "--profile only applies to runtime commands and `codex mcp`: `codex`, `codex exec`, `codex review`, `codex resume`, `codex queue`, `codex archive`, `codex delete`, `codex unarchive`, `codex fork`, `codex mcp`, `codex sandbox`, and `codex debug prompt-input`."
+            "--profile only applies to runtime commands and `codex mcp`: `codex`, `codex exec`, `codex review`, `codex app-server`, `codex resume`, `codex queue`, `codex archive`, `codex delete`, `codex unarchive`, `codex fork`, `codex mcp`, `codex sandbox`, and `codex debug prompt-input`."
         ),
     }
 }
@@ -1160,7 +1160,7 @@ fn unsupported_subcommand_name_for_strict_config(
         None
         | Some(Subcommand::Exec(_))
         | Some(Subcommand::Review(_))
-        | Some(Subcommand::McpServer(_))
+        | Some(Subcommand::AppServer(_))
         | Some(Subcommand::Resume(_))
         | Some(Subcommand::Queue(_))
         | Some(Subcommand::Archive(_))
