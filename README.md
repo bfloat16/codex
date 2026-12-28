@@ -172,16 +172,78 @@ codex
 codex --env dev-gpu -C /home/dev/project
 
 # Remote primary + local accessible on demand via environment_id="local"
-codex --env dev-gpu,local -C /home/dev/project
+codex --env "dev-gpu,local" -C /home/dev/project
+# Or repeat --env (avoids comma splitting in PowerShell wrapper functions)
+codex --env dev-gpu --env local -C /home/dev/project
 
 # Local primary + remote accessible on demand via environment_id="dev-gpu"
-codex --env local,dev-gpu
+codex --env "local,dev-gpu"
 
 # Non-interactive remote run
 codex exec --env dev-gpu -C /home/dev/project "run uname -a and cargo test"
 
 # Resume on a remote environment (pass -C when tui.resume_cwd = "current")
 codex --env dev-gpu -C /home/dev/project resume
+```
+
+# Model Catalog Overrides (`models_modified.json`)
+
+`$CODEX_HOME/models_modified.json` is an optional user-scoped overlay applied on top of whichever base model catalog is loaded (`model_catalog_json`, `$CODEX_HOME/models.json`, or the bundled `crates/models-manager/models.json`). It lets you tweak existing models or register custom models without maintaining a full copy of `models.json`.
+
+## Supported shapes & merge behavior
+
+- **Three accepted top-level JSON formats**:
+  - Wrapped array: `{"models": [{"slug": "...", ...}]}` (an optional top-level `"$schema"` key is ignored)
+  - Slug map: `{"<slug>": {...}}` (`slug` inside each object is optional and must match the key if present)
+  - Top-level array: `[{"slug": "...", ...}]`
+- **Existing `slug` (deep merge)**: nested JSON objects merge recursively—only the fields you specify are overridden or added while unspecified sibling fields are preserved. Set an optional field to `null` to clear it.
+- **New `slug` (custom model)**: initialized from a visible default `ModelInfo` template (`visibility = "list"`) with your fields applied on top.
+- **Legacy `base_instructions` shorthand**: a top-level `base_instructions` string is automatically mapped to `model_messages.instructions_template` unless `model_messages.instructions_template` is also explicitly provided.
+- Missing files are silently skipped; malformed JSON or invalid field types fail with an error.
+
+## Examples
+
+Modify an existing model and register a custom model (`{"models": [...]}` form):
+
+```json
+{
+  "models": [
+    {
+      "slug": "gpt-5",
+      "context_window": 400000,
+      "auto_compact_token_limit": 320000,
+      "model_messages": {
+        "persistent_turn_budget": {
+          "budget_seconds": 172800
+        }
+      }
+    },
+    {
+      "slug": "my-org/custom-coder",
+      "display_name": "Custom Coder",
+      "context_window": 131072,
+      "default_reasoning_level": "medium",
+      "supported_reasoning_levels": [
+        { "effort": "low", "description": "Fast" },
+        { "effort": "medium", "description": "Balanced" },
+        { "effort": "high", "description": "Deep reasoning" }
+      ]
+    }
+  ]
+}
+```
+
+Compact slug-map form (override instructions and clear a nested optional field with `null`):
+
+```json
+{
+  "gpt-5": {
+    "base_instructions": "Custom system prompt...",
+    "model_messages": {
+      "persistent_turn_budget": null
+    }
+  }
+}
 ```
 
 # New Features
