@@ -525,6 +525,8 @@ async fn handle_unattended_request(child_thread: &CodexThread, msg: &EventMsg) -
                     id: ev.call_id.clone(),
                     response: RequestUserInputResponse {
                         answers: HashMap::new(),
+                        outcome:
+                            codex_protocol::request_user_input::RequestUserInputOutcome::Cancelled,
                     },
                 })
                 .await;

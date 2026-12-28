@@ -1265,9 +1265,9 @@ async fn mcp_tool_call_metadata_records_prior_request_user_input_tool() -> Resul
     let calendar_call_id = "calendar-call-after-user-input";
     let request_user_input_args = json!({
         "questions": [{
-            "id": "confirm_path",
             "header": "Confirm",
             "question": "Proceed with the plan?",
+            "multiSelect": false,
             "options": [{
                 "label": "Yes (Recommended)",
                 "description": "Continue the current plan."
@@ -1289,7 +1289,7 @@ async fn mcp_tool_call_metadata_records_prior_request_user_input_tool() -> Resul
                 ev_response_created("resp-1"),
                 ev_function_call(
                     request_user_input_call_id,
-                    "request_user_input",
+                    "ask_user_question",
                     &request_user_input_args,
                 ),
                 ev_completed("resp-1"),
@@ -1347,11 +1347,13 @@ async fn mcp_tool_call_metadata_records_prior_request_user_input_tool() -> Resul
             id: request.turn_id,
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "confirm_path".to_string(),
+                    "Proceed with the plan?".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
+                        notes: None,
                     },
                 )]),
+                ..Default::default()
             },
         })
         .await?;

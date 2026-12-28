@@ -1,0 +1,21 @@
+---
+source: crates/tui/src/bottom_pane/ask_user_question/../../../test/bottom_pane/ask_user_question_tests.rs
+expression: multi_rendered
+---
+
+  ←  ☑ Auth   ☑ Features   ✓ Submit  →
+
+  Which features to enable?
+
+    1. [✓] Audit logs
+           Record security events.
+    2. [✓] Rate limits
+           Protect endpoints from bursts.
+  › 3. [✓] SSO
+
+    [ Submit ]
+  ────────────────────────────────────────────────
+    4. Chat about this
+    5. Skip interview and plan immediately
+
+  enter to confirm · ↑/↓ move · esc to exit input

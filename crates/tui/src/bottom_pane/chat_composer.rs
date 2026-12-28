@@ -314,7 +314,6 @@ mod completion_target;
 mod draft_state;
 mod footer_state;
 mod history_search;
-mod inline_input;
 mod popup_state;
 mod reconnect;
 mod slash_input;
@@ -3130,7 +3129,8 @@ impl ChatComposer {
                 | InputResult::CommandWithArgs(_, _, _)
         ) && self.config.reset_vim_on_submission
         {
-            self.reset_vim_mode();
+            self.vim_history = VimHistory::default();
+            self.draft.textarea.enter_vim_insert_mode();
         }
     }
 

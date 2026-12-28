@@ -357,7 +357,6 @@ async fn live_thread_output_advances_updated_at_but_not_recency_at() {
                 message: "commentary".to_string(),
                 phase: Some(MessagePhase::Commentary),
                 delivery: None,
-                questions: None,
             })),
             RolloutItem::ResponseItem(
                 ResponseItem::FunctionCallOutput {

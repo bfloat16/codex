@@ -395,7 +395,6 @@ fn turn_items_for_thread_returns_matching_turn_items() {
                     text: "hello".to_string(),
                     phase: None,
                     delivery: None,
-                    questions: None,
                 }],
                 status: codex_app_server_protocol::TurnStatus::Completed,
                 error: None,
@@ -426,7 +425,6 @@ fn turn_items_for_thread_returns_matching_turn_items() {
             text: "hello".to_string(),
             phase: None,
             delivery: None,
-            questions: None,
         }])
     );
     assert_eq!(turn_items_for_thread(&thread, "missing-turn"), None);

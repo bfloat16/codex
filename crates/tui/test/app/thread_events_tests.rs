@@ -308,28 +308,6 @@ fn thread_event_store_rebase_preserves_resolved_request_state() {
 }
 
 #[test]
-fn refresh_retains_live_questions_without_replaying_their_text() {
-    let mut expected = serde_json::json!({
-        "method": "item/completed", "params": {
-            "threadId": "thread", "turnId": "turn", "completedAtMs": 0,
-            "item": {
-                "type": "agentMessage", "id": "question", "text": "already in the snapshot",
-                "phase": null, "delivery": null,
-                "questions": [{"title": "Which way?", "options": null}]
-            }
-        }
-    });
-    let mut store = ThreadEventStore::new(/*capacity*/ 8);
-    store.push_notification(serde_json::from_value(expected.clone()).unwrap());
-    store.rebase_buffer_after_session_refresh();
-    expected["params"]["item"]["text"] = serde_json::json!("");
-    let ThreadBufferedEvent::Notification(actual) = &store.snapshot().events[0] else {
-        panic!("missing live question");
-    };
-    assert_eq!(serde_json::to_value(actual).unwrap(), expected);
-}
-
-#[test]
 fn thread_event_store_rebase_preserves_hook_notifications() {
     let thread_id = ThreadId::new();
     let mut store = ThreadEventStore::new(/*capacity*/ 8);

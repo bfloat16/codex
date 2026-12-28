@@ -171,7 +171,6 @@ fn parse_agent_message(
         content,
         phase,
         delivery: None,
-        questions: None,
     }
 }
 

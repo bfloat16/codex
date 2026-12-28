@@ -442,16 +442,6 @@ impl ChatWidget {
         notification: ItemCompletedNotification,
         replay_kind: Option<ReplayKind>,
     ) {
-        // Buffered live notifications can introduce questions; historical turn replay cannot.
-        if replay_kind == Some(ReplayKind::ThreadSnapshot)
-            && let ThreadItem::AgentMessage {
-                id,
-                questions: Some(questions),
-                ..
-            } = &notification.item
-        {
-            self.add_async_questions(id, questions);
-        }
         if replay_kind.is_none()
             && self.turn_lifecycle.last_turn_id.as_deref() == Some(notification.turn_id.as_str())
             && thread_item_has_effective_model_output(&notification.item)

@@ -14,6 +14,7 @@ fn user_input(call_id: &str, turn_id: &str) -> ToolRequestUserInputParams {
         turn_id: turn_id.to_string(),
         questions: Vec::new(),
         is_blocking: true,
+        is_plan_mode: false,
         auto_resolution_ms: None,
     }
 }

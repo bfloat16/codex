@@ -26,7 +26,6 @@ use codex_protocol::approvals::GuardianAssessmentDecisionSource as CoreGuardianA
 use codex_protocol::approvals::GuardianCommandSource as CoreGuardianCommandSource;
 use codex_protocol::items::AgentMessageContent as CoreAgentMessageContent;
 pub use codex_protocol::items::AgentMessageDelivery;
-pub use codex_protocol::items::AsyncUserInputQuestion;
 use codex_protocol::items::CommandExecutionStatus as CoreCommandExecutionStatus;
 use codex_protocol::items::DynamicToolCallStatus as CoreDynamicToolCallStatus;
 use codex_protocol::items::McpToolCallStatus as CoreMcpToolCallStatus;
@@ -214,8 +213,6 @@ pub enum ThreadItem {
         phase: Option<MessagePhase>,
         #[serde(default)]
         delivery: Option<AgentMessageDelivery>,
-        #[serde(default)]
-        questions: Option<Vec<AsyncUserInputQuestion>>,
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
@@ -857,7 +854,6 @@ impl From<CoreTurnItem> for ThreadItem {
                     text,
                     phase: agent.phase,
                     delivery: agent.delivery,
-                    questions: agent.questions,
                 }
             }
             CoreTurnItem::FunctionCallOutput(output) => ThreadItem::FunctionCallOutput {
@@ -1689,16 +1685,18 @@ impl From<DynamicToolCallOutputContentItem>
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-/// EXPERIMENTAL. Defines a single selectable option for request_user_input.
+/// Defines a single selectable option for ask_user_question / requestUserInput.
 pub struct ToolRequestUserInputOption {
     pub label: String,
     pub description: String,
+    #[serde(default)]
+    pub preview: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-/// EXPERIMENTAL. Represents one request_user_input question and its required options.
+/// Represents one ask_user_question / requestUserInput question and its options.
 pub struct ToolRequestUserInputQuestion {
     pub id: String,
     pub header: String,
@@ -1707,19 +1705,23 @@ pub struct ToolRequestUserInputQuestion {
     pub is_other: bool,
     #[serde(default)]
     pub is_secret: bool,
+    #[serde(default)]
+    pub multi_select: bool,
     pub options: Option<Vec<ToolRequestUserInputOption>>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-/// EXPERIMENTAL. Params sent with a request_user_input event.
+/// Params sent with a requestUserInput server request.
 pub struct ToolRequestUserInputParams {
     pub thread_id: String,
     pub turn_id: String,
     pub item_id: String,
     pub questions: Vec<ToolRequestUserInputQuestion>,
     pub is_blocking: bool,
+    #[serde(default)]
+    pub is_plan_mode: bool,
     /// @deprecated Use `isBlocking` to decide whether the request should block.
     #[serde(default)]
     #[ts(type = "number | null")]
@@ -1739,6 +1741,8 @@ impl<'de> Deserialize<'de> for ToolRequestUserInputParams {
             item_id: String,
             questions: Vec<ToolRequestUserInputQuestion>,
             is_blocking: Option<bool>,
+            #[serde(default)]
+            is_plan_mode: bool,
             auto_resolution_ms: Option<u64>,
         }
 
@@ -1749,23 +1753,41 @@ impl<'de> Deserialize<'de> for ToolRequestUserInputParams {
             item_id: wire.item_id,
             questions: wire.questions,
             is_blocking: wire.is_blocking.unwrap_or(true),
+            is_plan_mode: wire.is_plan_mode,
             auto_resolution_ms: wire.auto_resolution_ms,
         })
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-/// EXPERIMENTAL. Captures a user's answer to a request_user_input question.
-pub struct ToolRequestUserInputAnswer {
-    pub answers: Vec<String>,
+/// User action taken on a requestUserInput prompt.
+pub enum ToolRequestUserInputOutcome {
+    #[default]
+    Submitted,
+    ChatAboutThis,
+    SkipInterview,
+    Cancelled,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
-/// EXPERIMENTAL. Response payload mapping question ids to answers.
+/// Captures a user's answer to a requestUserInput question.
+pub struct ToolRequestUserInputAnswer {
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+/// Response payload mapping question ids to answers and outcome.
 pub struct ToolRequestUserInputResponse {
     pub answers: HashMap<String, ToolRequestUserInputAnswer>,
+    #[serde(default)]
+    pub outcome: ToolRequestUserInputOutcome,
 }

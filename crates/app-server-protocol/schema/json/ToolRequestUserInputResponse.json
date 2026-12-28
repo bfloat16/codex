@@ -2,28 +2,53 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "ToolRequestUserInputAnswer": {
-      "description": "EXPERIMENTAL. Captures a user's answer to a request_user_input question.",
+      "description": "Captures a user's answer to a requestUserInput question.",
       "properties": {
         "answers": {
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "notes": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "answers"
       ],
       "type": "object"
+    },
+    "ToolRequestUserInputOutcome": {
+      "description": "User action taken on a requestUserInput prompt.",
+      "enum": [
+        "submitted",
+        "chatAboutThis",
+        "skipInterview",
+        "cancelled"
+      ],
+      "type": "string"
     }
   },
-  "description": "EXPERIMENTAL. Response payload mapping question ids to answers.",
+  "description": "Response payload mapping question ids to answers and outcome.",
   "properties": {
     "answers": {
       "additionalProperties": {
         "$ref": "#/definitions/ToolRequestUserInputAnswer"
       },
       "type": "object"
+    },
+    "outcome": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ToolRequestUserInputOutcome"
+        }
+      ],
+      "default": "submitted"
     }
   },
   "required": [

@@ -28,7 +28,6 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[test]
@@ -241,6 +240,7 @@ fn resolves_permissions_and_user_input_through_app_server_request_id() {
                 item_id: "tool-1".to_string(),
                 questions: Vec::new(),
                 is_blocking: true,
+                is_plan_mode: false,
                 auto_resolution_ms: None,
             },
         }),
@@ -313,9 +313,11 @@ fn resolves_permissions_and_user_input_through_app_server_request_id() {
                         "question".to_string(),
                         ToolRequestUserInputAnswer {
                             answers: vec!["yes".to_string()],
+                            notes: None,
                         },
                     ))
                     .collect(),
+                    ..Default::default()
                 },
             },
         )
@@ -330,9 +332,11 @@ fn resolves_permissions_and_user_input_through_app_server_request_id() {
                 "question".to_string(),
                 ToolRequestUserInputAnswer {
                     answers: vec!["yes".to_string()],
+                    notes: None,
                 },
             ))
             .collect(),
+            ..Default::default()
         }
     );
 }
@@ -511,6 +515,7 @@ fn resolve_notification_returns_resolved_user_input_item_id() {
             item_id: "tool-1".to_string(),
             questions: Vec::new(),
             is_blocking: true,
+            is_plan_mode: false,
             auto_resolution_ms: None,
         },
     });
@@ -535,14 +540,13 @@ fn same_turn_user_input_answers_resolve_app_server_requests_fifo() {
                 item_id: item_id.to_string(),
                 questions: Vec::new(),
                 is_blocking: true,
+                is_plan_mode: false,
                 auto_resolution_ms: None,
             },
         });
     }
 
-    let response = ToolRequestUserInputResponse {
-        answers: HashMap::new(),
-    };
+    let response = ToolRequestUserInputResponse::default();
     let first_response = pending
         .take_resolution(
             "thread-1",

@@ -1,0 +1,16 @@
+---
+source: crates/tui/src/bottom_pane/ask_user_question/../../../test/bottom_pane/ask_user_question_tests.rs
+expression: rendered
+---
+
+  Which database should we use?
+
+  › 1. PostgreSQL (Recommended)
+       Strong relational guarantees and JSONB support.
+    2. SQLite
+       Zero-config embedded file database.
+    3. Type something.
+  ────────────────────────────────────────────────
+    4. Chat about this
+
+  enter to select · ↑/↓ to navigate · esc to cancel

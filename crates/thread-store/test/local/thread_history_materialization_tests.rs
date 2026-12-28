@@ -223,7 +223,6 @@ async fn split_homes_support_backfill_listing_and_paginated_history() {
                         }],
                         phase: None,
                         delivery: None,
-                        questions: None,
                     }),
                 ),
                 turn_completed("turn-1"),
@@ -316,7 +315,6 @@ async fn paginated_live_append_materializes_turn_items_and_state() {
                         }],
                         phase: None,
                         delivery: None,
-                        questions: None,
                     }),
                 ),
                 turn_completed("turn-1"),
@@ -2423,7 +2421,6 @@ fn agent_message(id: &str, phase: MessagePhase) -> TurnItem {
         }],
         phase: Some(phase),
         delivery: None,
-        questions: None,
     })
 }
 

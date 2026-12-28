@@ -280,40 +280,40 @@ async fn should_install_mcp_dependencies(
         ),
         is_other: false,
         is_secret: false,
+        multi_select: false,
         options: Some(vec![
             RequestUserInputQuestionOption {
                 label: MCP_DEPENDENCY_OPTION_INSTALL.to_string(),
                 description:
                     "Install and enable the missing MCP servers in your global config."
                         .to_string(),
+                preview: None,
             },
             RequestUserInputQuestionOption {
                 label: MCP_DEPENDENCY_OPTION_SKIP.to_string(),
                 description: "Skip installation for now and do not show again for these MCP servers in this session."
                     .to_string(),
+                preview: None,
             },
         ]),
     };
     let args = RequestUserInputArgs {
         questions: vec![question],
         is_blocking: true,
+        is_plan_mode: false,
         auto_resolution_ms: None,
     };
     let sub_id = &turn_context.sub_id;
     let call_id = format!("mcp-deps-{sub_id}");
-    let response_fut = sess.request_user_input(turn_context, call_id, args);
+    let response_fut = sess.request_user_input(turn_context, call_id.clone(), args);
     let response = tokio::select! {
         biased;
         _ = cancellation_token.cancelled() => {
-            let empty = RequestUserInputResponse {
-                answers: HashMap::new(),
-            };
-            sess.notify_user_input_response(sub_id, empty.clone()).await;
+            let empty = RequestUserInputResponse::default();
+            sess.notify_user_input_response(&call_id, empty.clone()).await;
             empty
         }
-        response = response_fut => response.map(|accepted| accepted.response).unwrap_or_else(|| RequestUserInputResponse {
-            answers: HashMap::new(),
-        }),
+        response = response_fut => response.map(|accepted| accepted.response).unwrap_or_default(),
     };
 
     let install = response

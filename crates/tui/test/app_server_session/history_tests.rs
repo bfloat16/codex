@@ -52,7 +52,6 @@ fn truncate_turns_at_latest_compaction_keeps_latest_boundary_and_subsequent_turn
                 text: "old".to_string(),
                 phase: None,
                 delivery: None,
-                questions: None,
             }],
         ),
         make_turn(
@@ -69,7 +68,6 @@ fn truncate_turns_at_latest_compaction_keeps_latest_boundary_and_subsequent_turn
                     text: "pre-compact".to_string(),
                     phase: None,
                     delivery: None,
-                    questions: None,
                 },
                 ThreadItem::ContextCompaction {
                     id: "c2".to_string(),
@@ -79,7 +77,6 @@ fn truncate_turns_at_latest_compaction_keeps_latest_boundary_and_subsequent_turn
                     text: "post-compact".to_string(),
                     phase: None,
                     delivery: None,
-                    questions: None,
                 },
             ],
         ),
@@ -90,7 +87,6 @@ fn truncate_turns_at_latest_compaction_keeps_latest_boundary_and_subsequent_turn
                 text: "latest".to_string(),
                 phase: None,
                 delivery: None,
-                questions: None,
             }],
         ),
     ];

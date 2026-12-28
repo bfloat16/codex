@@ -67,7 +67,7 @@ pub(crate) struct RunningTask {
 pub(crate) struct TurnState {
     pending_approvals: HashMap<String, oneshot::Sender<ReviewDecision>>,
     pending_request_permissions: HashMap<String, PendingRequestPermissions>,
-    pending_user_input: HashMap<String, oneshot::Sender<AcceptedUserInputResponse>>,
+    pending_user_input: Vec<(String, String, oneshot::Sender<AcceptedUserInputResponse>)>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     mcp_tool_approval_metadata: HashMap<String, (Option<McpInvocation>, McpToolApprovalMetadata)>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolResponse>>,
@@ -137,17 +137,35 @@ impl TurnState {
 
     pub(crate) fn insert_pending_user_input(
         &mut self,
-        key: String,
+        turn_id: String,
+        call_id: String,
         tx: oneshot::Sender<AcceptedUserInputResponse>,
     ) -> Option<oneshot::Sender<AcceptedUserInputResponse>> {
-        self.pending_user_input.insert(key, tx)
+        let replaced = self
+            .pending_user_input
+            .iter()
+            .position(|(_, existing_call_id, _)| existing_call_id == &call_id)
+            .map(|idx| self.pending_user_input.remove(idx).2);
+        self.pending_user_input.push((turn_id, call_id, tx));
+        replaced
     }
 
     pub(crate) fn remove_pending_user_input(
         &mut self,
         key: &str,
     ) -> Option<oneshot::Sender<AcceptedUserInputResponse>> {
-        self.pending_user_input.remove(key)
+        if let Some(idx) = self
+            .pending_user_input
+            .iter()
+            .position(|(_, call_id, _)| call_id == key)
+        {
+            return Some(self.pending_user_input.remove(idx).2);
+        }
+        let idx = self
+            .pending_user_input
+            .iter()
+            .position(|(turn_id, _, _)| turn_id == key)?;
+        Some(self.pending_user_input.remove(idx).2)
     }
 
     pub(crate) fn insert_pending_elicitation(

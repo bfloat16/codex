@@ -743,14 +743,23 @@ async fn wait_for_environment_falls_back_for_oversized_host_configuration() {
 }
 
 #[tokio::test]
-async fn request_user_input_tool_respects_experimental_config_gate() {
+async fn ask_user_question_tool_respects_config_gate_and_root_only() {
     let enabled = probe(|_| {}).await;
-    enabled.assert_visible_contains(&["request_user_input"]);
-    enabled.assert_registered_contains(&["request_user_input"]);
+    enabled.assert_visible_contains(&["ask_user_question"]);
+    enabled.assert_registered_contains(&["ask_user_question"]);
     assert_eq!(
-        enabled.exposure("request_user_input"),
+        enabled.exposure("ask_user_question"),
         ToolExposure::DirectModelOnly
     );
+
+    let subagent = probe(|turn| {
+        turn.session_source = SessionSource::SubAgent(
+            codex_protocol::protocol::SubAgentSource::Other("worker".to_string()),
+        );
+    })
+    .await;
+    subagent.assert_visible_lacks(&["ask_user_question"]);
+    subagent.assert_registered_lacks(&["ask_user_question"]);
 
     let disabled = probe(|turn| {
         update_config(turn, |config| {
@@ -758,8 +767,8 @@ async fn request_user_input_tool_respects_experimental_config_gate() {
         });
     })
     .await;
-    disabled.assert_visible_lacks(&["request_user_input"]);
-    disabled.assert_registered_lacks(&["request_user_input"]);
+    disabled.assert_visible_lacks(&["ask_user_question"]);
+    disabled.assert_registered_lacks(&["ask_user_question"]);
 }
 
 #[tokio::test]

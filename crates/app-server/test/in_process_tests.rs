@@ -229,7 +229,6 @@ fn guaranteed_delivery_helpers_cover_terminal_server_notifications() {
                 text: "Still working".to_string(),
                 phase: None,
                 delivery: Some(AgentMessageDelivery::Async),
-                questions: None,
             },
             thread_id: "thread-1".to_string(),
             turn_id: "turn-1".to_string(),

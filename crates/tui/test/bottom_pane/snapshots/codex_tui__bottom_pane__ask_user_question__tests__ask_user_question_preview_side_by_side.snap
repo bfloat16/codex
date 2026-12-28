@@ -1,0 +1,17 @@
+---
+source: crates/tui/src/bottom_pane/ask_user_question/../../../test/bottom_pane/ask_user_question_tests.rs
+expression: rendered
+---
+
+  Which layout do you prefer?
+
+    1. Sidebar               ┌─ Preview ─────────────────────────────────────┐
+  › 2. Topbar                │ [Tab1][Tab2]                                  │
+                             │ [Content]                                     │
+    Horizontal tab bar.      └───────────────────────────────────────────────┘
+                             Notes: Keep header compact
+
+  ────────────────────────────────────────────────
+    3. Chat about this
+
+  enter to select · ↑/↓ preview · n notes · esc to cancel

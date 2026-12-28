@@ -5214,13 +5214,20 @@
       "title": "ServerRequest"
     },
     "ToolRequestUserInputAnswer": {
-      "description": "EXPERIMENTAL. Captures a user's answer to a request_user_input question.",
+      "description": "Captures a user's answer to a requestUserInput question.",
       "properties": {
         "answers": {
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "notes": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5229,13 +5236,20 @@
       "type": "object"
     },
     "ToolRequestUserInputOption": {
-      "description": "EXPERIMENTAL. Defines a single selectable option for request_user_input.",
+      "description": "Defines a single selectable option for ask_user_question / requestUserInput.",
       "properties": {
         "description": {
           "type": "string"
         },
         "label": {
           "type": "string"
+        },
+        "preview": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5244,9 +5258,19 @@
       ],
       "type": "object"
     },
+    "ToolRequestUserInputOutcome": {
+      "description": "User action taken on a requestUserInput prompt.",
+      "enum": [
+        "submitted",
+        "chatAboutThis",
+        "skipInterview",
+        "cancelled"
+      ],
+      "type": "string"
+    },
     "ToolRequestUserInputParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "description": "EXPERIMENTAL. Params sent with a request_user_input event.",
+      "description": "Params sent with a requestUserInput server request.",
       "properties": {
         "autoResolutionMs": {
           "default": null,
@@ -5259,6 +5283,10 @@
           ]
         },
         "isBlocking": {
+          "type": "boolean"
+        },
+        "isPlanMode": {
+          "default": false,
           "type": "boolean"
         },
         "itemId": {
@@ -5288,7 +5316,7 @@
       "type": "object"
     },
     "ToolRequestUserInputQuestion": {
-      "description": "EXPERIMENTAL. Represents one request_user_input question and its required options.",
+      "description": "Represents one ask_user_question / requestUserInput question and its options.",
       "properties": {
         "header": {
           "type": "string"
@@ -5301,6 +5329,10 @@
           "type": "boolean"
         },
         "isSecret": {
+          "default": false,
+          "type": "boolean"
+        },
+        "multiSelect": {
           "default": false,
           "type": "boolean"
         },
@@ -5326,13 +5358,21 @@
     },
     "ToolRequestUserInputResponse": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "description": "EXPERIMENTAL. Response payload mapping question ids to answers.",
+      "description": "Response payload mapping question ids to answers and outcome.",
       "properties": {
         "answers": {
           "additionalProperties": {
             "$ref": "#/definitions/ToolRequestUserInputAnswer"
           },
           "type": "object"
+        },
+        "outcome": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ToolRequestUserInputOutcome"
+            }
+          ],
+          "default": "submitted"
         }
       },
       "required": [
@@ -6020,27 +6060,6 @@
             "type": "object"
           }
         ]
-      },
-      "AsyncUserInputQuestion": {
-        "additionalProperties": false,
-        "properties": {
-          "options": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "title"
-        ],
-        "type": "object"
       },
       "AuthMode": {
         "description": "Authentication mode for OpenAI-backed providers.",
@@ -16808,16 +16827,6 @@
                   }
                 ],
                 "default": null
-              },
-              "questions": {
-                "default": null,
-                "items": {
-                  "$ref": "#/definitions/v2/AsyncUserInputQuestion"
-                },
-                "type": [
-                  "array",
-                  "null"
-                ]
               },
               "text": {
                 "type": "string"

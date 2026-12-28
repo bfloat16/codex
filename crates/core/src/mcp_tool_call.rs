@@ -1737,6 +1737,7 @@ pub(crate) async fn request_mcp_tool_user_approval(
     let args = RequestUserInputArgs {
         questions: vec![question],
         is_blocking: true,
+        is_plan_mode: false,
         auto_resolution_ms: None,
     };
     let response = sess
@@ -1908,22 +1909,26 @@ fn build_mcp_tool_approval_question(
     let mut options = vec![RequestUserInputQuestionOption {
         label: MCP_TOOL_APPROVAL_ACCEPT.to_string(),
         description: "Run the tool and continue.".to_string(),
+        preview: None,
     }];
     if prompt_options.allow_session_remember {
         options.push(RequestUserInputQuestionOption {
             label: MCP_TOOL_APPROVAL_ACCEPT_FOR_SESSION.to_string(),
             description: "Run the tool and remember this choice for this session.".to_string(),
+            preview: None,
         });
     }
     if prompt_options.allow_persistent_approval {
         options.push(RequestUserInputQuestionOption {
             label: MCP_TOOL_APPROVAL_ACCEPT_AND_REMEMBER.to_string(),
             description: "Run the tool and remember this choice for future tool calls.".to_string(),
+            preview: None,
         });
     }
     options.push(RequestUserInputQuestionOption {
         label: MCP_TOOL_APPROVAL_CANCEL.to_string(),
         description: "Cancel this tool call.".to_string(),
+        preview: None,
     });
 
     RequestUserInputQuestion {
@@ -1932,6 +1937,7 @@ fn build_mcp_tool_approval_question(
         question,
         is_other: false,
         is_secret: false,
+        multi_select: false,
         options: Some(options),
     }
 }
@@ -2154,9 +2160,7 @@ fn request_user_input_response_from_elicitation_content(
     content: Option<serde_json::Value>,
 ) -> Option<RequestUserInputResponse> {
     let Some(content) = content else {
-        return Some(RequestUserInputResponse {
-            answers: std::collections::HashMap::new(),
-        });
+        return Some(RequestUserInputResponse::default());
     };
     let content = content.as_object()?;
     let answers = content
@@ -2170,11 +2174,20 @@ fn request_user_input_response_from_elicitation_content(
                     .collect(),
                 _ => return None,
             };
-            Some((question_id.clone(), RequestUserInputAnswer { answers }))
+            Some((
+                question_id.clone(),
+                RequestUserInputAnswer {
+                    answers,
+                    notes: None,
+                },
+            ))
         })
         .collect();
 
-    Some(RequestUserInputResponse { answers })
+    Some(RequestUserInputResponse {
+        answers,
+        ..Default::default()
+    })
 }
 
 fn parse_mcp_tool_approval_response(

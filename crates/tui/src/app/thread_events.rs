@@ -49,18 +49,6 @@ pub(super) struct ThreadEventStore {
 
 impl ThreadEventStore {
     pub(super) fn event_survives_session_refresh(event: &mut ThreadBufferedEvent) -> bool {
-        if let ThreadBufferedEvent::Notification(notification) = event
-            && let ServerNotification::ItemCompleted(notification) = notification.as_mut()
-            && let ThreadItem::AgentMessage {
-                questions: Some(_),
-                text,
-                ..
-            } = &mut notification.item
-        {
-            // Refreshed turns contain the text; retain only the live question state.
-            text.clear();
-            return true;
-        }
         match event {
             ThreadBufferedEvent::Request(_) => true,
             ThreadBufferedEvent::Notification(notification) => matches!(

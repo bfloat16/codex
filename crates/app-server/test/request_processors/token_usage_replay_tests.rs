@@ -64,7 +64,6 @@ fn token_usage_history() -> Vec<RolloutItem> {
             message: "first answer".to_string(),
             phase: None,
             delivery: None,
-            questions: None,
         })),
         RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
             info: None,

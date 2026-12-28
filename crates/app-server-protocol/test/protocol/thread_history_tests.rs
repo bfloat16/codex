@@ -1,6 +1,5 @@
 use super::*;
 use crate::protocol::v2::AgentMessageDelivery;
-use crate::protocol::v2::AsyncUserInputQuestion;
 use crate::protocol::v2::CommandExecutionSource;
 use codex_extension_items::ExtensionItem as CoreExtensionItem;
 use codex_extension_items::sleep::SleepItem as CoreSleepItem;
@@ -104,7 +103,6 @@ fn builds_multiple_turns_with_reasoning_items() {
             message: "Hi there".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::AgentReasoning(AgentReasoningEvent {
             text: "thinking".into(),
@@ -124,7 +122,6 @@ fn builds_multiple_turns_with_reasoning_items() {
             message: "Reply two".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
     ];
 
@@ -163,7 +160,6 @@ fn builds_multiple_turns_with_reasoning_items() {
             text: "Hi there".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }
     );
     assert_eq!(
@@ -197,7 +193,6 @@ fn builds_multiple_turns_with_reasoning_items() {
             text: "Reply two".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }
     );
 }
@@ -834,22 +829,11 @@ fn preserves_user_message_client_id_from_legacy_event() {
 }
 
 #[test]
-fn preserves_agent_message_phase_delivery_and_questions_in_history() {
-    let questions = vec![
-        AsyncUserInputQuestion {
-            title: "Which environment?".into(),
-            options: Some(vec!["Staging".into(), "Production".into()]),
-        },
-        AsyncUserInputQuestion {
-            title: "Anything else?".into(),
-            options: None,
-        },
-    ];
+fn preserves_agent_message_phase_and_delivery_in_history() {
     let events = vec![EventMsg::AgentMessage(AgentMessageEvent {
         message: "Final reply".into(),
         phase: Some(CoreMessagePhase::FinalAnswer),
         delivery: Some(AgentMessageDelivery::Async),
-        questions: Some(questions.clone()),
     })];
 
     let items = events
@@ -865,7 +849,6 @@ fn preserves_agent_message_phase_delivery_and_questions_in_history() {
             text: "Final reply".into(),
             phase: Some(CoreMessagePhase::FinalAnswer),
             delivery: Some(AgentMessageDelivery::Async),
-            questions: Some(questions),
         }
     );
 }
@@ -975,7 +958,6 @@ fn splits_reasoning_when_interleaved() {
             message: "interlude".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::AgentReasoning(AgentReasoningEvent {
             text: "second summary".into(),
@@ -1024,7 +1006,6 @@ fn marks_turn_as_interrupted_when_aborted() {
             message: "Working...".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::TurnAborted(TurnAbortedEvent {
             turn_id: Some("turn-1".into()),
@@ -1045,7 +1026,6 @@ fn marks_turn_as_interrupted_when_aborted() {
             message: "Second attempt complete.".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
     ];
 
@@ -1077,7 +1057,6 @@ fn marks_turn_as_interrupted_when_aborted() {
             text: "Working...".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }
     );
 
@@ -1102,7 +1081,6 @@ fn marks_turn_as_interrupted_when_aborted() {
             text: "Second attempt complete.".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }
     );
 }
@@ -1122,7 +1100,6 @@ fn drops_last_turns_on_thread_rollback() {
             message: "A1".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::UserMessage(UserMessageEvent {
             client_id: None,
@@ -1136,7 +1113,6 @@ fn drops_last_turns_on_thread_rollback() {
             message: "A2".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::ThreadRolledBack(ThreadRolledBackEvent { num_turns: 1 }),
         EventMsg::UserMessage(UserMessageEvent {
@@ -1151,7 +1127,6 @@ fn drops_last_turns_on_thread_rollback() {
             message: "A3".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
     ];
 
@@ -1182,7 +1157,6 @@ fn drops_last_turns_on_thread_rollback() {
                 text: "A1".into(),
                 phase: None,
                 delivery: None,
-                questions: None,
             },
         ]
     );
@@ -1202,7 +1176,6 @@ fn drops_last_turns_on_thread_rollback() {
                 text: "A3".into(),
                 phase: None,
                 delivery: None,
-                questions: None,
             },
         ]
     );
@@ -1223,7 +1196,6 @@ fn thread_rollback_clears_all_turns_when_num_turns_exceeds_history() {
             message: "A1".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::UserMessage(UserMessageEvent {
             client_id: None,
@@ -1237,7 +1209,6 @@ fn thread_rollback_clears_all_turns_when_num_turns_exceeds_history() {
             message: "A2".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::ThreadRolledBack(ThreadRolledBackEvent { num_turns: 99 }),
     ];
@@ -2271,7 +2242,6 @@ fn late_turn_complete_does_not_close_active_turn() {
             message: "still in b".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::TurnComplete(TurnCompleteEvent {
             turn_id: "turn-b".into(),
@@ -2447,7 +2417,6 @@ fn late_turn_aborted_does_not_interrupt_active_turn() {
             message: "still in b".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
     ];
 
@@ -2610,7 +2579,6 @@ fn rollback_failed_error_does_not_mark_turn_failed() {
             message: "done".into(),
             phase: None,
             delivery: None,
-            questions: None,
         }),
         EventMsg::Error(ErrorEvent {
             misalignment: None,

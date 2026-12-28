@@ -82,13 +82,21 @@ impl GuardianReviewEvidence {
             .iter()
             .filter_map(|question| {
                 let response = response.answers.get(&question.id)?;
-                let answers = response
+                let mut answers = response
                     .answers
                     .iter()
                     .filter(|answer| !answer.trim().is_empty())
                     .take(MAX_GUARDIAN_USER_INPUT_ANSWERS)
                     .cloned()
                     .collect::<Vec<_>>();
+                if let Some(notes) = response
+                    .notes
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|notes| !notes.is_empty())
+                {
+                    answers.push(format!("user notes: {notes}"));
+                }
                 if answers.is_empty() {
                     return None;
                 }

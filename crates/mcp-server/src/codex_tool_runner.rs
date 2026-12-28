@@ -259,6 +259,18 @@ async fn run_codex_tool_session_inner(
                     EventMsg::GuardianAssessment(_) => {
                         continue;
                     }
+                    EventMsg::RequestUserInput(request) => {
+                        let _ = thread
+                            .submit(codex_protocol::protocol::Op::UserInputAnswer {
+                                id: request.call_id,
+                                response: codex_protocol::request_user_input::RequestUserInputResponse {
+                                    answers: std::collections::HashMap::new(),
+                                    outcome: codex_protocol::request_user_input::RequestUserInputOutcome::Cancelled,
+                                },
+                            })
+                            .await;
+                        continue;
+                    }
                     EventMsg::ElicitationRequest(_) => {
                         // TODO: forward elicitation requests to the client?
                         continue;
@@ -352,7 +364,6 @@ async fn run_codex_tool_session_inner(
                     | EventMsg::ReasoningContentDelta(_)
                     | EventMsg::ReasoningRawContentDelta(_)
                     | EventMsg::ExitedReviewMode(_)
-                    | EventMsg::RequestUserInput(_)
                     | EventMsg::RequestPermissions(_)
                     | EventMsg::DynamicToolCallRequest(_)
                     | EventMsg::DynamicToolCallResponse(_)

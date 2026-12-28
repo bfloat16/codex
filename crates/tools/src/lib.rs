@@ -60,7 +60,6 @@ pub use tool_config::ToolEnvironmentMode;
 pub use tool_config::ToolUserShellType;
 pub use tool_config::UnifiedExecShellMode;
 pub use tool_config::ZshForkConfig;
-pub use tool_config::request_user_input_available_modes;
 pub use tool_definition::ToolDefinition;
 pub use tool_discovery::TOOL_SEARCH_DEFAULT_LIMIT;
 pub use tool_discovery::TOOL_SEARCH_TOOL_NAME;

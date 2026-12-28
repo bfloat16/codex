@@ -87,9 +87,9 @@ pub fn create_exec_command_sse_response(call_id: &str) -> anyhow::Result<String>
 pub fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<String> {
     let tool_call_arguments = serde_json::to_string(&json!({
         "questions": [{
-            "id": "confirm_path",
             "header": "Confirm",
             "question": "Proceed with the plan?",
+            "multiSelect": false,
             "options": [{
                 "label": "Yes (Recommended)",
                 "description": "Continue the current plan."
@@ -102,7 +102,7 @@ pub fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<S
 
     Ok(responses::sse(vec![
         responses::ev_response_created("resp-1"),
-        responses::ev_function_call(call_id, "request_user_input", &tool_call_arguments),
+        responses::ev_function_call(call_id, "ask_user_question", &tool_call_arguments),
         responses::ev_completed("resp-1"),
     ]))
 }

@@ -606,6 +606,7 @@ async fn pending_requests_for_thread_returns_thread_requests_in_request_id_order
                 item_id: "call-1".to_string(),
                 questions: vec![],
                 is_blocking: true,
+                is_plan_mode: false,
                 auto_resolution_ms: None,
             },
         ))
@@ -667,6 +668,7 @@ async fn cancel_requests_for_thread_cancels_all_thread_requests() {
                 item_id: "call-1".to_string(),
                 questions: vec![],
                 is_blocking: true,
+                is_plan_mode: false,
                 auto_resolution_ms: None,
             },
         ))

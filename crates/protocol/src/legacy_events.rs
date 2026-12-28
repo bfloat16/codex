@@ -87,7 +87,6 @@ impl AgentMessageItem {
                     message: text.clone(),
                     phase: self.phase.clone(),
                     delivery: self.delivery,
-                    questions: self.questions.clone(),
                 }),
             })
             .collect()

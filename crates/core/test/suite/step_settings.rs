@@ -15,8 +15,6 @@ use codex_protocol::openai_models::ModelTokenBudgetConfig;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
-use codex_protocol::openai_models::ToolMessage;
-use codex_protocol::openai_models::ToolMessages;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CONTEXT_WINDOW_GUIDANCE_CLOSE_TAG;
 use codex_protocol::protocol::CONTEXT_WINDOW_GUIDANCE_OPEN_TAG;
@@ -108,12 +106,12 @@ fn paused_response(response_id: &str, call_id: &str) -> String {
         ev_response_created(response_id),
         ev_function_call(
             call_id,
-            "request_user_input",
+            "ask_user_question",
             &json!({
                 "questions": [{
-                    "id": "continue",
                     "header": "Continue",
                     "question": "Continue after the settings update?",
+                    "multiSelect": false,
                     "options": [{
                         "label": "Yes (Recommended)",
                         "description": "Continue the current turn."
@@ -149,11 +147,13 @@ async fn answer_paused_turn(thread: &CodexThread, turn_id: &str) -> Result<()> {
             id: turn_id.to_string(),
             response: RequestUserInputResponse {
                 answers: HashMap::from([(
-                    "continue".to_string(),
+                    "Continue after the settings update?".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
+                        notes: None,
                     },
                 )]),
+                ..Default::default()
             },
         })
         .await?;
@@ -665,8 +665,10 @@ async fn mcp_confirmation_policy_follows_step_model_changes() -> Result<()> {
                     request.questions[0].id.clone(),
                     RequestUserInputAnswer {
                         answers: vec!["Allow".to_string()],
+                        notes: None,
                     },
                 )]),
+                ..Default::default()
             },
         })
         .await?;
@@ -1126,90 +1128,6 @@ async fn model_activation_uses_destination_metadata_defaults(
     assert_eq!(
         requests.iter().map(request_turn_id).collect::<Vec<_>>(),
         vec![request.turn_id; 3],
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn request_user_input_async_description_follows_mid_turn_model_changes() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let response_mock = mount_sse_sequence(
-        &server,
-        vec![
-            paused_response("resp-1", "pause-before-async-message-model-change"),
-            sse_completed("resp-2"),
-        ],
-    )
-    .await;
-    let test = step_settings_test()
-        .with_config(|config| {
-            for model in &mut config
-                .model_catalog
-                .as_mut()
-                .expect("controlled model catalog")
-                .models
-            {
-                model
-                    .experimental_supported_tools
-                    .push("send_user_message_async".to_string());
-                model
-                    .model_messages
-                    .as_mut()
-                    .expect("model instruction metadata")
-                    .tools = Some(ToolMessages {
-                    send_user_message_async: Some(ToolMessage {
-                        description: Some(format!("Async message description for {}.", model.slug)),
-                    }),
-                });
-            }
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    let paused = start_paused_turn(&test.codex).await?;
-    assert_eq!(
-        submit_turn_settings(
-            &test.codex,
-            &paused.turn_id,
-            TurnSettingsUpdate {
-                model: Some(MODEL_B.to_string()),
-                ..Default::default()
-            }
-        )
-        .await?,
-        TurnSettingsUpdateOutcome::Applied
-    );
-    answer_paused_turn(&test.codex, &paused.turn_id).await?;
-    wait_for_event(&test.codex, |event| match event {
-        EventMsg::Error(error) => panic!("model activation failed: {}", error.message),
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
-    .await;
-
-    assert_eq!(
-        response_mock
-            .requests()
-            .iter()
-            .map(|request| {
-                let body = request.body_json();
-                let tool = body["tools"]
-                    .as_array()
-                    .expect("request tools")
-                    .iter()
-                    .find(|tool| tool["name"] == "request_user_input_async")
-                    .expect("async message tool");
-                json!({"model": body["model"], "description": tool["description"]})
-            })
-            .collect::<Vec<_>>(),
-        [MODEL_A, MODEL_B]
-            .map(|model| json!({
-                "model": model,
-                "description": format!("Async message description for {model}."),
-            }))
-            .to_vec(),
     );
 
     Ok(())

@@ -1022,6 +1022,7 @@ mod thread_processor_behavior_tests {
                     item_id: "call-1".to_string(),
                     questions: vec![],
                     is_blocking: true,
+                    is_plan_mode: false,
                     auto_resolution_ms: None,
                 },
             ))

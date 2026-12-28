@@ -160,7 +160,6 @@ fn agent_message(text: &str) -> RolloutItem {
         message: text.to_string(),
         phase: None,
         delivery: None,
-        questions: None,
     }))
 }
 

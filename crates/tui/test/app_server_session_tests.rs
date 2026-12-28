@@ -1407,7 +1407,6 @@ async fn resume_response_restores_turns_from_thread_items() {
                         text: "assistant reply".to_string(),
                         phase: None,
                         delivery: None,
-                        questions: None,
                     },
                 ],
                 status: TurnStatus::Completed,

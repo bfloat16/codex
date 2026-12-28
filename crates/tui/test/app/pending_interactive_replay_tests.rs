@@ -23,7 +23,6 @@ use codex_utils_absolute_path::test_support::PathBufExt;
 use codex_utils_absolute_path::test_support::test_path_buf;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
-use std::collections::HashMap;
 
 fn request_user_input_request(call_id: &str, turn_id: &str) -> ServerRequest {
     ServerRequest::ToolRequestUserInput {
@@ -34,6 +33,7 @@ fn request_user_input_request(call_id: &str, turn_id: &str) -> ServerRequest {
             item_id: call_id.to_string(),
             questions: Vec::new(),
             is_blocking: true,
+            is_plan_mode: false,
             auto_resolution_ms: None,
         },
     }
@@ -154,9 +154,7 @@ fn thread_event_snapshot_drops_resolved_request_user_input_after_user_answer() {
 
     store.note_outbound_op(&Op::UserInputAnswer {
         id: "turn-1".to_string(),
-        response: ToolRequestUserInputResponse {
-            answers: HashMap::new(),
-        },
+        response: ToolRequestUserInputResponse::default(),
     });
 
     let snapshot = store.snapshot();
@@ -245,9 +243,7 @@ fn thread_event_snapshot_drops_answered_request_user_input_for_multi_prompt_turn
 
     store.note_outbound_op(&Op::UserInputAnswer {
         id: "turn-1".to_string(),
-        response: ToolRequestUserInputResponse {
-            answers: HashMap::new(),
-        },
+        response: ToolRequestUserInputResponse::default(),
     });
 
     store.push_request(request_user_input_request("call-2", "turn-1"));
@@ -273,9 +269,7 @@ fn thread_event_snapshot_keeps_newer_request_user_input_pending_when_same_turn_h
 
     store.note_outbound_op(&Op::UserInputAnswer {
         id: "turn-1".to_string(),
-        response: ToolRequestUserInputResponse {
-            answers: HashMap::new(),
-        },
+        response: ToolRequestUserInputResponse::default(),
     });
 
     let snapshot = store.snapshot();

@@ -275,7 +275,6 @@ async fn active_patch_approval_preserves_deferred_startup_protection() -> Result
                 text: "streaming".to_string(),
                 phase: None,
                 delivery: None,
-                questions: None,
             },
         }),
         /*replay_kind*/ None,

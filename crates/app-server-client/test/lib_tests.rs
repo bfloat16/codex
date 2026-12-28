@@ -276,7 +276,6 @@ fn item_completed_notification(text: &str) -> ServerNotification {
             text: text.to_string(),
             phase: None,
             delivery: None,
-            questions: None,
         },
     })
 }

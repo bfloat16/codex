@@ -2890,7 +2890,6 @@ async fn active_thread_file_change_approval_recovers_buffered_changes() {
                 text: "streaming".to_string(),
                 phase: None,
                 delivery: None,
-                questions: None,
             },
         }),
         /*replay_kind*/ None,
@@ -5516,6 +5515,7 @@ fn request_user_input_request(thread_id: ThreadId, turn_id: &str, item_id: &str)
             item_id: item_id.to_string(),
             questions: Vec::new(),
             is_blocking: true,
+            is_plan_mode: false,
             auto_resolution_ms: None,
         },
     }
@@ -7067,7 +7067,6 @@ async fn replay_thread_snapshot_replays_turn_history_in_order() {
                             text: "done".to_string(),
                             phase: None,
                             delivery: None,
-                            questions: None,
                         },
                     ],
                     status: TurnStatus::Completed,

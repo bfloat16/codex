@@ -63,12 +63,12 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
                 responses::ev_response_created("response-1"),
                 responses::ev_function_call(
                     "pause-turn",
-                    "request_user_input",
+                    "ask_user_question",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after the settings update?",
+                            "multiSelect": false,
                             "options": [{
                                 "label": "Yes (Recommended)",
                                 "description": "Continue the current turn."
@@ -435,9 +435,9 @@ async fn live_reviewer_updates_route_approvals_without_changing_future_turns(
     let mut replies = vec![responses::sse(vec![
         responses::ev_function_call(
             "pause-turn",
-            "request_user_input",
+            "ask_user_question",
             &json!({"questions": [{
-                "id": "continue", "header": "Continue", "question": "Continue?",
+                "header": "Continue", "question": "Continue?", "multiSelect": false,
                 "options": [
                     {"label": "Yes", "description": "Continue"},
                     {"label": "No", "description": "Stop"}

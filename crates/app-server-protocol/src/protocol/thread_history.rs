@@ -478,7 +478,6 @@ impl ThreadHistoryBuilder {
             text: payload.message.clone(),
             phase: payload.phase.clone(),
             delivery: payload.delivery,
-            questions: payload.questions.clone(),
         });
     }
 

@@ -20,7 +20,6 @@ fn redacts_mcp_success_result_and_removes_image_generation() {
             text: "kept".to_string(),
             phase: None,
             delivery: None,
-            questions: None,
         },
         ThreadItem::McpToolCall {
             id: "mcp-1".to_string(),
@@ -71,7 +70,6 @@ fn redacts_mcp_success_result_and_removes_image_generation() {
             text: "kept".to_string(),
             phase: None,
             delivery: None,
-            questions: None,
         }
     );
     assert_eq!(

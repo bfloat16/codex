@@ -766,12 +766,12 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
                 ev_response_created("resp-1"),
                 ev_function_call(
                     "pause-turn",
-                    "request_user_input",
+                    "ask_user_question",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after settings update?",
+                            "multiSelect": false,
                             "options": [{
                                 "label": "Yes (Recommended)",
                                 "description": "Continue the test."
@@ -872,8 +872,10 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
                     "continue".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
+                        notes: None,
                     },
                 )]),
+                ..Default::default()
             },
         })
         .await?;
@@ -921,12 +923,12 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
                 ev_response_created("before-promotion"),
                 ev_function_call(
                     "pause-for-environment",
-                    "request_user_input",
+                    "ask_user_question",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after the environment starts?",
+                            "multiSelect": false,
                             "options": [{
                                 "label": "Yes (Recommended)",
                                 "description": "Continue the test."
@@ -1078,8 +1080,10 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
                     "continue".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
+                        notes: None,
                     },
                 )]),
+                ..Default::default()
             },
         })
         .await?;
@@ -2504,12 +2508,12 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
                 ev_response_created("resp-1"),
                 ev_function_call(
                     "wait-for-startup",
-                    "request_user_input",
+                    "ask_user_question",
                     &json!({
                         "questions": [{
-                            "id": "continue",
                             "header": "Continue",
                             "question": "Continue after startup?",
+                            "multiSelect": false,
                             "options": [{
                                 "label": "Yes (Recommended)",
                                 "description": "Continue the test."
@@ -2574,8 +2578,10 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
                     "continue".to_string(),
                     RequestUserInputAnswer {
                         answers: vec!["Yes (Recommended)".to_string()],
+                        notes: None,
                     },
                 )]),
+                ..Default::default()
             },
         })
         .await?;

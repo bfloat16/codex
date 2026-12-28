@@ -9,6 +9,7 @@ use crate::session::turn_context::TurnContext;
 use crate::tools::effective_tool_mode;
 use crate::tools::handlers::AgentToolHandler;
 use crate::tools::handlers::ApplyPatchHandler;
+use crate::tools::handlers::AskUserQuestionHandler;
 use crate::tools::handlers::CurrentTimeHandler;
 use crate::tools::handlers::DynamicToolHandler;
 use crate::tools::handlers::ExecCommandHandler;
@@ -20,8 +21,6 @@ use crate::tools::handlers::NewContextWindowHandler;
 use crate::tools::handlers::PlanHandler;
 use crate::tools::handlers::ReadMcpResourceHandler;
 use crate::tools::handlers::RequestPermissionsHandler;
-use crate::tools::handlers::RequestUserInputAsyncHandler;
-use crate::tools::handlers::RequestUserInputHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::SendMessageToolHandler;
 use crate::tools::handlers::SleepHandler;
@@ -69,7 +68,6 @@ use codex_tools::ToolSpec;
 use codex_tools::UnifiedExecShellMode;
 use codex_tools::can_request_original_image_detail;
 use codex_tools::default_namespace_description;
-use codex_tools::request_user_input_available_modes;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -84,7 +82,6 @@ const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 struct CoreToolPlanContext<'a> {
     turn_context: &'a TurnContext,
     model_info: &'a ModelInfo,
-    model_messages: Option<&'a ModelMessages>,
     environments: &'a TurnEnvironmentSnapshot,
     mcp: &'a codex_mcp::McpBinding,
     wait_for_environment_tool_config: Option<&'a Arc<crate::WaitForEnvironmentToolConfig>>,
@@ -96,7 +93,7 @@ pub(crate) fn build_tool_router(
     session: &Session,
     turn_context: &TurnContext,
     model_info: &ModelInfo,
-    model_messages: Option<&ModelMessages>,
+    _model_messages: Option<&ModelMessages>,
     environments: &TurnEnvironmentSnapshot,
     mcp: &Arc<codex_mcp::McpBinding>,
     apps_enabled: bool,
@@ -109,7 +106,6 @@ pub(crate) fn build_tool_router(
     let context = CoreToolPlanContext {
         turn_context,
         model_info,
-        model_messages,
         environments,
         mcp,
         wait_for_environment_tool_config: wait_for_environment_tool_config.as_ref(),
@@ -236,7 +232,6 @@ pub(crate) fn build_core_tool_registry(
     let context = CoreToolPlanContext {
         turn_context,
         model_info,
-        model_messages: model_info.model_messages.as_ref(),
         environments,
         mcp,
         wait_for_environment_tool_config,
@@ -827,38 +822,10 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         );
     }
 
-    if turn_context.config.experimental_request_user_input_enabled {
-        registry.add_with_exposure(
-            RequestUserInputHandler {
-                available_modes: request_user_input_available_modes(features),
-            },
-            ToolExposure::DirectModelOnly,
-        );
-    }
-
     if !turn_context.session_source.is_non_root_agent()
-        && context
-            .model_info
-            .experimental_supported_tools
-            .iter()
-            // Existing model catalogs still advertise the previous name.
-            .any(|tool| {
-                matches!(
-                    tool.as_str(),
-                    "request_user_input_async" | "send_user_message_async"
-                )
-            })
+        && turn_context.config.experimental_request_user_input_enabled
     {
-        registry.add_with_exposure(
-            RequestUserInputAsyncHandler {
-                description: context
-                    .model_messages
-                    .and_then(|messages| messages.tools.as_ref())
-                    .and_then(|tools| tools.send_user_message_async.as_ref())
-                    .and_then(|tool| tool.description.clone()),
-            },
-            ToolExposure::DirectModelOnly,
-        );
+        registry.add_with_exposure(AskUserQuestionHandler, ToolExposure::DirectModelOnly);
     }
 
     if !turn_context.session_source.is_non_root_agent()

@@ -60,6 +60,7 @@ use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadTokenUsage;
 use codex_app_server_protocol::ThreadTokenUsageUpdatedNotification;
 use codex_app_server_protocol::ToolRequestUserInputOption;
+use codex_app_server_protocol::ToolRequestUserInputOutcome;
 use codex_app_server_protocol::ToolRequestUserInputParams;
 use codex_app_server_protocol::ToolRequestUserInputQuestion;
 use codex_app_server_protocol::ToolRequestUserInputResponse;
@@ -99,6 +100,7 @@ use codex_protocol::request_permissions::PermissionGrantScope as CorePermissionG
 use codex_protocol::request_permissions::RequestPermissionProfile as CoreRequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse as CoreRequestPermissionsResponse;
 use codex_protocol::request_user_input::RequestUserInputAnswer as CoreRequestUserInputAnswer;
+use codex_protocol::request_user_input::RequestUserInputOutcome as CoreRequestUserInputOutcome;
 use codex_protocol::request_user_input::RequestUserInputResponse as CoreRequestUserInputResponse;
 use codex_shell_command::parse_command::shlex_join;
 use codex_utils_path_uri::LegacyAppPathString;
@@ -634,6 +636,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             let user_input_guard = thread_watch_manager
                 .note_user_input_requested(&conversation_id.to_string())
                 .await;
+            let request_call_id = request.call_id.clone();
             let questions = request
                 .questions
                 .into_iter()
@@ -643,12 +646,14 @@ pub(crate) async fn apply_bespoke_event_handling(
                     question: question.question,
                     is_other: question.is_other,
                     is_secret: question.is_secret,
+                    multi_select: question.multi_select,
                     options: question.options.map(|options| {
                         options
                             .into_iter()
                             .map(|option| ToolRequestUserInputOption {
                                 label: option.label,
                                 description: option.description,
+                                preview: option.preview,
                             })
                             .collect()
                     }),
@@ -660,6 +665,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 item_id: request.call_id,
                 questions,
                 is_blocking: request.is_blocking,
+                is_plan_mode: request.is_plan_mode,
                 auto_resolution_ms: request.auto_resolution_ms,
             };
             let (pending_request_id, rx) = outgoing
@@ -667,7 +673,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
             tokio::spawn(async move {
                 on_request_user_input_response(
-                    event_turn_id,
+                    request_call_id,
                     pending_request_id,
                     rx,
                     conversation,
@@ -1431,7 +1437,7 @@ async fn handle_error_notification(
 }
 
 async fn on_request_user_input_response(
-    event_turn_id: String,
+    request_call_id: String,
     pending_request_id: RequestId,
     receiver: oneshot::Receiver<ClientRequestResult>,
     conversation: Arc<CodexThread>,
@@ -1448,10 +1454,11 @@ async fn on_request_user_input_response(
             error!("request failed with client error: {err:?}");
             let empty = CoreRequestUserInputResponse {
                 answers: HashMap::new(),
+                outcome: CoreRequestUserInputOutcome::Cancelled,
             };
             if let Err(err) = conversation
                 .submit(Op::UserInputAnswer {
-                    id: event_turn_id,
+                    id: request_call_id,
                     response: empty,
                 })
                 .await
@@ -1464,10 +1471,11 @@ async fn on_request_user_input_response(
             error!("request failed: {err:?}");
             let empty = CoreRequestUserInputResponse {
                 answers: HashMap::new(),
+                outcome: CoreRequestUserInputOutcome::Cancelled,
             };
             if let Err(err) = conversation
                 .submit(Op::UserInputAnswer {
-                    id: event_turn_id,
+                    id: request_call_id,
                     response: empty,
                 })
                 .await
@@ -1481,10 +1489,14 @@ async fn on_request_user_input_response(
     let response =
         serde_json::from_value::<ToolRequestUserInputResponse>(value).unwrap_or_else(|err| {
             error!("failed to deserialize ToolRequestUserInputResponse: {err}");
-            ToolRequestUserInputResponse {
-                answers: HashMap::new(),
-            }
+            ToolRequestUserInputResponse::default()
         });
+    let outcome = match response.outcome {
+        ToolRequestUserInputOutcome::Submitted => CoreRequestUserInputOutcome::Submitted,
+        ToolRequestUserInputOutcome::ChatAboutThis => CoreRequestUserInputOutcome::ChatAboutThis,
+        ToolRequestUserInputOutcome::SkipInterview => CoreRequestUserInputOutcome::SkipInterview,
+        ToolRequestUserInputOutcome::Cancelled => CoreRequestUserInputOutcome::Cancelled,
+    };
     let response = CoreRequestUserInputResponse {
         answers: response
             .answers
@@ -1494,15 +1506,17 @@ async fn on_request_user_input_response(
                     id,
                     CoreRequestUserInputAnswer {
                         answers: answer.answers,
+                        notes: answer.notes,
                     },
                 )
             })
             .collect(),
+        outcome,
     };
 
     if let Err(err) = conversation
         .submit(Op::UserInputAnswer {
-            id: event_turn_id,
+            id: request_call_id,
             response,
         })
         .await

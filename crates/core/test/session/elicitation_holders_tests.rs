@@ -170,6 +170,7 @@ async fn request_user_input_holds_an_elicitation_until_response() {
                     RequestUserInputArgs {
                         questions: Vec::new(),
                         is_blocking: true,
+                        is_plan_mode: false,
                         auto_resolution_ms: None,
                     },
                 )
@@ -180,9 +181,7 @@ async fn request_user_input_holds_an_elicitation_until_response() {
     events.recv().await.expect("request user input event");
     wait_until_held(&mut pause_state).await;
 
-    let response = RequestUserInputResponse {
-        answers: HashMap::new(),
-    };
+    let response = RequestUserInputResponse::default();
     session
         .notify_user_input_response(&turn_context.sub_id, response)
         .await;

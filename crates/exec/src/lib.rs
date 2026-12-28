@@ -2072,7 +2072,7 @@ async fn handle_server_request(
                 request_id,
                 &method,
                 format!(
-                    "request_user_input is not supported in exec mode for thread `{}`",
+                    "ask_user_question is not supported in exec mode for thread `{}`",
                     params.thread_id
                 ),
             )

@@ -65,7 +65,6 @@ async fn turn_timing_state_records_ttfm_independently_of_ttft() {
                 content: Vec::new(),
                 phase: None,
                 delivery: None,
-                questions: None,
             }))
             .await
             .is_some()
@@ -77,7 +76,6 @@ async fn turn_timing_state_records_ttfm_independently_of_ttft() {
                 content: Vec::new(),
                 phase: None,
                 delivery: None,
-                questions: None,
             }))
             .await,
         None

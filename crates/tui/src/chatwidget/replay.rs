@@ -145,7 +145,6 @@ impl ChatWidget {
                 text,
                 phase,
                 delivery,
-                questions,
                 ..
             } => {
                 self.clear_foreground_unified_exec_calls();
@@ -155,7 +154,6 @@ impl ChatWidget {
                         content: vec![AgentMessageContent::Text { text }],
                         phase,
                         delivery,
-                        questions,
                     },
                     &turn_id,
                     from_replay,

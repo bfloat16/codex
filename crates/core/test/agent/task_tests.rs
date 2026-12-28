@@ -143,7 +143,6 @@ fn progress_tracker_deduplicates_item_and_legacy_begin_events_and_caps_recent_ac
             message: "  Final summary line  ".to_string(),
             phase: None,
             delivery: None,
-            questions: None,
         }))
     );
     assert_eq!(

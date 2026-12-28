@@ -1449,13 +1449,20 @@
       "type": "object"
     },
     "ToolRequestUserInputOption": {
-      "description": "EXPERIMENTAL. Defines a single selectable option for request_user_input.",
+      "description": "Defines a single selectable option for ask_user_question / requestUserInput.",
       "properties": {
         "description": {
           "type": "string"
         },
         "label": {
           "type": "string"
+        },
+        "preview": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1465,7 +1472,7 @@
       "type": "object"
     },
     "ToolRequestUserInputParams": {
-      "description": "EXPERIMENTAL. Params sent with a request_user_input event.",
+      "description": "Params sent with a requestUserInput server request.",
       "properties": {
         "autoResolutionMs": {
           "default": null,
@@ -1478,6 +1485,10 @@
           ]
         },
         "isBlocking": {
+          "type": "boolean"
+        },
+        "isPlanMode": {
+          "default": false,
           "type": "boolean"
         },
         "itemId": {
@@ -1506,7 +1517,7 @@
       "type": "object"
     },
     "ToolRequestUserInputQuestion": {
-      "description": "EXPERIMENTAL. Represents one request_user_input question and its required options.",
+      "description": "Represents one ask_user_question / requestUserInput question and its options.",
       "properties": {
         "header": {
           "type": "string"
@@ -1519,6 +1530,10 @@
           "type": "boolean"
         },
         "isSecret": {
+          "default": false,
+          "type": "boolean"
+        },
+        "multiSelect": {
           "default": false,
           "type": "boolean"
         },

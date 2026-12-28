@@ -1591,8 +1591,10 @@ fn accepted_elicitation_content_converts_to_request_user_input_response() {
                 "approval".to_string(),
                 RequestUserInputAnswer {
                     answers: vec![MCP_TOOL_APPROVAL_ACCEPT_AND_REMEMBER.to_string()],
+                    notes: None,
                 },
             )]),
+            ..Default::default()
         })
     );
 }

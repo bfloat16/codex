@@ -22,12 +22,12 @@ use tokio::time::timeout;
 
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<String> {
+fn create_ask_user_question_sse_response(call_id: &str) -> anyhow::Result<String> {
     let tool_call_arguments = serde_json::to_string(&json!({
         "questions": [{
-            "id": "confirm_path",
             "header": "Confirm",
             "question": "Proceed with the plan?",
+            "multiSelect": false,
             "options": [{
                 "label": "Yes (Recommended)",
                 "description": "Continue the current plan."
@@ -40,39 +40,25 @@ fn create_request_user_input_sse_response(call_id: &str) -> anyhow::Result<Strin
 
     Ok(responses::sse(vec![
         responses::ev_response_created("resp-1"),
-        responses::ev_function_call(call_id, "request_user_input", &tool_call_arguments),
+        responses::ev_function_call(call_id, "ask_user_question", &tool_call_arguments),
         responses::ev_completed("resp-1"),
     ]))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn request_user_input_round_trip() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Plan,
-        /*enable_default_mode_feature*/ false,
-        /*expected_is_blocking*/ true,
-    )
-    .await
+    request_user_input_round_trip_for_mode(ModeKind::Plan).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn request_user_input_default_mode_forwards_non_blocking() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Default,
-        /*enable_default_mode_feature*/ true,
-        /*expected_is_blocking*/ false,
-    )
-    .await
+async fn request_user_input_default_mode_blocks_without_feature_flag() -> Result<()> {
+    request_user_input_round_trip_for_mode(ModeKind::Default).await
 }
 
-async fn request_user_input_round_trip_for_mode(
-    mode: ModeKind,
-    enable_default_mode_feature: bool,
-    expected_is_blocking: bool,
-) -> Result<()> {
+async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> Result<()> {
     let codex_home = tempfile::TempDir::new()?;
     let responses = vec![
-        create_request_user_input_sse_response("call1")?,
+        create_ask_user_question_sse_response("call1")?,
         create_final_assistant_message_sse_response("done")?,
     ];
     let server = create_mock_responses_server_sequence(responses).await;
@@ -88,12 +74,6 @@ async fn request_user_input_round_trip_for_mode(
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
-            config: enable_default_mode_feature.then(|| {
-                std::collections::HashMap::from([(
-                    "features.default_mode_request_user_input".to_string(),
-                    json!(true),
-                )])
-            }),
             ..Default::default()
         })
         .await?;
@@ -136,7 +116,8 @@ async fn request_user_input_round_trip_for_mode(
     assert_eq!(params.turn_id, turn.id);
     assert_eq!(params.item_id, "call1");
     assert_eq!(params.questions.len(), 1);
-    assert_eq!(params.is_blocking, expected_is_blocking);
+    assert!(params.is_blocking);
+    assert_eq!(params.is_plan_mode, mode == ModeKind::Plan);
     assert_eq!(params.auto_resolution_ms, None);
     let resolved_request_id = request_id.clone();
 
@@ -144,8 +125,9 @@ async fn request_user_input_round_trip_for_mode(
         request_id,
         serde_json::json!({
             "answers": {
-                "confirm_path": { "answers": ["yes"] }
-            }
+                "Proceed with the plan?": { "answers": ["Yes (Recommended)"] }
+            },
+            "outcome": "submitted"
         }),
     )
     .await?;

@@ -4,9 +4,9 @@
 import type { ToolRequestUserInputQuestion } from "./ToolRequestUserInputQuestion";
 
 /**
- * EXPERIMENTAL. Params sent with a request_user_input event.
+ * Params sent with a requestUserInput server request.
  */
-export type ToolRequestUserInputParams = { threadId: string, turnId: string, itemId: string, questions: Array<ToolRequestUserInputQuestion>, isBlocking: boolean,
+export type ToolRequestUserInputParams = { threadId: string, turnId: string, itemId: string, questions: Array<ToolRequestUserInputQuestion>, isBlocking: boolean, isPlanMode: boolean,
 /**
  * @deprecated Use `isBlocking` to decide whether the request should block.
  */

@@ -2767,13 +2767,15 @@ impl Session {
             match active.as_mut() {
                 Some(at) => {
                     let mut ts = at.turn_state.lock().await;
-                    ts.insert_pending_user_input(sub_id, tx_response)
+                    ts.insert_pending_user_input(sub_id, call_id.clone(), tx_response)
                 }
                 None => None,
             }
         };
         if prev_entry.is_some() {
-            warn!("Overwriting existing pending user input for sub_id: {event_id}");
+            warn!(
+                "Overwriting existing pending user input for call_id: {call_id} (sub_id: {event_id})"
+            );
         }
 
         let event = EventMsg::RequestUserInput(RequestUserInputEvent {
@@ -2781,6 +2783,7 @@ impl Session {
             turn_id: turn_context.sub_id.clone(),
             questions: args.questions,
             is_blocking: args.is_blocking,
+            is_plan_mode: args.is_plan_mode,
             auto_resolution_ms: args.auto_resolution_ms,
         });
         turn_context
