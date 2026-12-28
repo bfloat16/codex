@@ -88,6 +88,7 @@ fn persistent_restore_gates_at_mentions() {
             text: "$sample and $figma".to_string(),
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
+            local_audio_paths: Vec::new(),
             remote_image_urls: Vec::new(),
             mention_bindings: vec![
                 MentionBinding {
@@ -119,6 +120,7 @@ fn persistent_restore_gates_at_mentions() {
             text: "@sample and $figma".to_string(),
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
+            local_audio_paths: Vec::new(),
             remote_image_urls: Vec::new(),
             mention_bindings: vec![
                 MentionBinding {

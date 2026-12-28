@@ -1264,6 +1264,24 @@ async fn run_sampling_request(
         // calls hold shared permits for their complete lifetime, so this waits for every result
         // and prevents a new call from crossing the serialization boundary.
         let serialization_guard = tool_runtime.block_tools_for_serialization().await;
+        if step_context
+            .settings
+            .model_info
+            .input_modalities
+            .contains(&codex_protocol::openai_models::InputModality::Audio)
+        {
+            let trimmed = {
+                let mut state = sess.state.lock().await;
+                state
+                    .history
+                    .trim_excess_audio(crate::compact_audio::MAX_HYDRATED_AUDIO_BYTES)
+            };
+            if trimmed {
+                tracing::info!(
+                    "Trimmed excess historical audio to fit the 64 MiB combined audio limit"
+                );
+            }
+        }
         let prompt_input = async {
             sess.clone_history()
                 .await

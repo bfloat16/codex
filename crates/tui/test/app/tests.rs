@@ -612,6 +612,7 @@ fn set_test_initial_prompt(app: &mut App, initial_prompt: String) {
             Some(initial_prompt),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
         ),
         enhanced_keys_supported: false,
         has_chatgpt_account: false,
@@ -4388,6 +4389,8 @@ async fn render_clear_ui_header_after_long_transcript_for_snapshot() -> String {
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            local_audio_paths: Vec::new(),
+            remote_audio_urls: Vec::new(),
             turn_id: None,
         }) as Arc<dyn HistoryCell>
     };
@@ -5676,6 +5679,8 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_rollback() {
             text_elements,
             local_image_paths,
             remote_image_urls,
+            local_audio_paths: Vec::new(),
+            remote_audio_urls: Vec::new(),
             turn_id: None,
         }) as Arc<dyn HistoryCell>
     };
@@ -5799,6 +5804,7 @@ async fn backtrack_selection_preserves_selected_prompt_and_requests_rollback() {
                 placeholder: placeholder.to_string(),
                 path: edited_local_image_paths[0].clone(),
             }],
+            local_audio: Vec::new(),
             remote_image_urls: vec!["https://example.com/backtrack.png".to_string()],
             text_elements: edited_text_elements,
             mention_bindings: Vec::new(),
@@ -5846,6 +5852,8 @@ async fn double_esc_opens_backtrack_picker_below_composer() -> Result<()> {
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            local_audio_paths: Vec::new(),
+            remote_audio_urls: Vec::new(),
             turn_id: Some("turn-1".to_string()),
         }),
         Arc::new(UserHistoryCell {
@@ -5853,6 +5861,8 @@ async fn double_esc_opens_backtrack_picker_below_composer() -> Result<()> {
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            local_audio_paths: Vec::new(),
+            remote_audio_urls: Vec::new(),
             turn_id: Some("turn-2".to_string()),
         }),
     ];
@@ -5982,6 +5992,8 @@ async fn double_esc_loads_older_prompts_before_opening_backtrack_picker() -> Res
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        local_audio_paths: Vec::new(),
+        remote_audio_urls: Vec::new(),
         turn_id: Some("turn-latest".to_string()),
     })];
     app.scrollback_has_older_history = true;
@@ -6636,6 +6648,7 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
                 placeholder: "[Image #1]".to_string(),
                 path: PathBuf::from("/tmp/fake-image.png"),
             }],
+            local_audio: Vec::new(),
             remote_image_urls: vec!["https://example.com/backtrack.png".to_string()],
             text_elements: Vec::new(),
             mention_bindings: Vec::new(),
@@ -6647,6 +6660,8 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            local_audio_paths: Vec::new(),
+            remote_audio_urls: Vec::new(),
             turn_id: Some("turn-late".to_string()),
         }));
         let control = Box::pin(app.handle_event(
@@ -6823,6 +6838,8 @@ fn prompt_edit_rewinds_hook_blocked_prompt_with_partial_paginated_store() -> Res
                 text_elements: Vec::new(),
                 local_image_paths: Vec::new(),
                 remote_image_urls: Vec::new(),
+                local_audio_paths: Vec::new(),
+                remote_audio_urls: Vec::new(),
                 turn_id: Some("turn-1".to_string()),
             }),
             Arc::new(UserHistoryCell {
@@ -6830,6 +6847,8 @@ fn prompt_edit_rewinds_hook_blocked_prompt_with_partial_paginated_store() -> Res
                 text_elements: Vec::new(),
                 local_image_paths: Vec::new(),
                 remote_image_urls: Vec::new(),
+                local_audio_paths: Vec::new(),
+                remote_audio_urls: Vec::new(),
                 turn_id: Some("turn-hook-blocked".to_string()),
             }),
         ];
@@ -7790,6 +7809,8 @@ async fn clear_only_ui_reset_preserves_chat_session_state() {
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        local_audio_paths: Vec::new(),
+        remote_audio_urls: Vec::new(),
         turn_id: None,
     }) as Arc<dyn HistoryCell>];
     app.overlay = Some(Overlay::new_transcript(

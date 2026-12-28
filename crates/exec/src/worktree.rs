@@ -61,6 +61,7 @@ pub(super) async fn fork_source(
             last: false,
             all: true,
             images: Vec::new(),
+            audio: Vec::new(),
             prompt: None,
         };
         let thread_id = resolve_resume_thread_id(&client, config, state_db.as_ref(), &lookup)

@@ -374,6 +374,11 @@ pub fn pasted_image_format(path: &Path) -> EncodedImageFormat {
     }
 }
 
+/// Return whether `path` is an existing file with a supported audio extension.
+pub fn is_supported_audio_path(path: &Path) -> bool {
+    path.is_file() && codex_utils_audio::audio_mime_for_path(path).is_some()
+}
+
 #[cfg(test)]
 #[path = "../test/clipboard_paste_pasted_search_query_tests.rs"]
 mod pasted_search_query_tests;

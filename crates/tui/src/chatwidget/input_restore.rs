@@ -16,6 +16,7 @@ impl ChatWidget {
             text: existing_draft.text,
             text_elements: existing_draft.text_elements,
             local_images: existing_draft.local_images,
+            local_audio: existing_draft.local_audio,
             remote_image_urls: existing_draft.remote_image_urls,
             mention_bindings: existing_draft.mention_bindings,
         };
@@ -26,11 +27,13 @@ impl ChatWidget {
             text: draft.text,
             text_elements: draft.text_elements,
             local_images: draft.local_images,
+            local_audio: draft.local_audio,
             remote_image_urls: draft.remote_image_urls,
             mention_bindings: draft.mention_bindings,
         };
         let startup_has_content = !startup_message.text.is_empty()
             || !startup_message.local_images.is_empty()
+            || !startup_message.local_audio.is_empty()
             || !startup_message.remote_image_urls.is_empty()
             || !draft.pending_pastes.is_empty();
 
@@ -319,6 +322,7 @@ impl ChatWidget {
             text: composer.text,
             text_elements: composer.text_elements,
             local_images: composer.local_images,
+            local_audio: composer.local_audio,
             remote_image_urls: composer.remote_image_urls,
             mention_bindings: composer.mention_bindings,
         };
@@ -378,6 +382,7 @@ impl ChatWidget {
         }
         let has_existing_message = !existing_message.text.is_empty()
             || !existing_message.local_images.is_empty()
+            || !existing_message.local_audio.is_empty()
             || !existing_message.remote_image_urls.is_empty();
         if has_existing_message {
             let (existing_message, composer_pending_pastes) = remap_colliding_paste_placeholders(
@@ -402,12 +407,14 @@ impl ChatWidget {
             text: draft.text,
             text_elements: draft.text_elements,
             local_images: draft.local_images,
+            local_audio: draft.local_audio,
             remote_image_urls: draft.remote_image_urls,
             mention_bindings: draft.mention_bindings,
         };
         let mut messages = vec![user_message];
         if !draft_message.text.is_empty()
             || !draft_message.local_images.is_empty()
+            || !draft_message.local_audio.is_empty()
             || !draft_message.remote_image_urls.is_empty()
         {
             messages.push(draft_message);
@@ -422,12 +429,14 @@ impl ChatWidget {
         let ThreadComposerState {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
             pending_pastes,
         } = composer;
         let local_image_paths = local_images.into_iter().map(|img| img.path).collect();
+        let local_audio_paths = local_audio.into_iter().map(|audio| audio.path).collect();
         self.set_remote_image_urls(remote_image_urls);
         self.bottom_pane.set_composer_text_with_mention_bindings(
             text,
@@ -435,6 +444,8 @@ impl ChatWidget {
             local_image_paths,
             mention_bindings,
         );
+        self.bottom_pane
+            .set_composer_local_audio_paths(local_audio_paths);
         self.bottom_pane.set_composer_pending_pastes(pending_pastes);
     }
 
@@ -445,6 +456,7 @@ impl ChatWidget {
         let UserMessage {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
@@ -452,6 +464,7 @@ impl ChatWidget {
         ThreadComposerState {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
@@ -465,6 +478,7 @@ impl ChatWidget {
             text: draft.text,
             text_elements: draft.text_elements,
             local_images: draft.local_images,
+            local_audio: draft.local_audio,
             remote_image_urls: draft.remote_image_urls,
             mention_bindings: draft.mention_bindings,
             pending_pastes: draft.pending_pastes,

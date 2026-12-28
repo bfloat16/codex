@@ -109,6 +109,12 @@ pub(crate) struct LocalImageAttachment {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LocalAudioAttachment {
+    pub(crate) placeholder: String,
+    pub(crate) path: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MentionBinding {
     /// Visible mention sigil (`$` or `@`).
     pub(crate) sigil: char,
@@ -333,6 +339,11 @@ impl BottomPane {
         self.request_redraw();
     }
 
+    pub fn set_audio_paste_enabled(&mut self, enabled: bool) {
+        self.composer.set_audio_paste_enabled(enabled);
+        self.request_redraw();
+    }
+
     /// Mirrors the effective reasoning effort into the composer so its next
     /// visible frame can play a one-shot Max/Ultra effect.
     pub(crate) fn set_active_reasoning_effort(&mut self, effort: Option<&ReasoningEffort>) {
@@ -429,6 +440,7 @@ impl BottomPane {
     /// Clear pending attachments and mention bindings e.g. when a slash command doesn't submit text.
     pub(crate) fn drain_pending_submission_state(&mut self) {
         let _ = self.take_recent_submission_images_with_placeholders();
+        let _ = self.take_recent_submission_audio_with_placeholders();
         let _ = self.take_remote_image_urls();
         let _ = self.take_recent_submission_mention_bindings();
         let _ = self.take_mention_bindings();
@@ -889,6 +901,11 @@ impl BottomPane {
         self.request_redraw();
     }
 
+    pub(crate) fn set_composer_local_audio_paths(&mut self, local_audio_paths: Vec<PathBuf>) {
+        self.composer.set_local_audio_paths(local_audio_paths);
+        self.request_redraw();
+    }
+
     #[allow(dead_code)]
     pub(crate) fn set_composer_input_enabled(
         &mut self,
@@ -931,6 +948,10 @@ impl BottomPane {
 
     pub(crate) fn composer_local_images(&self) -> Vec<LocalImageAttachment> {
         self.composer.local_images()
+    }
+
+    pub(crate) fn composer_local_audio(&self) -> Vec<LocalAudioAttachment> {
+        self.composer.local_audio()
     }
 
     pub(crate) fn composer_text_with_pending(&self) -> String {
@@ -1974,6 +1995,13 @@ impl BottomPane {
     ) -> Vec<LocalImageAttachment> {
         self.composer
             .take_recent_submission_images_with_placeholders()
+    }
+
+    pub(crate) fn take_recent_submission_audio_with_placeholders(
+        &mut self,
+    ) -> Vec<LocalAudioAttachment> {
+        self.composer
+            .take_recent_submission_audio_with_placeholders()
     }
 
     pub(crate) fn prepare_inline_args_submission(

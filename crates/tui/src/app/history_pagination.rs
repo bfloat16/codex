@@ -148,6 +148,8 @@ impl App {
                                 && projected.text_elements == user_cell.text_elements
                                 && projected.local_image_paths == user_cell.local_image_paths
                                 && projected.remote_image_urls == user_cell.remote_image_urls
+                                && projected.local_audio_paths == user_cell.local_audio_paths
+                                && projected.remote_audio_urls == user_cell.remote_audio_urls
                         })
                 }) else {
                     continue;

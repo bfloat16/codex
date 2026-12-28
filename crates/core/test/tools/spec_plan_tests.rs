@@ -1238,6 +1238,34 @@ async fn environment_tools_follow_the_step_context() {
 }
 
 #[tokio::test]
+async fn view_audio_tool_follows_audio_input_modality() {
+    let without_audio = probe(|turn| {
+        update_turn_settings_for_test(turn, |settings| {
+            Arc::make_mut(&mut settings.model_info).input_modalities = vec![
+                codex_protocol::openai_models::InputModality::Text,
+                codex_protocol::openai_models::InputModality::Image,
+            ];
+        });
+    })
+    .await;
+    without_audio.assert_visible_lacks(&["view_audio"]);
+    without_audio.assert_registered_lacks(&["view_audio"]);
+
+    let with_audio = probe(|turn| {
+        update_turn_settings_for_test(turn, |settings| {
+            Arc::make_mut(&mut settings.model_info).input_modalities = vec![
+                codex_protocol::openai_models::InputModality::Text,
+                codex_protocol::openai_models::InputModality::Image,
+                codex_protocol::openai_models::InputModality::Audio,
+            ];
+        });
+    })
+    .await;
+    with_audio.assert_visible_contains(&["view_audio"]);
+    with_audio.assert_registered_contains(&["view_audio"]);
+}
+
+#[tokio::test]
 async fn sleep_tool_follows_current_time_config() {
     let disabled = probe(|turn| {
         set_feature(turn, Feature::CurrentTimeReminder, /*enabled*/ true);

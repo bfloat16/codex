@@ -335,6 +335,7 @@ async fn resume_lookup_model_providers_filters_only_last_lookup() {
         last: true,
         all: false,
         images: vec![],
+        audio: vec![],
         prompt: None,
     };
     let named_args = crate::cli::ResumeArgs {
@@ -342,6 +343,7 @@ async fn resume_lookup_model_providers_filters_only_last_lookup() {
         last: false,
         all: false,
         images: vec![],
+        audio: vec![],
         prompt: None,
     };
 

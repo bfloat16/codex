@@ -543,6 +543,20 @@ impl ContextManager {
         self.world_state_baseline = None;
     }
 
+    pub(crate) fn trim_excess_audio(&mut self, budget_bytes: u64) -> bool {
+        if !crate::compact_audio::envelopes_have_audio(&self.items) {
+            return false;
+        }
+        if !crate::compact_audio::trim_excess_audio_envelopes(
+            Arc::make_mut(&mut self.items).as_mut_slice(),
+            budget_bytes,
+        ) {
+            return false;
+        }
+        self.history_version = self.history_version.saturating_add(1);
+        true
+    }
+
     /// Compaction changes the model's history without changing the user's authorization.
     pub(crate) fn replace_compacted(&mut self, items: Vec<ResponseItemEnvelope>) {
         if self.guardian_context_mode == GuardianContextMode::Legacy

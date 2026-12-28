@@ -25,6 +25,7 @@ impl ChatWidget {
                 let user_message = self.user_message_from_submission(text, text_elements);
                 if user_message.text.is_empty()
                     && user_message.local_images.is_empty()
+                    && user_message.local_audio.is_empty()
                     && user_message.remote_image_urls.is_empty()
                 {
                     return;
@@ -184,6 +185,8 @@ impl ChatWidget {
                         && (self.current_model_supports_images()
                             || (user_message.local_images.is_empty()
                                 && user_message.remote_image_urls.is_empty()))
+                        && (self.current_model_supports_audio()
+                            || user_message.local_audio.is_empty())
                     {
                         (user_message.text, user_message.text_elements) =
                             crate::bottom_pane::ChatComposer::expand_pending_pastes(
@@ -288,6 +291,7 @@ impl ChatWidget {
         let user_message = UserMessage {
             text,
             local_images: Vec::new(),
+            local_audio: Vec::new(),
             remote_image_urls: Vec::new(),
             text_elements: Vec::new(),
             mention_bindings: Vec::new(),

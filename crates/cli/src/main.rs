@@ -188,6 +188,10 @@ struct DebugPromptInputCommand {
     /// Optional image(s) to attach to the user prompt.
     #[arg(long = "image", short = 'i', value_name = "FILE", value_delimiter = ',', num_args = 1..)]
     images: Vec<PathBuf>,
+
+    /// Optional audio file(s) to attach to the user prompt.
+    #[arg(long = "audio", value_name = "FILE", value_delimiter = ',', num_args = 1..)]
+    audio: Vec<PathBuf>,
 }
 
 #[derive(Debug, Parser)]
@@ -993,6 +997,13 @@ async fn run_debug_prompt_input_command(
         .chain(cmd.images)
         .map(|path| UserInput::LocalImage { path, detail: None })
         .collect::<Vec<_>>();
+    input.extend(
+        shared
+            .audio
+            .into_iter()
+            .chain(cmd.audio)
+            .map(|path| UserInput::LocalAudio { path }),
+    );
     if let Some(prompt) = cmd.prompt.or(interactive.prompt) {
         input.push(UserInput::Text {
             text: prompt.replace("\r\n", "\n").replace('\r', "\n"),

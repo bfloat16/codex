@@ -2825,6 +2825,7 @@ dependencies = [
  "codex-uds",
  "codex-utils-absolute-path",
  "codex-utils-approval-presets",
+ "codex-utils-audio",
  "codex-utils-cargo-bin",
  "codex-utils-cli",
  "codex-utils-elapsed",

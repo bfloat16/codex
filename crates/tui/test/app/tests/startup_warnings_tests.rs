@@ -53,6 +53,8 @@ async fn startup_warnings_preserve_stream_repair_and_backtrack_selection() -> Re
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        local_audio_paths: Vec::new(),
+        remote_audio_urls: Vec::new(),
         turn_id: None,
     })];
     app.transcript_reflow.mark_resize_requested_during_stream();

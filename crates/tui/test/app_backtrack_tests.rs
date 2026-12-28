@@ -58,6 +58,8 @@ fn backtrack_target_requires_user_message() {
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        local_audio_paths: Vec::new(),
+        remote_audio_urls: Vec::new(),
         turn_id: Some("turn-1".to_string()),
     }) as Arc<dyn HistoryCell>);
 
@@ -72,6 +74,8 @@ fn backtrack_blocks_prompts_before_compaction_boundary() {
             text_elements: Vec::new(),
             local_image_paths: Vec::new(),
             remote_image_urls: Vec::new(),
+            local_audio_paths: Vec::new(),
+            remote_audio_urls: Vec::new(),
             turn_id: Some("turn-1".to_string()),
         }) as Arc<dyn HistoryCell>,
         Arc::new(CompactionBoundaryCell::new("Context compacted".to_string()))
@@ -87,6 +91,8 @@ fn backtrack_blocks_prompts_before_compaction_boundary() {
         text_elements: Vec::new(),
         local_image_paths: Vec::new(),
         remote_image_urls: Vec::new(),
+        local_audio_paths: Vec::new(),
+        remote_audio_urls: Vec::new(),
         turn_id: Some("turn-2".to_string()),
     }) as Arc<dyn HistoryCell>);
 

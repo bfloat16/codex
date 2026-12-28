@@ -37,6 +37,9 @@ pub(crate) async fn run_queue_command(
     if !cli.images.is_empty() {
         anyhow::bail!("`codex queue` does not support image attachments");
     }
+    if !cli.audio.is_empty() {
+        anyhow::bail!("`codex queue` does not support audio attachments");
+    }
     codex_tui::run_session_queue_command(
         thread,
         message,

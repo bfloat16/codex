@@ -18,6 +18,7 @@ fn preview_keeps_queue_categories_separate() {
         compare_key: crate::chatwidget::user_messages::PendingSteerCompareKey {
             message: "pending".to_string(),
             image_count: 0,
+            audio_count: 0,
         },
     });
 

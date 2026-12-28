@@ -27,6 +27,7 @@ struct PreparedSlashCommandArgs {
     text_elements: Vec<TextElement>,
     pending_pastes: Vec<(String, String)>,
     local_images: Vec<LocalImageAttachment>,
+    local_audio: Vec<LocalAudioAttachment>,
     remote_image_urls: Vec<String>,
     mention_bindings: Vec<MentionBinding>,
     source: SlashCommandDispatchSource,
@@ -594,6 +595,7 @@ impl ChatWidget {
                     text_elements,
                     pending_pastes: self.bottom_pane.composer_pending_pastes(),
                     local_images: self.bottom_pane.composer_local_images(),
+                    local_audio: self.bottom_pane.composer_local_audio(),
                     remote_image_urls: self.bottom_pane.remote_image_urls(),
                     mention_bindings: Vec::new(),
                     source: SlashCommandDispatchSource::Live,
@@ -614,6 +616,7 @@ impl ChatWidget {
                 text_elements: prepared_elements,
                 pending_pastes: Vec::new(),
                 local_images: Vec::new(),
+                local_audio: Vec::new(),
                 remote_image_urls: Vec::new(),
                 mention_bindings: Vec::new(),
                 source: SlashCommandDispatchSource::Live,
@@ -649,6 +652,7 @@ impl ChatWidget {
         args: String,
         text_elements: Vec<TextElement>,
         mut local_images: Vec<LocalImageAttachment>,
+        mut local_audio: Vec<LocalAudioAttachment>,
         mut remote_image_urls: Vec<String>,
         mut mention_bindings: Vec<MentionBinding>,
         source: SlashCommandDispatchSource,
@@ -657,12 +661,16 @@ impl ChatWidget {
             local_images = self
                 .bottom_pane
                 .take_recent_submission_images_with_placeholders();
+            local_audio = self
+                .bottom_pane
+                .take_recent_submission_audio_with_placeholders();
             remote_image_urls = self.take_remote_image_urls();
             mention_bindings = self.bottom_pane.take_recent_submission_mention_bindings();
         }
         UserMessage {
             text: args,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
@@ -682,6 +690,7 @@ impl ChatWidget {
             text_elements,
             pending_pastes,
             local_images,
+            local_audio,
             remote_image_urls,
             mention_bindings,
             source,
@@ -801,6 +810,7 @@ impl ChatWidget {
                     args,
                     text_elements,
                     local_images,
+                    local_audio,
                     remote_image_urls,
                     mention_bindings,
                     source,
@@ -811,6 +821,8 @@ impl ChatWidget {
                     || (!self.current_model_supports_images()
                         && (!user_message.local_images.is_empty()
                             || !user_message.remote_image_urls.is_empty()))
+                    || (!self.current_model_supports_audio()
+                        && !user_message.local_audio.is_empty())
                 {
                     const PLAN_PREFIX: &str = "/plan ";
                     user_message.text.insert_str(0, PLAN_PREFIX);
@@ -931,6 +943,7 @@ impl ChatWidget {
                             UserMessage {
                                 text: format!("{GOAL_PREFIX}{}", draft.objective),
                                 local_images: draft.local_images,
+                                local_audio: Vec::new(),
                                 remote_image_urls: draft.remote_image_urls,
                                 text_elements,
                                 mention_bindings: Vec::new(),
@@ -970,6 +983,7 @@ impl ChatWidget {
                     args,
                     text_elements,
                     local_images,
+                    local_audio,
                     remote_image_urls,
                     mention_bindings,
                     source,
@@ -1008,6 +1022,7 @@ impl ChatWidget {
         let UserMessage {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
@@ -1016,6 +1031,7 @@ impl ChatWidget {
             self.submit_user_message(UserMessage {
                 text,
                 local_images,
+                local_audio,
                 remote_image_urls,
                 text_elements,
                 mention_bindings,
@@ -1027,6 +1043,7 @@ impl ChatWidget {
             self.submit_user_message(UserMessage {
                 text,
                 local_images,
+                local_audio,
                 remote_image_urls,
                 text_elements,
                 mention_bindings,
@@ -1064,6 +1081,7 @@ impl ChatWidget {
             self.submit_user_message(UserMessage {
                 text,
                 local_images,
+                local_audio,
                 remote_image_urls,
                 text_elements,
                 mention_bindings,
@@ -1074,6 +1092,7 @@ impl ChatWidget {
             self.submit_user_message(UserMessage {
                 text,
                 local_images,
+                local_audio,
                 remote_image_urls,
                 text_elements,
                 mention_bindings,
@@ -1096,6 +1115,7 @@ impl ChatWidget {
                 text_elements: args_elements,
                 pending_pastes,
                 local_images,
+                local_audio,
                 remote_image_urls,
                 mention_bindings,
                 source: SlashCommandDispatchSource::Queued,

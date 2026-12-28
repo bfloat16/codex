@@ -41,6 +41,8 @@ pub(crate) struct HistoryEntry {
     pub(crate) text_elements: Vec<TextElement>,
     /// Local image paths captured alongside `text_elements`.
     pub(crate) local_image_paths: Vec<PathBuf>,
+    /// Local audio paths captured alongside `text_elements`.
+    pub(crate) local_audio_paths: Vec<PathBuf>,
     /// Remote image URLs restored with this draft.
     pub(crate) remote_image_urls: Vec<String>,
     /// Mention bindings for tool/app/skill references inside `text`.
@@ -71,6 +73,7 @@ impl HistoryEntry {
             text: decoded.text,
             text_elements,
             local_image_paths: Vec::new(),
+            local_audio_paths: Vec::new(),
             remote_image_urls: Vec::new(),
             mention_bindings: decoded
                 .mentions
@@ -293,6 +296,7 @@ impl ChatComposerHistory {
         if entry.text.is_empty()
             && entry.text_elements.is_empty()
             && entry.local_image_paths.is_empty()
+            && entry.local_audio_paths.is_empty()
             && entry.remote_image_urls.is_empty()
             && entry.mention_bindings.is_empty()
             && entry.pending_pastes.is_empty()

@@ -1027,6 +1027,7 @@ async fn run_ratatui_app(
         current_cwd: PathBuf,
         prompt: Option<String>,
         images: Vec<PathBuf>,
+        audio: Vec<PathBuf>,
         session_selection: resume_picker::SessionSelection,
         should_show_trust_screen: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
@@ -1459,7 +1460,9 @@ async fn run_ratatui_app(
             no_alt_screen,
             ..
         } = cli;
-        let images = shared.into_inner().images;
+        let shared = shared.into_inner();
+        let images = shared.images;
+        let audio = shared.audio;
 
         let alt_screen_behavior =
             determine_alt_screen_behavior(no_alt_screen, local_settings.tui.alternate_screen);
@@ -1567,6 +1570,7 @@ async fn run_ratatui_app(
             current_cwd: current_cwd.to_path_buf(),
             prompt,
             images,
+            audio,
             session_selection,
             should_show_trust_screen,
             should_prompt_windows_sandbox_nux_at_startup,
@@ -1609,6 +1613,7 @@ async fn run_ratatui_app(
         cloud_config_bundle,
         ready.prompt,
         ready.images,
+        ready.audio,
         ready.session_selection,
         ready.should_show_trust_screen, // Proxy to: is it a first run in this directory?
         ready.should_prompt_windows_sandbox_nux_at_startup,

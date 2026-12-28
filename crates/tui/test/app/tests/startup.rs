@@ -180,27 +180,38 @@ fn startup_paused_goal_prompt_gate_is_only_for_quiet_resume() {
     });
     let no_images: Vec<PathBuf> = Vec::new();
     let initial_images = vec![PathBuf::from("/tmp/image.png")];
+    let no_audio: Vec<PathBuf> = Vec::new();
+    let initial_audio = vec![PathBuf::from("/tmp/clip.wav")];
 
     assert!(App::should_prompt_for_paused_goal_after_startup_resume(
-        &resume, &None, &no_images
+        &resume, &None, &no_images, &no_audio
     ));
     assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
         &resume,
         &Some("continue from here".to_string()),
-        &no_images
+        &no_images,
+        &no_audio
     ));
     assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
         &resume,
         &None,
-        &initial_images
+        &initial_images,
+        &no_audio
+    ));
+    assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
+        &resume,
+        &None,
+        &no_images,
+        &initial_audio
     ));
     assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
         &SessionSelection::StartFresh,
         &None,
-        &no_images
+        &no_images,
+        &no_audio
     ));
     assert!(!App::should_prompt_for_paused_goal_after_startup_resume(
-        &fork, &None, &no_images
+        &fork, &None, &no_images, &no_audio
     ));
 }
 

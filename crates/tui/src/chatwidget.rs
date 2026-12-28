@@ -257,6 +257,7 @@ use crate::bottom_pane::ExperimentalFeaturesView;
 use crate::bottom_pane::GoalStatusIndicator;
 use crate::bottom_pane::HistoryEntry;
 use crate::bottom_pane::InputResult;
+use crate::bottom_pane::LocalAudioAttachment;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::McpElicitationApprovalRequest;
 use crate::bottom_pane::McpServerElicitationFormRequest;
@@ -1337,6 +1338,7 @@ impl ChatWidget {
                     text: display.message.clone(),
                     text_elements: display.text_elements.clone(),
                     local_image_paths: display.local_images.clone(),
+                    local_audio_paths: display.local_audio.clone(),
                     remote_image_urls: display.remote_image_urls.clone(),
                     mention_bindings: mention_bindings_from_user_inputs(items, &display.message),
                     pending_pastes: Vec::new(),
@@ -1380,12 +1382,16 @@ impl ChatWidget {
             || !display.text_elements.is_empty()
             || !display.local_images.is_empty()
             || !display.remote_image_urls.is_empty()
+            || !display.local_audio.is_empty()
+            || !display.remote_audio_urls.is_empty()
         {
             self.add_to_history(history_cell::new_user_prompt_with_turn_id(
                 display.message,
                 display.text_elements,
                 display.local_images,
                 display.remote_image_urls,
+                display.local_audio,
+                display.remote_audio_urls,
                 turn_id,
             ));
         }

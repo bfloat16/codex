@@ -11,6 +11,7 @@ use codex_utils_cache::sha1_digest;
 use codex_utils_string::approx_token_count;
 use std::io::Cursor;
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::LazyLock;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::formats::TrackType;
@@ -29,6 +30,86 @@ const UNSUPPORTED_AUDIO_FORMAT_PLACEHOLDER: &str =
 const MAX_PROMPT_AUDIO_BASE64_BYTES: usize = MAX_PROMPT_AUDIO_INPUT_BYTES.div_ceil(3) * 4;
 const AUDIO_TOKEN_ESTIMATE_CACHE_SIZE: usize = 32;
 const AUDIO_TOKENS_PER_SECOND: f64 = 10.0;
+/// Responses API decodes audio inputs into 24 kHz 16-bit mono PCM (48,000 bytes/second).
+const RESPONSES_HYDRATED_AUDIO_BYTES_PER_SECOND: f64 = 48_000.0;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AudioValidationError {
+    #[error("unsupported audio format; use wav, mp3, m4a, webm, or ogg")]
+    UnsupportedFormat,
+    #[error("audio input is too large ({size} bytes; max {MAX_PROMPT_AUDIO_INPUT_BYTES} bytes)")]
+    AudioTooLarge { size: usize },
+    #[error("invalid or corrupted audio data")]
+    InvalidAudioData,
+}
+
+/// Returns the canonical MIME type for a supported local audio file extension.
+pub fn audio_mime_for_path(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("wav") {
+        Some("audio/wav")
+    } else if extension.eq_ignore_ascii_case("mp3") {
+        Some("audio/mpeg")
+    } else if extension.eq_ignore_ascii_case("m4a") {
+        Some("audio/mp4")
+    } else if extension.eq_ignore_ascii_case("webm") {
+        Some("audio/webm")
+    } else if extension.eq_ignore_ascii_case("ogg") {
+        Some("audio/ogg")
+    } else {
+        None
+    }
+}
+
+/// Validates audio bytes for size, MIME type, and decodable audio track, then encodes a data URL.
+pub fn validate_and_encode_audio_data_url(
+    mime: &str,
+    bytes: &[u8],
+) -> Result<String, AudioValidationError> {
+    let canonical_mime =
+        canonical_audio_mime(mime).ok_or(AudioValidationError::UnsupportedFormat)?;
+    if bytes.is_empty() {
+        return Err(AudioValidationError::InvalidAudioData);
+    }
+    if bytes.len() > MAX_PROMPT_AUDIO_INPUT_BYTES {
+        return Err(AudioValidationError::AudioTooLarge { size: bytes.len() });
+    }
+    let media_source =
+        MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+    let mut hint = Hint::new();
+    hint.mime_type(canonical_mime);
+    let format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            media_source,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|_| AudioValidationError::InvalidAudioData)?;
+    if format.default_track(TrackType::Audio).is_none() {
+        return Err(AudioValidationError::InvalidAudioData);
+    }
+    let encoded = BASE64_STANDARD.encode(bytes);
+    Ok(format!("data:{canonical_mime};base64,{encoded}"))
+}
+
+/// Estimates the hydrated PCM byte size of an inline audio data URL for Responses budget checks.
+pub fn estimated_hydrated_audio_bytes(audio_url: &str) -> u64 {
+    if let Some(duration_seconds) = audio_duration_seconds(audio_url) {
+        let bytes = (duration_seconds * RESPONSES_HYDRATED_AUDIO_BYTES_PER_SECOND).ceil();
+        if bytes.is_finite() && bytes > 0.0 {
+            return if bytes >= u64::MAX as f64 {
+                u64::MAX
+            } else {
+                bytes as u64
+            };
+        }
+    }
+    audio_url
+        .split_once(',')
+        .map(|(_, payload)| ((payload.len() as u64).saturating_mul(3)) / 4)
+        .unwrap_or(0)
+}
 
 static AUDIO_TOKEN_ESTIMATE_CACHE: LazyLock<BlockingLruCache<[u8; 20], usize>> =
     LazyLock::new(|| {

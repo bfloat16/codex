@@ -139,6 +139,7 @@ impl App {
         cloud_config_bundle: CloudConfigBundleLoader,
         initial_prompt: Option<String>,
         initial_images: Vec<PathBuf>,
+        initial_audio: Vec<PathBuf>,
         session_selection: SessionSelection,
         is_first_run: bool,
         should_prompt_windows_sandbox_nux_at_startup: bool,
@@ -325,6 +326,7 @@ impl App {
                 &session_selection,
                 &initial_prompt,
                 &initial_images,
+                &initial_audio,
             );
         let thread_and_widget_started_at = Instant::now();
         let pending_startup_thread_start = matches!(
@@ -361,6 +363,7 @@ impl App {
                     initial_user_message: crate::chatwidget::create_initial_user_message(
                         initial_prompt.clone(),
                         initial_images.clone(),
+                        initial_audio.clone(),
                         // CLI prompt args are plain strings, so they don't provide element ranges.
                         Vec::new(),
                     ),
@@ -460,6 +463,7 @@ impl App {
                     initial_user_message: crate::chatwidget::create_initial_user_message(
                         initial_prompt.clone(),
                         initial_images.clone(),
+                        initial_audio.clone(),
                         // CLI prompt args are plain strings, so they don't provide element ranges.
                         Vec::new(),
                     ),
@@ -546,6 +550,7 @@ impl App {
                     initial_user_message: crate::chatwidget::create_initial_user_message(
                         initial_prompt.clone(),
                         initial_images.clone(),
+                        initial_audio.clone(),
                         // CLI prompt args are plain strings, so they don't provide element ranges.
                         Vec::new(),
                     ),

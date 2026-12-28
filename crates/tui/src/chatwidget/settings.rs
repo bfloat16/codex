@@ -334,9 +334,35 @@ impl ChatWidget {
         self.bottom_pane.set_image_paste_enabled(enabled);
     }
 
+    pub(super) fn current_model_supports_audio(&self) -> bool {
+        let model = self.current_model();
+        self.model_catalog
+            .try_list_models()
+            .ok()
+            .and_then(|models| {
+                models
+                    .into_iter()
+                    .find(|preset| preset.model == model)
+                    .map(|preset| preset.input_modalities.contains(&InputModality::Audio))
+            })
+            .unwrap_or(false)
+    }
+
+    pub(super) fn sync_audio_paste_enabled(&mut self) {
+        let enabled = self.current_model_supports_audio();
+        self.bottom_pane.set_audio_paste_enabled(enabled);
+    }
+
     pub(super) fn image_inputs_not_supported_message(&self) -> String {
         format!(
             "Model {} does not support image inputs. Remove images or switch models.",
+            self.current_model()
+        )
+    }
+
+    pub(super) fn audio_inputs_not_supported_message(&self) -> String {
+        format!(
+            "Model {} does not support audio inputs. Remove audio or switch models.",
             self.current_model()
         )
     }
@@ -425,6 +451,7 @@ impl ChatWidget {
         self.session_header.set_model(effective.model());
         // Keep composer paste affordances aligned with the currently effective model.
         self.sync_image_paste_enabled();
+        self.sync_audio_paste_enabled();
         self.sync_service_tier_commands();
         self.refresh_terminal_title();
         let effort = self.effective_reasoning_effort();

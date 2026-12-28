@@ -18,6 +18,15 @@ pub struct SharedCliOptions {
     )]
     pub images: Vec<PathBuf>,
 
+    /// Optional audio file(s) to attach to the initial prompt.
+    #[arg(
+        long = "audio",
+        value_name = "FILE",
+        value_delimiter = ',',
+        num_args = 1..
+    )]
+    pub audio: Vec<PathBuf>,
+
     /// Deprecated compatibility option. Parsed but ignored; model selection uses config.toml.
     #[arg(long, short = 'm')]
     pub model: Option<String>,
@@ -89,6 +98,7 @@ impl SharedCliOptions {
             || self.dangerously_bypass_approvals_and_sandbox;
         let Self {
             images,
+            audio,
             model,
             config_profile_v2,
             sandbox_mode,
@@ -101,6 +111,7 @@ impl SharedCliOptions {
         } = self;
         let Self {
             images: root_images,
+            audio: root_audio,
             model: root_model,
             config_profile_v2: root_config_profile_v2,
             sandbox_mode: root_sandbox_mode,
@@ -136,6 +147,11 @@ impl SharedCliOptions {
             merged_images.append(images);
             *images = merged_images;
         }
+        if !root_audio.is_empty() {
+            let mut merged_audio = root_audio.clone();
+            merged_audio.append(audio);
+            *audio = merged_audio;
+        }
         if !root_add_dir.is_empty() {
             let mut merged_add_dir = root_add_dir.clone();
             merged_add_dir.append(add_dir);
@@ -149,6 +165,7 @@ impl SharedCliOptions {
             || subcommand.dangerously_bypass_approvals_and_sandbox;
         let Self {
             images,
+            audio,
             model,
             config_profile_v2,
             sandbox_mode,
@@ -181,6 +198,9 @@ impl SharedCliOptions {
         self.worktree |= worktree;
         if !images.is_empty() {
             self.images = images;
+        }
+        if !audio.is_empty() {
+            self.audio = audio;
         }
         if !add_dir.is_empty() {
             self.add_dir.extend(add_dir);

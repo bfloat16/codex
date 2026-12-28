@@ -334,9 +334,11 @@ use self::slash_input::SubmissionValidation;
 use self::vim_history::VimHistory;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
+use crate::bottom_pane::LocalAudioAttachment;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::MentionBinding;
 use crate::bottom_pane::textarea::TextArea;
+use crate::clipboard_paste::is_supported_audio_path;
 use crate::clipboard_paste::normalize_pasted_path;
 use crate::clipboard_paste::pasted_image_format;
 use crate::history_cell;
@@ -465,6 +467,8 @@ pub(crate) struct ChatComposerConfig {
     pub(crate) shell_commands_enabled: bool,
     /// Whether pasting a file path can attach local images.
     pub(crate) image_paste_enabled: bool,
+    /// Whether pasting a file path can attach local audio.
+    pub(crate) audio_paste_enabled: bool,
     /// Strip leading and trailing whitespace from submissions.
     pub(crate) trim_submission: bool,
     /// Embedded editors reset Vim only when their owner accepts the answer.
@@ -478,6 +482,7 @@ impl Default for ChatComposerConfig {
             slash_commands_enabled: true,
             shell_commands_enabled: true,
             image_paste_enabled: true,
+            audio_paste_enabled: true,
             trim_submission: true,
             reset_vim_on_submission: true,
         }
@@ -495,6 +500,7 @@ impl ChatComposerConfig {
             slash_commands_enabled: false,
             shell_commands_enabled: false,
             image_paste_enabled: false,
+            audio_paste_enabled: false,
             trim_submission: true,
             reset_vim_on_submission: true,
         }
@@ -562,6 +568,7 @@ pub(super) struct ComposerDraft {
     pub(super) text: String,
     text_elements: Vec<TextElement>,
     local_image_paths: Vec<PathBuf>,
+    local_audio_paths: Vec<PathBuf>,
     remote_image_urls: Vec<String>,
     mention_bindings: Vec<MentionBinding>,
     pending_pastes: Vec<(String, String)>,
@@ -574,6 +581,7 @@ pub(crate) struct ComposerDraftSnapshot {
     pub(crate) cursor: usize,
     pub(crate) text_elements: Vec<TextElement>,
     pub(crate) local_images: Vec<LocalImageAttachment>,
+    pub(crate) local_audio: Vec<LocalAudioAttachment>,
     pub(crate) remote_image_urls: Vec<String>,
     pub(crate) mention_bindings: Vec<MentionBinding>,
     pub(crate) pending_pastes: Vec<(String, String)>,
@@ -847,6 +855,11 @@ impl ChatComposer {
         self.config.image_paste_enabled = enabled;
     }
 
+    /// Toggle composer-side audio paste handling.
+    pub fn set_audio_paste_enabled(&mut self, enabled: bool) {
+        self.config.audio_paste_enabled = enabled;
+    }
+
     pub(crate) fn take_mention_bindings(&mut self) -> Vec<MentionBinding> {
         let elements = self.current_mention_elements();
         let mut ordered = Vec::new();
@@ -976,6 +989,10 @@ impl ChatComposer {
 
     fn image_paste_enabled(&self) -> bool {
         self.config.image_paste_enabled
+    }
+
+    fn audio_paste_enabled(&self) -> bool {
+        self.config.audio_paste_enabled
     }
     #[cfg(target_os = "windows")]
     pub fn set_windows_degraded_sandbox_active(&mut self, enabled: bool) {
@@ -1201,6 +1218,12 @@ impl ChatComposer {
         {
             let cursor = self.draft.textarea.cursor();
             self.draft.textarea.insert_str_at(cursor, " ");
+        } else if char_count > 1
+            && self.audio_paste_enabled()
+            && self.handle_paste_audio_path(&pasted)
+        {
+            let cursor = self.draft.textarea.cursor();
+            self.draft.textarea.insert_str_at(cursor, " ");
         } else {
             self.insert_str(&pasted);
         }
@@ -1232,6 +1255,20 @@ impl ChatComposer {
                 tracing::trace!("ERR: {err}");
                 false
             }
+        }
+    }
+
+    pub fn handle_paste_audio_path(&mut self, pasted: &str) -> bool {
+        let Some(path_buf) = normalize_pasted_path(pasted) else {
+            return false;
+        };
+
+        if is_supported_audio_path(&path_buf) {
+            tracing::info!("OK audio: {pasted}");
+            self.attach_audio(path_buf);
+            true
+        } else {
+            false
         }
     }
 
@@ -1281,6 +1318,12 @@ impl ChatComposer {
             .local_images
             .iter()
             .map(|image| &image.placeholder)
+            .chain(
+                self.attachments
+                    .local_audio
+                    .iter()
+                    .map(|audio| &audio.placeholder),
+            )
         {
             if placeholder_counts.contains_key(placeholder) {
                 continue;
@@ -1303,11 +1346,25 @@ impl ChatComposer {
         }
         self.attachments.local_images = kept_images;
 
+        let mut kept_audio = Vec::new();
+        for audio in self.attachments.local_audio.drain(..) {
+            if let Some(count) = placeholder_counts.get_mut(&audio.placeholder)
+                && *count > 0
+            {
+                *count -= 1;
+                kept_audio.push(audio);
+            }
+        }
+        self.attachments.local_audio = kept_audio;
+
         // Import literally so placeholders remain atomic and Replace recovery starts empty.
         self.draft.textarea.set_text_clearing_elements("");
         let mut remaining: HashMap<&str, usize> = HashMap::new();
         for img in &self.attachments.local_images {
             *remaining.entry(img.placeholder.as_str()).or_insert(0) += 1;
+        }
+        for audio in &self.attachments.local_audio {
+            *remaining.entry(audio.placeholder.as_str()).or_insert(0) += 1;
         }
 
         let mut occurrences: Vec<(usize, &str)> = Vec::new();
@@ -1337,10 +1394,11 @@ impl ChatComposer {
             self.draft.textarea.insert_str_at(idx, &text[idx..]);
         }
 
-        // Keep local image placeholders normalized in attachment order after the
-        // remote-image prefix.
+        // Keep local image and audio placeholders normalized in attachment order.
         self.attachments
             .relabel_local_images(&mut self.draft.textarea);
+        self.attachments
+            .relabel_local_audio(&mut self.draft.textarea);
         self.draft
             .textarea
             .set_cursor(self.draft.textarea.text().len());
@@ -1575,10 +1633,16 @@ impl ChatComposer {
             .set_text_with_elements(&text, &text_elements);
         self.attachments
             .reset_local_images(local_image_paths, &mut self.draft.textarea);
+        self.attachments.clear_local_audio();
 
         self.bind_mentions_from_snapshot(mention_bindings);
         self.draft.textarea.set_cursor(/*pos*/ 0);
         self.sync_popups();
+    }
+
+    pub(crate) fn set_local_audio_paths(&mut self, local_audio_paths: Vec<PathBuf>) {
+        self.attachments
+            .reset_local_audio(local_audio_paths, &mut self.draft.textarea);
     }
 
     pub(crate) fn current_cursor(&self) -> usize {
@@ -1639,6 +1703,7 @@ impl ChatComposer {
             text: self.current_text(),
             text_elements: self.current_text_elements(),
             local_image_paths: self.attachments.local_image_paths(),
+            local_audio_paths: self.attachments.local_audio_paths(),
             remote_image_urls: self.attachments.remote_image_urls(),
             mention_bindings: self.snapshot_mention_bindings(),
             pending_pastes: self.draft.pending_pastes.clone(),
@@ -1651,6 +1716,7 @@ impl ChatComposer {
             text,
             text_elements,
             local_image_paths,
+            local_audio_paths,
             remote_image_urls,
             mention_bindings,
             pending_pastes,
@@ -1663,6 +1729,7 @@ impl ChatComposer {
             local_image_paths,
             mention_bindings,
         );
+        self.set_local_audio_paths(local_audio_paths);
         self.set_pending_pastes(pending_pastes);
         self.set_current_cursor(cursor);
         self.sync_popups();
@@ -1733,6 +1800,7 @@ impl ChatComposer {
         let previous = self.current_text();
         let text_elements = self.current_text_elements();
         let local_image_paths = self.attachments.local_image_paths();
+        let local_audio_paths = self.attachments.local_audio_paths();
         let pending_pastes = std::mem::take(&mut self.draft.pending_pastes);
         let remote_image_urls = self.attachments.remote_image_urls();
         let mention_bindings = self.snapshot_mention_bindings();
@@ -1743,6 +1811,7 @@ impl ChatComposer {
             text: previous.clone(),
             text_elements,
             local_image_paths,
+            local_audio_paths,
             remote_image_urls,
             mention_bindings,
             pending_pastes,
@@ -1766,6 +1835,7 @@ impl ChatComposer {
             text,
             text_elements,
             local_image_paths,
+            local_audio_paths,
             remote_image_urls,
             mention_bindings,
             pending_pastes,
@@ -1777,6 +1847,7 @@ impl ChatComposer {
             local_image_paths,
             mention_bindings,
         );
+        self.set_local_audio_paths(local_audio_paths);
         self.set_pending_pastes(pending_pastes);
         if !self.config.image_paste_enabled {
             for image in self.attachments.local_images() {
@@ -1789,7 +1860,20 @@ impl ChatComposer {
                         .replace_range(range.start..range.end, "");
                 }
             }
-            self.attachments = AttachmentState::default();
+            self.attachments.clear_local_images();
+        }
+        if !self.config.audio_paste_enabled {
+            for audio in self.attachments.local_audio() {
+                if let Some(element) = self.draft.textarea.text_elements().into_iter().find(|e| {
+                    e.placeholder(self.draft.textarea.text()) == Some(audio.placeholder.as_str())
+                }) {
+                    let range = element.byte_range;
+                    self.draft
+                        .textarea
+                        .replace_range(range.start..range.end, "");
+                }
+            }
+            self.attachments.clear_local_audio();
         }
         self.history.record_recalled_text(self.current_text());
         self.move_cursor_to_history_entry_end();
@@ -1805,6 +1889,7 @@ impl ChatComposer {
             cursor: self.current_cursor(),
             text_elements: self.text_elements(),
             local_images: self.local_images(),
+            local_audio: self.local_audio(),
             remote_image_urls: self.remote_image_urls(),
             mention_bindings: self.mention_bindings(),
             pending_pastes: self.pending_pastes(),
@@ -1820,6 +1905,10 @@ impl ChatComposer {
 
     pub(crate) fn local_images(&self) -> Vec<LocalImageAttachment> {
         self.attachments.local_images()
+    }
+
+    pub(crate) fn local_audio(&self) -> Vec<LocalAudioAttachment> {
+        self.attachments.local_audio()
     }
 
     pub(crate) fn mention_bindings(&self) -> Vec<MentionBinding> {
@@ -1850,9 +1939,24 @@ impl ChatComposer {
         }
     }
 
+    /// Insert an audio attachment placeholder and track it for the next submission.
+    pub fn attach_audio(&mut self, path: PathBuf) {
+        let started_vim_edit = self.begin_direct_vim_edit();
+        self.attachments
+            .attach_audio(&mut self.draft.textarea, path);
+        if started_vim_edit {
+            self.finish_vim_edit();
+        }
+    }
+
     pub fn take_recent_submission_images_with_placeholders(&mut self) -> Vec<LocalImageAttachment> {
         self.attachments
             .take_recent_submission_images_with_placeholders()
+    }
+
+    pub fn take_recent_submission_audio_with_placeholders(&mut self) -> Vec<LocalAudioAttachment> {
+        self.attachments
+            .take_recent_submission_audio_with_placeholders()
     }
 
     /// Flushes any due paste-burst state.
@@ -3003,6 +3107,7 @@ impl ChatComposer {
         let original_text_elements = self.current_text_elements();
         let original_mention_bindings = self.snapshot_mention_bindings();
         let original_local_image_paths = self.attachments.local_image_paths();
+        let original_local_audio_paths = self.attachments.local_audio_paths();
         let original_pending_pastes = self.draft.pending_pastes.clone();
         let mut text_elements = original_text_elements.clone();
         let input_starts_with_space = original_input.starts_with(' ');
@@ -3043,6 +3148,7 @@ impl ChatComposer {
                 original_local_image_paths,
                 original_mention_bindings,
             );
+            self.set_local_audio_paths(original_local_audio_paths);
             self.draft
                 .pending_pastes
                 .clone_from(&original_pending_pastes);
@@ -3062,6 +3168,7 @@ impl ChatComposer {
                 original_local_image_paths,
                 original_mention_bindings,
             );
+            self.set_local_audio_paths(original_local_audio_paths);
             self.draft
                 .pending_pastes
                 .clone_from(&original_pending_pastes);
@@ -3080,6 +3187,8 @@ impl ChatComposer {
         }
         self.attachments
             .prune_local_images_for_submission(&text, &text_elements);
+        self.attachments
+            .prune_local_audio_for_submission(&text, &text_elements);
         if text.trim().is_empty() && self.attachments.is_empty() {
             return None;
         }
@@ -3103,6 +3212,7 @@ impl ChatComposer {
                 text: history_text,
                 text_elements: history_text_elements,
                 local_image_paths: self.attachments.local_image_paths(),
+                local_audio_paths: self.attachments.local_audio_paths(),
                 remote_image_urls: self.attachments.remote_image_urls(),
                 mention_bindings: original_mention_bindings,
                 pending_pastes: if pending_paste_handling == PendingPasteHandling::Preserve
@@ -3227,6 +3337,7 @@ impl ChatComposer {
         let original_text_elements = self.current_text_elements();
         let original_mention_bindings = self.snapshot_mention_bindings();
         let original_local_image_paths = self.attachments.local_image_paths();
+        let original_local_audio_paths = self.attachments.local_audio_paths();
         let original_pending_pastes = self.draft.pending_pastes.clone();
         if let Some(result) = self.try_dispatch_slash_command_with_args() {
             return (result, true);
@@ -3271,6 +3382,7 @@ impl ChatComposer {
                 original_local_image_paths,
                 original_mention_bindings,
             );
+            self.set_local_audio_paths(original_local_audio_paths);
             self.draft.pending_pastes = original_pending_pastes;
             self.footer.flash = flash;
             (InputResult::None, true)
@@ -3420,6 +3532,7 @@ impl ChatComposer {
             text,
             text_elements: self.draft.textarea.text_elements(),
             local_image_paths: self.attachments.local_image_paths(),
+            local_audio_paths: self.attachments.local_audio_paths(),
             remote_image_urls: self.attachments.remote_image_urls(),
             mention_bindings: self.snapshot_mention_bindings(),
             pending_pastes: self.draft.pending_pastes.clone(),

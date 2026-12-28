@@ -299,6 +299,7 @@ impl App {
                         Some(text),
                         Vec::new(),
                         Vec::new(),
+                        Vec::new(),
                     ),
                     /*new_thread_name*/ None,
                 )

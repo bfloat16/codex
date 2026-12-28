@@ -39,6 +39,8 @@ impl App {
                 text_elements: user_cell.text_elements.clone(),
                 local_image_paths: user_cell.local_image_paths.clone(),
                 remote_image_urls: user_cell.remote_image_urls.clone(),
+                local_audio_paths: user_cell.local_audio_paths.clone(),
+                remote_audio_urls: user_cell.remote_audio_urls.clone(),
                 turn_id: Some(turn_id),
             })
         } else {

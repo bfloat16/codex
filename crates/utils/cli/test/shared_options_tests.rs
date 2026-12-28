@@ -1,5 +1,8 @@
 //! Tests shared command-line option inheritance.
 
+use pretty_assertions::assert_eq;
+use std::path::PathBuf;
+
 use super::SharedCliOptions;
 
 #[test]
@@ -27,4 +30,26 @@ fn applies_worktree_subcommand_override_without_clearing_root_choice() {
 
     options.apply_subcommand_overrides(SharedCliOptions::default());
     assert!(options.worktree);
+}
+
+#[test]
+fn inherits_and_overrides_audio_attachments() {
+    let mut options = SharedCliOptions {
+        audio: vec![PathBuf::from("sub.wav")],
+        ..Default::default()
+    };
+    options.inherit_exec_root_options(&SharedCliOptions {
+        audio: vec![PathBuf::from("root.mp3")],
+        ..Default::default()
+    });
+    assert_eq!(
+        options.audio,
+        vec![PathBuf::from("root.mp3"), PathBuf::from("sub.wav")]
+    );
+
+    options.apply_subcommand_overrides(SharedCliOptions {
+        audio: vec![PathBuf::from("override.m4a")],
+        ..Default::default()
+    });
+    assert_eq!(options.audio, vec![PathBuf::from("override.m4a")]);
 }

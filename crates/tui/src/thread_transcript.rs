@@ -30,7 +30,6 @@ use crate::inline_visualization::InlineVisualizationContext;
 use crate::legacy_core::config::Config;
 use codex_app_server_protocol::Thread;
 use codex_app_server_protocol::ThreadItem;
-use codex_app_server_protocol::UserInput;
 use codex_protocol::ThreadId;
 use codex_protocol::items::UserMessageItem;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -133,17 +132,6 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
                 client_id,
                 content,
             } => {
-                if content.iter().any(|input| {
-                    matches!(
-                        input,
-                        UserInput::Audio { .. } | UserInput::LocalAudio { .. }
-                    )
-                }) {
-                    tracing::warn!(
-                        user_message_id = id,
-                        "audio user inputs are not supported by the TUI and will be omitted"
-                    );
-                }
                 let item = UserMessageItem {
                     id,
                     client_id,
@@ -157,6 +145,8 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
                     text_elements: item.text_elements(),
                     local_image_paths: item.local_image_paths(),
                     remote_image_urls: item.image_urls(),
+                    local_audio_paths: item.local_audio_paths(),
+                    remote_audio_urls: item.audio_urls(),
                     turn_id,
                 }));
             }

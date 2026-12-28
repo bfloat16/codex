@@ -6,6 +6,7 @@ use crate::terminal_hyperlinks::annotate_web_urls_in_line;
 use crate::terminal_hyperlinks::remap_wrapped_line;
 use crate::wrapping::url_preserving_wrap_options;
 use crate::wrapping::word_wrap_line;
+use codex_protocol::models::local_audio_label_text;
 use std::borrow::Cow;
 
 #[derive(Debug)]
@@ -15,6 +16,8 @@ pub(crate) struct UserHistoryCell {
     #[allow(dead_code)]
     pub local_image_paths: Vec<PathBuf>,
     pub remote_image_urls: Vec<String>,
+    pub local_audio_paths: Vec<PathBuf>,
+    pub remote_audio_urls: Vec<String>,
     /// Canonical turn ID from Core when known; used by `/rewind` for exact checkpoint lookup.
     pub turn_id: Option<String>,
 }
@@ -153,6 +156,20 @@ fn remote_image_display_line(style: Style, index: usize) -> Line<'static> {
     Line::from(local_image_label_text(index)).style(style)
 }
 
+fn audio_attachment_display_line(style: Style, label: String) -> Line<'static> {
+    Line::from(label).style(style)
+}
+
+impl UserHistoryCell {
+    fn unreferenced_audio_labels(&self, sanitized_message: &str) -> Vec<String> {
+        let audio_count = self.remote_audio_urls.len() + self.local_audio_paths.len();
+        (0..audio_count)
+            .map(|idx| local_audio_label_text(idx.saturating_add(1)))
+            .filter(|label| !sanitized_message.contains(label.as_str()))
+            .collect()
+    }
+}
+
 impl HistoryCell for UserHistoryCell {
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
         visible_lines(self.display_hyperlink_lines(width))
@@ -174,16 +191,24 @@ impl HistoryCell for UserHistoryCell {
         let style = user_message_style();
         let element_style = style.fg(Color::Cyan);
 
-        let wrapped_remote_images = if self.remote_image_urls.is_empty() {
+        let unreferenced_audio = self.unreferenced_audio_labels(message.as_ref());
+        let wrapped_attachment_badges = if self.remote_image_urls.is_empty()
+            && unreferenced_audio.is_empty()
+        {
             None
         } else {
+            let badge_lines = self
+                .remote_image_urls
+                .iter()
+                .enumerate()
+                .map(|(idx, _url)| remote_image_display_line(element_style, idx.saturating_add(1)))
+                .chain(
+                    unreferenced_audio
+                        .into_iter()
+                        .map(|label| audio_attachment_display_line(element_style, label)),
+                );
             Some(plain_hyperlink_lines(adaptive_wrap_lines(
-                self.remote_image_urls
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, _url)| {
-                        remote_image_display_line(element_style, idx.saturating_add(1))
-                    }),
+                badge_lines,
                 RtOptions::new(usize::from(wrap_width))
                     .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit),
             )))
@@ -244,15 +269,15 @@ impl HistoryCell for UserHistoryCell {
             (!wrapped.is_empty()).then_some(wrapped)
         };
 
-        if wrapped_remote_images.is_none() && wrapped_message.is_none() {
+        if wrapped_attachment_badges.is_none() && wrapped_message.is_none() {
             return Vec::new();
         }
 
         let mut lines = vec![HyperlinkLine::new(Line::from("").style(style))];
 
-        if let Some(wrapped_remote_images) = wrapped_remote_images {
+        if let Some(wrapped_attachment_badges) = wrapped_attachment_badges {
             lines.extend(prefix_hyperlink_lines(
-                wrapped_remote_images,
+                wrapped_attachment_badges,
                 "  ".into(),
                 "  ".into(),
             ));
@@ -284,7 +309,8 @@ impl HistoryCell for UserHistoryCell {
     fn raw_lines(&self) -> Vec<Line<'static>> {
         let message = sanitize_user_text((&self.message).into());
         let mut lines = raw_lines_from_source(message.as_ref().trim_end_matches(['\r', '\n']));
-        if !self.remote_image_urls.is_empty() {
+        let unreferenced_audio = self.unreferenced_audio_labels(message.as_ref());
+        if !self.remote_image_urls.is_empty() || !unreferenced_audio.is_empty() {
             if !lines.is_empty() {
                 lines.push(Line::from(""));
             }
@@ -292,7 +318,8 @@ impl HistoryCell for UserHistoryCell {
                 self.remote_image_urls
                     .iter()
                     .enumerate()
-                    .map(|(idx, _url)| Line::from(local_image_label_text(idx.saturating_add(1)))),
+                    .map(|(idx, _url)| Line::from(local_image_label_text(idx.saturating_add(1))))
+                    .chain(unreferenced_audio.into_iter().map(Line::from)),
             );
         }
         lines
@@ -615,6 +642,8 @@ pub(crate) fn new_user_prompt_with_turn_id(
     text_elements: Vec<TextElement>,
     local_image_paths: Vec<PathBuf>,
     remote_image_urls: Vec<String>,
+    local_audio_paths: Vec<PathBuf>,
+    remote_audio_urls: Vec<String>,
     turn_id: Option<String>,
 ) -> UserHistoryCell {
     UserHistoryCell {
@@ -622,6 +651,8 @@ pub(crate) fn new_user_prompt_with_turn_id(
         text_elements,
         local_image_paths,
         remote_image_urls,
+        local_audio_paths,
+        remote_audio_urls,
         turn_id,
     }
 }

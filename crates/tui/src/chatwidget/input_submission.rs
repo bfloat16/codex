@@ -23,10 +23,14 @@ impl ChatWidget {
         let local_images = self
             .bottom_pane
             .take_recent_submission_images_with_placeholders();
+        let local_audio = self
+            .bottom_pane
+            .take_recent_submission_audio_with_placeholders();
         let remote_image_urls = self.take_remote_image_urls();
         UserMessage {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings: self.bottom_pane.take_recent_submission_mention_bindings(),
@@ -136,6 +140,7 @@ impl ChatWidget {
         }
         if user_message.text.is_empty()
             && user_message.local_images.is_empty()
+            && user_message.local_audio.is_empty()
             && user_message.remote_image_urls.is_empty()
         {
             return (false, None);
@@ -147,21 +152,45 @@ impl ChatWidget {
                 text,
                 text_elements,
                 local_images,
+                local_audio,
                 mention_bindings,
                 remote_image_urls,
             } = user_message_for_restore(user_message, &history_record);
-            self.restore_blocked_image_submission(
+            self.restore_blocked_media_submission(
                 text,
                 text_elements,
                 local_images,
+                local_audio,
                 mention_bindings,
                 remote_image_urls,
+                self.image_inputs_not_supported_message(),
+            );
+            return (false, None);
+        }
+        if !user_message.local_audio.is_empty() && !self.current_model_supports_audio() {
+            let UserMessage {
+                text,
+                text_elements,
+                local_images,
+                local_audio,
+                mention_bindings,
+                remote_image_urls,
+            } = user_message_for_restore(user_message, &history_record);
+            self.restore_blocked_media_submission(
+                text,
+                text_elements,
+                local_images,
+                local_audio,
+                mention_bindings,
+                remote_image_urls,
+                self.audio_inputs_not_supported_message(),
             );
             return (false, None);
         }
         let UserMessage {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mut mention_bindings,
@@ -198,6 +227,12 @@ impl ChatWidget {
             items.push(UserInput::LocalImage {
                 path: image.path.clone(),
                 detail: None,
+            });
+        }
+
+        for audio in &local_audio {
+            items.push(UserInput::LocalAudio {
+                path: audio.path.clone(),
             });
         }
 
@@ -255,6 +290,7 @@ impl ChatWidget {
                 UserMessage {
                     text,
                     local_images,
+                    local_audio,
                     remote_image_urls,
                     text_elements,
                     mention_bindings,
@@ -280,6 +316,7 @@ impl ChatWidget {
             user_message: UserMessage {
                 text: text.clone(),
                 local_images: local_images.clone(),
+                local_audio: local_audio.clone(),
                 remote_image_urls: remote_image_urls.clone(),
                 text_elements: text_elements.clone(),
                 mention_bindings: mention_bindings.clone(),
@@ -311,6 +348,7 @@ impl ChatWidget {
         let submitted_message = UserMessage {
             text,
             local_images,
+            local_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
@@ -402,16 +440,19 @@ impl ChatWidget {
     /// mention bindings alongside visible text; restoring only `$name` tokens
     /// makes the draft look correct while degrading mention resolution to
     /// name-only heuristics on retry.
-    pub(super) fn restore_blocked_image_submission(
+    pub(super) fn restore_blocked_media_submission(
         &mut self,
         text: String,
         text_elements: Vec<TextElement>,
         local_images: Vec<LocalImageAttachment>,
+        local_audio: Vec<LocalAudioAttachment>,
         mention_bindings: Vec<MentionBinding>,
         remote_image_urls: Vec<String>,
+        warning_message: String,
     ) {
         // Preserve the user's composed payload so they can retry after changing models.
         let local_image_paths = local_images.iter().map(|img| img.path.clone()).collect();
+        let local_audio_paths = local_audio.iter().map(|audio| audio.path.clone()).collect();
         self.set_remote_image_urls(remote_image_urls);
         self.bottom_pane.set_composer_text_with_mention_bindings(
             text,
@@ -419,9 +460,9 @@ impl ChatWidget {
             local_image_paths,
             mention_bindings,
         );
-        self.add_to_history(history_cell::new_warning_event(
-            self.image_inputs_not_supported_message(),
-        ));
+        self.bottom_pane
+            .set_composer_local_audio_paths(local_audio_paths);
+        self.add_to_history(history_cell::new_warning_event(warning_message));
         self.request_redraw();
     }
 }

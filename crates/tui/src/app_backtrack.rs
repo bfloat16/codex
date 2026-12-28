@@ -24,6 +24,7 @@ use crate::app::App;
 use crate::app_event::AppEvent;
 use crate::app_event::BacktrackRestoreMode;
 use crate::app_server_session::AppServerSession;
+use crate::bottom_pane::LocalAudioAttachment;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::RewindPromptItem;
 use crate::bottom_pane::RewindRestoreOption;
@@ -44,6 +45,7 @@ use codex_app_server_protocol::ThreadRewindDiffStats;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnStatus;
 use codex_protocol::ThreadId;
+use codex_protocol::models::local_audio_label_text;
 use codex_protocol::models::local_image_label_text;
 use color_eyre::eyre::Result;
 use ratatui::style::Stylize;
@@ -140,6 +142,8 @@ impl App {
             text_elements: existing.text_elements.clone(),
             local_image_paths: existing.local_image_paths.clone(),
             remote_image_urls: existing.remote_image_urls.clone(),
+            local_audio_paths: existing.local_audio_paths.clone(),
+            remote_audio_urls: existing.remote_audio_urls.clone(),
             turn_id: Some(turn_id.to_string()),
         });
         self.transcript_cells[pos] = updated;
@@ -681,6 +685,15 @@ fn user_message_from_history_cell(cell: &UserHistoryCell) -> UserMessage {
             .enumerate()
             .map(|(index, path)| LocalImageAttachment {
                 placeholder: local_image_label_text(index + 1),
+                path: path.clone(),
+            })
+            .collect(),
+        local_audio: cell
+            .local_audio_paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| LocalAudioAttachment {
+                placeholder: local_audio_label_text(index + 1),
                 path: path.clone(),
             })
             .collect(),

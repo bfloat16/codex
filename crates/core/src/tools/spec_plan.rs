@@ -27,11 +27,13 @@ use crate::tools::handlers::SleepHandler;
 use crate::tools::handlers::TaskStopToolHandler;
 use crate::tools::handlers::TestSyncHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
+use crate::tools::handlers::ViewAudioHandler;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitForEnvironmentHandler;
 use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
+use crate::tools::handlers::view_audio_spec::ViewAudioToolOptions;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::hosted_spec::WebSearchToolOptions;
 use crate::tools::hosted_spec::create_web_search_tool;
@@ -899,6 +901,18 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
                 &turn_context.config.features,
                 context.model_info,
             ),
+            include_environment_id,
+        }));
+    }
+
+    if environment_mode.has_environment()
+        && context
+            .model_info
+            .input_modalities
+            .contains(&InputModality::Audio)
+    {
+        let include_environment_id = matches!(environment_mode, ToolEnvironmentMode::Multiple);
+        registry.add(ViewAudioHandler::new(ViewAudioToolOptions {
             include_environment_id,
         }));
     }

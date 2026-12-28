@@ -174,6 +174,15 @@ pub struct ForkArgs {
     )]
     pub images: Vec<PathBuf>,
 
+    /// Optional audio file(s) to attach to the prompt sent after forking.
+    #[arg(
+        long = "audio",
+        value_name = "FILE",
+        value_delimiter = ',',
+        num_args = 1
+    )]
+    pub audio: Vec<PathBuf>,
+
     /// Optional prompt to send after forking. If `-` is used, read from stdin.
     #[arg(value_name = "PROMPT", value_hint = clap::ValueHint::Other)]
     pub prompt: Option<String>,
@@ -206,6 +215,15 @@ struct ResumeArgsRaw {
     )]
     images: Vec<PathBuf>,
 
+    /// Optional audio file(s) to attach to the prompt sent after resuming.
+    #[arg(
+        long = "audio",
+        value_name = "FILE",
+        value_delimiter = ',',
+        num_args = 1
+    )]
+    audio: Vec<PathBuf>,
+
     /// Prompt to send after resuming the session. If `-` is used, read from stdin.
     #[arg(value_name = "PROMPT", value_hint = clap::ValueHint::Other)]
     prompt: Option<String>,
@@ -226,6 +244,9 @@ pub struct ResumeArgs {
     /// Optional image(s) to attach to the prompt sent after resuming.
     pub images: Vec<PathBuf>,
 
+    /// Optional audio file(s) to attach to the prompt sent after resuming.
+    pub audio: Vec<PathBuf>,
+
     /// Prompt to send after resuming the session. If `-` is used, read from stdin.
     pub prompt: Option<String>,
 }
@@ -244,6 +265,7 @@ impl From<ResumeArgsRaw> for ResumeArgs {
             last: raw.last,
             all: raw.all,
             images: raw.images,
+            audio: raw.audio,
             prompt,
         }
     }

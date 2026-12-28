@@ -24,6 +24,7 @@ async fn run_startup_for_test(
         CloudConfigBundleLoader::default(),
         /*initial_prompt*/ None,
         Vec::new(),
+        Vec::new(),
         selection,
         /*is_first_run*/ false,
         /*should_prompt_windows_sandbox_nux_at_startup*/ false,

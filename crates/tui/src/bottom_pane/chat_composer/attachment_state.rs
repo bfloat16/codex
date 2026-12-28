@@ -12,8 +12,10 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 
 use super::InputResult;
+use crate::bottom_pane::LocalAudioAttachment;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::textarea::TextArea;
+use codex_protocol::models::local_audio_label_text;
 use codex_protocol::models::local_image_label_text;
 use codex_protocol::user_input::TextElement;
 
@@ -23,16 +25,25 @@ pub(super) struct AttachedImage {
     pub(super) path: PathBuf,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct AttachedAudio {
+    pub(super) placeholder: String,
+    pub(super) path: PathBuf,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct AttachmentState {
     pub(super) local_images: Vec<AttachedImage>,
+    pub(super) local_audio: Vec<AttachedAudio>,
     pub(super) remote_image_urls: Vec<String>,
     pub(super) selected_remote_image_index: Option<usize>,
 }
 
 impl AttachmentState {
     pub(super) fn is_empty(&self) -> bool {
-        self.local_images.is_empty() && self.remote_image_urls.is_empty()
+        self.local_images.is_empty()
+            && self.local_audio.is_empty()
+            && self.remote_image_urls.is_empty()
     }
 
     pub(super) fn local_image_paths(&self) -> Vec<PathBuf> {
@@ -50,6 +61,33 @@ impl AttachmentState {
                 path: image.path.clone(),
             })
             .collect()
+    }
+
+    pub(super) fn local_audio_paths(&self) -> Vec<PathBuf> {
+        self.local_audio
+            .iter()
+            .map(|audio| audio.path.clone())
+            .collect()
+    }
+
+    pub(super) fn local_audio(&self) -> Vec<LocalAudioAttachment> {
+        self.local_audio
+            .iter()
+            .map(|audio| LocalAudioAttachment {
+                placeholder: audio.placeholder.clone(),
+                path: audio.path.clone(),
+            })
+            .collect()
+    }
+
+    pub(super) fn clear_local_images(&mut self) {
+        self.local_images.clear();
+        self.remote_image_urls.clear();
+        self.selected_remote_image_index = None;
+    }
+
+    pub(super) fn clear_local_audio(&mut self) {
+        self.local_audio.clear();
     }
 
     pub(super) fn set_remote_image_urls(&mut self, urls: Vec<String>, textarea: &mut TextArea) {
@@ -93,11 +131,36 @@ impl AttachmentState {
         self.relabel_local_images(textarea);
     }
 
+    pub(super) fn reset_local_audio(
+        &mut self,
+        local_audio_paths: Vec<PathBuf>,
+        textarea: &mut TextArea,
+    ) {
+        self.local_audio.clear();
+        self.local_audio.extend(
+            local_audio_paths
+                .into_iter()
+                .enumerate()
+                .map(|(index, path)| AttachedAudio {
+                    placeholder: local_audio_label_text(index + 1),
+                    path,
+                }),
+        );
+        self.relabel_local_audio(textarea);
+    }
+
     pub(super) fn attach_image(&mut self, textarea: &mut TextArea, path: PathBuf) {
         let image_number = self.remote_image_urls.len() + self.local_images.len() + 1;
         let placeholder = local_image_label_text(image_number);
         textarea.insert_element(&placeholder);
         self.local_images.push(AttachedImage { placeholder, path });
+    }
+
+    pub(super) fn attach_audio(&mut self, textarea: &mut TextArea, path: PathBuf) {
+        let audio_number = self.local_audio.len() + 1;
+        let placeholder = local_audio_label_text(audio_number);
+        textarea.insert_element(&placeholder);
+        self.local_audio.push(AttachedAudio { placeholder, path });
     }
 
     pub(super) fn prune_local_images_for_submission(
@@ -117,6 +180,23 @@ impl AttachmentState {
             .retain(|image| image_placeholders.contains(image.placeholder.as_str()));
     }
 
+    pub(super) fn prune_local_audio_for_submission(
+        &mut self,
+        text: &str,
+        text_elements: &[TextElement],
+    ) {
+        if self.local_audio.is_empty() {
+            return;
+        }
+
+        let audio_placeholders: HashSet<&str> = text_elements
+            .iter()
+            .filter_map(|element| element.placeholder(text))
+            .collect();
+        self.local_audio
+            .retain(|audio| audio_placeholders.contains(audio.placeholder.as_str()));
+    }
+
     pub(super) fn take_recent_submission_images_with_placeholders(
         &mut self,
     ) -> Vec<LocalImageAttachment> {
@@ -125,6 +205,18 @@ impl AttachmentState {
             .map(|image| LocalImageAttachment {
                 placeholder: image.placeholder,
                 path: image.path,
+            })
+            .collect()
+    }
+
+    pub(super) fn take_recent_submission_audio_with_placeholders(
+        &mut self,
+    ) -> Vec<LocalAudioAttachment> {
+        std::mem::take(&mut self.local_audio)
+            .into_iter()
+            .map(|audio| LocalAudioAttachment {
+                placeholder: audio.placeholder,
+                path: audio.path,
             })
             .collect()
     }
@@ -201,17 +293,28 @@ impl AttachmentState {
         removed_payloads: &[String],
         textarea: &mut TextArea,
     ) -> bool {
-        let previous_len = self.local_images.len();
+        let previous_images_len = self.local_images.len();
         self.local_images.retain(|image| {
             !removed_payloads
                 .iter()
                 .any(|payload| payload == &image.placeholder)
         });
-        let removed_any = self.local_images.len() != previous_len;
-        if removed_any {
+        let removed_images = self.local_images.len() != previous_images_len;
+        if removed_images {
             self.relabel_local_images(textarea);
         }
-        removed_any
+
+        let previous_audio_len = self.local_audio.len();
+        self.local_audio.retain(|audio| {
+            !removed_payloads
+                .iter()
+                .any(|payload| payload == &audio.placeholder)
+        });
+        let removed_audio = self.local_audio.len() != previous_audio_len;
+        if removed_audio {
+            self.relabel_local_audio(textarea);
+        }
+        removed_images || removed_audio
     }
 
     pub(super) fn relabel_local_images(&mut self, textarea: &mut TextArea) {
@@ -222,6 +325,18 @@ impl AttachmentState {
             }
 
             let current = std::mem::replace(&mut image.placeholder, expected.clone());
+            let _renamed = textarea.replace_element_payload(&current, &expected);
+        }
+    }
+
+    pub(super) fn relabel_local_audio(&mut self, textarea: &mut TextArea) {
+        for (index, audio) in self.local_audio.iter_mut().enumerate() {
+            let expected = local_audio_label_text(index + 1);
+            if audio.placeholder == expected {
+                continue;
+            }
+
+            let current = std::mem::replace(&mut audio.placeholder, expected.clone());
             let _renamed = textarea.replace_element_payload(&current, &expected);
         }
     }

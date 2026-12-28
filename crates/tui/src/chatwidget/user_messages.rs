@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::ops::Deref;
 use std::path::PathBuf;
 
+use crate::bottom_pane::LocalAudioAttachment;
 use crate::bottom_pane::LocalImageAttachment;
 use crate::bottom_pane::MentionBinding;
 use crate::bottom_pane::QueuedInputAction;
@@ -20,6 +21,7 @@ use codex_app_server_protocol::TextElement as AppServerTextElement;
 use codex_app_server_protocol::UserInput;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::CollaborationModeMask;
+use codex_protocol::models::local_audio_label_text;
 use codex_protocol::models::local_image_label_text;
 use codex_protocol::user_input::ByteRange;
 use codex_protocol::user_input::TextElement;
@@ -30,6 +32,7 @@ use super::ChatWidget;
 pub(crate) struct UserMessage {
     pub(crate) text: String,
     pub(crate) local_images: Vec<LocalImageAttachment>,
+    pub(crate) local_audio: Vec<LocalAudioAttachment>,
     /// Remote image attachments represented as URLs (for example data URLs)
     /// provided by app-server clients.
     ///
@@ -103,6 +106,7 @@ pub(super) enum QueueDrain {
 pub(super) struct ThreadComposerState {
     pub(super) text: String,
     pub(super) local_images: Vec<LocalImageAttachment>,
+    pub(super) local_audio: Vec<LocalAudioAttachment>,
     pub(super) remote_image_urls: Vec<String>,
     pub(super) text_elements: Vec<TextElement>,
     pub(super) mention_bindings: Vec<MentionBinding>,
@@ -113,6 +117,7 @@ impl ThreadComposerState {
     pub(super) fn has_content(&self) -> bool {
         !self.text.is_empty()
             || !self.local_images.is_empty()
+            || !self.local_audio.is_empty()
             || !self.remote_image_urls.is_empty()
             || !self.text_elements.is_empty()
             || !self.mention_bindings.is_empty()
@@ -148,6 +153,7 @@ impl From<String> for UserMessage {
         Self {
             text,
             local_images: Vec::new(),
+            local_audio: Vec::new(),
             remote_image_urls: Vec::new(),
             // Plain text conversion has no UI element ranges.
             text_elements: Vec::new(),
@@ -161,6 +167,7 @@ impl From<&str> for UserMessage {
         Self {
             text: text.to_string(),
             local_images: Vec::new(),
+            local_audio: Vec::new(),
             remote_image_urls: Vec::new(),
             // Plain text conversion has no UI element ranges.
             text_elements: Vec::new(),
@@ -181,10 +188,11 @@ pub(crate) struct PendingSteer {
 pub(crate) fn create_initial_user_message(
     text: Option<String>,
     local_image_paths: Vec<PathBuf>,
+    local_audio_paths: Vec<PathBuf>,
     text_elements: Vec<TextElement>,
 ) -> Option<UserMessage> {
     let text = text.unwrap_or_default();
-    if text.is_empty() && local_image_paths.is_empty() {
+    if text.is_empty() && local_image_paths.is_empty() && local_audio_paths.is_empty() {
         None
     } else {
         let local_images = local_image_paths
@@ -195,9 +203,18 @@ pub(crate) fn create_initial_user_message(
                 path,
             })
             .collect();
+        let local_audio = local_audio_paths
+            .into_iter()
+            .enumerate()
+            .map(|(idx, path)| LocalAudioAttachment {
+                placeholder: local_audio_label_text(idx + 1),
+                path,
+            })
+            .collect();
         Some(UserMessage {
             text,
             local_images,
+            local_audio,
             remote_image_urls: Vec::new(),
             text_elements,
             mention_bindings: Vec::new(),
@@ -226,20 +243,36 @@ pub(super) fn app_server_text_elements(elements: &[TextElement]) -> Vec<AppServe
 
 fn build_placeholder_mapping(
     local_images: Vec<LocalImageAttachment>,
-    next_label: &mut usize,
-) -> (HashMap<String, String>, Vec<LocalImageAttachment>) {
+    local_audio: Vec<LocalAudioAttachment>,
+    next_image_label: &mut usize,
+    next_audio_label: &mut usize,
+) -> (
+    HashMap<String, String>,
+    Vec<LocalImageAttachment>,
+    Vec<LocalAudioAttachment>,
+) {
     let mut mapping: HashMap<String, String> = HashMap::new();
     let mut remapped_images = Vec::new();
     for attachment in local_images {
-        let new_placeholder = local_image_label_text(*next_label);
-        *next_label += 1;
+        let new_placeholder = local_image_label_text(*next_image_label);
+        *next_image_label += 1;
         mapping.insert(attachment.placeholder.clone(), new_placeholder.clone());
         remapped_images.push(LocalImageAttachment {
             placeholder: new_placeholder,
             path: attachment.path,
         });
     }
-    (mapping, remapped_images)
+    let mut remapped_audio = Vec::new();
+    for attachment in local_audio {
+        let new_placeholder = local_audio_label_text(*next_audio_label);
+        *next_audio_label += 1;
+        mapping.insert(attachment.placeholder.clone(), new_placeholder.clone());
+        remapped_audio.push(LocalAudioAttachment {
+            placeholder: new_placeholder,
+            path: attachment.path,
+        });
+    }
+    (mapping, remapped_images, remapped_audio)
 }
 
 fn remap_placeholders_in_text(
@@ -325,16 +358,23 @@ pub(super) fn remap_colliding_paste_placeholders(
 fn remap_placeholders_for_message_and_history_record(
     message: UserMessage,
     history_record: UserMessageHistoryRecord,
-    next_label: &mut usize,
+    next_image_label: &mut usize,
+    next_audio_label: &mut usize,
 ) -> (UserMessage, UserMessageHistoryRecord) {
     let UserMessage {
         text,
         text_elements,
         local_images,
+        local_audio,
         remote_image_urls,
         mention_bindings,
     } = message;
-    let (mapping, remapped_images) = build_placeholder_mapping(local_images, next_label);
+    let (mapping, remapped_images, remapped_audio) = build_placeholder_mapping(
+        local_images,
+        local_audio,
+        next_image_label,
+        next_audio_label,
+    );
     let (text, text_elements) = remap_placeholders_in_text(text, text_elements, &mapping);
     let history_record = match history_record {
         UserMessageHistoryRecord::Override(history) if !history.text.is_empty() => {
@@ -352,6 +392,7 @@ fn remap_placeholders_for_message_and_history_record(
         UserMessage {
             text,
             local_images: remapped_images,
+            local_audio: remapped_audio,
             remote_image_urls,
             text_elements,
             mention_bindings,
@@ -368,6 +409,7 @@ fn remap_user_messages_with_history_records(
         .map(|(message, _)| message.remote_image_urls.len())
         .sum::<usize>();
     let mut next_image_label = total_remote_images + 1;
+    let mut next_audio_label = 1;
     messages
         .into_iter()
         .map(|(message, history_record)| {
@@ -375,6 +417,7 @@ fn remap_user_messages_with_history_records(
                 message,
                 history_record,
                 &mut next_image_label,
+                &mut next_audio_label,
             )
         })
         .collect()
@@ -395,6 +438,7 @@ fn merge_remapped_user_messages(messages: impl IntoIterator<Item = UserMessage>)
         text: String::new(),
         text_elements: Vec::new(),
         local_images: Vec::new(),
+        local_audio: Vec::new(),
         remote_image_urls: Vec::new(),
         mention_bindings: Vec::new(),
     };
@@ -407,6 +451,7 @@ fn merge_remapped_user_messages(messages: impl IntoIterator<Item = UserMessage>)
             text,
             text_elements,
             local_images,
+            local_audio,
             remote_image_urls,
             mention_bindings,
         } = message;
@@ -417,6 +462,7 @@ fn merge_remapped_user_messages(messages: impl IntoIterator<Item = UserMessage>)
             text_elements,
         );
         combined.local_images.extend(local_images);
+        combined.local_audio.extend(local_audio);
         combined.remote_image_urls.extend(remote_image_urls);
         combined.mention_bindings.extend(mention_bindings);
     }
@@ -468,6 +514,12 @@ pub(super) fn user_message_display_for_history(
             .map(|image| image.path)
             .collect(),
         message.remote_image_urls,
+        message
+            .local_audio
+            .into_iter()
+            .map(|audio| audio.path)
+            .collect(),
+        Vec::new(),
     )
 }
 
@@ -525,6 +577,8 @@ pub(crate) struct UserMessageDisplay {
     pub(crate) message: String,
     pub(crate) remote_image_urls: Vec<String>,
     pub(crate) local_images: Vec<PathBuf>,
+    pub(crate) local_audio: Vec<PathBuf>,
+    pub(crate) remote_audio_urls: Vec<String>,
     pub(crate) text_elements: Vec<TextElement>,
 }
 
@@ -642,6 +696,7 @@ pub(crate) fn mention_bindings_from_user_inputs(
 pub(super) struct PendingSteerCompareKey {
     pub(super) message: String,
     pub(super) image_count: usize,
+    pub(super) audio_count: usize,
 }
 
 impl ChatWidget {
@@ -650,6 +705,8 @@ impl ChatWidget {
         text_elements: Vec<TextElement>,
         local_images: Vec<PathBuf>,
         remote_image_urls: Vec<String>,
+        local_audio: Vec<PathBuf>,
+        remote_audio_urls: Vec<String>,
     ) -> UserMessageDisplay {
         let (message, prompt_request_offset) =
             crate::ide_context::extract_prompt_request_with_offset(&message);
@@ -677,6 +734,8 @@ impl ChatWidget {
             message: message.to_string(),
             remote_image_urls,
             local_images,
+            local_audio,
+            remote_audio_urls,
             text_elements,
         }
     }
@@ -687,34 +746,30 @@ impl ChatWidget {
     ) -> PendingSteerCompareKey {
         let mut message = String::new();
         let mut image_count = 0;
+        let mut audio_count = 0;
 
         for item in items {
             match item {
                 UserInput::Text { text, .. } => message.push_str(text),
                 UserInput::Image { .. } | UserInput::LocalImage { .. } => image_count += 1,
-                UserInput::Audio { .. } // TODO: Include audio inputs in pending steer comparison.
-                | UserInput::LocalAudio { .. } // TODO: Include audio inputs in pending steer comparison.
-                | UserInput::Skill { .. }
-                | UserInput::Mention { .. } => {}
+                UserInput::Audio { .. } | UserInput::LocalAudio { .. } => audio_count += 1,
+                UserInput::Skill { .. } | UserInput::Mention { .. } => {}
             }
         }
 
         PendingSteerCompareKey {
             message,
             image_count,
+            audio_count,
         }
     }
 
     pub(crate) fn user_message_display_from_inputs(items: &[UserInput]) -> UserMessageDisplay {
-        if items
-            .iter()
-            .any(|item| matches!(item, UserInput::Audio { .. } | UserInput::LocalAudio { .. }))
-        {
-            tracing::warn!("audio user inputs are not supported by the TUI and will be omitted");
-        }
         let mut message = String::new();
         let mut remote_image_urls = Vec::new();
         let mut local_images = Vec::new();
+        let mut remote_audio_urls = Vec::new();
+        let mut local_audio = Vec::new();
         let mut text_elements = Vec::new();
 
         for item in items {
@@ -740,10 +795,9 @@ impl ChatWidget {
                 ),
                 UserInput::Image { url, .. } => remote_image_urls.push(url.clone()),
                 UserInput::LocalImage { path, .. } => local_images.push(path.clone()),
-                UserInput::Audio { .. } // TODO: Include audio inputs in the user message display.
-                | UserInput::LocalAudio { .. } // TODO: Include audio inputs in the user message display.
-                | UserInput::Skill { .. }
-                | UserInput::Mention { .. } => {}
+                UserInput::Audio { url } => remote_audio_urls.push(url.clone()),
+                UserInput::LocalAudio { path } => local_audio.push(path.clone()),
+                UserInput::Skill { .. } | UserInput::Mention { .. } => {}
             }
         }
 
@@ -754,6 +808,12 @@ impl ChatWidget {
             text_elements,
             local_images,
             remote_image_urls,
+            local_audio,
+            remote_audio_urls,
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../../test/chatwidget/user_messages_audio_tests.rs"]
+mod audio_tests;

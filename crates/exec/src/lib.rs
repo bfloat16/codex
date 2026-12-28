@@ -213,6 +213,7 @@ struct ExecRunArgs {
     dangerously_bypass_approvals_and_sandbox: bool,
     exec_span: tracing::Span,
     images: Vec<PathBuf>,
+    audio: Vec<PathBuf>,
     json_mode: bool,
     last_message_file: Option<PathBuf>,
     managed_worktree: Option<ManagedExecWorktree>,
@@ -271,6 +272,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     shared.take_auto_review_config_overrides(&mut config_overrides);
     let SharedCliOptions {
         images,
+        audio,
         model: _,
         config_profile_v2,
         sandbox_mode: sandbox_mode_cli_arg,
@@ -645,6 +647,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         dangerously_bypass_approvals_and_sandbox,
         exec_span: exec_span.clone(),
         images,
+        audio,
         json_mode,
         last_message_file,
         managed_worktree,
@@ -747,6 +750,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         dangerously_bypass_approvals_and_sandbox,
         exec_span,
         images,
+        audio,
         json_mode,
         last_message_file,
         managed_worktree,
@@ -770,13 +774,13 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     let default_approval_policy = config.permissions.approval_policy.value();
     let default_effort = config.model_reasoning_effort.clone();
 
-    let (initial_operation, prompt_summary) = match (command.as_ref(), prompt, images) {
-        (Some(ExecCommand::Review(review_cli)), _, _) => {
+    let (initial_operation, prompt_summary) = match (command.as_ref(), prompt, images, audio) {
+        (Some(ExecCommand::Review(review_cli)), _, _, _) => {
             let review_request = build_review_request(review_cli)?;
             let summary = codex_core::review_prompts::user_facing_hint(&review_request.target);
             (InitialOperation::Review { review_request }, summary)
         }
-        (Some(ExecCommand::Resume(args)), root_prompt, imgs) => {
+        (Some(ExecCommand::Resume(args)), root_prompt, imgs, audio_paths) => {
             let prompt_arg = args
                 .prompt
                 .clone()
@@ -794,6 +798,12 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .chain(args.images.iter().cloned())
                 .map(|path| UserInput::LocalImage { path, detail: None })
                 .collect();
+            items.extend(
+                audio_paths
+                    .into_iter()
+                    .chain(args.audio.iter().cloned())
+                    .map(|path| UserInput::LocalAudio { path }),
+            );
             items.push(UserInput::Text {
                 text: prompt_text.clone(),
                 // CLI input doesn't track UI element ranges, so none are available here.
@@ -808,7 +818,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 prompt_text,
             )
         }
-        (Some(ExecCommand::Fork(args)), root_prompt, imgs) => {
+        (Some(ExecCommand::Fork(args)), root_prompt, imgs, audio_paths) => {
             let prompt_arg = args.prompt.clone().or(root_prompt);
             if let Some(prompt_arg) = prompt_arg {
                 let prompt_text = resolve_prompt(Some(prompt_arg));
@@ -817,6 +827,12 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     .chain(args.images.iter().cloned())
                     .map(|path| UserInput::LocalImage { path, detail: None })
                     .collect();
+                items.extend(
+                    audio_paths
+                        .into_iter()
+                        .chain(args.audio.iter().cloned())
+                        .map(|path| UserInput::LocalAudio { path }),
+                );
                 items.push(UserInput::Text {
                     text: prompt_text.clone(),
                     text_elements: Vec::new(),
@@ -831,6 +847,8 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 )
             } else if !imgs.is_empty() || !args.images.is_empty() {
                 anyhow::bail!("Forking with images requires a prompt");
+            } else if !audio_paths.is_empty() || !args.audio.is_empty() {
+                anyhow::bail!("Forking with audio requires a prompt");
             } else if output_schema_path.is_some() || last_message_file.is_some() {
                 anyhow::bail!("Forking with output options requires a prompt");
             } else if config.ephemeral {
@@ -839,12 +857,17 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 (InitialOperation::ForkOnly, String::new())
             }
         }
-        (None, root_prompt, imgs) => {
+        (None, root_prompt, imgs, audio_paths) => {
             let prompt_text = resolve_root_prompt(root_prompt);
             let mut items: Vec<UserInput> = imgs
                 .into_iter()
                 .map(|path| UserInput::LocalImage { path, detail: None })
                 .collect();
+            items.extend(
+                audio_paths
+                    .into_iter()
+                    .map(|path| UserInput::LocalAudio { path }),
+            );
             items.push(UserInput::Text {
                 text: prompt_text.clone(),
                 // CLI input doesn't track UI element ranges, so none are available here.
@@ -924,6 +947,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             last: false,
             all: true,
             images: Vec::new(),
+            audio: Vec::new(),
             prompt: None,
         };
         let source_thread_id =

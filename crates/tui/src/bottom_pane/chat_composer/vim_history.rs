@@ -32,6 +32,9 @@ impl ComposerDraft {
         for path in &self.local_image_paths {
             bytes += path.as_os_str().len();
         }
+        for path in &self.local_audio_paths {
+            bytes += path.as_os_str().len();
+        }
         for url in &self.remote_image_urls {
             bytes += url.len();
         }
@@ -203,6 +206,7 @@ impl ChatComposer {
             && snapshot.text_elements == self.current_text_elements()
             && snapshot.pending_pastes == self.draft.pending_pastes
             && snapshot.local_image_paths == self.attachments.local_image_paths()
+            && snapshot.local_audio_paths == self.attachments.local_audio_paths()
             && snapshot.remote_image_urls == self.attachments.remote_image_urls()
             && snapshot.mention_bindings == self.snapshot_mention_bindings()
         {

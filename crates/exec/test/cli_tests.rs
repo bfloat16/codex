@@ -92,6 +92,50 @@ fn fork_parses_prompt_after_global_flags() {
 }
 
 #[test]
+fn parses_audio_attachments_on_root_resume_and_fork() {
+    let root = Cli::parse_from([
+        "codex-exec",
+        "--audio",
+        "clip1.wav,clip2.mp3",
+        "--",
+        "transcribe",
+    ]);
+    assert_eq!(
+        root.audio,
+        vec![PathBuf::from("clip1.wav"), PathBuf::from("clip2.mp3")]
+    );
+    assert_eq!(root.prompt.as_deref(), Some("transcribe"));
+
+    let resume = Cli::parse_from([
+        "codex-exec",
+        "resume",
+        "--last",
+        "--audio",
+        "follow_up.m4a",
+        "summarize",
+    ]);
+    let Some(Command::Resume(resume_args)) = resume.command else {
+        panic!("expected resume command");
+    };
+    assert_eq!(resume_args.audio, vec![PathBuf::from("follow_up.m4a")]);
+    assert_eq!(resume_args.prompt.as_deref(), Some("summarize"));
+
+    let fork = Cli::parse_from([
+        "codex-exec",
+        "fork",
+        "session-123",
+        "--audio",
+        "fork_clip.ogg",
+        "analyze",
+    ]);
+    let Some(Command::Fork(fork_args)) = fork.command else {
+        panic!("expected fork command");
+    };
+    assert_eq!(fork_args.audio, vec![PathBuf::from("fork_clip.ogg")]);
+    assert_eq!(fork_args.prompt.as_deref(), Some("analyze"));
+}
+
+#[test]
 fn parses_config_isolation_flags() {
     let cli = Cli::parse_from([
         "codex-exec",

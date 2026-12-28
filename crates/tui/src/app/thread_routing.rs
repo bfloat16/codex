@@ -1718,10 +1718,12 @@ impl App {
         session_selection: &SessionSelection,
         initial_prompt: &Option<String>,
         initial_images: &[PathBuf],
+        initial_audio: &[PathBuf],
     ) -> bool {
         matches!(session_selection, SessionSelection::Resume(_))
             && initial_prompt.is_none()
             && initial_images.is_empty()
+            && initial_audio.is_empty()
     }
 
     pub(super) fn should_handle_active_thread_events(

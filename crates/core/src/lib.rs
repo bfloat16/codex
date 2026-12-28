@@ -23,6 +23,7 @@ pub use codex_protocol::turn_input::TurnStartOptions;
 pub use responses_metadata::CodexResponsesMetadata;
 pub use turn_metadata::detached_memory_responses_metadata;
 mod codex_thread;
+mod compact_audio;
 mod compact_model_fallback;
 mod compact_partial;
 mod compact_remote;

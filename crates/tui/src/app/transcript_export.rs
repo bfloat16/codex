@@ -9,6 +9,7 @@ use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::Turn;
 use codex_protocol::ThreadId;
+use codex_protocol::models::local_audio_label_text;
 use codex_protocol::models::local_image_label_text;
 
 use super::App;
@@ -228,14 +229,16 @@ fn render_markdown_transcript(cells: &[Arc<dyn HistoryCell>]) -> Result<String, 
             let message = crate::history_cell::sanitize_user_text(message.into());
             let mut lines = raw_lines_from_source(&message);
             let image_count = user.local_image_paths.len() + user.remote_image_urls.len();
-            let image_labels = (0..image_count)
+            let audio_count = user.local_audio_paths.len() + user.remote_audio_urls.len();
+            let media_labels = (0..image_count)
                 .map(|index| local_image_label_text(index + 1))
+                .chain((0..audio_count).map(|index| local_audio_label_text(index + 1)))
                 .filter(|label| !message.contains(label))
                 .collect::<Vec<_>>();
-            if !image_labels.is_empty() && !lines.is_empty() {
+            if !media_labels.is_empty() && !lines.is_empty() {
                 lines.push("".into());
             }
-            lines.extend(image_labels.into_iter().map(Into::into));
+            lines.extend(media_labels.into_iter().map(Into::into));
             lines
         } else {
             cell.raw_lines()
