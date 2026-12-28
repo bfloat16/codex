@@ -367,8 +367,8 @@ pub(super) async fn create_private_dir(path: &Path) -> Result<(), FileCheckpoint
 #[cfg(unix)]
 async fn local_file_mode(path: &PathUri) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
-    let local = path.as_local_path()?;
-    let metadata = tokio::fs::symlink_metadata(local).await.ok()?;
+    let local = path.to_abs_path().ok()?;
+    let metadata = tokio::fs::symlink_metadata(local.as_path()).await.ok()?;
     Some(metadata.permissions().mode() & 0o7777)
 }
 
@@ -380,7 +380,8 @@ async fn local_file_mode(_path: &PathUri) -> Option<u32> {
 #[cfg(unix)]
 async fn restore_local_file_mode(path: &PathUri, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
-    if let Some(local) = path.as_local_path() {
-        let _ = tokio::fs::set_permissions(local, std::fs::Permissions::from_mode(mode)).await;
+    if let Ok(local) = path.to_abs_path() {
+        let _ = tokio::fs::set_permissions(local.as_path(), std::fs::Permissions::from_mode(mode))
+            .await;
     }
 }
