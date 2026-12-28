@@ -130,6 +130,7 @@ pub(super) async fn run_main_inner(
     }
 
     let reuse_implicit_local_daemon = !cli.shared.worktree
+        && cli.shared.environment.is_none()
         && can_reuse_implicit_local_daemon(
             &cli_kv_overrides,
             &launch_loader_overrides,

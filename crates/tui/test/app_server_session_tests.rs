@@ -1655,3 +1655,97 @@ fn status_account_display_from_auth_mode_uses_remapped_plan_labels() {
         }) if plan == "Business Premium"
     ));
 }
+
+#[tokio::test]
+async fn turn_start_forwards_default_environments_without_local_cwd() -> Result<()> {
+    use codex_app_server_protocol::JSONRPCMessage;
+    use futures::SinkExt;
+    use futures::StreamExt;
+    use serde_json::json;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = crate::resolve_remote_addr(&format!("ws://{}", listener.local_addr()?))?;
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await?;
+        let mut socket = tokio_tungstenite::accept_async(stream).await?;
+        let mut captured_turn_start_params = None;
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let JSONRPCMessage::Request(request) = serde_json::from_str(&text)? else {
+                continue;
+            };
+            let mut reply = match request.method.as_str() {
+                "initialize" => json!({"result": {"userAgent": "turn-start-env-test/1.0.0"}}),
+                "turn/start" => {
+                    captured_turn_start_params = request.params.clone();
+                    json!({
+                        "result": {
+                            "turn": {
+                                "id": "turn-1",
+                                "items": [],
+                                "itemsView": "notLoaded",
+                                "status": "inProgress",
+                                "error": null,
+                                "startedAt": null,
+                                "completedAt": null,
+                                "durationMs": null
+                            }
+                        }
+                    })
+                }
+                method => panic!("unexpected request: {method}"),
+            };
+            reply["id"] = json!(request.id);
+            socket.send(Message::Text(reply.to_string().into())).await?;
+        }
+        Ok::<_, color_eyre::Report>(captured_turn_start_params)
+    });
+
+    let remote_env = vec![TurnEnvironmentParams {
+        environment_id: "a100-s04".to_string(),
+        cwd: LegacyAppPathString::from_string("/ssd3/zhiyue".to_string()),
+        runtime_workspace_roots: None,
+    }];
+    let mut session = AppServerSession::new(
+        crate::connect_remote_app_server(endpoint).await?,
+        ThreadParamsMode::Embedded,
+    )
+    .with_default_environments(Some(remote_env.clone()));
+
+    let local_cwd = test_path_buf("/local/host/workspace").abs();
+    let thread_id = ThreadId::new();
+    session
+        .turn_start(
+            thread_id,
+            "msg-1".to_string(),
+            vec![UserInput::Text {
+                text: "ls".to_string(),
+                text_elements: Vec::new(),
+            }],
+            local_cwd.to_path_buf(),
+            /*approval_policy*/ None,
+            /*approvals_reviewer*/ None,
+            TurnPermissionsOverride::Preserve,
+            std::slice::from_ref(&local_cwd),
+            "gpt-5".to_string(),
+            /*effort*/ None,
+            /*summary*/ None,
+            /*service_tier*/ None,
+            /*collaboration_mode*/ None,
+            /*personality*/ None,
+            /*output_schema*/ None,
+        )
+        .await?;
+    session.shutdown().await?;
+
+    let captured_params: TurnStartParams = serde_json::from_value(
+        server
+            .await??
+            .expect("turn/start params should be captured"),
+    )?;
+    assert_eq!(captured_params.environments, Some(remote_env));
+    assert_eq!(captured_params.cwd, None);
+    assert_eq!(captured_params.runtime_workspace_roots, None);
+    Ok(())
+}

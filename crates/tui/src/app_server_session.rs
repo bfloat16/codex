@@ -1218,6 +1218,12 @@ impl AppServerSession {
         let request_id = self.next_request_id();
         let (sandbox_policy, permissions) =
             turn_permissions_overrides(permissions_override, cwd.as_path())?;
+        let (environments, turn_cwd, runtime_workspace_roots) =
+            if let Some(default_environments) = self.default_environments.clone() {
+                (Some(default_environments), None, None)
+            } else {
+                (None, Some(cwd), Some(workspace_roots.to_vec()))
+            };
         self.client
             .request_typed(ClientRequest::TurnStart {
                 request_id,
@@ -1229,9 +1235,9 @@ impl AppServerSession {
                     tool_output: None,
                     responsesapi_client_metadata: None,
                     additional_context: None,
-                    environments: None,
-                    cwd: Some(cwd),
-                    runtime_workspace_roots: Some(workspace_roots.to_vec()),
+                    environments,
+                    cwd: turn_cwd,
+                    runtime_workspace_roots,
                     approval_policy,
                     approvals_reviewer,
                     sandbox_policy,

@@ -1094,6 +1094,12 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             items,
             output_schema,
         } => {
+            let (turn_environments, turn_cwd) =
+                if let Some(default_environments) = default_environments.clone() {
+                    (Some(default_environments), None)
+                } else {
+                    (None, Some(default_cwd))
+                };
             let response: TurnStartResponse = send_request_with_response(
                 &client,
                 ClientRequest::TurnStart {
@@ -1106,8 +1112,8 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                         tool_output: None,
                         responsesapi_client_metadata: None,
                         additional_context: None,
-                        environments: None,
-                        cwd: Some(default_cwd),
+                        environments: turn_environments,
+                        cwd: turn_cwd,
                         runtime_workspace_roots: None,
                         approval_policy: Some(default_approval_policy.into()),
                         approvals_reviewer: None,
