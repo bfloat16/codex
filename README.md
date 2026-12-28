@@ -197,7 +197,12 @@ codex --env dev-gpu -C /home/dev/project resume
   - Slug map: `{"<slug>": {...}}` (`slug` inside each object is optional and must match the key if present)
   - Top-level array: `[{"slug": "...", ...}]`
 - **Existing `slug` (deep merge)**: nested JSON objects merge recursively—only the fields you specify are overridden or added while unspecified sibling fields are preserved. Set an optional field to `null` to clear it.
-- **New `slug` (custom model)**: initialized from a visible default `ModelInfo` template (`visibility = "list"`) with your fields applied on top.
+- **New `slug` (custom model)**: initialized from a visible default `ModelInfo` template (`visibility = "list"`, `open_source = false`) with your fields applied on top.
+- **Open-source model flag (`"open_source": true`)**: marks a model as open-source (default `false`), which:
+  - Omits `reasoning.encrypted_content` from Responses API `include` requests.
+  - Allows unsigned thinking replay (`AllowUnsigned` instead of `SignedOnly`) on `anthropic_style` providers.
+  - Forces local compaction (`CompactionMode::Local`) instead of remote compaction.
+  - Prevents mixing open-source and closed-source models within the same session.
 - **Legacy `base_instructions` shorthand**: a top-level `base_instructions` string is automatically mapped to `model_messages.instructions_template` unless `model_messages.instructions_template` is also explicitly provided.
 - Missing files are silently skipped; malformed JSON or invalid field types fail with an error.
 
@@ -221,6 +226,7 @@ Modify an existing model and register a custom model (`{"models": [...]}` form):
     {
       "slug": "my-org/custom-coder",
       "display_name": "Custom Coder",
+      "open_source": true,
       "context_window": 131072,
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
