@@ -160,7 +160,7 @@ async fn prepared_environment_manager_builds_with_the_explicit_http_policy() {
 }
 
 #[test]
-fn select_default_environment_switches_between_local_remote_and_none() {
+fn select_environments_supports_single_multi_and_error_cases() {
     let mut prepared = PreparedEnvironmentManager {
         source: PreparedEnvironmentSource::Snapshot(EnvironmentProviderSnapshot {
             environments: vec![(
@@ -178,25 +178,41 @@ fn select_default_environment_switches_between_local_remote_and_none() {
     assert!(!prepared.default_environment_is_remote());
 
     prepared
-        .select_default_environment("a100-s04")
-        .expect("configured remote environment should be selectable");
+        .select_environments(&["a100-s04".to_string(), "local".to_string()])
+        .expect("remote + local should be selectable with remote primary");
     assert!(prepared.default_environment_is_remote());
 
     prepared
-        .select_default_environment("local")
-        .expect("local environment should be selectable when include_local is true");
+        .select_environments(&["local".to_string(), "a100-s04".to_string()])
+        .expect("local + remote should be selectable with local primary");
     assert!(!prepared.default_environment_is_remote());
 
     prepared
-        .select_default_environment("none")
+        .select_environments(&["none".to_string()])
         .expect("none should disable default environment");
     assert!(!prepared.default_environment_is_remote());
 
-    let err = prepared
-        .select_default_environment("missing")
+    let duplicate_err = prepared
+        .select_environments(&["a100-s04".to_string(), "a100-s04".to_string()])
+        .expect_err("duplicate ids should fail");
+    assert_eq!(
+        duplicate_err.to_string(),
+        "exec-server protocol error: duplicate environment id `a100-s04` in `--env`"
+    );
+
+    let none_combo_err = prepared
+        .select_environments(&["none".to_string(), "local".to_string()])
+        .expect_err("none combined with another environment should fail");
+    assert_eq!(
+        none_combo_err.to_string(),
+        "exec-server protocol error: environment `none` cannot be combined with other environments"
+    );
+
+    let missing_err = prepared
+        .select_environments(&["a100-s04".to_string(), "missing".to_string()])
         .expect_err("unknown environment id should fail");
     assert_eq!(
-        err.to_string(),
+        missing_err.to_string(),
         "exec-server protocol error: environment `missing` is not configured in environments.toml (available: local, a100-s04)"
     );
 }

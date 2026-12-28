@@ -58,14 +58,46 @@ fn inherits_and_overrides_audio_attachments() {
 fn inherits_and_overrides_environment_selection() {
     let mut options = SharedCliOptions::default();
     options.inherit_exec_root_options(&SharedCliOptions {
-        environment: Some("a100-s04".to_string()),
+        environments: vec!["a100-s04".to_string(), "local".to_string()],
         ..Default::default()
     });
-    assert_eq!(options.environment.as_deref(), Some("a100-s04"));
+    assert_eq!(
+        options.environments,
+        vec!["a100-s04".to_string(), "local".to_string()]
+    );
 
     options.apply_subcommand_overrides(SharedCliOptions {
-        environment: Some("local".to_string()),
+        environments: vec!["local".to_string()],
         ..Default::default()
     });
-    assert_eq!(options.environment.as_deref(), Some("local"));
+    assert_eq!(options.environments, vec!["local".to_string()]);
+}
+
+#[test]
+fn env_flag_parses_comma_separated_and_repeated_values_without_consuming_prompt() {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        shared: SharedCliOptions,
+        prompt: Option<String>,
+    }
+
+    let comma = TestCli::try_parse_from(["codex", "--env", "a100-s04,local", "list files"])
+        .expect("comma-separated --env should parse");
+    assert_eq!(
+        comma.shared.environments,
+        vec!["a100-s04".to_string(), "local".to_string()]
+    );
+    assert_eq!(comma.prompt.as_deref(), Some("list files"));
+
+    let repeated =
+        TestCli::try_parse_from(["codex", "--env", "a100-s04", "--env", "local", "list files"])
+            .expect("repeated --env should parse");
+    assert_eq!(
+        repeated.shared.environments,
+        vec!["a100-s04".to_string(), "local".to_string()]
+    );
+    assert_eq!(repeated.prompt.as_deref(), Some("list files"));
 }

@@ -88,9 +88,9 @@ pub(super) async fn run_main_inner(
                 EnvironmentManager::prepare_from_env().await
             }
             .map_err(std::io::Error::other)?;
-        if let Some(environment_id) = cli.shared.environment.as_deref() {
+        if !cli.shared.environments.is_empty() {
             validation_environment_manager
-                .select_default_environment(environment_id)
+                .select_environments(&cli.shared.environments)
                 .map_err(std::io::Error::other)?;
         }
         let validation_cwd = config_cwd_for_app_server_target(
@@ -130,7 +130,7 @@ pub(super) async fn run_main_inner(
     }
 
     let reuse_implicit_local_daemon = !cli.shared.worktree
-        && cli.shared.environment.is_none()
+        && cli.shared.environments.is_empty()
         && can_reuse_implicit_local_daemon(
             &cli_kv_overrides,
             &launch_loader_overrides,
@@ -200,9 +200,9 @@ pub(super) async fn run_main_inner(
                 .await?
         }
         .map_err(std::io::Error::other)?;
-    if let Some(environment_id) = cli.shared.environment.as_deref() {
+    if !cli.shared.environments.is_empty() {
         prepared_environment_manager
-            .select_default_environment(environment_id)
+            .select_environments(&cli.shared.environments)
             .map_err(std::io::Error::other)?;
     }
     if cli.shared.worktree

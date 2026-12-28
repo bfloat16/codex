@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use codex_http_client::HttpClientFactory;
 
 use crate::EnvironmentManager;
@@ -26,60 +28,96 @@ pub struct PreparedEnvironmentManager {
 }
 
 impl PreparedEnvironmentManager {
-    /// Overrides the default environment id to use for this invocation.
+    /// Validates an ordered list of environment ids and sets the first entry as the
+    /// default (primary) environment for this invocation.
     ///
-    /// Accepts `"local"` (when local execution is enabled), `"none"` (case-insensitive)
-    /// to disable default environment access, or any configured environment id from
-    /// `environments.toml`.
-    pub fn select_default_environment(
+    /// Accepts `"local"` (when local execution is enabled), `"none"` (case-insensitive,
+    /// must be the sole entry) to disable default environment access, or any configured
+    /// environment ids from `environments.toml`.
+    pub fn select_environments(
         &mut self,
-        environment_id: &str,
+        environment_ids: &[String],
     ) -> Result<(), ExecServerError> {
-        let environment_id = environment_id.trim();
-        if environment_id.is_empty() {
-            return Err(ExecServerError::Protocol(
-                "environment id cannot be empty".to_string(),
-            ));
+        if environment_ids.is_empty() {
+            return Ok(());
         }
-        match &mut self.source {
-            PreparedEnvironmentSource::Noise(_) => {
-                if environment_id == REMOTE_ENVIRONMENT_ID {
-                    Ok(())
-                } else {
-                    Err(ExecServerError::Protocol(format!(
-                        "environment `{environment_id}` is not configured (available: {REMOTE_ENVIRONMENT_ID})"
-                    )))
-                }
+
+        let mut normalized = Vec::with_capacity(environment_ids.len());
+        let mut seen = HashSet::with_capacity(environment_ids.len());
+        for raw_id in environment_ids {
+            let environment_id = raw_id.trim();
+            if environment_id.is_empty() {
+                return Err(ExecServerError::Protocol(
+                    "environment id cannot be empty".to_string(),
+                ));
             }
-            PreparedEnvironmentSource::Snapshot(snapshot) => {
-                if environment_id.eq_ignore_ascii_case("none") {
+            if !seen.insert(environment_id) {
+                return Err(ExecServerError::Protocol(format!(
+                    "duplicate environment id `{environment_id}` in `--env`"
+                )));
+            }
+            normalized.push(environment_id);
+        }
+
+        if normalized
+            .iter()
+            .any(|environment_id| environment_id.eq_ignore_ascii_case("none"))
+        {
+            if normalized.len() > 1 {
+                return Err(ExecServerError::Protocol(
+                    "environment `none` cannot be combined with other environments".to_string(),
+                ));
+            }
+            match &mut self.source {
+                PreparedEnvironmentSource::Noise(_) => {
+                    return Err(ExecServerError::Protocol(format!(
+                        "environment `none` is not configured (available: {REMOTE_ENVIRONMENT_ID})"
+                    )));
+                }
+                PreparedEnvironmentSource::Snapshot(snapshot) => {
                     snapshot.default = EnvironmentDefault::Disabled;
                     return Ok(());
                 }
-                let is_local = snapshot.include_local && environment_id == LOCAL_ENVIRONMENT_ID;
-                let is_remote = snapshot
-                    .environments
-                    .iter()
-                    .any(|(configured_id, _)| configured_id == environment_id);
-                if is_local || is_remote {
-                    snapshot.default =
-                        EnvironmentDefault::EnvironmentId(environment_id.to_string());
-                    Ok(())
-                } else {
-                    let mut available = Vec::new();
-                    if snapshot.include_local {
-                        available.push(LOCAL_ENVIRONMENT_ID);
+            }
+        }
+
+        match &mut self.source {
+            PreparedEnvironmentSource::Noise(_) => {
+                for environment_id in &normalized {
+                    if *environment_id != REMOTE_ENVIRONMENT_ID {
+                        return Err(ExecServerError::Protocol(format!(
+                            "environment `{environment_id}` is not configured (available: {REMOTE_ENVIRONMENT_ID})"
+                        )));
                     }
-                    available.extend(snapshot.environments.iter().map(|(id, _)| id.as_str()));
-                    let available_display = if available.is_empty() {
-                        "none".to_string()
-                    } else {
-                        available.join(", ")
-                    };
-                    Err(ExecServerError::Protocol(format!(
-                        "environment `{environment_id}` is not configured in environments.toml (available: {available_display})"
-                    )))
                 }
+                Ok(())
+            }
+            PreparedEnvironmentSource::Snapshot(snapshot) => {
+                for environment_id in &normalized {
+                    let is_local =
+                        snapshot.include_local && *environment_id == LOCAL_ENVIRONMENT_ID;
+                    let is_remote = snapshot
+                        .environments
+                        .iter()
+                        .any(|(configured_id, _)| configured_id == environment_id);
+                    if !is_local && !is_remote {
+                        let mut available = Vec::new();
+                        if snapshot.include_local {
+                            available.push(LOCAL_ENVIRONMENT_ID);
+                        }
+                        available.extend(snapshot.environments.iter().map(|(id, _)| id.as_str()));
+                        let available_display = if available.is_empty() {
+                            "none".to_string()
+                        } else {
+                            available.join(", ")
+                        };
+                        return Err(ExecServerError::Protocol(format!(
+                            "environment `{environment_id}` is not configured in environments.toml (available: {available_display})"
+                        )));
+                    }
+                }
+                snapshot.default = EnvironmentDefault::EnvironmentId(normalized[0].to_string());
+                Ok(())
             }
         }
     }

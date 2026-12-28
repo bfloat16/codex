@@ -283,7 +283,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         dangerously_bypass_approvals_and_sandbox,
         bypass_hook_trust,
         cwd,
-        environment,
+        environments,
         mut add_dir,
         worktree,
     } = shared;
@@ -349,8 +349,8 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     } else {
         EnvironmentManager::prepare_from_codex_home(&codex_home).await?
     };
-    if let Some(environment_id) = environment.as_deref() {
-        prepared_environment_manager.select_default_environment(environment_id)?;
+    if !environments.is_empty() {
+        prepared_environment_manager.select_environments(&environments)?;
     }
     let default_environment_is_remote =
         prepared_environment_manager.default_environment_is_remote();
@@ -630,8 +630,11 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     );
     let environment_manager = prepared_environment_manager
         .build(Some(local_runtime_paths), config.http_client_factory())?;
-    let default_environments = remote_environment::resolve_default_remote_environments(
+    let default_environments = remote_environment::resolve_selected_environments(
         &environment_manager,
+        &environments,
+        config.cwd.as_path(),
+        &config.workspace_roots,
         remote_cwd_override.as_deref(),
     )
     .await?;
@@ -904,9 +907,13 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 
     // When --yolo (dangerously_bypass_approvals_and_sandbox) is set, also skip the git repo check
     // since the user is explicitly running in an externally sandboxed environment.
+    let primary_environment_is_remote = in_process_start_args
+        .environment_manager
+        .default_environment()
+        .is_some_and(|environment| environment.is_remote());
     if !skip_git_repo_check
         && !dangerously_bypass_approvals_and_sandbox
-        && default_environments.is_none()
+        && !primary_environment_is_remote
         && get_git_repo_root(&default_cwd).is_none()
     {
         eprintln!("Not inside a trusted directory and --skip-git-repo-check was not specified.");

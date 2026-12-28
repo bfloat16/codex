@@ -1096,12 +1096,15 @@ async fn run_ratatui_app(
         let default_environment_is_remote = environment_manager
             .default_environment()
             .is_some_and(|environment| environment.is_remote());
-        let default_environments = if !uses_remote_workspace && default_environment_is_remote {
+        let default_environments = if !uses_remote_workspace {
             startup_draft
                 .run_until(
                     &mut tui,
-                    remote_environment::resolve_default_remote_environments(
+                    remote_environment::resolve_selected_environments(
                         environment_manager.as_ref(),
+                        &cli.shared.environments,
+                        initial_config.cwd.as_path(),
+                        &initial_config.workspace_roots,
                         cli.cwd.as_deref(),
                     ),
                 )
