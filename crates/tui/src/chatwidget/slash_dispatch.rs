@@ -308,9 +308,8 @@ impl ChatWidget {
                 self.open_provider_popup();
                 self.defer_input_until_settings_applied();
             }
-            SlashCommand::Personality => {
-                self.open_personality_popup();
-                self.defer_input_until_settings_applied();
+            SlashCommand::Config => {
+                self.open_config_menu();
             }
             SlashCommand::Plan => {
                 self.apply_plan_slash_command(/*notify*/ true);
@@ -343,76 +342,6 @@ impl ChatWidget {
                 self.app_event_tx.send(AppEvent::OpenTasksView {
                     initial_tab: crate::bottom_pane::TasksViewTab::All,
                 });
-            }
-            SlashCommand::Permissions => {
-                if self.remote_connection.is_some() {
-                    self.app_event_tx.send(AppEvent::OpenPermissionsPopup);
-                } else {
-                    self.open_permissions_popup();
-                }
-                self.defer_input_until_settings_applied();
-            }
-            SlashCommand::Vim => {
-                self.toggle_vim_mode_and_notify();
-            }
-            SlashCommand::Keymap => {
-                self.open_keymap_picker();
-            }
-            SlashCommand::ElevateSandbox => {
-                #[cfg(target_os = "windows")]
-                {
-                    if !crate::windows_sandbox::is_degraded_restricted_token(&self.config) {
-                        // This command should not be visible/recognized outside degraded mode,
-                        // but guard anyway in case something dispatches it directly.
-                        return;
-                    }
-
-                    let Some(preset) = builtin_approval_presets()
-                        .into_iter()
-                        .find(|preset| preset.id == "auto")
-                    else {
-                        // Avoid panicking in interactive UI; treat this as a recoverable
-                        // internal error.
-                        self.add_error_message(
-                            "Internal error: missing the 'auto' approval preset.".to_string(),
-                        );
-                        return;
-                    };
-
-                    if let Err(err) = self
-                        .config
-                        .permissions
-                        .approval_policy
-                        .can_set(&preset.approval)
-                    {
-                        self.add_error_message(err.to_string());
-                        return;
-                    }
-
-                    self.session_telemetry.counter(
-                        "codex.windows_sandbox.setup_elevated_sandbox_command",
-                        /*inc*/ 1,
-                        &[],
-                    );
-                    self.app_event_tx
-                        .send(AppEvent::BeginWindowsSandboxElevatedSetup {
-                            preset,
-                            profile_selection: None,
-                        });
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let _ = &self.session_telemetry;
-                    // Not supported; on non-Windows this command should never be reachable.
-                }
-            }
-            SlashCommand::SandboxReadRoot => {
-                self.add_error_message(
-                    "Usage: /sandbox-add-read-dir <absolute-directory-path>".to_string(),
-                );
-            }
-            SlashCommand::Experimental => {
-                self.open_experimental_popup();
             }
             SlashCommand::AutoReview => {
                 self.open_auto_review_denials_popup();
@@ -479,15 +408,6 @@ impl ChatWidget {
             }
             SlashCommand::DebugConfig => {
                 self.add_debug_config_output();
-            }
-            SlashCommand::Title => {
-                self.open_terminal_title_setup();
-            }
-            SlashCommand::Statusline => {
-                self.open_status_line_setup();
-            }
-            SlashCommand::Theme => {
-                self.open_theme_picker();
             }
             SlashCommand::Ps => {
                 self.app_event_tx.send(AppEvent::OpenTasksView {
@@ -749,21 +669,6 @@ impl ChatWidget {
                 "verbose" => self.add_mcp_output(McpServerStatusDetail::Full),
                 _ => self.add_error_message("Usage: /mcp [verbose]".to_string()),
             },
-            SlashCommand::Keymap => match trimmed.to_ascii_lowercase().as_str() {
-                "" => self.open_keymap_picker(),
-                "debug" => {
-                    match crate::keymap::RuntimeKeymap::from_config(&self.local_settings.tui.keymap)
-                    {
-                        Ok(runtime_keymap) => self.open_keymap_debug(&runtime_keymap),
-                        Err(err) => {
-                            self.add_error_message(format!(
-                                "Invalid `tui.keymap` configuration: {err}"
-                            ));
-                        }
-                    }
-                }
-                _ => self.add_error_message("Usage: /keymap [debug]".to_string()),
-            },
             SlashCommand::Raw => match trimmed.to_ascii_lowercase().as_str() {
                 "on" => {
                     self.set_raw_output_mode_and_notify(/*enabled*/ true);
@@ -999,10 +904,6 @@ impl ChatWidget {
                 self.app_event_tx
                     .send(AppEvent::ResumeSessionByIdOrName(args));
             }
-            SlashCommand::SandboxReadRoot if !trimmed.is_empty() => {
-                self.app_event_tx
-                    .send(AppEvent::BeginWindowsSandboxGrantReadRoot { path: args });
-            }
             _ => self.dispatch_command(cmd),
         }
         if source == SlashCommandDispatchSource::Live && cmd != SlashCommand::Goal {
@@ -1170,7 +1071,6 @@ impl ChatWidget {
             | SlashCommand::Rollout
             | SlashCommand::Copy
             | SlashCommand::Raw
-            | SlashCommand::Vim
             | SlashCommand::Diff
             | SlashCommand::Rename
             | SlashCommand::Recap
@@ -1199,28 +1099,20 @@ impl ChatWidget {
             | SlashCommand::Review
             | SlashCommand::Model
             | SlashCommand::Provider
-            | SlashCommand::Personality
+            | SlashCommand::Config
             | SlashCommand::Plan
             | SlashCommand::Goal
             | SlashCommand::Persistent
             | SlashCommand::Side
             | SlashCommand::Btw
-            | SlashCommand::Keymap
             | SlashCommand::Agents
-            | SlashCommand::Permissions
-            | SlashCommand::ElevateSandbox
-            | SlashCommand::SandboxReadRoot
-            | SlashCommand::Experimental
             | SlashCommand::AutoReview
             | SlashCommand::Quit
             | SlashCommand::Exit
             | SlashCommand::Logout
             | SlashCommand::Mention
             | SlashCommand::Skills
-            | SlashCommand::Hooks
-            | SlashCommand::Title
-            | SlashCommand::Statusline
-            | SlashCommand::Theme => QueueDrain::Stop,
+            | SlashCommand::Hooks => QueueDrain::Stop,
         }
     }
 

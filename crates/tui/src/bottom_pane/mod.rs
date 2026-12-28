@@ -60,6 +60,8 @@ mod app_link_view;
 mod apply_patch_header;
 mod approval_overlay;
 mod ask_user_question;
+mod auto_compact_config_view;
+mod config_view;
 mod hook_status;
 mod mcp_server_elicitation;
 mod multi_select_picker;
@@ -86,6 +88,13 @@ pub(crate) use approval_overlay::McpElicitationApprovalRequest;
 pub(crate) use approval_overlay::PermissionsApprovalRequest;
 pub(crate) use approval_overlay::format_requested_permissions_rule;
 pub(crate) use ask_user_question::AskUserQuestionOverlay;
+pub(crate) use auto_compact_config_view::AutoCompactConfigView;
+pub(crate) use auto_compact_config_view::ModelAutoCompactEntry;
+pub(crate) use config_view::ConfigItemKind;
+pub(crate) use config_view::ConfigSettingId;
+pub(crate) use config_view::ConfigSettingItem;
+pub(crate) use config_view::ConfigSettingUpdate;
+pub(crate) use config_view::ConfigView;
 pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
 pub(crate) use rewind_view::RewindPromptItem;
@@ -533,6 +542,14 @@ impl BottomPane {
 
     pub(crate) fn set_vim_enabled(&mut self, enabled: bool) {
         self.composer.set_vim_enabled(enabled);
+        self.request_redraw();
+    }
+
+    pub(crate) fn set_animations_enabled(&mut self, enabled: bool) {
+        self.animations_enabled = enabled;
+        if let Some(status) = self.status.as_mut() {
+            status.set_animations_enabled(enabled);
+        }
         self.request_redraw();
     }
 

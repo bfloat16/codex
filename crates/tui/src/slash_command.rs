@@ -14,15 +14,8 @@ pub enum SlashCommand {
     // more frequently used commands should be listed first.
     Model,
     Provider,
+    Config,
     Ide,
-    Permissions,
-    Keymap,
-    Vim,
-    #[strum(serialize = "setup-default-sandbox")]
-    ElevateSandbox,
-    #[strum(serialize = "sandbox-add-read-dir")]
-    SandboxReadRoot,
-    Experimental,
     #[strum(to_string = "approve")]
     AutoReview,
     Skills,
@@ -58,9 +51,6 @@ pub enum SlashCommand {
     Pwd,
     Usage,
     DebugConfig,
-    Title,
-    Statusline,
-    Theme,
     Mcp,
     Logout,
     Quit,
@@ -70,7 +60,6 @@ pub enum SlashCommand {
     #[strum(to_string = "stop", serialize = "clean")]
     Stop,
     Clear,
-    Personality,
     TestApproval,
 }
 
@@ -106,17 +95,14 @@ impl SlashCommand {
             SlashCommand::Pwd => "show the current working directory",
             SlashCommand::Usage => "view account usage or use a usage limit reset",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
-            SlashCommand::Title => "configure which items appear in the terminal title",
-            SlashCommand::Statusline => "configure which items appear in the status line",
-            SlashCommand::Theme => "choose a syntax highlighting theme",
             SlashCommand::Ps => "list running terminals",
             SlashCommand::Stop => "stop all running terminals",
             SlashCommand::Model => "choose what model and reasoning effort to use",
             SlashCommand::Provider => "choose a configured model provider for this session",
+            SlashCommand::Config => "configure Codex settings",
             SlashCommand::Ide => {
                 "include current selection, open files, and other context from your IDE"
             }
-            SlashCommand::Personality => "choose a communication style for Codex",
             SlashCommand::Plan => "switch to Plan mode",
             SlashCommand::Goal => "set or view the goal for a long-running task",
             SlashCommand::Persistent => "enable persistent mode",
@@ -125,14 +111,6 @@ impl SlashCommand {
             SlashCommand::Side | SlashCommand::Btw => {
                 "start a side conversation in an ephemeral fork"
             }
-            SlashCommand::Permissions => "choose what Codex is allowed to do",
-            SlashCommand::Keymap => "remap TUI shortcuts",
-            SlashCommand::Vim => "toggle Vim mode for the composer",
-            SlashCommand::ElevateSandbox => "set up elevated agent sandbox",
-            SlashCommand::SandboxReadRoot => {
-                "let sandbox read a directory: /sandbox-add-read-dir <absolute_path>"
-            }
-            SlashCommand::Experimental => "toggle experimental features",
             SlashCommand::AutoReview => "approve one retry of a recent auto-review denial",
             SlashCommand::Mcp => "list configured MCP tools; use /mcp verbose for details",
             SlashCommand::Logout => "log out of Codex",
@@ -159,7 +137,6 @@ impl SlashCommand {
                 | SlashCommand::Plan
                 | SlashCommand::Goal
                 | SlashCommand::Ide
-                | SlashCommand::Keymap
                 | SlashCommand::Mcp
                 | SlashCommand::Export
                 | SlashCommand::Raw
@@ -169,7 +146,6 @@ impl SlashCommand {
                 | SlashCommand::Side
                 | SlashCommand::Btw
                 | SlashCommand::Resume
-                | SlashCommand::SandboxReadRoot
                 | SlashCommand::Compact
         )
     }
@@ -204,11 +180,6 @@ impl SlashCommand {
             | SlashCommand::Compact
             | SlashCommand::Recap
             | SlashCommand::Export
-            | SlashCommand::Keymap
-            | SlashCommand::Vim
-            | SlashCommand::ElevateSandbox
-            | SlashCommand::SandboxReadRoot
-            | SlashCommand::Experimental
             | SlashCommand::Review
             | SlashCommand::Cd
             | SlashCommand::Clear
@@ -218,9 +189,8 @@ impl SlashCommand {
             | SlashCommand::Resume
             | SlashCommand::Model
             | SlashCommand::Provider
-            | SlashCommand::Personality
+            | SlashCommand::Config
             | SlashCommand::Plan
-            | SlashCommand::Permissions
             | SlashCommand::Copy
             | SlashCommand::Raw
             | SlashCommand::Rename
@@ -236,8 +206,6 @@ impl SlashCommand {
             | SlashCommand::Goal
             | SlashCommand::Persistent
             | SlashCommand::Mcp
-            | SlashCommand::Title
-            | SlashCommand::Statusline
             | SlashCommand::AutoReview
             | SlashCommand::Ide
             | SlashCommand::Quit
@@ -248,13 +216,11 @@ impl SlashCommand {
             SlashCommand::TestApproval => true,
             SlashCommand::Agents => true,
             SlashCommand::Tasks => true,
-            SlashCommand::Theme => false,
         }
     }
 
     fn is_visible(self) -> bool {
         match self {
-            SlashCommand::SandboxReadRoot => cfg!(target_os = "windows"),
             SlashCommand::Copy => !cfg!(target_os = "android"),
             SlashCommand::Rollout | SlashCommand::TestApproval => cfg!(debug_assertions),
             _ => true,

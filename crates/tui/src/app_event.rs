@@ -808,6 +808,21 @@ pub(crate) enum AppEvent {
         service_tier: Option<String>,
     },
 
+    /// Open (or return to) the unified `/config` settings panel.
+    OpenConfigMenu,
+
+    /// Open a dedicated submenu or picker selected from `/config`.
+    OpenConfigSubmenu(crate::bottom_pane::ConfigSettingId),
+
+    /// Persist an inline setting toggled in `/config` to `config.toml`.
+    PersistConfigSetting(crate::bottom_pane::ConfigSettingUpdate),
+
+    /// Persist or clear `[model_auto_compact_token_limits]."<model>"` in `config.toml`.
+    PersistModelAutoCompactLimit {
+        model: String,
+        limit: Option<i64>,
+    },
+
     /// Fetch the current catalog even when cached models produce no picker.
     FetchModels {
         request_id: uuid::Uuid,

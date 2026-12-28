@@ -153,6 +153,14 @@ pub struct ConfigToml {
     /// Token usage threshold triggering auto-compaction of conversation history.
     pub model_auto_compact_token_limit: Option<i64>,
 
+    /// Per-model token usage thresholds triggering auto-compaction, keyed by model slug.
+    ///
+    /// A positive integer sets the model's threshold in tokens, `0` disables auto-compaction
+    /// for that model, and omitting a model falls back to `model_auto_compact_token_limit`
+    /// or the model catalog default.
+    #[serde(default)]
+    pub model_auto_compact_token_limits: BTreeMap<String, i64>,
+
     /// Controls whether the auto-compaction limit applies to the full context or
     /// only to tokens after the carried prefix in the current compaction window.
     pub model_auto_compact_token_limit_scope: Option<AutoCompactTokenLimitScope>,

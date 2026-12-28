@@ -165,6 +165,11 @@ impl StatusIndicatorWidget {
         self.frame_requester.schedule_frame();
     }
 
+    pub(crate) fn set_animations_enabled(&mut self, enabled: bool) {
+        self.animations_enabled = enabled;
+        self.frame_requester.schedule_frame();
+    }
+
     pub(crate) fn update_hook_status_message(&mut self, message: Option<String>) {
         self.hook_status_message = message;
     }

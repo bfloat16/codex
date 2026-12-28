@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use codex_protocol::config_types::Personality;
 use codex_protocol::openai_models::ModelsResponse;
 
@@ -5,6 +7,7 @@ use codex_protocol::openai_models::ModelsResponse;
 pub struct ModelsManagerConfig {
     pub model_context_window: Option<i64>,
     pub model_auto_compact_token_limit: Option<i64>,
+    pub model_auto_compact_token_limits: BTreeMap<String, i64>,
     pub tool_output_token_limit: Option<usize>,
     pub base_instructions: Option<String>,
     pub personality_enabled: bool,

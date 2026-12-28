@@ -355,6 +355,7 @@ mod permission_shortcuts;
 mod permissions_menu;
 pub(crate) use self::permissions_menu::cyber_model_approval_reviewer;
 mod compaction;
+mod config_menu;
 mod protocol;
 mod protocol_requests;
 mod rate_limits;

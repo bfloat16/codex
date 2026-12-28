@@ -17,8 +17,7 @@ fn clean_alias_parses_to_stop_command() {
 fn certain_commands_are_available_during_task() {
     assert!(SlashCommand::Goal.available_during_task());
     assert!(SlashCommand::Ide.available_during_task());
-    assert!(SlashCommand::Title.available_during_task());
-    assert!(SlashCommand::Statusline.available_during_task());
+    assert!(SlashCommand::Config.available_during_task());
     assert!(SlashCommand::Raw.available_during_task());
     assert!(SlashCommand::Raw.available_in_side_conversation());
     assert!(SlashCommand::Raw.supports_inline_args());

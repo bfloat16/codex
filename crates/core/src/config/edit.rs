@@ -76,6 +76,21 @@ enum SkillConfigSelector {
     Path(PathBuf),
 }
 
+/// Produces a config edit that sets or clears `[model_auto_compact_token_limits]."<model>"`.
+pub fn model_auto_compact_token_limit_edit(model: &str, limit: Option<i64>) -> ConfigEdit {
+    let segments = vec![
+        "model_auto_compact_token_limits".to_string(),
+        model.to_string(),
+    ];
+    match limit {
+        Some(limit) => ConfigEdit::SetPath {
+            segments,
+            value: value(limit),
+        },
+        None => ConfigEdit::ClearPath { segments },
+    }
+}
+
 /// Produces a config edit that sets `[tui].theme = "<name>"`.
 pub fn syntax_theme_edit(name: &str) -> ConfigEdit {
     ConfigEdit::SetPath {

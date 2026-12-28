@@ -1,0 +1,18 @@
+---
+source: crates/tui/src/bottom_pane/auto_compact_config_view_tests.rs
+expression: "render_view(&view, 74)"
+---
+"                                                                          "
+"   Auto-compact context · gpt-5.4                                         "
+"   Context window: 272K · Current: default (245K)                         "
+"                                                                          "
+"   › Default                     inherit (245K)                           "
+"     Off (disable)               sets 0 in config.toml                    "
+"     136K (50%)                  136000 tokens                            "
+"     204K (75%)                  204000 tokens                            "
+"     231K (85%)                  231000 tokens                            "
+"     245K (90%)                  245000 tokens                            "
+"     Custom token limit…         type number (e.g. 160k)                  "
+"                                                                          "
+"   Space/Enter select · esc back                                          "
+"                                                                          "

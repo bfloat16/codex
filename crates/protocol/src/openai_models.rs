@@ -511,6 +511,12 @@ impl ModelInfo {
     }
 
     pub fn auto_compact_token_limit(&self) -> Option<i64> {
+        if self
+            .auto_compact_token_limit
+            .is_some_and(|limit| limit <= 0)
+        {
+            return None;
+        }
         let context_limit = self
             .resolved_context_window()
             .map(|context_window| (context_window * 9) / 10);

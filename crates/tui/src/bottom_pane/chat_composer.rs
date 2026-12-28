@@ -412,11 +412,7 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Side
                 | SlashCommand::Btw
                 | SlashCommand::Agents
-                | SlashCommand::Vim
-                | SlashCommand::Keymap
-                | SlashCommand::ElevateSandbox
-                | SlashCommand::SandboxReadRoot
-                | SlashCommand::Experimental
+                | SlashCommand::Config
                 | SlashCommand::Quit
                 | SlashCommand::Exit
                 | SlashCommand::Logout
@@ -430,9 +426,6 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::Usage
                 | SlashCommand::Ide
                 | SlashCommand::DebugConfig
-                | SlashCommand::Title
-                | SlashCommand::Statusline
-                | SlashCommand::Theme
                 | SlashCommand::Ps
                 | SlashCommand::Tasks
                 | SlashCommand::Stop

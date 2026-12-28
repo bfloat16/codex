@@ -1,0 +1,17 @@
+---
+source: crates/tui/src/bottom_pane/config_view_tests.rs
+expression: "render_view(&view, 72)"
+---
+"                                                                        "
+"   Settings · Config                                                    "
+"   Configure Codex settings (saved to config.toml).                     "
+"                                                                        "
+"   ⌕ Search settings…                                                   "
+"                                                                        "
+"   › Auto-compact context                gpt-5.4: default (245K)        "
+"     Animations                          true                           "
+"     Alternate screen                    auto                           "
+"     Theme                               default                        "
+"                                                                        "
+"   Space/Enter change · ←/→ cycle · / search · esc close                "
+"                                                                        "

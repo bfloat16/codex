@@ -1810,6 +1810,165 @@ impl App {
                     }
                 }
             }
+            AppEvent::OpenConfigMenu => {
+                self.chat_widget.open_config_menu();
+            }
+            AppEvent::OpenConfigSubmenu(id) => {
+                self.chat_widget.handle_config_submenu_selected(id);
+            }
+            AppEvent::PersistConfigSetting(update) => {
+                use crate::bottom_pane::ConfigSettingUpdate;
+                let edit = match &update {
+                    ConfigSettingUpdate::ShowRawReasoning(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "show_raw_agent_reasoning",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::Animations(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.animations",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::VimModeDefault(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.vim_mode_default",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::ShowTooltips(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.show_tooltips",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::AutoRecap(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.auto_recap",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::StatusLineColors(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.status_line_use_colors",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::AlternateScreen(mode) => {
+                        let mode_str = match mode {
+                            codex_config::types::AltScreenMode::Auto => "auto",
+                            codex_config::types::AltScreenMode::Always => "always",
+                            codex_config::types::AltScreenMode::Never => "never",
+                        };
+                        crate::config_update::replace_config_value(
+                            "tui.alternate_screen",
+                            serde_json::json!(mode_str),
+                        )
+                    }
+                };
+                match crate::config_update::write_config_batch(
+                    app_server.request_handle(),
+                    vec![edit],
+                )
+                .await
+                {
+                    Ok(_) => {
+                        match &update {
+                            ConfigSettingUpdate::Animations(enabled) => {
+                                self.local_settings.tui.animations = *enabled;
+                                self.config.animations = *enabled;
+                            }
+                            ConfigSettingUpdate::VimModeDefault(enabled) => {
+                                self.local_settings.tui.vim_mode_default = *enabled;
+                                self.config.tui_vim_mode_default = *enabled;
+                            }
+                            ConfigSettingUpdate::ShowTooltips(enabled) => {
+                                self.local_settings.tui.show_tooltips = *enabled;
+                                self.config.show_tooltips = *enabled;
+                            }
+                            ConfigSettingUpdate::AutoRecap(enabled) => {
+                                self.local_settings.tui.auto_recap = *enabled;
+                                self.config.tui_auto_recap = *enabled;
+                            }
+                            ConfigSettingUpdate::ShowRawReasoning(enabled) => {
+                                self.config.show_raw_agent_reasoning = *enabled;
+                            }
+                            ConfigSettingUpdate::StatusLineColors(enabled) => {
+                                self.local_settings.tui.status_line_use_colors = *enabled;
+                                self.config.tui_status_line_use_colors = *enabled;
+                            }
+                            ConfigSettingUpdate::AlternateScreen(mode) => {
+                                self.local_settings.tui.alternate_screen = *mode;
+                                self.config.tui_alternate_screen = *mode;
+                            }
+                        }
+                        self.chat_widget.apply_config_setting_update(&update);
+                        self.refresh_status_line();
+                        tui.frame_requester().schedule_frame();
+                    }
+                    Err(err) => {
+                        tracing::error!(error = %err, "failed to persist config setting");
+                        self.chat_widget
+                            .add_error_message(format!("Failed to save setting: {err}"));
+                    }
+                }
+            }
+            AppEvent::PersistModelAutoCompactLimit { model, limit } => {
+                let quoted_model = serde_json::Value::String(model.clone()).to_string();
+                let key_path = format!("model_auto_compact_token_limits.{quoted_model}");
+                let edit = match limit {
+                    Some(value) => crate::config_update::replace_config_value(
+                        key_path,
+                        serde_json::json!(value),
+                    ),
+                    None => crate::config_update::clear_config_value(key_path),
+                };
+                match crate::config_update::write_config_batch(
+                    app_server.request_handle(),
+                    vec![edit],
+                )
+                .await
+                {
+                    Ok(_) => {
+                        match limit {
+                            Some(value) => {
+                                self.config
+                                    .model_auto_compact_token_limits
+                                    .insert(model.clone(), value);
+                            }
+                            None => {
+                                self.config.model_auto_compact_token_limits.remove(&model);
+                            }
+                        }
+                        self.chat_widget
+                            .apply_model_auto_compact_limit(&model, limit);
+                        let summary = match limit {
+                            Some(value) if value <= 0 => {
+                                format!("Auto-compact disabled for {model} (saved to config.toml).")
+                            }
+                            Some(value) => format!(
+                                "Auto-compact for {model} set to {} tokens (saved to config.toml).",
+                                crate::status::format_tokens_compact(value)
+                            ),
+                            None => format!(
+                                "Auto-compact for {model} reset to default (saved to config.toml)."
+                            ),
+                        };
+                        self.chat_widget.add_info_message(summary, /*hint*/ None);
+                    }
+                    Err(err) => {
+                        tracing::error!(
+                            error = %err,
+                            model = %model,
+                            "failed to persist model auto-compact limit"
+                        );
+                        self.chat_widget.add_error_message(format!(
+                            "Failed to save auto-compact limit for {model}: {err}"
+                        ));
+                    }
+                }
+            }
             AppEvent::PersistServiceTierSelection { service_tier } => {
                 self.refresh_status_line();
                 self.config.service_tier = service_tier.clone();

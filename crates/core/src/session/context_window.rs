@@ -68,9 +68,16 @@ async fn context_window_token_status_with_config(
                 let window = sess.auto_compact_window_snapshot().await;
                 let baseline = window.prefill_input_tokens.unwrap_or(active_context_tokens);
 
-                let scope_limit = config
-                    .model_auto_compact_token_limit
-                    .or_else(|| model_info.auto_compact_token_limit());
+                let configured_limit = config
+                    .model_auto_compact_token_limits
+                    .get(model_info.slug.as_str())
+                    .copied()
+                    .or(config.model_auto_compact_token_limit);
+                let scope_limit = match configured_limit {
+                    Some(limit) if limit <= 0 => None,
+                    Some(limit) => Some(limit),
+                    None => model_info.auto_compact_token_limit(),
+                };
                 (
                     active_context_tokens.saturating_sub(baseline),
                     scope_limit,
