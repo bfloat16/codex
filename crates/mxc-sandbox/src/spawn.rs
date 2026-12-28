@@ -449,14 +449,14 @@ fn bridge_mxc_process(mut process: MxcProcess, stdin_open: bool) -> SpawnedProce
 fn bridge_mxc_pty_process(process: MxcPtyProcess, stdin_open: bool) -> SpawnedProcess {
     let writer = process.take_writer().ok();
     let reader = process.try_clone_reader().ok();
-    let stdout_closer = process.stdout_closer();
+    let kill_closer = process.stdout_closer();
+    let wait_closer = process.stdout_closer();
 
     let (writer_tx, writer_handle) = spawn_stdin_writer(writer, stdin_open);
     let stdout_rx = spawn_stream_reader(reader);
 
     let shared_process = Arc::new(process);
     let kill_process = Arc::clone(&shared_process);
-    let kill_closer = stdout_closer.clone();
     let terminator: Box<dyn FnMut() + Send + Sync> = Box::new(move || {
         let _ = kill_process.kill();
         if let Some(closer) = kill_closer.as_ref() {
@@ -478,7 +478,6 @@ fn bridge_mxc_pty_process(process: MxcPtyProcess, stdin_open: bool) -> SpawnedPr
 
     let (exit_tx, exit_rx) = oneshot::channel::<i32>();
     let wait_process = Arc::clone(&shared_process);
-    let wait_closer = stdout_closer;
     std::thread::spawn(move || {
         let code = match wait_process.wait() {
             Ok(WaitResult::Exited(code)) => code,

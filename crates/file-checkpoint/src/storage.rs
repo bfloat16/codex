@@ -262,7 +262,6 @@ impl FileCheckpointStore {
         options.create_new(true).write(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         let mut file = options.open(temporary.as_path()).await?;
@@ -288,7 +287,6 @@ impl FileCheckpointStore {
         options.create(true).append(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         let mut file = options.open(self.snapshots_log_path.as_path()).await?;
