@@ -1,6 +1,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::status_indicator_widget::BannerTransferDirection;
 
 #[test]
 fn guardian_status_aggregates_parallel_reviews() {

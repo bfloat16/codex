@@ -31,6 +31,7 @@ impl MotionMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReducedMotionIndicator {
+    #[cfg_attr(not(test), allow(dead_code))]
     Hidden,
     StaticBullet,
 }

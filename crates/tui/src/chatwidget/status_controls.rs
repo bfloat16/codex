@@ -194,14 +194,16 @@ impl ChatWidget {
     }
 
     fn start_compaction_status_with_kind(&mut self, kind: CompactionStatusKind) {
-        self.status_state.begin_compaction(kind);
+        let snapshot = self.status_state.begin_compaction(kind);
+        self.bottom_pane.update_banner_metrics(snapshot);
         self.set_status_header(kind.header().to_string());
     }
 
     pub(super) fn finish_compaction_status(&mut self) {
-        let Some(status) = self.status_state.finish_compaction() else {
+        let Some((status, snapshot)) = self.status_state.finish_compaction() else {
             return;
         };
+        self.bottom_pane.update_banner_metrics(snapshot);
         self.set_status(
             status.header,
             status.details,

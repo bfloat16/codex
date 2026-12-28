@@ -9,10 +9,11 @@ use ratatui::style::Style;
 use ratatui::style::Stylize;
 use ratatui::text::Span;
 
-use crate::color::blend;
-use crate::terminal_palette::default_bg;
-use crate::terminal_palette::default_fg;
 use crate::width::display_width;
+
+use super::spinner_animation::interpolate_rgb;
+use super::spinner_animation::is_light_terminal_bg;
+use super::spinner_animation::stdout_has_true_color;
 
 /// Byte-units per estimated output token (4 UTF-8 bytes ≈ 1 token).
 pub(crate) const BANNER_BYTES_PER_TOKEN: u64 = 4;
@@ -30,7 +31,41 @@ const THINKING_MORE_AFTER: Duration = Duration::from_secs(30);
 const THINKING_SOME_MORE_AFTER: Duration = Duration::from_secs(45);
 const THINKING_ALMOST_DONE_AFTER: Duration = Duration::from_secs(60);
 
+const THINKING_DARK_INACTIVE_RGB: (u8, u8, u8) = (153, 153, 153);
+const THINKING_DARK_SHIMMER_RGB: (u8, u8, u8) = (185, 185, 185);
+const THINKING_LIGHT_INACTIVE_RGB: (u8, u8, u8) = (120, 120, 120);
+const THINKING_LIGHT_SHIMMER_RGB: (u8, u8, u8) = (88, 88, 88);
+
 const STATUS_SEPARATOR: &str = " · ";
+
+/// Active spinner mode matching Claude Code's `SpinnerMode` state machine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BannerSpinnerMode {
+    #[default]
+    Requesting,
+    Responding,
+    Thinking,
+    ToolInput,
+    ToolUse,
+    Compacting,
+}
+
+impl BannerSpinnerMode {
+    pub(crate) const fn direction(self) -> BannerTransferDirection {
+        match self {
+            Self::Requesting => BannerTransferDirection::Sending,
+            Self::Responding
+            | Self::Thinking
+            | Self::ToolInput
+            | Self::ToolUse
+            | Self::Compacting => BannerTransferDirection::Receiving,
+        }
+    }
+
+    pub(crate) const fn suppresses_stall(self) -> bool {
+        matches!(self, Self::Thinking | Self::ToolUse | Self::Compacting)
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum BannerTransferDirection {
@@ -123,9 +158,12 @@ fn thinking_label_for_elapsed(elapsed: Duration) -> &'static str {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BannerStatusSnapshot {
+    pub(crate) mode: BannerSpinnerMode,
     pub(crate) direction: BannerTransferDirection,
     /// Monotonic turn output volume in byte-units (`tokens = round(units / 4)`).
     pub(crate) target_output_units: u64,
+    /// Monotonic progress counter (tokens + SSE bytes) used to reset stall detection.
+    pub(crate) progress_signal: u64,
     pub(crate) thinking: Option<ThinkingPhase>,
 }
 
@@ -303,15 +341,13 @@ fn thinking_active_span(
     let phase_secs = elapsed.saturating_sub(THINKING_SHIMMER_DELAY).as_secs_f32();
     let opacity =
         ((phase_secs * std::f32::consts::TAU / THINKING_SHIMMER_PERIOD_SECS).sin() + 1.0) * 0.5;
-    let has_true_color = supports_color::on_cached(supports_color::Stream::Stdout)
-        .map(|level| level.has_16m)
-        .unwrap_or(false);
-    if has_true_color {
-        let fg = default_fg().unwrap_or((220, 220, 220));
-        let bg = default_bg().unwrap_or((30, 30, 30));
-        let low = blend(fg, bg, 0.50);
-        let high = blend(fg, bg, 0.78);
-        let (r, g, b) = blend(high, low, opacity);
+    if stdout_has_true_color() {
+        let (low, high) = if is_light_terminal_bg() {
+            (THINKING_LIGHT_INACTIVE_RGB, THINKING_LIGHT_SHIMMER_RGB)
+        } else {
+            (THINKING_DARK_INACTIVE_RGB, THINKING_DARK_SHIMMER_RGB)
+        };
+        let (r, g, b) = interpolate_rgb(low, high, opacity);
         #[allow(clippy::disallowed_methods)]
         {
             Span::styled(label, Style::default().fg(Color::Rgb(r, g, b)))

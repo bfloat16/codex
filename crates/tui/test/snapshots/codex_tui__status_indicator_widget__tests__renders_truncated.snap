@@ -1,6 +1,6 @@
 ---
-source: tui/src/status_indicator_widget.rs
+source: crates/tui/src/../test/status_indicator_widget_tests.rs
 expression: terminal.backend()
 ---
-"● Working (0s)      "
+"· Working (0s)      "
 "                    "

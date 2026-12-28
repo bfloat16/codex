@@ -6,8 +6,8 @@ use std::time::Instant;
 use codex_app_server_protocol::ModelRequestProgressPhase;
 
 use crate::status_indicator_widget::BANNER_BYTES_PER_TOKEN;
+use crate::status_indicator_widget::BannerSpinnerMode;
 use crate::status_indicator_widget::BannerStatusSnapshot;
-use crate::status_indicator_widget::BannerTransferDirection;
 use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
 use crate::status_indicator_widget::ThinkingPhase;
 
@@ -28,11 +28,12 @@ impl CompactionStatusKind {
     }
 }
 
-/// Tracks live turn output tokens, transfer direction (`↑`/`↓`), and
-/// thinking phase across OpenAI-style and Anthropic-style model streams.
+/// Tracks live turn output tokens, spinner animation mode, transfer direction
+/// (`↑`/`↓`), and thinking phase across OpenAI-style and Anthropic-style streams.
 #[derive(Debug, Default)]
 struct BannerMetricsTracker {
-    direction: BannerTransferDirection,
+    mode: BannerSpinnerMode,
+    compacting: bool,
     request_has_content: bool,
     last_seen_total_output_tokens: Option<i64>,
     turn_confirmed_output_tokens: u64,
@@ -45,6 +46,8 @@ struct BannerMetricsTracker {
     request_reasoning_item_bytes: HashMap<String, (u64, u64)>,
     request_patch_item_bytes: HashMap<String, u64>,
     high_water_units: u64,
+    cumulative_received_bytes: u64,
+    request_received_bytes: u64,
     thinking: Option<ThinkingPhase>,
 }
 
@@ -111,14 +114,21 @@ impl BannerMetricsTracker {
                     self.request_patch_item_bytes.clear();
                 }
                 self.finish_active_thinking(now);
+                self.cumulative_received_bytes = self
+                    .cumulative_received_bytes
+                    .saturating_add(self.request_received_bytes);
+                self.request_received_bytes = 0;
                 self.request_has_content = false;
-                self.direction = BannerTransferDirection::Sending;
+                self.mode = BannerSpinnerMode::Requesting;
             }
             ModelRequestProgressPhase::Receiving => {
+                self.request_received_bytes = self.request_received_bytes.max(received_bytes);
                 if received_bytes > 0 || self.request_has_content {
-                    self.direction = BannerTransferDirection::Receiving;
+                    if self.mode == BannerSpinnerMode::Requesting {
+                        self.mode = BannerSpinnerMode::Responding;
+                    }
                 } else {
-                    self.direction = BannerTransferDirection::Sending;
+                    self.mode = BannerSpinnerMode::Requesting;
                 }
             }
         }
@@ -130,7 +140,7 @@ impl BannerMetricsTracker {
         if bytes > 0 {
             self.finish_active_thinking(now);
             self.request_has_content = true;
-            self.direction = BannerTransferDirection::Receiving;
+            self.mode = BannerSpinnerMode::Responding;
             self.request_text_bytes = self.request_text_bytes.saturating_add(bytes as u64);
             self.recompute_high_water();
         }
@@ -139,7 +149,7 @@ impl BannerMetricsTracker {
 
     fn on_reasoning_started(&mut self, now: Instant) -> BannerStatusSnapshot {
         self.request_has_content = true;
-        self.direction = BannerTransferDirection::Receiving;
+        self.mode = BannerSpinnerMode::Thinking;
         self.ensure_thinking_active(now);
         self.snapshot()
     }
@@ -151,7 +161,7 @@ impl BannerMetricsTracker {
         now: Instant,
     ) -> BannerStatusSnapshot {
         self.request_has_content = true;
-        self.direction = BannerTransferDirection::Receiving;
+        self.mode = BannerSpinnerMode::Thinking;
         self.ensure_thinking_active(now);
         if bytes > 0 {
             let entry = self
@@ -171,7 +181,7 @@ impl BannerMetricsTracker {
         now: Instant,
     ) -> BannerStatusSnapshot {
         self.request_has_content = true;
-        self.direction = BannerTransferDirection::Receiving;
+        self.mode = BannerSpinnerMode::Thinking;
         self.ensure_thinking_active(now);
         if bytes > 0 {
             let entry = self
@@ -186,6 +196,9 @@ impl BannerMetricsTracker {
 
     fn on_reasoning_completed(&mut self, now: Instant) -> BannerStatusSnapshot {
         self.finish_active_thinking(now);
+        if self.mode == BannerSpinnerMode::Thinking {
+            self.mode = BannerSpinnerMode::Responding;
+        }
         self.snapshot()
     }
 
@@ -197,7 +210,7 @@ impl BannerMetricsTracker {
     ) -> BannerStatusSnapshot {
         self.finish_active_thinking(now);
         self.request_has_content = true;
-        self.direction = BannerTransferDirection::Receiving;
+        self.mode = BannerSpinnerMode::ToolInput;
         let entry = self
             .request_patch_item_bytes
             .entry(item_id.to_string())
@@ -209,7 +222,12 @@ impl BannerMetricsTracker {
 
     fn on_tool_activity_started(&mut self, now: Instant) -> BannerStatusSnapshot {
         self.finish_active_thinking(now);
-        self.direction = BannerTransferDirection::Receiving;
+        self.mode = BannerSpinnerMode::ToolUse;
+        self.snapshot()
+    }
+
+    fn set_compacting(&mut self, compacting: bool) -> BannerStatusSnapshot {
+        self.compacting = compacting;
         self.snapshot()
     }
 
@@ -236,9 +254,19 @@ impl BannerMetricsTracker {
     }
 
     fn snapshot(&self) -> BannerStatusSnapshot {
+        let effective_mode = if self.compacting {
+            BannerSpinnerMode::Compacting
+        } else {
+            self.mode
+        };
+        let total_received = self
+            .cumulative_received_bytes
+            .saturating_add(self.request_received_bytes);
         BannerStatusSnapshot {
-            direction: self.direction,
+            mode: effective_mode,
+            direction: effective_mode.direction(),
             target_output_units: self.high_water_units,
+            progress_signal: self.high_water_units.saturating_add(total_received),
             thinking: self.thinking,
         }
     }
@@ -410,16 +438,22 @@ impl StatusState {
         Some(previous)
     }
 
-    pub(super) fn begin_compaction(&mut self, kind: CompactionStatusKind) {
+    pub(super) fn begin_compaction(&mut self, kind: CompactionStatusKind) -> BannerStatusSnapshot {
         if self.active_compaction.is_none() {
             self.pre_compaction_status = Some(self.current_status.clone());
         }
         self.active_compaction = Some(kind);
+        self.banner_metrics.set_compacting(/*compacting*/ true)
     }
 
-    pub(super) fn finish_compaction(&mut self) -> Option<StatusIndicatorState> {
+    pub(super) fn finish_compaction(
+        &mut self,
+    ) -> Option<(StatusIndicatorState, BannerStatusSnapshot)> {
         self.active_compaction = None;
-        self.pre_compaction_status.take()
+        let snapshot = self.banner_metrics.set_compacting(/*compacting*/ false);
+        self.pre_compaction_status
+            .take()
+            .map(|status| (status, snapshot))
     }
 
     pub(super) fn take_retry_status_header(&mut self) -> Option<String> {

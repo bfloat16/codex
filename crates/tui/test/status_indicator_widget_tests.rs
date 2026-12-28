@@ -66,8 +66,10 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
     };
 
     widget.update_banner_metrics(BannerStatusSnapshot {
+        mode: BannerSpinnerMode::Thinking,
         direction: BannerTransferDirection::Receiving,
         target_output_units: 1_240 * BANNER_BYTES_PER_TOKEN,
+        progress_signal: 1_240 * BANNER_BYTES_PER_TOKEN,
         thinking: Some(ThinkingPhase::Active { started_at: now }),
     });
     insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
@@ -75,8 +77,10 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
 "###);
 
     widget.update_banner_metrics(BannerStatusSnapshot {
+        mode: BannerSpinnerMode::Responding,
         direction: BannerTransferDirection::Receiving,
         target_output_units: 1_520 * BANNER_BYTES_PER_TOKEN,
+        progress_signal: 1_520 * BANNER_BYTES_PER_TOKEN,
         thinking: Some(ThinkingPhase::Finished {
             started_at: now - Duration::from_secs(6),
             ended_at: now - Duration::from_secs(1),
@@ -87,8 +91,10 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
 "###);
 
     widget.update_banner_metrics(BannerStatusSnapshot {
+        mode: BannerSpinnerMode::Requesting,
         direction: BannerTransferDirection::Sending,
         target_output_units: 1_520 * BANNER_BYTES_PER_TOKEN,
+        progress_signal: 1_520 * BANNER_BYTES_PER_TOKEN,
         thinking: None,
     });
     insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
@@ -97,8 +103,10 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
 
     // Narrow width drops tokens first while preserving thinking status.
     widget.update_banner_metrics(BannerStatusSnapshot {
+        mode: BannerSpinnerMode::Thinking,
         direction: BannerTransferDirection::Receiving,
         target_output_units: 1_240 * BANNER_BYTES_PER_TOKEN,
+        progress_signal: 1_240 * BANNER_BYTES_PER_TOKEN,
         thinking: Some(ThinkingPhase::Active {
             started_at: now - Duration::from_secs(32),
         }),

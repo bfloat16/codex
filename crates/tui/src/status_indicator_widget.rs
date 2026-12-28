@@ -25,10 +25,6 @@ use crate::app_event_sender::AppEventSender;
 use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_to_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::motion::MotionMode;
-use crate::motion::ReducedMotionIndicator;
-use crate::motion::activity_indicator;
-use crate::motion::shimmer_text;
 use crate::render::renderable::Renderable;
 use crate::text_formatting::capitalize_first;
 use crate::tui::FrameRequester;
@@ -37,13 +33,20 @@ use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
 
 mod banner_metrics;
+mod spinner_animation;
 mod timer;
 pub(crate) use banner_metrics::BANNER_BYTES_PER_TOKEN;
+pub(crate) use banner_metrics::BannerSpinnerMode;
 pub(crate) use banner_metrics::BannerStatusSnapshot;
+#[cfg(test)]
 pub(crate) use banner_metrics::BannerTransferDirection;
 pub(crate) use banner_metrics::ThinkingPhase;
 use banner_metrics::TokenCounterAnimation;
 use banner_metrics::build_status_suffix_spans;
+use spinner_animation::StallAnimationState;
+use spinner_animation::render_glimmer_header;
+use spinner_animation::render_spinner_glyph;
+use spinner_animation::stdout_has_true_color;
 pub(crate) use timer::StatusTimer;
 
 pub(crate) const STATUS_DETAILS_DEFAULT_MAX_LINES: usize = 3;
@@ -63,6 +66,7 @@ pub(crate) struct StatusIndicatorWidget {
     details_max_lines: usize,
     banner_metrics: BannerStatusSnapshot,
     token_animation: Cell<TokenCounterAnimation>,
+    stall_animation: Cell<StallAnimationState>,
     /// Hook activity may move below the status row when it cannot fit in full.
     hook_status_message: Option<String>,
     app_event_tx: AppEventSender,
@@ -102,6 +106,7 @@ impl StatusIndicatorWidget {
             details_max_lines: STATUS_DETAILS_DEFAULT_MAX_LINES,
             banner_metrics: BannerStatusSnapshot::default(),
             token_animation: Cell::new(TokenCounterAnimation::default()),
+            stall_animation: Cell::new(StallAnimationState::default()),
             hook_status_message: None,
             app_event_tx,
             frame_requester,
@@ -158,8 +163,9 @@ impl StatusIndicatorWidget {
     }
 
     pub(crate) fn update_banner_metrics(&mut self, metrics: BannerStatusSnapshot) {
-        if metrics.target_output_units == 0 {
+        if metrics.target_output_units == 0 && metrics.progress_signal == 0 {
             self.token_animation.set(TokenCounterAnimation::default());
+            self.stall_animation.set(StallAnimationState::default());
         }
         self.banner_metrics = metrics;
         self.frame_requester.schedule_frame();
@@ -265,7 +271,6 @@ impl StatusIndicator<'_> {
         } else {
             fmt_elapsed_compact(elapsed_duration.as_secs())
         };
-        let motion_mode = MotionMode::from_animations_enabled(row.animations_enabled);
         let waiting = row.header == "Waiting" || row.header.starts_with("Waiting ");
         let attention_animation_active = (waiting || row.api_error)
             && row.waiting_animation_started_at.is_none_or(|started_at| {
@@ -277,17 +282,36 @@ impl StatusIndicator<'_> {
             Color::Yellow
         };
 
+        let spinner_mode = row.banner_metrics.mode;
+        let stall_suppressed = spinner_mode.suppresses_stall() || waiting || row.api_error;
+        let stalled_intensity = if advance_animation {
+            let mut stall = row.stall_animation.get();
+            let intensity = stall.advance(
+                now,
+                row.banner_metrics.progress_signal,
+                stall_suppressed,
+                row.animations_enabled,
+            );
+            row.stall_animation.set(stall);
+            intensity
+        } else {
+            row.stall_animation.get().current_intensity()
+        };
+        let has_true_color = stdout_has_true_color();
+        let animation_elapsed = now.saturating_duration_since(self.timer.last_resume_at);
+
         let mut spans = Vec::with_capacity(12);
-        if let Some(indicator) = activity_indicator(
-            Some(self.timer.last_resume_at),
-            motion_mode,
-            ReducedMotionIndicator::Hidden,
-        ) {
-            let indicator = Span::styled("●", indicator.style);
+        if row.animations_enabled {
+            let glyph = render_spinner_glyph(
+                animation_elapsed,
+                spinner_mode,
+                stalled_intensity,
+                has_true_color,
+            );
             spans.push(if attention_animation_active || row.api_error {
-                attention_span(indicator, attention_color)
+                attention_span(glyph, attention_color)
             } else {
-                indicator
+                glyph
             });
             spans.push(" ".into());
         }
@@ -301,8 +325,18 @@ impl StatusIndicator<'_> {
             )
         } else if row.api_error {
             vec![row.header.clone().light_red()]
+        } else if row.animations_enabled {
+            render_glimmer_header(
+                &row.header,
+                animation_elapsed,
+                spinner_mode,
+                stalled_intensity,
+                has_true_color,
+            )
+        } else if row.header.is_empty() {
+            Vec::new()
         } else {
-            shimmer_text(&row.header, motion_mode)
+            vec![row.header.clone().into()]
         };
         spans.extend(header_spans);
         if !spans.is_empty() {
