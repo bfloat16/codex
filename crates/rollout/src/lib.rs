@@ -72,12 +72,65 @@ pub fn decode_rollout_line(value: Value) -> serde_json::Result<RolloutLine> {
 
 /// Parses a persisted JSONL rollout record through the canonical JSON decoder.
 pub fn parse_rollout_line(line: &str) -> serde_json::Result<RolloutLine> {
-    serde_json::from_str::<Value>(line).and_then(decode_rollout_line)
+    parse_rollout_line_bytes(line.as_bytes())
 }
 
 /// Parses persisted JSONL rollout record bytes through the canonical JSON decoder.
+///
+/// Uses a zero-DOM borrowed envelope fast path to avoid building an intermediate
+/// `serde_json::Value` tree for every line. Falls back to `decode_rollout_line` when
+/// an inner tagged payload hits `serde_json/arbitrary_precision` buffering limits.
 pub fn parse_rollout_line_bytes(bytes: &[u8]) -> serde_json::Result<RolloutLine> {
-    serde_json::from_slice::<Value>(bytes).and_then(decode_rollout_line)
+    #[derive(serde::Deserialize)]
+    struct RawRolloutLine<'a> {
+        timestamp: String,
+        #[serde(default)]
+        ordinal: Option<u64>,
+        #[serde(rename = "type")]
+        item_type: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        payload: &'a serde_json::value::RawValue,
+        #[serde(default, borrow)]
+        metadata: Option<&'a serde_json::value::RawValue>,
+    }
+
+    let raw: RawRolloutLine<'_> = serde_json::from_slice(bytes)?;
+    let payload = raw.payload.get();
+    let decoded_item: serde_json::Result<RolloutItem> = match raw.item_type.as_ref() {
+        "session_meta" => serde_json::from_str(payload).map(RolloutItem::SessionMeta),
+        "response_item" => (|| {
+            let item = serde_json::from_str(payload)?;
+            let metadata = match raw.metadata {
+                Some(meta) => serde_json::from_str(meta.get())?,
+                None => None,
+            };
+            Ok(RolloutItem::ResponseItem(ResponseItemEnvelope {
+                item,
+                metadata,
+            }))
+        })(),
+        "compacted" => serde_json::from_str(payload).map(RolloutItem::Compacted),
+        "turn_context" => serde_json::from_str(payload).map(RolloutItem::TurnContext),
+        "token_usage_record" => serde_json::from_str(payload).map(RolloutItem::TokenUsageRecord),
+        "world_state" => serde_json::from_str(payload).map(RolloutItem::WorldState),
+        "retained_context" => serde_json::from_str(payload).map(RolloutItem::RetainedContext),
+        "security_risk_score" => serde_json::from_str(payload).map(RolloutItem::SecurityRiskScore),
+        "event_msg" => serde_json::from_str(payload).map(RolloutItem::EventMsg),
+        other => {
+            return Err(serde_json::Error::custom(format!(
+                "unknown rollout item type `{other}`"
+            )));
+        }
+    };
+
+    match decoded_item {
+        Ok(item) => Ok(RolloutLine {
+            timestamp: raw.timestamp,
+            ordinal: raw.ordinal,
+            item,
+        }),
+        Err(_) => serde_json::from_slice::<Value>(bytes).and_then(decode_rollout_line),
+    }
 }
 
 pub const SESSIONS_SUBDIR: &str = "sessions";

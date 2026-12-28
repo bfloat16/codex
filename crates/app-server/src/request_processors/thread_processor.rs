@@ -84,9 +84,40 @@ struct ResumeConfigState {
     persisted_settings: Option<PersistedResumeSettings>,
 }
 
+struct RolloutFileFingerprint {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl PartialEq for RolloutFileFingerprint {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.len == other.len && self.modified == other.modified
+    }
+}
+
+struct CachedResumeHistory {
+    thread_id: ThreadId,
+    history_mode: ThreadHistoryMode,
+    rollout_path: PathBuf,
+    fingerprint: RolloutFileFingerprint,
+    thread_history: InitialHistory,
+}
+
 struct PreparedResumeConfig {
     state: ResumeConfigState,
     config: Config,
+    cached_history: Option<CachedResumeHistory>,
+}
+
+async fn rollout_file_fingerprint(path: &Path) -> Option<RolloutFileFingerprint> {
+    let existing_path = codex_rollout::existing_rollout_path(path).await?;
+    let metadata = tokio::fs::metadata(existing_path.as_path()).await.ok()?;
+    Some(RolloutFileFingerprint {
+        path: existing_path,
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
 }
 
 fn collect_resume_override_mismatches(
@@ -3471,31 +3502,67 @@ impl ThreadRequestProcessor {
         } = params.clone();
         let include_turns = !exclude_turns;
 
+        let cached_history = prepared_config
+            .as_mut()
+            .and_then(|prepared| prepared.cached_history.take());
         let resume_result = if let Some(history) = history {
             self.resume_thread_from_history(history.as_slice())
                 .await
-                .map(|thread_history| (thread_history, None))
-        } else if let Some(stored_thread) = stored_thread_from_running_probe {
-            self.load_resume_initial_history_from_stored_thread(*stored_thread)
-                .await
-                .map(|(thread_history, stored_thread)| (thread_history, Some(stored_thread)))
+                .map(|thread_history| (thread_history, None, None))
         } else {
-            match self
-                .read_stored_thread_for_resume(
-                    &thread_id,
-                    path.as_ref(),
-                    /*include_history*/ false,
-                )
-                .await
-            {
-                Ok(stored_thread) => self
-                    .load_resume_initial_history_from_stored_thread(stored_thread)
+            let stored_thread_result = match stored_thread_from_running_probe {
+                Some(stored_thread) => Ok(*stored_thread),
+                None => {
+                    self.read_stored_thread_for_resume(
+                        &thread_id,
+                        path.as_ref(),
+                        /*include_history*/ false,
+                    )
                     .await
-                    .map(|(thread_history, stored_thread)| (thread_history, Some(stored_thread))),
+                }
+            };
+            match stored_thread_result {
+                Ok(stored_thread) => {
+                    let reused = match (cached_history, stored_thread.rollout_path.as_ref()) {
+                        (Some(cached), Some(rollout_path))
+                            if cached.thread_id == stored_thread.thread_id
+                                && cached.history_mode == stored_thread.history_mode
+                                && cached.rollout_path == *rollout_path =>
+                        {
+                            match rollout_file_fingerprint(rollout_path.as_path()).await {
+                                Some(fingerprint) if fingerprint == cached.fingerprint => {
+                                    Some((cached.thread_history, fingerprint))
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some((thread_history, fingerprint)) = reused {
+                        Ok((thread_history, Some(stored_thread), Some(fingerprint)))
+                    } else {
+                        match self
+                            .load_resume_initial_history_from_stored_thread(stored_thread)
+                            .await
+                        {
+                            Ok((thread_history, stored_thread)) => {
+                                let fingerprint = match stored_thread.rollout_path.as_deref() {
+                                    Some(rollout_path) => {
+                                        rollout_file_fingerprint(rollout_path).await
+                                    }
+                                    None => None,
+                                };
+                                Ok((thread_history, Some(stored_thread), fingerprint))
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                }
                 Err(error) => Err(error),
             }
         };
-        let (thread_history, resume_source_thread) = match resume_result {
+        let (thread_history, resume_source_thread, resume_history_fingerprint) = match resume_result
+        {
             Ok(value) => value,
             Err(error) => {
                 self.outgoing.send_error(request_id, error).await;
@@ -3619,9 +3686,21 @@ impl ThreadRequestProcessor {
                         return Ok(ControlFlow::Break(()));
                     }
                 };
+                let cached_history = resume_source_thread.and_then(|stored_thread| {
+                    let rollout_path = stored_thread.rollout_path?;
+                    let fingerprint = resume_history_fingerprint?;
+                    Some(CachedResumeHistory {
+                        thread_id: stored_thread.thread_id,
+                        history_mode: stored_thread.history_mode,
+                        rollout_path,
+                        fingerprint,
+                        thread_history,
+                    })
+                });
                 *prepared_config = Some(PreparedResumeConfig {
                     state: config_state,
                     config,
+                    cached_history,
                 });
                 // Recheck the thread and history after a possible archive, delete, or aliased resume.
                 return Ok(ControlFlow::Continue(()));
@@ -4376,7 +4455,19 @@ impl ThreadRequestProcessor {
                 let fallback_provider = config_snapshot.model_provider_id.as_str();
                 if let Some(stored_thread) = resume_source_thread {
                     let stored_thread =
-                        if let Some(rollout_path) = stored_thread.rollout_path.clone() {
+                        if stored_thread.history_mode == ThreadHistoryMode::Paginated {
+                            self.thread_store
+                                .read_thread(StoreReadThreadParams {
+                                    thread_id: stored_thread.thread_id,
+                                    include_archived: true,
+                                    include_history: false,
+                                })
+                                .await
+                                .unwrap_or(StoredThread {
+                                    history: None,
+                                    ..stored_thread
+                                })
+                        } else if let Some(rollout_path) = stored_thread.rollout_path.clone() {
                             self.thread_store
                                 .read_thread_by_rollout_path(StoreReadThreadByRolloutPathParams {
                                     rollout_path,

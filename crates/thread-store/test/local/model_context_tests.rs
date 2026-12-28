@@ -16,6 +16,7 @@ use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::protocol::ThreadRewoundEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnStartedEvent;
@@ -523,6 +524,109 @@ async fn replays_nested_archived_lineage_from_frozen_prefix() {
             .iter()
             .all(|path| !path.exists())
     );
+}
+
+#[tokio::test]
+async fn bounds_scan_at_compaction_across_post_compaction_rewind() {
+    let home = TempDir::new().expect("temp dir");
+    let uuid = Uuid::from_u128(/*v*/ 1010);
+    let thread_id = ThreadId::from_string(&uuid.to_string()).expect("thread id");
+    write_paginated_rollout(
+        home.path(),
+        "2025-01-03T13-00-09",
+        uuid,
+        [
+            turn_started("turn-0"),
+            user_message("old pre-compaction turn"),
+            completed_user_message("turn-0", "old pre-compaction turn"),
+            turn_context(home.path(), "turn-0"),
+            compacted("older checkpoint", Some(Vec::new())),
+            turn_complete("turn-0"),
+            turn_started("turn-1"),
+            compacted("latest checkpoint", Some(Vec::new())),
+            turn_complete("turn-1"),
+            turn_started("turn-2"),
+            user_message("surviving post-compaction turn"),
+            completed_user_message("turn-2", "surviving post-compaction turn"),
+            turn_context(home.path(), "turn-2"),
+            turn_complete("turn-2"),
+            turn_started("turn-3"),
+            user_message("rewound turn"),
+            completed_user_message("turn-3", "rewound turn"),
+            turn_context(home.path(), "turn-3"),
+            turn_complete("turn-3"),
+            thread_rewound("turn-3"),
+            turn_started("turn-4"),
+            user_message("final turn"),
+            completed_user_message("turn-4", "final turn"),
+            turn_context(home.path(), "turn-4"),
+            turn_complete("turn-4"),
+        ],
+    );
+    let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+
+    let context = store
+        .load_latest_model_context(LoadThreadHistoryParams {
+            thread_id,
+            include_archived: false,
+        })
+        .await
+        .expect("load model context");
+
+    assert!(context.items.iter().any(|item| {
+        matches!(item, RolloutItem::Compacted(compacted) if compacted.message == "latest checkpoint")
+    }));
+    assert!(!context.items.iter().any(|item| {
+        matches!(item, RolloutItem::Compacted(compacted) if compacted.message == "older checkpoint")
+    }));
+    assert!(!context.items.iter().any(|item| {
+        matches!(item, RolloutItem::TurnContext(context) if context.turn_id.as_deref() == Some("turn-0"))
+    }));
+    assert!(context.items.iter().any(|item| {
+        matches!(
+            item,
+            RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound))
+                if rewound.before_turn_id == "turn-3"
+        )
+    }));
+    assert!(context.items.iter().any(|item| {
+        matches!(item, RolloutItem::TurnContext(context) if context.turn_id.as_deref() == Some("turn-4"))
+    }));
+}
+
+#[tokio::test]
+async fn falls_back_to_full_history_when_rewind_crosses_compaction() {
+    let home = TempDir::new().expect("temp dir");
+    let uuid = Uuid::from_u128(/*v*/ 1011);
+    let path = write_paginated_rollout(
+        home.path(),
+        "2025-01-03T13-00-10",
+        uuid,
+        [
+            turn_started("turn-0"),
+            user_message("pre-compaction turn"),
+            completed_user_message("turn-0", "pre-compaction turn"),
+            turn_context(home.path(), "turn-0"),
+            turn_complete("turn-0"),
+            turn_started("turn-1"),
+            compacted("latest checkpoint", Some(Vec::new())),
+            turn_complete("turn-1"),
+            turn_started("turn-2"),
+            user_message("post-compaction turn"),
+            completed_user_message("turn-2", "post-compaction turn"),
+            turn_context(home.path(), "turn-2"),
+            turn_complete("turn-2"),
+            thread_rewound("turn-0"),
+        ],
+    );
+
+    assert_reverse_scan_matches_full_history(home.path(), path.as_path()).await;
+}
+
+fn thread_rewound(before_turn_id: &str) -> RolloutItem {
+    RolloutItem::EventMsg(EventMsg::ThreadRewound(ThreadRewoundEvent {
+        before_turn_id: before_turn_id.to_string(),
+    }))
 }
 
 fn write_paginated_rollout<const N: usize>(

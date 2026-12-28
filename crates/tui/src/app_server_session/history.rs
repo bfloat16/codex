@@ -1,5 +1,6 @@
 //! Bounded app-server transcript loading for resume, fork, and transcript views.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 use super::AppServerSession;
@@ -25,6 +26,7 @@ use color_eyre::eyre::WrapErr;
 pub(crate) const INITIAL_HISTORY_TURN_LIMIT: u32 = 5;
 pub(crate) const HISTORY_ITEM_PAGE_LIMIT: u32 = 100;
 pub(crate) const HISTORY_ITEM_SCAN_LIMIT: usize = 4 * HISTORY_ITEM_PAGE_LIMIT as usize;
+pub(crate) const RESUME_COMPACTION_HISTORY_LIMIT: usize = 3;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HistoryHydrationScope {
@@ -65,6 +67,7 @@ pub(crate) struct ThreadHistoryPagination {
     next_item_cursor: Option<String>,
     seen_turn_cursors: HashSet<String>,
     seen_item_cursors: HashSet<String>,
+    compactions_seen: usize,
     loading_older: bool,
 }
 
@@ -167,6 +170,9 @@ impl AppServerSession {
             &mut state.seen_item_cursors,
         );
         let mut items = Vec::new();
+        let mut seen_ids_by_turn: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut prepended_by_turn: HashMap<String, Vec<ThreadItem>> = HashMap::new();
+        let mut compaction_boundary_turn_id: Option<String> = None;
         for entry in page.data {
             let is_compaction_boundary = matches!(entry.item, ThreadItem::ContextCompaction { .. });
             while !turns.iter().any(|turn| turn.id == entry.turn_id) {
@@ -183,25 +189,51 @@ impl AppServerSession {
                 );
                 turns.splice(0..0, page.data.into_iter().rev());
             }
-            if let Some(turn) = turns.iter_mut().find(|turn| turn.id == entry.turn_id)
-                && !turn.items.iter().any(|item| item.id() == entry.item.id())
-            {
-                items.push((Some(entry.turn_id.clone()), entry.item.clone()));
-                turn.items.insert(/*index*/ 0, entry.item);
-                turn.items_view = TurnItemsView::Summary;
+            let mut inserted = false;
+            if let Some(turn) = turns.iter().find(|turn| turn.id == entry.turn_id) {
+                let seen = seen_ids_by_turn
+                    .entry(entry.turn_id.clone())
+                    .or_insert_with(|| {
+                        turn.items
+                            .iter()
+                            .map(|item| item.id().to_string())
+                            .collect()
+                    });
+                if seen.insert(entry.item.id().to_string()) {
+                    inserted = true;
+                    items.push((Some(entry.turn_id.clone()), entry.item.clone()));
+                    prepended_by_turn
+                        .entry(entry.turn_id.clone())
+                        .or_default()
+                        .push(entry.item);
+                }
             }
             if is_compaction_boundary {
-                // Match Claude Code: stop history hydration at the latest compaction boundary so
-                // resumed sessions skip pre-compaction turns and save memory.
-                if let Some(boundary_turn_idx) =
-                    turns.iter().position(|turn| turn.id == entry.turn_id)
-                {
-                    turns.drain(0..boundary_turn_idx);
+                if inserted || !turns.iter().any(|turn| turn.id == entry.turn_id) {
+                    state.compactions_seen = state.compactions_seen.saturating_add(1);
                 }
-                state.next_item_cursor = None;
-                state.next_turn_cursor = None;
-                break;
+                if state.compactions_seen >= RESUME_COMPACTION_HISTORY_LIMIT {
+                    // Stop history hydration once we reach the configured compaction round limit so
+                    // resumed sessions keep recent compaction windows while bounding memory/time.
+                    compaction_boundary_turn_id = Some(entry.turn_id);
+                    state.next_item_cursor = None;
+                    state.next_turn_cursor = None;
+                    break;
+                }
             }
+        }
+        for (turn_id, mut batch) in prepended_by_turn {
+            if let Some(turn) = turns.iter_mut().find(|turn| turn.id == turn_id) {
+                batch.reverse();
+                turn.items.splice(0..0, batch);
+                turn.items_view = TurnItemsView::Summary;
+            }
+        }
+        if let Some(boundary_turn_id) = compaction_boundary_turn_id
+            && let Some(boundary_turn_idx) =
+                turns.iter().position(|turn| turn.id == boundary_turn_id)
+        {
+            turns.drain(0..boundary_turn_idx);
         }
         items.reverse();
         Ok(items)
@@ -228,7 +260,7 @@ impl AppServerSession {
                     .await?
                     .turns;
             }
-            truncate_turns_at_latest_compaction(&mut thread.turns);
+            truncate_turns_at_compaction_limit(&mut thread.turns, RESUME_COMPACTION_HISTORY_LIMIT);
             self.history_pagination.entry(thread_id).or_default();
             return Ok(());
         }
@@ -286,21 +318,23 @@ impl AppServerSession {
             let items = self
                 .merge_thread_item_page(thread_id, page, &mut state, &mut thread.turns)
                 .await?;
-            if let Some((config, local_settings)) = config.zip(local_settings) {
-                rendered_rows = rendered_history_rows(
-                    thread_id,
-                    thread,
-                    items,
-                    config,
-                    local_settings,
-                    width,
-                    rendered_rows,
-                );
-            } else {
-                rendered_rows = rendered_rows.saturating_add(items.len());
-            }
             if state.next_item_cursor.is_none() {
                 break;
+            }
+            if row_budget.is_some() {
+                if let Some((config, local_settings)) = config.zip(local_settings) {
+                    rendered_rows = rendered_history_rows(
+                        thread_id,
+                        thread,
+                        items,
+                        config,
+                        local_settings,
+                        width,
+                        rendered_rows,
+                    );
+                } else {
+                    rendered_rows = rendered_rows.saturating_add(items.len());
+                }
             }
         }
         if config.is_some() {
@@ -310,14 +344,24 @@ impl AppServerSession {
     }
 }
 
-fn truncate_turns_at_latest_compaction(turns: &mut Vec<Turn>) {
-    let latest_boundary = turns.iter().enumerate().rev().find_map(|(turn_idx, turn)| {
-        turn.items
-            .iter()
-            .rposition(|item| matches!(item, ThreadItem::ContextCompaction { .. }))
-            .map(|item_idx| (turn_idx, item_idx))
-    });
-    if let Some((turn_idx, item_idx)) = latest_boundary {
+fn truncate_turns_at_compaction_limit(turns: &mut Vec<Turn>, max_compactions: usize) {
+    if max_compactions == 0 {
+        return;
+    }
+    let mut compactions_seen = 0usize;
+    let mut cutoff = None;
+    'outer: for (turn_idx, turn) in turns.iter().enumerate().rev() {
+        for (item_idx, item) in turn.items.iter().enumerate().rev() {
+            if matches!(item, ThreadItem::ContextCompaction { .. }) {
+                compactions_seen += 1;
+                if compactions_seen >= max_compactions {
+                    cutoff = Some((turn_idx, item_idx));
+                    break 'outer;
+                }
+            }
+        }
+    }
+    if let Some((turn_idx, item_idx)) = cutoff {
         turns.drain(0..turn_idx);
         if let Some(first_turn) = turns.first_mut() {
             first_turn.items.drain(0..item_idx);
@@ -344,17 +388,19 @@ fn rendered_history_rows(
     } else {
         HistoryRenderMode::Rich
     };
-    crate::thread_transcript::thread_turn_items_to_transcript_cells(
-        Some(thread_id),
-        &thread.cwd,
-        items,
-        visibility,
-        Some(config),
-    )
-    .into_iter()
-    .fold(rendered_rows, |rows, cell| {
-        let height = usize::from(cell.desired_height_for_mode(width, mode));
-        rows + height + usize::from(height != 0 && rows != 0 && !cell.is_stream_continuation())
+    crate::render::highlight::without_syntax_highlighting(|| {
+        crate::thread_transcript::thread_turn_items_to_transcript_cells(
+            Some(thread_id),
+            &thread.cwd,
+            items,
+            visibility,
+            Some(config),
+        )
+        .into_iter()
+        .fold(rendered_rows, |rows, cell| {
+            let height = usize::from(cell.desired_height_for_mode(width, mode));
+            rows + height + usize::from(height != 0 && rows != 0 && !cell.is_stream_continuation())
+        })
     })
 }
 

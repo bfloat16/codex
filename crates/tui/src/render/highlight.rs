@@ -28,6 +28,7 @@ use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::text::Span;
+use std::cell::Cell;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -59,6 +60,28 @@ static THEME: OnceLock<RwLock<Theme>> = OnceLock::new();
 static THEME_REVISION: AtomicU64 = AtomicU64::new(0);
 static THEME_OVERRIDE: OnceLock<Option<String>> = OnceLock::new();
 static CODEX_HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+thread_local! {
+    static SUPPRESS_HIGHLIGHTING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` with syntax highlighting suppressed on the current thread.
+///
+/// Highlighting only changes span styles and never changes line breaks or text
+/// widths, so layout-only passes (such as counting hydrated row heights) can
+/// skip Syntect grammar loading and regex parsing without changing results.
+pub(crate) fn without_syntax_highlighting<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SUPPRESS_HIGHLIGHTING.with(|flag| flag.set(self.0));
+        }
+    }
+
+    let previous = SUPPRESS_HIGHLIGHTING.with(|flag| flag.replace(true));
+    let _reset = Reset(previous);
+    f()
+}
 
 // Syntect/bat encode ANSI palette semantics in alpha:
 // `a=0` => indexed ANSI palette via RGB payload, `a=1` => terminal default.
@@ -663,6 +686,9 @@ fn highlighted_line_spans(ranges: Vec<(SyntectStyle, &str)>) -> Vec<Span<'static
 /// Each inner Vec represents one source line.  Returns None when the language
 /// is not recognized or the input exceeds safety limits.
 fn highlight_to_line_spans(code: &str, lang: &str) -> Option<Vec<Vec<Span<'static>>>> {
+    if SUPPRESS_HIGHLIGHTING.with(Cell::get) {
+        return None;
+    }
     let theme_guard = match theme_lock().read() {
         Ok(theme_guard) => theme_guard,
         Err(poisoned) => poisoned.into_inner(),

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::ResponseItemEnvelope;
 use crate::RolloutItem;
 use codex_protocol::items::TurnItem;
@@ -39,10 +41,15 @@ pub enum ModelContextScanProgress {
 /// The compaction restores model-visible items; the turn context restores previous settings
 /// (`model` and `comp_hash`) and the reference baseline.
 ///
+/// Post-compaction `ThreadRewound` markers are tracked by their target `before_turn_id`: as long
+/// as every rewind target resolves to a `TurnStarted` after the compaction boundary, the bounded
+/// compaction cutoff remains valid and avoids scanning pre-compaction history.
+///
 /// These paginated shapes disable the bounded cutoff:
 ///
 /// - compaction without `replacement_history` or `window_number`;
-/// - rollback markers;
+/// - legacy count-based `ThreadRolledBack` markers;
+/// - `ThreadRewound` markers whose target crosses or precedes the compaction boundary;
 ///
 /// When one appears, the scanner continues to the beginning and returns the complete replay.
 #[derive(Debug, Default)]
@@ -51,6 +58,7 @@ pub struct ModelContextScan {
     saw_compaction: bool,
     saw_completed_turn_context: bool,
     must_scan_to_start: bool,
+    pending_rewind_targets: HashSet<String>,
     active_segment: ActiveTurnSegment,
 }
 
@@ -90,14 +98,45 @@ impl ModelContextScan {
                 self.must_scan_to_start = true;
             }
             RolloutItem::Compacted(_) => {
-                self.saw_compaction = true;
-                self.active_segment.saw_compaction = true;
+                if !self.pending_rewind_targets.is_empty() {
+                    // A historical rewind crossed this compaction boundary; fall back to full
+                    // history replay so branch survival remains exact.
+                    self.must_scan_to_start = true;
+                } else {
+                    self.saw_compaction = true;
+                    self.active_segment.saw_compaction = true;
+                }
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_) | EventMsg::ThreadRewound(_)) => {
-                // Keep rollout reconstruction exact across rewind/rollback markers rather than
-                // duplicating branch survival semantics in this bounded selector.
+            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)) => {
+                // Keep rollout reconstruction exact across legacy count-based rollback markers.
                 self.must_scan_to_start = true;
             }
+            RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
+                if self.saw_compaction {
+                    // A rewind occurred before the latest compaction while scanning earlier for
+                    // turn metadata; fall back to full history to keep checkpoint restoration exact.
+                    self.must_scan_to_start = true;
+                } else {
+                    self.pending_rewind_targets
+                        .insert(rewound.before_turn_id.clone());
+                    self.active_segment = ActiveTurnSegment::default();
+                }
+            }
+            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+                if self.pending_rewind_targets.remove(event.turn_id.as_str()) {
+                    // Rewound turns are discarded during replay, so do not let them satisfy
+                    // `saw_completed_turn_context`.
+                    self.active_segment = ActiveTurnSegment::default();
+                } else if !self.pending_rewind_targets.is_empty() {
+                    self.active_segment = ActiveTurnSegment::default();
+                } else if turn_ids_are_compatible(
+                    self.active_segment.turn_id.as_deref(),
+                    Some(event.turn_id.as_str()),
+                ) {
+                    self.finalize_active_segment();
+                }
+            }
+            _ if !self.pending_rewind_targets.is_empty() => {}
             RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
                 if self.active_segment.turn_id.is_none() {
                     self.active_segment.turn_id = Some(event.turn_id.clone());
@@ -120,14 +159,6 @@ impl ModelContextScan {
                     self.active_segment
                         .turn_id
                         .get_or_insert_with(|| turn_id.clone());
-                }
-            }
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
-                if turn_ids_are_compatible(
-                    self.active_segment.turn_id.as_deref(),
-                    Some(event.turn_id.as_str()),
-                ) {
-                    self.finalize_active_segment();
                 }
             }
             RolloutItem::TurnContext(context) => {
@@ -176,7 +207,10 @@ impl ModelContextScan {
     }
 
     fn has_bounded_cutoff(&self) -> bool {
-        !self.must_scan_to_start && self.saw_compaction && self.saw_completed_turn_context
+        !self.must_scan_to_start
+            && self.pending_rewind_targets.is_empty()
+            && self.saw_compaction
+            && self.saw_completed_turn_context
     }
 }
 
