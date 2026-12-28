@@ -152,9 +152,9 @@ fi
 
 echo "[package-release] version=$VERSION target=$EFFECTIVE_TARGET profile=$PROFILE"
 
-TARGET_ARGS=()
+CARGO_BUILD_ARGS=(build --profile "$PROFILE")
 if [[ -n "$TARGET" ]]; then
-    TARGET_ARGS=(--target "$TARGET")
+    CARGO_BUILD_ARGS+=(--target "$TARGET")
 fi
 
 BUNDLED_BWRAP_SRC=""
@@ -165,7 +165,7 @@ if [[ "$BUILD_BWRAP" -eq 1 ]]; then
     fi
     if [[ "$SKIP_BUILD" -eq 0 ]]; then
         echo "[package-release] building codex-bwrap..."
-        (cd "$REPO_ROOT" && cargo build --profile "$PROFILE" "${TARGET_ARGS[@]}" -p codex-bwrap --bin bwrap)
+        (cd "$REPO_ROOT" && cargo "${CARGO_BUILD_ARGS[@]}" -p codex-bwrap --bin bwrap)
     fi
     BUNDLED_BWRAP_SRC="$CARGO_BIN_DIR/bwrap"
     if [[ ! -f "$BUNDLED_BWRAP_SRC" ]]; then
@@ -184,8 +184,8 @@ elif [[ -n "$BWRAP_PATH" ]]; then
 fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-    echo "[package-release] running: cargo build --profile $PROFILE ${TARGET_ARGS[*]} -p codex-cli --bin codex"
-    (cd "$REPO_ROOT" && cargo build --profile "$PROFILE" "${TARGET_ARGS[@]}" -p codex-cli --bin codex)
+    echo "[package-release] running: cargo ${CARGO_BUILD_ARGS[*]} -p codex-cli --bin codex"
+    (cd "$REPO_ROOT" && cargo "${CARGO_BUILD_ARGS[@]}" -p codex-cli --bin codex)
 fi
 
 CODEX_BIN="$CARGO_BIN_DIR/codex"
@@ -295,7 +295,7 @@ if [[ "$NO_ARCHIVE" -eq 0 ]]; then
     ARCHIVE_PATH="$RESOLVED_OUT_ROOT/$PACKAGE_NAME.tar.gz"
     SHA_PATH="$ARCHIVE_PATH.sha256"
     rm -f "$ARCHIVE_PATH" "$SHA_PATH"
-    tar -C "$RESOLVED_OUT_ROOT" -czf "$ARCHIVE_PATH" "$PACKAGE_NAME"
+    COPYFILE_DISABLE=1 tar -C "$RESOLVED_OUT_ROOT" -czf "$ARCHIVE_PATH" "$PACKAGE_NAME"
     ARCHIVE_SHA="$(sha256_file "$ARCHIVE_PATH")"
     printf '%s  %s.tar.gz\n' "$ARCHIVE_SHA" "$PACKAGE_NAME" >"$SHA_PATH"
     ARCHIVE_BYTES="$(wc -c <"$ARCHIVE_PATH" | tr -d ' ')"
