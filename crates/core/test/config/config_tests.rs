@@ -1031,6 +1031,47 @@ base_url = "https://anyrouter.example.com/"
     );
 }
 
+#[tokio::test]
+async fn load_config_accepts_case_insensitive_builtin_openai_provider_id() {
+    let cfg = toml::from_str::<ConfigToml>(
+        r#"
+model_provider = "OpenAI"
+"#,
+    )
+    .expect("provider config should deserialize");
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        tempdir().expect("tempdir").abs(),
+    )
+    .await
+    .expect("built-in OpenAI provider should resolve case-insensitively");
+
+    assert_eq!(config.model_provider_id, "openai");
+    assert_eq!(config.model_provider.name, "OpenAI");
+
+    let custom_cfg = toml::from_str::<ConfigToml>(
+        r#"
+model_provider = "OpenAI"
+
+[model_providers.OpenAI]
+name = "Custom OpenAI"
+base_url = "https://proxy.example.com/v1"
+"#,
+    )
+    .expect("custom OpenAI-cased provider config should deserialize");
+    let custom_config = Config::load_from_base_config_with_overrides(
+        custom_cfg,
+        ConfigOverrides::default(),
+        tempdir().expect("tempdir").abs(),
+    )
+    .await
+    .expect("explicit custom provider table should take precedence over case-folding");
+
+    assert_eq!(custom_config.model_provider_id, "OpenAI");
+    assert_eq!(custom_config.model_provider.name, "Custom OpenAI");
+}
+
 #[test]
 fn config_toml_deserializes_model_availability_nux() {
     let toml = r#"
