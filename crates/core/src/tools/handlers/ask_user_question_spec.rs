@@ -66,7 +66,7 @@ pub fn create_ask_user_question_tool() -> ToolSpec {
         ),
     ]);
 
-    let mut options_schema = JsonSchema::array(
+    let options_schema = JsonSchema::array(
         JsonSchema::object(
             option_props,
             Some(vec!["label".to_string()]),
@@ -77,7 +77,6 @@ pub fn create_ask_user_question_tool() -> ToolSpec {
                 .to_string(),
         ),
     );
-    options_schema.max_items = Some(MAX_OPTIONS);
 
     let question_props = BTreeMap::from([
         (
@@ -116,7 +115,6 @@ pub fn create_ask_user_question_tool() -> ToolSpec {
         ),
     );
     questions_schema.min_items = Some(MIN_QUESTIONS);
-    questions_schema.max_items = Some(MAX_QUESTIONS);
 
     let properties = BTreeMap::from([("questions".to_string(), questions_schema)]);
 

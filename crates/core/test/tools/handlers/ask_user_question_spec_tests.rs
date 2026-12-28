@@ -19,11 +19,11 @@ fn ask_user_question_schema_allows_relaxed_counts_and_optional_fields() {
     assert_eq!(schema["required"], json!(["questions"]));
     let questions = &schema["properties"]["questions"];
     assert_eq!(questions["minItems"], json!(1));
-    assert_eq!(questions["maxItems"], json!(MAX_QUESTIONS));
+    assert!(questions.get("maxItems").is_none());
     assert_eq!(questions["items"]["required"], json!(["question"]));
     let options = &questions["items"]["properties"]["options"];
     assert!(options.get("minItems").is_none());
-    assert_eq!(options["maxItems"], json!(MAX_OPTIONS));
+    assert!(options.get("maxItems").is_none());
     assert_eq!(options["items"]["required"], json!(["label"]));
     assert!(options["items"]["properties"]["preview"].is_object());
 }

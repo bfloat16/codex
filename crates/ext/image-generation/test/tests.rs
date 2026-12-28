@@ -53,6 +53,26 @@ fn uses_reserved_image_gen_namespace() {
         panic!("imagegen should advertise a function tool");
     };
     assert_eq!(function.name, IMAGEGEN_TOOL_NAME);
+    let parameters =
+        serde_json::to_value(&function.parameters).expect("serialize imagegen parameters");
+    assert_eq!(parameters["type"], serde_json::json!("object"));
+    assert_eq!(parameters["required"], serde_json::json!(["prompt"]));
+    assert_eq!(parameters["additionalProperties"], serde_json::json!(false));
+    assert_eq!(
+        parameters["properties"]["prompt"],
+        serde_json::json!({ "type": "string" })
+    );
+    assert_eq!(
+        parameters["properties"]["num_last_images_to_include"],
+        serde_json::json!({ "type": ["integer", "null"] })
+    );
+    let referenced = &parameters["properties"]["referenced_image_paths"];
+    assert_eq!(referenced["type"], serde_json::json!(["array", "null"]));
+    assert_eq!(referenced["items"]["type"], serde_json::json!("string"));
+    assert!(
+        referenced.get("maxItems").is_none(),
+        "maxItems must not be emitted on nullable array union: {referenced}"
+    );
 }
 
 #[tokio::test]
