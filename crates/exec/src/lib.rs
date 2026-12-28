@@ -349,9 +349,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     } else {
         EnvironmentManager::prepare_from_codex_home(&codex_home).await?
     };
-    if !environments.is_empty() {
-        prepared_environment_manager.select_environments(&environments)?;
-    }
+    prepared_environment_manager.select_environments(&environments)?;
     let default_environment_is_remote =
         prepared_environment_manager.default_environment_is_remote();
 

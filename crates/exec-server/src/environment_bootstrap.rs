@@ -28,8 +28,13 @@ pub struct PreparedEnvironmentManager {
 }
 
 impl PreparedEnvironmentManager {
-    /// Validates an ordered list of environment ids and sets the first entry as the
-    /// default (primary) environment for this invocation.
+    /// Validates an ordered list of environment ids and restricts the prepared manager
+    /// to those environments, setting the first entry as the default (primary) environment.
+    ///
+    /// When `environment_ids` is empty, restricts the prepared manager to its configured
+    /// default environment alone so unselected entries in `environments.toml` are not
+    /// automatically attached to sessions (for example, local sessions stay purely local
+    /// when `default = "local"`).
     ///
     /// Accepts `"local"` (when local execution is enabled), `"none"` (case-insensitive,
     /// must be the sole entry) to disable default environment access, or any configured
@@ -39,6 +44,21 @@ impl PreparedEnvironmentManager {
         environment_ids: &[String],
     ) -> Result<(), ExecServerError> {
         if environment_ids.is_empty() {
+            if let PreparedEnvironmentSource::Snapshot(snapshot) = &mut self.source {
+                match &snapshot.default {
+                    EnvironmentDefault::Disabled => {
+                        snapshot.include_local = false;
+                        snapshot.environments.clear();
+                    }
+                    EnvironmentDefault::EnvironmentId(default_id) => {
+                        let default_is_local = default_id == LOCAL_ENVIRONMENT_ID;
+                        snapshot.include_local = snapshot.include_local && default_is_local;
+                        snapshot
+                            .environments
+                            .retain(|(configured_id, _)| configured_id == default_id);
+                    }
+                }
+            }
             return Ok(());
         }
 
@@ -76,6 +96,8 @@ impl PreparedEnvironmentManager {
                 }
                 PreparedEnvironmentSource::Snapshot(snapshot) => {
                     snapshot.default = EnvironmentDefault::Disabled;
+                    snapshot.include_local = false;
+                    snapshot.environments.clear();
                     return Ok(());
                 }
             }
@@ -116,6 +138,22 @@ impl PreparedEnvironmentManager {
                         )));
                     }
                 }
+                let mut available_remote = std::mem::take(&mut snapshot.environments);
+                let mut selected_remote = Vec::with_capacity(normalized.len());
+                for environment_id in &normalized {
+                    if *environment_id == LOCAL_ENVIRONMENT_ID {
+                        continue;
+                    }
+                    if let Some(pos) = available_remote
+                        .iter()
+                        .position(|(configured_id, _)| configured_id == environment_id)
+                    {
+                        selected_remote.push(available_remote.swap_remove(pos));
+                    }
+                }
+                snapshot.include_local =
+                    snapshot.include_local && normalized.contains(&LOCAL_ENVIRONMENT_ID);
+                snapshot.environments = selected_remote;
                 snapshot.default = EnvironmentDefault::EnvironmentId(normalized[0].to_string());
                 Ok(())
             }

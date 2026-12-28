@@ -88,11 +88,9 @@ pub(super) async fn run_main_inner(
                 EnvironmentManager::prepare_from_env().await
             }
             .map_err(std::io::Error::other)?;
-        if !cli.shared.environments.is_empty() {
-            validation_environment_manager
-                .select_environments(&cli.shared.environments)
-                .map_err(std::io::Error::other)?;
-        }
+        validation_environment_manager
+            .select_environments(&cli.shared.environments)
+            .map_err(std::io::Error::other)?;
         let validation_cwd = config_cwd_for_app_server_target(
             cli.cwd.as_deref(),
             &validation_target,
@@ -200,11 +198,9 @@ pub(super) async fn run_main_inner(
                 .await?
         }
         .map_err(std::io::Error::other)?;
-    if !cli.shared.environments.is_empty() {
-        prepared_environment_manager
-            .select_environments(&cli.shared.environments)
-            .map_err(std::io::Error::other)?;
-    }
+    prepared_environment_manager
+        .select_environments(&cli.shared.environments)
+        .map_err(std::io::Error::other)?;
     if cli.shared.worktree
         && (app_server_target.uses_remote_workspace()
             || prepared_environment_manager.default_environment_is_remote())

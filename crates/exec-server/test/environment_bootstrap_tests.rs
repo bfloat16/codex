@@ -159,9 +159,9 @@ async fn prepared_environment_manager_builds_with_the_explicit_http_policy() {
     );
 }
 
-#[test]
-fn select_environments_supports_single_multi_and_error_cases() {
-    let mut prepared = PreparedEnvironmentManager {
+#[tokio::test]
+async fn select_environments_prunes_unselected_entries_and_validates_errors() {
+    let make_prepared = || PreparedEnvironmentManager {
         source: PreparedEnvironmentSource::Snapshot(EnvironmentProviderSnapshot {
             environments: vec![(
                 "a100-s04".to_string(),
@@ -174,25 +174,89 @@ fn select_environments_supports_single_multi_and_error_cases() {
             include_local: true,
         }),
     };
+    let runtime_paths = || {
+        crate::ExecServerRuntimePaths::from_optional_paths(
+            std::env::current_exe().ok(),
+            /*codex_linux_sandbox_exe*/ None,
+        )
+        .expect("runtime paths")
+    };
+    let http_factory = || HttpClientFactory::new(OutboundProxyPolicy::RespectSystemProxy);
 
-    assert!(!prepared.default_environment_is_remote());
+    // Empty `--env` keeps only the configured default (`local`), excluding unselected remote entries.
+    let mut default_only = make_prepared();
+    default_only
+        .select_environments(&[])
+        .expect("empty selection should retain default environment only");
+    assert!(!default_only.default_environment_is_remote());
+    let default_manager = default_only
+        .build(Some(runtime_paths()), http_factory())
+        .expect("build default-only manager");
+    assert_eq!(
+        default_manager.default_environment_ids(),
+        vec![LOCAL_ENVIRONMENT_ID.to_string()]
+    );
+    assert!(default_manager.get_environment("a100-s04").is_none());
 
-    prepared
+    // Single remote `--env a100-s04` excludes `local`.
+    let mut remote_only = make_prepared();
+    remote_only
+        .select_environments(&["a100-s04".to_string()])
+        .expect("remote-only selection should succeed");
+    assert!(remote_only.default_environment_is_remote());
+    let remote_manager = remote_only
+        .build(Some(runtime_paths()), http_factory())
+        .expect("build remote-only manager");
+    assert_eq!(
+        remote_manager.default_environment_ids(),
+        vec!["a100-s04".to_string()]
+    );
+    assert!(remote_manager.try_local_environment().is_none());
+
+    // Multi-environment `--env a100-s04,local` keeps both with `a100-s04` primary.
+    let mut remote_and_local = make_prepared();
+    remote_and_local
         .select_environments(&["a100-s04".to_string(), "local".to_string()])
         .expect("remote + local should be selectable with remote primary");
-    assert!(prepared.default_environment_is_remote());
+    assert!(remote_and_local.default_environment_is_remote());
+    let remote_local_manager = remote_and_local
+        .build(Some(runtime_paths()), http_factory())
+        .expect("build remote + local manager");
+    assert_eq!(
+        remote_local_manager.default_environment_ids(),
+        vec!["a100-s04".to_string(), LOCAL_ENVIRONMENT_ID.to_string()]
+    );
 
-    prepared
+    // Multi-environment `--env local,a100-s04` keeps both with `local` primary.
+    let mut local_and_remote = make_prepared();
+    local_and_remote
         .select_environments(&["local".to_string(), "a100-s04".to_string()])
         .expect("local + remote should be selectable with local primary");
-    assert!(!prepared.default_environment_is_remote());
+    assert!(!local_and_remote.default_environment_is_remote());
+    let local_remote_manager = local_and_remote
+        .build(Some(runtime_paths()), http_factory())
+        .expect("build local + remote manager");
+    assert_eq!(
+        local_remote_manager.default_environment_ids(),
+        vec![LOCAL_ENVIRONMENT_ID.to_string(), "a100-s04".to_string()]
+    );
 
-    prepared
+    // `--env none` disables all environments.
+    let mut disabled = make_prepared();
+    disabled
         .select_environments(&["none".to_string()])
-        .expect("none should disable default environment");
-    assert!(!prepared.default_environment_is_remote());
+        .expect("none should disable all environments");
+    assert!(!disabled.default_environment_is_remote());
+    let disabled_manager = disabled
+        .build(Some(runtime_paths()), http_factory())
+        .expect("build disabled manager");
+    assert_eq!(
+        disabled_manager.default_environment_ids(),
+        Vec::<String>::new()
+    );
+    assert!(disabled_manager.try_local_environment().is_none());
 
-    let duplicate_err = prepared
+    let duplicate_err = make_prepared()
         .select_environments(&["a100-s04".to_string(), "a100-s04".to_string()])
         .expect_err("duplicate ids should fail");
     assert_eq!(
@@ -200,7 +264,7 @@ fn select_environments_supports_single_multi_and_error_cases() {
         "exec-server protocol error: duplicate environment id `a100-s04` in `--env`"
     );
 
-    let none_combo_err = prepared
+    let none_combo_err = make_prepared()
         .select_environments(&["none".to_string(), "local".to_string()])
         .expect_err("none combined with another environment should fail");
     assert_eq!(
@@ -208,7 +272,7 @@ fn select_environments_supports_single_multi_and_error_cases() {
         "exec-server protocol error: environment `none` cannot be combined with other environments"
     );
 
-    let missing_err = prepared
+    let missing_err = make_prepared()
         .select_environments(&["a100-s04".to_string(), "missing".to_string()])
         .expect_err("unknown environment id should fail");
     assert_eq!(
