@@ -2026,9 +2026,14 @@ impl ChatWidget {
                 .active_cell
                 .as_ref()
                 .is_none_or(|cell| cell.tool_activity().is_some());
+        let has_running_tool = self
+            .transcript
+            .active_cell
+            .as_ref()
+            .is_some_and(|cell| cell.tool_group_preview_is_active());
         let started_at = self.turn_lifecycle.goal_status_active_turn_started_at;
         let animations_enabled = self.local_settings.tui.animations;
-        let animation_tick = (accepting_content && animations_enabled).then(|| {
+        let animation_tick = (has_running_tool && animations_enabled).then(|| {
             started_at
                 .map(|started_at| (started_at.elapsed().as_millis() / 50) as u64)
                 .unwrap_or_default()

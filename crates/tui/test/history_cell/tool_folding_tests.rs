@@ -330,3 +330,83 @@ fn collapsed_tool_group_displays_failed_count_after_summary() {
         "unexpected failed folded summary: {rendered:?}"
     );
 }
+
+#[test]
+fn collapsed_tool_group_blinks_bullet_only_when_task_is_running() {
+    use crate::chatwidget::ActiveToolGroupState;
+    use crate::exec_cell::CommandOutput;
+    use crate::exec_cell::new_active_exec_command;
+    use codex_app_server_protocol::CommandExecutionSource;
+
+    let render_viewport = |viewport: &mut ConversationViewport| {
+        let area = Rect::new(
+            /*x*/ 0, /*y*/ 0, /*width*/ 120, /*height*/ 4,
+        );
+        let mut buffer = Buffer::empty(area);
+        viewport.render(area, &mut buffer);
+        (area.y..area.bottom())
+            .map(|y| {
+                (area.x..area.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // Completed command inside an active turn (model thinking) must NOT show the blinking bullet.
+    let mut completed = new_active_exec_command(
+        "cmd-done".to_string(),
+        vec!["echo".to_string(), "done".to_string()],
+        Vec::new(),
+        CommandExecutionSource::Agent,
+        /*animations_enabled*/ true,
+    );
+    completed.complete_call(
+        "cmd-done",
+        CommandOutput::new(/*exit_code*/ 0, "done\n".to_string()),
+        Duration::from_millis(5),
+    );
+    let mut idle_viewport = ConversationViewport::new(
+        vec![Arc::new(completed) as Arc<dyn HistoryCell>],
+        HistoryRenderMode::Rich,
+        crate::keymap::RuntimeKeymap::defaults().pager,
+    );
+    idle_viewport.sync_live_tail(
+        /*width*/ 120,
+        /*active_key*/ None,
+        ActiveToolGroupState {
+            accepting_content: true,
+            started_at: Some(Instant::now()),
+            animations_enabled: true,
+            animation_tick: None,
+        },
+        |_width| None,
+    );
+    let idle_rendered = render_viewport(&mut idle_viewport);
+    assert!(
+        !idle_rendered.contains('●'),
+        "completed collapsed block should not show blinking bullet while turn is thinking: {idle_rendered:?}"
+    );
+
+    // Running command inside the collapsed block MUST show the bullet.
+    let running = new_active_exec_command(
+        "cmd-running".to_string(),
+        vec!["sleep".to_string(), "1".to_string()],
+        Vec::new(),
+        CommandExecutionSource::Agent,
+        /*animations_enabled*/ true,
+    );
+    let mut running_viewport = ConversationViewport::new(
+        vec![Arc::new(running) as Arc<dyn HistoryCell>],
+        HistoryRenderMode::Rich,
+        crate::keymap::RuntimeKeymap::defaults().pager,
+    );
+    let running_rendered = render_viewport(&mut running_viewport);
+    assert!(
+        running_rendered.contains('●'),
+        "running collapsed block should show activity bullet: {running_rendered:?}"
+    );
+}

@@ -210,17 +210,19 @@ impl ConversationViewport {
                     merged.merge(live_tool.activity);
                 }
                 if merged.call_count >= MIN_GROUPED_TOOL_CALLS {
+                    let running = cells[start..index]
+                        .iter()
+                        .any(|cell| cell.tool_group_preview_is_active())
+                        || live_tool.is_some_and(|tool| {
+                            tool.previews.iter().any(|preview| preview.running)
+                        });
                     renderables.push(Box::new(ToolActivityGroupRenderable {
                         cells: cells[start..index].to_vec(),
                         live_tool: live_tool.cloned(),
                         activity: merged,
-                        active: (index == cells.len() && state.tail.state.accepting_content)
-                            || cells[start..index]
-                                .iter()
-                                .any(|cell| cell.tool_group_preview_is_active())
-                            || live_tool.is_some_and(|tool| {
-                                tool.previews.iter().any(|preview| preview.running)
-                            }),
+                        running,
+                        show_previews: running
+                            || (index == cells.len() && state.tail.state.accepting_content),
                         active_started_at: state.tail.state.started_at,
                         animations_enabled: state.tail.state.animations_enabled,
                         hovered: state.hovered_tool_group == Some(start),
@@ -316,12 +318,13 @@ impl ConversationViewport {
         let display = self.live_display.as_ref()?;
         let tool = display.tool.as_ref()?.clone();
         let start = self.cells.len();
+        let running = tool.previews.iter().any(|preview| preview.running);
         Some(Box::new(ToolActivityGroupRenderable {
             cells: Vec::new(),
             activity: tool.activity,
-            live_tool: Some(tool.clone()),
-            active: self.live_tool_group_state.accepting_content
-                || tool.previews.iter().any(|preview| preview.running),
+            live_tool: Some(tool),
+            running,
+            show_previews: running || self.live_tool_group_state.accepting_content,
             active_started_at: self.live_tool_group_state.started_at,
             animations_enabled: self.live_tool_group_state.animations_enabled,
             hovered: self.hovered_tool_group == Some(start),
@@ -416,7 +419,8 @@ pub(super) struct ToolActivityGroupRenderable {
     cells: Vec<Arc<dyn HistoryCell>>,
     live_tool: Option<ActiveToolDisplay>,
     activity: ToolActivity,
-    active: bool,
+    running: bool,
+    show_previews: bool,
     active_started_at: Option<std::time::Instant>,
     animations_enabled: bool,
     hovered: bool,
@@ -500,7 +504,7 @@ impl ToolActivityGroupRenderable {
             }
         }
         let style = summary_text_style(self.hovered);
-        let marker = if self.active {
+        let marker = if self.running {
             activity_indicator(
                 self.active_started_at,
                 MotionMode::from_animations_enabled(self.animations_enabled),
@@ -525,7 +529,7 @@ impl ToolActivityGroupRenderable {
     }
 
     fn preview_lines(&self, width: u16) -> Vec<Line<'static>> {
-        if !self.active {
+        if !self.show_previews {
             return Vec::new();
         }
         let previews = self
