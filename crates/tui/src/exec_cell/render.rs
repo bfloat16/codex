@@ -225,6 +225,13 @@ impl HistoryCell for ExecCell {
         let mut read_paths = HashSet::new();
         for call in &self.calls {
             activity.call_count = activity.call_count.saturating_add(1);
+            if call
+                .output
+                .as_ref()
+                .is_some_and(|output| output.exit_code != 0)
+            {
+                activity.failed = activity.failed.saturating_add(1);
+            }
 
             if call.parsed.is_empty()
                 || call

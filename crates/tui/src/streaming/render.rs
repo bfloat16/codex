@@ -16,6 +16,16 @@ use crate::terminal_hyperlinks::plain_hyperlink_lines;
 use ratatui::text::Line;
 use std::path::Path;
 
+pub(super) struct LivePreviewOptions<'a> {
+    pub(super) start_index: usize,
+    pub(super) full_source: &'a str,
+    pub(super) uncommitted_source: &'a str,
+    pub(super) width: Option<usize>,
+    pub(super) cwd: &'a Path,
+    pub(super) render_mode: HistoryRenderMode,
+    pub(super) inline_visualization_context: Option<&'a InlineVisualizationContext>,
+}
+
 /// Incremental render state split at source and rendered-line boundaries.
 ///
 /// The prefix before both boundaries is immutable; only the final top-level Markdown block is
@@ -194,6 +204,90 @@ impl StreamingRender {
         if let Some(newly_stable_rendered_len) = newly_stable_rendered_len {
             self.stable_rendered_len = pending_render_start + newly_stable_rendered_len;
         }
+    }
+
+    /// Render a live preview from `start_index` onward, including any trailing uncommitted line.
+    ///
+    /// Reuses the completed top-level block prefix (`stable_source_len` / `stable_rendered_len`)
+    /// so token-by-token deltas only re-render the final mutable markdown block.
+    pub(super) fn preview_lines_from(&self, opts: LivePreviewOptions<'_>) -> Vec<HyperlinkLine> {
+        let LivePreviewOptions {
+            start_index,
+            full_source,
+            uncommitted_source,
+            width,
+            cwd,
+            render_mode,
+            inline_visualization_context,
+        } = opts;
+        if uncommitted_source.is_empty() {
+            return self.lines[start_index.min(self.lines.len())..].to_vec();
+        }
+
+        if render_mode == HistoryRenderMode::Raw {
+            let mut out = self.lines[start_index.min(self.lines.len())..].to_vec();
+            out.extend(plain_hyperlink_lines(raw_lines_from_source(
+                uncommitted_source,
+            )));
+            return out;
+        }
+
+        if self.has_inline_visualization_directive
+            || self.has_reference_link_definition
+            || contains_inline_visualization(uncommitted_source)
+        {
+            let rendered = render_source(
+                full_source,
+                width,
+                cwd,
+                render_mode,
+                inline_visualization_context,
+            );
+            return rendered[start_index.min(rendered.len())..].to_vec();
+        }
+
+        if let Some(fence) = &self.open_code_fence
+            && let Some(line) = fence.preview_uncommitted_line(uncommitted_source)
+        {
+            let mut out = self.lines[start_index.min(self.lines.len())..].to_vec();
+            out.push(line);
+            return out;
+        }
+
+        let pending_source = &full_source[self.stable_source_len..];
+        let pending =
+            render_streaming_markdown_agent_with_links_and_cwd(pending_source, width, Some(cwd));
+        if pending.has_reference_link_definition {
+            let rendered = render_source(
+                full_source,
+                width,
+                cwd,
+                render_mode,
+                inline_visualization_context,
+            );
+            return rendered[start_index.min(rendered.len())..].to_vec();
+        }
+
+        let mut full_preview: Vec<HyperlinkLine> = Vec::new();
+        let stable_len = self.stable_rendered_len.min(self.lines.len());
+        if start_index < stable_len {
+            full_preview.extend_from_slice(&self.lines[start_index..stable_len]);
+        }
+        let mut cursor = stable_len;
+        if stable_len > 0
+            && (!pending.lines.is_empty() || !pending_source.trim().is_empty())
+            && !pending.first_top_level_block_is_html
+        {
+            if cursor >= start_index {
+                full_preview.push(HyperlinkLine::new(Line::default()));
+            }
+            cursor += 1;
+        }
+        let skip_pending = start_index.saturating_sub(cursor);
+        if skip_pending < pending.lines.len() {
+            full_preview.extend_from_slice(&pending.lines[skip_pending..]);
+        }
+        full_preview
     }
 }
 

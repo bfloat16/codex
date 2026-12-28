@@ -181,3 +181,59 @@ async fn interrupted_turn_during_compaction_clears_waiting_and_hides_status_indi
     assert!(chat.status_state.waiting_status.is_none());
     assert_eq!(chat.status_state.current_status.header, "Working");
 }
+
+#[tokio::test]
+async fn status_indicator_remains_visible_while_streaming_assistant_output() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = test_thread_id(&chat);
+
+    handle_turn_started(&mut chat, "turn-1");
+    assert!(chat.bottom_pane.status_widget().is_some());
+
+    chat.handle_server_notification(
+        ServerNotification::AgentMessageDelta(
+            codex_app_server_protocol::AgentMessageDeltaNotification {
+                thread_id: thread_id.clone(),
+                turn_id: "turn-1".to_string(),
+                item_id: "msg-1".to_string(),
+                delta: "Hello".to_string(),
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    assert!(chat.has_active_stream_tail());
+    assert!(chat.bottom_pane.status_widget().is_some());
+
+    chat.handle_server_notification(
+        ServerNotification::AgentMessageDelta(
+            codex_app_server_protocol::AgentMessageDeltaNotification {
+                thread_id: thread_id.clone(),
+                turn_id: "turn-1".to_string(),
+                item_id: "msg-1".to_string(),
+                delta: " world\n".to_string(),
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    chat.on_commit_tick();
+    assert!(chat.bottom_pane.status_widget().is_some());
+
+    chat.handle_server_notification(
+        ServerNotification::TurnCompleted(TurnCompletedNotification {
+            thread_id,
+            turn: AppServerTurn {
+                id: "turn-1".to_string(),
+                items: Vec::new(),
+                items_view: Default::default(),
+                status: AppServerTurnStatus::Completed,
+                error: None,
+                started_at: None,
+                completed_at: None,
+                duration_ms: None,
+            },
+        }),
+        /*replay_kind*/ None,
+    );
+    assert!(!chat.bottom_pane.is_task_running());
+    assert!(chat.bottom_pane.status_widget().is_none());
+}

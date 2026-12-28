@@ -104,6 +104,23 @@ impl OpenCodeFence {
             .collect();
         Some((self, lines))
     }
+
+    /// Preview an unterminated code line without mutating parser state.
+    pub(super) fn preview_uncommitted_line(
+        &self,
+        uncommitted_source: &str,
+    ) -> Option<HyperlinkLine> {
+        if uncommitted_source.contains(['\r', '\0', '\n'])
+            || has_possible_closing_line(uncommitted_source, self.marker, self.marker_len)
+            || self.theme_revision != syntax_theme_revision()
+        {
+            return None;
+        }
+        Some(HyperlinkLine::new(ratatui::text::Line::from(vec![
+            Span::default(),
+            Span::raw(uncommitted_source.to_string()),
+        ])))
+    }
 }
 
 /// Conservatively detect any line that might close the fence.

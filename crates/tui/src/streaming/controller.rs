@@ -51,6 +51,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use super::StreamState;
+use super::render::LivePreviewOptions;
 use super::render::StreamingRender;
 use super::render::render_source;
 use super::table_holdback::TableHoldbackScanner;
@@ -213,17 +214,37 @@ impl StreamCore {
         self.state.oldest_queued_age(now)
     }
 
-    /// Lines that belong to the mutable tail, not yet queued for stable commit.
+    /// Lines not yet emitted to scrollback, including queued lines, held-back tail
+    /// lines (e.g. tables), and the live preview of the current unterminated line.
     ///
-    /// The tail starts at `enqueued_stable_len`, so this returns the portion
-    /// of the current render snapshot that is still allowed to change without
-    /// violating scrollback ordering. If callers were to derive the tail from
-    /// `emitted_stable_len` instead, queued-but-not-yet-emitted lines could
-    /// reappear in the active cell and duplicate content on screen.
+    /// Starting at `emitted_stable_len` ensures lines never flash out of view in the
+    /// gap between newline commit and the next `CommitTick` emission, while still
+    /// handing off cleanly without duplication once `CommitTick` commits them.
     #[inline]
     fn current_tail_lines(&self) -> Vec<HyperlinkLine> {
-        let start = self.enqueued_stable_len.min(self.render.lines.len());
-        self.render.lines[start..].to_vec()
+        let raw_uncommitted = self.state.collector.uncommitted_source();
+        // Hold back incomplete pipe-table rows while inside a table so column widths do
+        // not jump mid-row; all other prose, lists, headings, and code stream live.
+        let uncommitted = if self.render_mode == HistoryRenderMode::Rich
+            && matches!(
+                self.holdback_scanner.state(),
+                TableHoldbackState::Confirmed { .. } | TableHoldbackState::PendingHeader { .. }
+            )
+            && raw_uncommitted.trim_start().starts_with('|')
+        {
+            ""
+        } else {
+            raw_uncommitted
+        };
+        self.render.preview_lines_from(LivePreviewOptions {
+            start_index: self.emitted_stable_len,
+            full_source: self.state.collector.full_source(),
+            uncommitted_source: uncommitted,
+            width: self.width,
+            cwd: self.cwd.as_path(),
+            render_mode: self.render_mode,
+            inline_visualization_context: self.inline_visualization_context.as_ref(),
+        })
     }
 
     #[inline]
@@ -538,7 +559,7 @@ impl StreamController {
 
     #[inline]
     pub(crate) fn tail_starts_stream(&self) -> bool {
-        !self.header_emitted && self.core.enqueued_stable_len == 0
+        !self.header_emitted
     }
 
     #[inline]
@@ -659,7 +680,7 @@ impl PlanStreamController {
 
     #[inline]
     pub(crate) fn tail_starts_stream(&self) -> bool {
-        !self.header_emitted && self.core.enqueued_stable_len == 0
+        !self.header_emitted
     }
 
     pub(crate) fn current_tail_display_lines(&self) -> Vec<HyperlinkLine> {

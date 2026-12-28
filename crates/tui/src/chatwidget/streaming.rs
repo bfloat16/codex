@@ -41,11 +41,6 @@ impl ChatWidget {
             } else {
                 crate::app_event::ConsolidationScrollbackReflow::IfResizeReflowRan
             };
-            // Match newline-committed streaming behavior: once assistant output is ready to be
-            // committed into history, hide the inline status row so transcript content replaces it.
-            if cell.is_some() {
-                self.bottom_pane.hide_status_indicator();
-            }
             let deferred_history_cell =
                 if scrollback_reflow == crate::app_event::ConsolidationScrollbackReflow::Required {
                     cell
@@ -164,14 +159,16 @@ impl ChatWidget {
                 self.history_render_mode(),
             ));
         }
+        if !delta.is_empty() && self.bottom_pane.is_task_running() {
+            self.bottom_pane.ensure_status_indicator();
+        }
         if let Some(controller) = self.plan_stream_controller.as_mut()
             && controller.push(&delta)
         {
             self.app_event_tx.send(AppEvent::StartCommitAnimation);
             self.run_catch_up_commit_tick();
         }
-        // Unterminated source is buffered by the controller and cannot change the visible tail.
-        if delta.contains('\n') && self.sync_active_stream_tail() {
+        if !delta.is_empty() && self.sync_active_stream_tail() {
             self.request_redraw();
         }
     }
@@ -338,7 +335,9 @@ impl ChatWidget {
         let parsed = parse_assistant_markdown(&message, self.config.cwd.as_path());
         if from_replay && self.stream_controller.is_none() && !parsed.visible_markdown.is_empty() {
             self.prepare_assistant_message();
-            self.bottom_pane.hide_status_indicator();
+            if !self.bottom_pane.is_task_running() {
+                self.bottom_pane.hide_status_indicator();
+            }
             let context = self.thread_id.and_then(|thread_id| {
                 crate::inline_visualization::InlineVisualizationContext::from_config(
                     &self.config,
@@ -423,7 +422,6 @@ impl ChatWidget {
             now,
         );
         for cell in outcome.cells {
-            self.bottom_pane.hide_status_indicator();
             self.add_boxed_history(cell);
         }
         if scope == CommitTickScope::AnyMode || outcome.has_controller {
@@ -493,14 +491,16 @@ impl ChatWidget {
                 inline_visualization_context,
             ));
         }
+        if !delta.is_empty() && self.bottom_pane.is_task_running() {
+            self.bottom_pane.ensure_status_indicator();
+        }
         if let Some(controller) = self.stream_controller.as_mut()
             && controller.push(&delta)
         {
             self.app_event_tx.send(AppEvent::StartCommitAnimation);
             self.run_catch_up_commit_tick();
         }
-        // Unterminated source is buffered by the controller and cannot change the visible tail.
-        if delta.contains('\n') && self.sync_active_stream_tail() {
+        if !delta.is_empty() && self.sync_active_stream_tail() {
             self.request_redraw();
         }
     }
@@ -524,7 +524,6 @@ impl ChatWidget {
                 return self.clear_active_stream_tail();
             }
 
-            self.bottom_pane.hide_status_indicator();
             let cell = history_cell::StreamingAgentTailCell::new(
                 tail_lines,
                 controller.tail_starts_stream(),
@@ -553,7 +552,6 @@ impl ChatWidget {
                 return self.clear_active_stream_tail();
             }
 
-            self.bottom_pane.hide_status_indicator();
             let cell = history_cell::StreamingPlanTailCell::new(
                 tail_lines,
                 !controller.tail_starts_stream(),

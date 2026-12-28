@@ -251,6 +251,7 @@ impl HistoryCell for ImageGenerationCell {
         Some(ToolActivity {
             call_count: 1,
             generated_images: 1,
+            failed: usize::from(self.is_failed()),
             ..ToolActivity::default()
         })
     }

@@ -254,3 +254,79 @@ fn owned_screen_folds_web_search_images_mcp_and_subagents_into_one_group() {
         "unexpected folded summary: {rendered:?}"
     );
 }
+
+#[test]
+fn collapsed_tool_group_displays_failed_count_after_summary() {
+    use crate::exec_cell::CommandOutput;
+    use crate::exec_cell::new_active_exec_command;
+    use codex_app_server_protocol::CommandExecutionSource;
+
+    let mut exec_ok = new_active_exec_command(
+        "cmd-1".to_string(),
+        vec!["echo".to_string(), "ok".to_string()],
+        Vec::new(),
+        CommandExecutionSource::Agent,
+        /*animations_enabled*/ false,
+    );
+    exec_ok.complete_call(
+        "cmd-1",
+        CommandOutput::new(/*exit_code*/ 0, "ok\n".to_string()),
+        Duration::from_millis(10),
+    );
+
+    let mut exec_fail = new_active_exec_command(
+        "cmd-2".to_string(),
+        vec!["false".to_string()],
+        Vec::new(),
+        CommandExecutionSource::Agent,
+        /*animations_enabled*/ false,
+    );
+    exec_fail.complete_call(
+        "cmd-2",
+        CommandOutput::new(/*exit_code*/ 1, "boom\n".to_string()),
+        Duration::from_millis(10),
+    );
+
+    let mut mcp_fail = new_active_mcp_tool_call(
+        "mcp-fail".to_string(),
+        McpInvocation {
+            server: "srv".to_string(),
+            tool: "broken".to_string(),
+            arguments: None,
+        },
+        /*animations_enabled*/ false,
+    );
+    mcp_fail.complete(
+        Duration::from_millis(10),
+        Err("connection lost".to_string()),
+    );
+
+    let cells: Vec<Arc<dyn HistoryCell>> =
+        vec![Arc::new(exec_ok), Arc::new(exec_fail), Arc::new(mcp_fail)];
+
+    let mut viewport = ConversationViewport::new(
+        cells,
+        HistoryRenderMode::Rich,
+        crate::keymap::RuntimeKeymap::defaults().pager,
+    );
+    let area = Rect::new(
+        /*x*/ 0, /*y*/ 0, /*width*/ 120, /*height*/ 3,
+    );
+    let mut buffer = Buffer::empty(area);
+    viewport.render(area, &mut buffer);
+    let rendered = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert!(
+        rendered.contains("Called 1 MCP tool, ran 2 shell commands, 2 failed"),
+        "unexpected failed folded summary: {rendered:?}"
+    );
+}

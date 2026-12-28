@@ -530,9 +530,15 @@ impl HistoryCell for SubagentCell {
 
     fn tool_activity(&self) -> Option<ToolActivity> {
         let count = self.entries.len();
+        let failed = self
+            .entries
+            .iter()
+            .filter(|entry| entry.status == SubagentToolCallStatus::Failed)
+            .count();
         (count > 0).then_some(ToolActivity {
             call_count: count,
             subagents: count,
+            failed,
             ..ToolActivity::default()
         })
     }

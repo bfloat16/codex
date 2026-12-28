@@ -341,6 +341,7 @@ impl HistoryCell for McpToolCallCell {
         Some(ToolActivity {
             call_count: 1,
             mcp_calls: 1,
+            failed: usize::from(self.success() == Some(false)),
             ..ToolActivity::default()
         })
     }

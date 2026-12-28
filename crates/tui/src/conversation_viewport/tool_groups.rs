@@ -513,6 +513,10 @@ impl ToolActivityGroupRenderable {
         };
         let mut line_spans = vec![marker, " ".into()];
         line_spans.extend(spans.into_iter().map(|span| span.patch_style(style)));
+        if self.activity.failed > 0 {
+            line_spans.push(ratatui::text::Span::styled(", ", style));
+            line_spans.push(format!("{} failed", self.activity.failed).red());
+        }
         let line = Line::from(line_spans);
         adaptive_wrap_lines(
             [line],

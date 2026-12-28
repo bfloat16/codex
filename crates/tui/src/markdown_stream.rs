@@ -74,6 +74,16 @@ impl MarkdownStreamCollector {
         &self.buffer[..self.committed_source_len]
     }
 
+    /// Return the trailing source received after the last committed newline.
+    pub fn uncommitted_source(&self) -> &str {
+        &self.buffer[self.committed_source_len..]
+    }
+
+    /// Return all raw markdown source accumulated so far (committed and uncommitted).
+    pub fn full_source(&self) -> &str {
+        &self.buffer
+    }
+
     /// Finalize the stream and transfer its complete raw source.
     ///
     /// Ensures the returned source chunk is newline-terminated when non-empty so callers can

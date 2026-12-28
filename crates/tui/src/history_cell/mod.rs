@@ -145,6 +145,7 @@ pub(crate) struct ToolActivity {
     pub(crate) shell_commands: usize,
     pub(crate) mcp_calls: usize,
     pub(crate) subagents: usize,
+    pub(crate) failed: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -167,6 +168,7 @@ impl ToolActivity {
         self.shell_commands = self.shell_commands.saturating_add(other.shell_commands);
         self.mcp_calls = self.mcp_calls.saturating_add(other.mcp_calls);
         self.subagents = self.subagents.saturating_add(other.subagents);
+        self.failed = self.failed.saturating_add(other.failed);
     }
 }
 
