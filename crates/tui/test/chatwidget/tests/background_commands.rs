@@ -237,3 +237,125 @@ async fn status_indicator_remains_visible_while_streaming_assistant_output() {
     assert!(!chat.bottom_pane.is_task_running());
     assert!(chat.bottom_pane.status_widget().is_none());
 }
+
+#[tokio::test]
+async fn status_banner_renders_live_tokens_thinking_and_request_direction() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = test_thread_id(&chat);
+
+    handle_turn_started(&mut chat, "turn-1");
+
+    // Simulate Anthropic-style reasoning item with dual summary + raw deltas (40 bytes = 10 tokens).
+    chat.handle_server_notification(
+        ServerNotification::ItemStarted(ItemStartedNotification {
+            thread_id: thread_id.clone(),
+            turn_id: "turn-1".to_string(),
+            started_at_ms: 0,
+            item: AppServerThreadItem::Reasoning {
+                id: "reason-1".to_string(),
+                summary: Vec::new(),
+                content: Vec::new(),
+            },
+        }),
+        /*replay_kind*/ None,
+    );
+    let chunk = "a".repeat(40);
+    chat.handle_server_notification(
+        ServerNotification::ReasoningSummaryTextDelta(
+            codex_app_server_protocol::ReasoningSummaryTextDeltaNotification {
+                thread_id: thread_id.clone(),
+                turn_id: "turn-1".to_string(),
+                item_id: "reason-1".to_string(),
+                delta: chunk.clone(),
+                summary_index: 0,
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    chat.handle_server_notification(
+        ServerNotification::ReasoningTextDelta(
+            codex_app_server_protocol::ReasoningTextDeltaNotification {
+                thread_id: thread_id.clone(),
+                turn_id: "turn-1".to_string(),
+                item_id: "reason-1".to_string(),
+                delta: chunk,
+                content_index: 0,
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+
+    let thinking_frame = render_bottom_popup(&chat, /*width*/ 90);
+    assert!(
+        thinking_frame.contains("↓ ") && thinking_frame.contains("tokens · thinking"),
+        "expected live receiving tokens and thinking label, got:\n{thinking_frame}"
+    );
+
+    // Complete reasoning and calibrate with authoritative output_tokens from ThreadTokenUsageUpdated.
+    chat.handle_server_notification(
+        ServerNotification::ItemCompleted(ItemCompletedNotification {
+            thread_id: thread_id.clone(),
+            turn_id: "turn-1".to_string(),
+            completed_at_ms: 0,
+            item: AppServerThreadItem::Reasoning {
+                id: "reason-1".to_string(),
+                summary: vec!["a".repeat(40)],
+                content: vec!["a".repeat(40)],
+            },
+        }),
+        /*replay_kind*/ None,
+    );
+    chat.handle_server_notification(
+        ServerNotification::ThreadTokenUsageUpdated(
+            codex_app_server_protocol::ThreadTokenUsageUpdatedNotification {
+                thread_id: thread_id.clone(),
+                turn_id: "turn-1".to_string(),
+                token_usage: codex_app_server_protocol::ThreadTokenUsage {
+                    total: codex_app_server_protocol::TokenUsageBreakdown {
+                        total_tokens: 2_240,
+                        input_tokens: 1_000,
+                        cached_input_tokens: 0,
+                        cache_write_input_tokens: 0,
+                        output_tokens: 1_240,
+                        reasoning_output_tokens: 400,
+                    },
+                    last: codex_app_server_protocol::TokenUsageBreakdown {
+                        total_tokens: 2_240,
+                        input_tokens: 1_000,
+                        cached_input_tokens: 0,
+                        cache_write_input_tokens: 0,
+                        output_tokens: 1_240,
+                        reasoning_output_tokens: 400,
+                    },
+                    model_context_window: Some(200_000),
+                },
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+
+    let calibrated_frame = render_bottom_popup(&chat, /*width*/ 90);
+    assert!(
+        calibrated_frame.contains("↓ ") && calibrated_frame.contains("tokens"),
+        "expected receiving token count in banner, got:\n{calibrated_frame}"
+    );
+
+    // Next API request in the same turn flips the arrow to ↑ while keeping accumulated tokens.
+    chat.handle_server_notification(
+        ServerNotification::ModelRequestProgress(
+            codex_app_server_protocol::ModelRequestProgressNotification {
+                thread_id,
+                turn_id: "turn-1".to_string(),
+                phase: codex_app_server_protocol::ModelRequestProgressPhase::Sending,
+                sent_bytes: 0,
+                received_bytes: 0,
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    let sending_frame = render_bottom_popup(&chat, /*width*/ 90);
+    assert!(
+        sending_frame.contains("↑ ") && sending_frame.contains("tokens"),
+        "expected upward arrow during next request, got:\n{sending_frame}"
+    );
+}

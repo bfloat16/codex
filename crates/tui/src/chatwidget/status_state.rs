@@ -1,8 +1,15 @@
 //! Status indicator and terminal-title state for `ChatWidget`.
 
-use crate::status_indicator_widget::ModelTransferPhase;
-use crate::status_indicator_widget::ModelTransferStatus;
+use std::collections::HashMap;
+use std::time::Instant;
+
+use codex_app_server_protocol::ModelRequestProgressPhase;
+
+use crate::status_indicator_widget::BANNER_BYTES_PER_TOKEN;
+use crate::status_indicator_widget::BannerStatusSnapshot;
+use crate::status_indicator_widget::BannerTransferDirection;
 use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
+use crate::status_indicator_widget::ThinkingPhase;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CompactionStatusKind {
@@ -21,46 +28,218 @@ impl CompactionStatusKind {
     }
 }
 
+/// Tracks live turn output tokens, transfer direction (`↑`/`↓`), and
+/// thinking phase across OpenAI-style and Anthropic-style model streams.
 #[derive(Debug, Default)]
-struct ModelTransferAccumulator {
-    phase: Option<ModelTransferPhase>,
-    completed_sent_bytes: u64,
-    completed_received_bytes: u64,
-    request_sent_bytes: u64,
-    request_received_bytes: u64,
+struct BannerMetricsTracker {
+    direction: BannerTransferDirection,
+    request_has_content: bool,
+    last_seen_total_output_tokens: Option<i64>,
+    turn_confirmed_output_tokens: u64,
+    carried_unconfirmed_units: u64,
+    request_text_bytes: u64,
+    /// Per-reasoning-item `(summary_bytes, raw_bytes)`. Using `max(summary, raw)`
+    /// prevents double-counting Anthropic `thinking_delta` (which emits both
+    /// summary and raw deltas) while covering OpenAI summary-only, raw-only, and
+    /// dual-stream reasoning models.
+    request_reasoning_item_bytes: HashMap<String, (u64, u64)>,
+    request_patch_item_bytes: HashMap<String, u64>,
+    high_water_units: u64,
+    thinking: Option<ThinkingPhase>,
 }
 
-impl ModelTransferAccumulator {
-    fn update(
-        &mut self,
-        phase: ModelTransferPhase,
-        sent: u64,
-        received: u64,
-    ) -> ModelTransferStatus {
-        if matches!(phase, ModelTransferPhase::Sending) {
-            if self.phase.is_some() {
-                self.completed_sent_bytes = self
-                    .completed_sent_bytes
-                    .saturating_add(self.request_sent_bytes);
-                self.completed_received_bytes = self
-                    .completed_received_bytes
-                    .saturating_add(self.request_received_bytes);
-            }
-            self.request_sent_bytes = 0;
-            self.request_received_bytes = 0;
-        } else {
-            self.request_sent_bytes = sent;
-            self.request_received_bytes = received;
+impl BannerMetricsTracker {
+    fn reset_for_turn(&mut self, baseline_total_output_tokens: Option<i64>) {
+        *self = Self {
+            last_seen_total_output_tokens: baseline_total_output_tokens,
+            ..Self::default()
+        };
+    }
+
+    fn current_request_live_units(&self) -> u64 {
+        let reasoning_bytes: u64 = self
+            .request_reasoning_item_bytes
+            .values()
+            .map(|&(summary, raw)| summary.max(raw))
+            .sum();
+        let patch_bytes: u64 = self.request_patch_item_bytes.values().copied().sum();
+        self.request_text_bytes
+            .saturating_add(reasoning_bytes)
+            .saturating_add(patch_bytes)
+    }
+
+    fn recompute_high_water(&mut self) {
+        let base_units = self
+            .turn_confirmed_output_tokens
+            .saturating_mul(BANNER_BYTES_PER_TOKEN)
+            .saturating_add(self.carried_unconfirmed_units);
+        let candidate = base_units.saturating_add(self.current_request_live_units());
+        self.high_water_units = self.high_water_units.max(candidate);
+    }
+
+    fn finish_active_thinking(&mut self, now: Instant) {
+        if let Some(ThinkingPhase::Active { started_at }) = self.thinking {
+            self.thinking = Some(ThinkingPhase::Finished {
+                started_at,
+                ended_at: now,
+            });
         }
-        self.phase = Some(phase);
-        ModelTransferStatus {
-            phase,
-            sent_bytes: self
-                .completed_sent_bytes
-                .saturating_add(self.request_sent_bytes),
-            received_bytes: self
-                .completed_received_bytes
-                .saturating_add(self.request_received_bytes),
+    }
+
+    fn ensure_thinking_active(&mut self, now: Instant) {
+        if !matches!(self.thinking, Some(ThinkingPhase::Active { .. })) {
+            self.thinking = Some(ThinkingPhase::Active { started_at: now });
+        }
+    }
+
+    fn on_model_request_progress(
+        &mut self,
+        phase: ModelRequestProgressPhase,
+        received_bytes: u64,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        match phase {
+            ModelRequestProgressPhase::Sending => {
+                // Fold any unconfirmed streaming estimate if the prior request
+                // did not report `TokenCount` (e.g., providers omitting usage).
+                let live_units = self.current_request_live_units();
+                if live_units > 0 {
+                    self.carried_unconfirmed_units =
+                        self.carried_unconfirmed_units.saturating_add(live_units);
+                    self.request_text_bytes = 0;
+                    self.request_reasoning_item_bytes.clear();
+                    self.request_patch_item_bytes.clear();
+                }
+                self.finish_active_thinking(now);
+                self.request_has_content = false;
+                self.direction = BannerTransferDirection::Sending;
+            }
+            ModelRequestProgressPhase::Receiving => {
+                if received_bytes > 0 || self.request_has_content {
+                    self.direction = BannerTransferDirection::Receiving;
+                } else {
+                    self.direction = BannerTransferDirection::Sending;
+                }
+            }
+        }
+        self.recompute_high_water();
+        self.snapshot()
+    }
+
+    fn on_text_delta(&mut self, bytes: usize, now: Instant) -> BannerStatusSnapshot {
+        if bytes > 0 {
+            self.finish_active_thinking(now);
+            self.request_has_content = true;
+            self.direction = BannerTransferDirection::Receiving;
+            self.request_text_bytes = self.request_text_bytes.saturating_add(bytes as u64);
+            self.recompute_high_water();
+        }
+        self.snapshot()
+    }
+
+    fn on_reasoning_started(&mut self, now: Instant) -> BannerStatusSnapshot {
+        self.request_has_content = true;
+        self.direction = BannerTransferDirection::Receiving;
+        self.ensure_thinking_active(now);
+        self.snapshot()
+    }
+
+    fn on_reasoning_summary_delta(
+        &mut self,
+        item_id: &str,
+        bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.request_has_content = true;
+        self.direction = BannerTransferDirection::Receiving;
+        self.ensure_thinking_active(now);
+        if bytes > 0 {
+            let entry = self
+                .request_reasoning_item_bytes
+                .entry(item_id.to_string())
+                .or_default();
+            entry.0 = entry.0.saturating_add(bytes as u64);
+            self.recompute_high_water();
+        }
+        self.snapshot()
+    }
+
+    fn on_reasoning_raw_delta(
+        &mut self,
+        item_id: &str,
+        bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.request_has_content = true;
+        self.direction = BannerTransferDirection::Receiving;
+        self.ensure_thinking_active(now);
+        if bytes > 0 {
+            let entry = self
+                .request_reasoning_item_bytes
+                .entry(item_id.to_string())
+                .or_default();
+            entry.1 = entry.1.saturating_add(bytes as u64);
+            self.recompute_high_water();
+        }
+        self.snapshot()
+    }
+
+    fn on_reasoning_completed(&mut self, now: Instant) -> BannerStatusSnapshot {
+        self.finish_active_thinking(now);
+        self.snapshot()
+    }
+
+    fn on_file_change_patch_updated(
+        &mut self,
+        item_id: &str,
+        total_diff_bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.finish_active_thinking(now);
+        self.request_has_content = true;
+        self.direction = BannerTransferDirection::Receiving;
+        let entry = self
+            .request_patch_item_bytes
+            .entry(item_id.to_string())
+            .or_insert(0);
+        *entry = (*entry).max(total_diff_bytes as u64);
+        self.recompute_high_water();
+        self.snapshot()
+    }
+
+    fn on_tool_activity_started(&mut self, now: Instant) -> BannerStatusSnapshot {
+        self.finish_active_thinking(now);
+        self.direction = BannerTransferDirection::Receiving;
+        self.snapshot()
+    }
+
+    fn on_token_usage_updated(
+        &mut self,
+        total_output_tokens: i64,
+        last_output_tokens: i64,
+    ) -> BannerStatusSnapshot {
+        let delta = match self.last_seen_total_output_tokens {
+            Some(prev) => total_output_tokens.saturating_sub(prev).max(0) as u64,
+            None => last_output_tokens.max(0) as u64,
+        };
+        self.last_seen_total_output_tokens = Some(total_output_tokens);
+        if delta > 0 {
+            self.turn_confirmed_output_tokens =
+                self.turn_confirmed_output_tokens.saturating_add(delta);
+            self.carried_unconfirmed_units = 0;
+            self.request_text_bytes = 0;
+            self.request_reasoning_item_bytes.clear();
+            self.request_patch_item_bytes.clear();
+            self.recompute_high_water();
+        }
+        self.snapshot()
+    }
+
+    fn snapshot(&self) -> BannerStatusSnapshot {
+        BannerStatusSnapshot {
+            direction: self.direction,
+            target_output_units: self.high_water_units,
+            thinking: self.thinking,
         }
     }
 }
@@ -183,7 +362,7 @@ pub(super) struct StatusState {
     pub(super) retry_status_header: Option<String>,
     pub(super) pending_status_indicator_restore: bool,
     pub(super) thread_title_generation_pending: bool,
-    model_transfer: ModelTransferAccumulator,
+    banner_metrics: BannerMetricsTracker,
 }
 
 impl Default for StatusState {
@@ -199,7 +378,7 @@ impl Default for StatusState {
             retry_status_header: None,
             pending_status_indicator_restore: false,
             thread_title_generation_pending: false,
-            model_transfer: ModelTransferAccumulator::default(),
+            banner_metrics: BannerMetricsTracker::default(),
         }
     }
 }
@@ -253,17 +432,78 @@ impl StatusState {
         }
     }
 
-    pub(super) fn reset_model_transfer(&mut self) {
-        self.model_transfer = ModelTransferAccumulator::default();
+    pub(super) fn reset_banner_metrics(&mut self, baseline_total_output_tokens: Option<i64>) {
+        self.banner_metrics
+            .reset_for_turn(baseline_total_output_tokens);
     }
 
-    pub(super) fn update_model_transfer(
+    pub(super) fn on_model_request_progress(
         &mut self,
-        phase: ModelTransferPhase,
-        sent: u64,
-        received: u64,
-    ) -> ModelTransferStatus {
-        self.model_transfer.update(phase, sent, received)
+        phase: ModelRequestProgressPhase,
+        received_bytes: u64,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics
+            .on_model_request_progress(phase, received_bytes, now)
+    }
+
+    pub(super) fn on_banner_text_delta(
+        &mut self,
+        bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics.on_text_delta(bytes, now)
+    }
+
+    pub(super) fn on_banner_reasoning_started(&mut self, now: Instant) -> BannerStatusSnapshot {
+        self.banner_metrics.on_reasoning_started(now)
+    }
+
+    pub(super) fn on_banner_reasoning_summary_delta(
+        &mut self,
+        item_id: &str,
+        bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics
+            .on_reasoning_summary_delta(item_id, bytes, now)
+    }
+
+    pub(super) fn on_banner_reasoning_raw_delta(
+        &mut self,
+        item_id: &str,
+        bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics
+            .on_reasoning_raw_delta(item_id, bytes, now)
+    }
+
+    pub(super) fn on_banner_reasoning_completed(&mut self, now: Instant) -> BannerStatusSnapshot {
+        self.banner_metrics.on_reasoning_completed(now)
+    }
+
+    pub(super) fn on_banner_file_change_patch_updated(
+        &mut self,
+        item_id: &str,
+        total_diff_bytes: usize,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics
+            .on_file_change_patch_updated(item_id, total_diff_bytes, now)
+    }
+
+    pub(super) fn on_banner_tool_activity_started(&mut self, now: Instant) -> BannerStatusSnapshot {
+        self.banner_metrics.on_tool_activity_started(now)
+    }
+
+    pub(super) fn on_banner_token_usage_updated(
+        &mut self,
+        total_output_tokens: i64,
+        last_output_tokens: i64,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics
+            .on_token_usage_updated(total_output_tokens, last_output_tokens)
     }
 }
 

@@ -553,3 +553,81 @@ fn sse_state_merges_message_delta_usage_and_handles_redacted_and_unsigned_thinki
     );
     assert_eq!(allow_unsigned.body.messages[1].content[3]["type"], "text");
 }
+
+#[tokio::test]
+async fn anthropic_sse_stream_emits_transfer_progress_thinking_and_usage() {
+    use bytes::Bytes;
+    use codex_client::StreamResponse;
+    use futures::StreamExt;
+    use http::HeaderMap;
+    use http::StatusCode;
+    use std::time::Duration;
+
+    use crate::sse::anthropic::spawn_anthropic_response_stream;
+
+    let payload = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"plan\"}}\n\n",
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n",
+        "event: content_block_stop\n",
+        "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":42}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+    let byte_stream = Box::pin(futures::stream::iter(vec![Ok(Bytes::from_static(
+        payload.as_bytes(),
+    ))]));
+    let stream_response = StreamResponse {
+        status: StatusCode::OK,
+        headers: HeaderMap::new(),
+        bytes: byte_stream,
+    };
+
+    let mut response_stream = spawn_anthropic_response_stream(
+        stream_response,
+        Some(512),
+        Duration::from_secs(5),
+        /*telemetry*/ None,
+        HashSet::new(),
+    );
+
+    let mut saw_sent = None;
+    let mut saw_received = None;
+    let mut saw_reasoning_delta = false;
+    let mut saw_text_delta = false;
+    let mut completed_output_tokens = None;
+
+    while let Some(item) = response_stream.next().await {
+        match item.expect("valid anthropic sse event") {
+            ResponseEvent::RequestBytesSent(bytes) => saw_sent = Some(bytes),
+            ResponseEvent::ResponseBytesReceived(bytes) => saw_received = Some(bytes),
+            ResponseEvent::ReasoningSummaryDelta { delta, .. } if delta == "plan" => {
+                saw_reasoning_delta = true;
+            }
+            ResponseEvent::OutputTextDelta(delta) if delta == "hello" => {
+                saw_text_delta = true;
+            }
+            ResponseEvent::Completed { token_usage, .. } => {
+                completed_output_tokens = token_usage.map(|usage| usage.output_tokens);
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(saw_sent, Some(512));
+    assert_eq!(saw_received, Some(payload.len() as u64));
+    assert!(saw_reasoning_delta);
+    assert!(saw_text_delta);
+    assert_eq!(completed_output_tokens, Some(42));
+}

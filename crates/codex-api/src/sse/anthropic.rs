@@ -581,10 +581,14 @@ async fn process_anthropic_sse(
     freeform_tool_names: HashSet<String>,
 ) {
     let mut response_bytes_received: u64 = 0;
+    let progress_tx = tx_event.clone();
     let tracked_stream = stream.inspect(move |chunk| {
         if let Ok(bytes) = chunk {
             response_bytes_received = response_bytes_received
                 .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+            let _ = progress_tx.try_send(Ok(ResponseEvent::ResponseBytesReceived(
+                response_bytes_received,
+            )));
         }
     });
     let mut sse_stream = tracked_stream.eventsource();

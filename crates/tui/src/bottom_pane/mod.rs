@@ -203,7 +203,7 @@ pub(crate) use chat_composer::InputResult;
 pub(crate) use chat_composer::QueuedInputAction;
 pub(crate) use chat_composer_history::HistoryEntry;
 
-use crate::status_indicator_widget::ModelTransferStatus;
+use crate::status_indicator_widget::BannerStatusSnapshot;
 use crate::status_indicator_widget::StatusDetailsCapitalization;
 use crate::status_indicator_widget::StatusIndicatorWidget;
 pub(crate) use experimental_features_view::ExperimentalFeaturesView;
@@ -245,7 +245,7 @@ pub(crate) struct BottomPane {
     status: Option<StatusIndicatorWidget>,
     /// Running-hook summary supplied by the lifecycle owner after its reveal delay.
     hook_status_message: Option<String>,
-    model_transfer: Option<ModelTransferStatus>,
+    banner_metrics: BannerStatusSnapshot,
     /// Streaming may drop the row without losing its elapsed time or modal pause.
     status_timer: crate::status_indicator_widget::StatusTimer,
     /// Preview of pending steers and queued drafts shown above the composer.
@@ -314,7 +314,7 @@ impl BottomPane {
             is_task_running: false,
             status: None,
             hook_status_message: None,
-            model_transfer: None,
+            banner_metrics: BannerStatusSnapshot::default(),
             status_timer: crate::status_indicator_widget::StatusTimer::default(),
             pending_input_preview: PendingInputPreview::new(),
             pending_thread_approvals: PendingThreadApprovals::new(),
@@ -1017,10 +1017,10 @@ impl BottomPane {
         false
     }
 
-    pub(crate) fn update_model_transfer(&mut self, status: Option<ModelTransferStatus>) {
-        self.model_transfer = status;
+    pub(crate) fn update_banner_metrics(&mut self, metrics: BannerStatusSnapshot) {
+        self.banner_metrics = metrics;
         if let Some(widget) = self.status.as_mut() {
-            widget.update_model_transfer(status);
+            widget.update_banner_metrics(metrics);
             self.request_redraw();
         }
     }
@@ -1098,7 +1098,7 @@ impl BottomPane {
                     ));
                 }
                 if let Some(status) = self.status.as_mut() {
-                    status.update_model_transfer(self.model_transfer);
+                    status.update_banner_metrics(self.banner_metrics);
                 }
                 self.sync_status_hook_message();
                 self.request_redraw();
@@ -1122,13 +1122,13 @@ impl BottomPane {
 
     pub(crate) fn ensure_status_indicator(&mut self) {
         if self.status.is_none() {
-            self.status.get_or_insert_with(|| {
-                StatusIndicatorWidget::new(
-                    self.app_event_tx.clone(),
-                    self.frame_requester.clone(),
-                    self.animations_enabled,
-                )
-            });
+            let mut status = StatusIndicatorWidget::new(
+                self.app_event_tx.clone(),
+                self.frame_requester.clone(),
+                self.animations_enabled,
+            );
+            status.update_banner_metrics(self.banner_metrics);
+            self.status = Some(status);
             self.sync_status_hook_message();
             self.request_redraw();
         }

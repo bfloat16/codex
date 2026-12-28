@@ -6,6 +6,7 @@
 //! Hook activity uses the remaining space or its own line on overflow, so it
 //! never displaces background-process status.
 
+use std::cell::Cell;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -35,7 +36,14 @@ use crate::width::display_width;
 use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
 
+mod banner_metrics;
 mod timer;
+pub(crate) use banner_metrics::BANNER_BYTES_PER_TOKEN;
+pub(crate) use banner_metrics::BannerStatusSnapshot;
+pub(crate) use banner_metrics::BannerTransferDirection;
+pub(crate) use banner_metrics::ThinkingPhase;
+use banner_metrics::TokenCounterAnimation;
+use banner_metrics::build_status_suffix_spans;
 pub(crate) use timer::StatusTimer;
 
 pub(crate) const STATUS_DETAILS_DEFAULT_MAX_LINES: usize = 3;
@@ -47,26 +55,14 @@ pub(crate) enum StatusDetailsCapitalization {
     Preserve,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModelTransferPhase {
-    Sending,
-    Receiving,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ModelTransferStatus {
-    pub(crate) phase: ModelTransferPhase,
-    pub(crate) sent_bytes: u64,
-    pub(crate) received_bytes: u64,
-}
-
 /// Displays a single-line in-progress status with optional wrapped details.
 pub(crate) struct StatusIndicatorWidget {
     /// Animated header text (defaults to "Working").
     header: String,
     details: Option<String>,
     details_max_lines: usize,
-    model_transfer: Option<ModelTransferStatus>,
+    banner_metrics: BannerStatusSnapshot,
+    token_animation: Cell<TokenCounterAnimation>,
     /// Hook activity may move below the status row when it cannot fit in full.
     hook_status_message: Option<String>,
     app_event_tx: AppEventSender,
@@ -104,7 +100,8 @@ impl StatusIndicatorWidget {
             header: String::from("Working"),
             details: None,
             details_max_lines: STATUS_DETAILS_DEFAULT_MAX_LINES,
-            model_transfer: None,
+            banner_metrics: BannerStatusSnapshot::default(),
+            token_animation: Cell::new(TokenCounterAnimation::default()),
             hook_status_message: None,
             app_event_tx,
             frame_requester,
@@ -160,8 +157,11 @@ impl StatusIndicatorWidget {
             });
     }
 
-    pub(crate) fn update_model_transfer(&mut self, status: Option<ModelTransferStatus>) {
-        self.model_transfer = status;
+    pub(crate) fn update_banner_metrics(&mut self, metrics: BannerStatusSnapshot) {
+        if metrics.target_output_units == 0 {
+            self.token_animation.set(TokenCounterAnimation::default());
+        }
+        self.banner_metrics = metrics;
         self.frame_requester.schedule_frame();
     }
 
@@ -238,9 +238,12 @@ mod terminal_wait_tests;
 impl StatusIndicator<'_> {
     // Share width decisions between height measurement and rendering, including
     // wide Unicode characters and elapsed-time text.
-    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+    fn lines(&self, width: u16, advance_animation: bool) -> Vec<Line<'static>> {
+        self.lines_at(width, Instant::now(), advance_animation)
+    }
+
+    fn lines_at(&self, width: u16, now: Instant, advance_animation: bool) -> Vec<Line<'static>> {
         let row = self.row;
-        let now = Instant::now();
         let elapsed_duration = self.timer.display_started_at.map_or_else(
             || self.timer.elapsed_at(now),
             |started_at| now.saturating_duration_since(started_at),
@@ -269,7 +272,7 @@ impl StatusIndicator<'_> {
             Color::Yellow
         };
 
-        let mut spans = Vec::with_capacity(9);
+        let mut spans = Vec::with_capacity(12);
         if let Some(indicator) = activity_indicator(
             Some(self.timer.last_resume_at),
             motion_mode,
@@ -300,26 +303,41 @@ impl StatusIndicator<'_> {
         if !spans.is_empty() {
             spans.push(" ".into());
         }
-        spans.push(format!("({pretty_elapsed}").dim());
-        if let Some(status) = row.model_transfer {
-            let sent = fmt_bytes(status.sent_bytes);
-            let received = fmt_bytes(status.received_bytes);
-            spans.push(" • ".dim());
-            let sent_transfer = format!("↑ {sent}");
-            spans.push(match status.phase {
-                ModelTransferPhase::Sending => sent_transfer.bold(),
-                ModelTransferPhase::Receiving => sent_transfer.dim(),
-            });
-            spans.push(" ".dim());
-            let received_transfer = format!("↓ {received}");
-            spans.push(match status.phase {
-                ModelTransferPhase::Sending => received_transfer.dim(),
-                ModelTransferPhase::Receiving => received_transfer.bold(),
-            });
-            spans.push(")".dim());
+
+        let prefix_width: usize = spans
+            .iter()
+            .map(|span| display_width(span.content.as_ref()))
+            .sum();
+        let displayed_tokens = if advance_animation {
+            let mut anim = row.token_animation.get();
+            let tokens = anim.advance(
+                row.banner_metrics.target_output_units,
+                now,
+                row.animations_enabled,
+            );
+            row.token_animation.set(anim);
+            tokens
         } else {
-            spans.push(")".dim());
-        }
+            row.token_animation.get().current_tokens(
+                row.banner_metrics.target_output_units,
+                row.animations_enabled,
+            )
+        };
+        let thinking = row
+            .banner_metrics
+            .thinking
+            .map_or(banner_metrics::ThinkingDisplay::None, |phase| {
+                phase.display_at(now)
+            });
+        let available_suffix_width = usize::from(width).saturating_sub(prefix_width);
+        spans.extend(build_status_suffix_spans(
+            &pretty_elapsed,
+            row.banner_metrics.direction,
+            displayed_tokens,
+            thinking,
+            available_suffix_width,
+            row.animations_enabled,
+        ));
         let mut header = Line::from(spans);
         let mut hook_overflow = None;
         if let Some(message) = &row.hook_status_message {
@@ -378,14 +396,17 @@ fn attention_header_spans(
 
 impl Renderable for StatusIndicator<'_> {
     fn desired_height(&self, width: u16) -> u16 {
-        self.lines(width).len() as u16
+        self.lines(width, /*advance_animation*/ false).len() as u16
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         if area.is_empty() {
             return;
         }
-        if self.row.animations_enabled || self.timer.display_started_at.is_some() {
+        if self.row.animations_enabled
+            || self.timer.display_started_at.is_some()
+            || self.row.banner_metrics.thinking.is_some()
+        {
             let interval_ms = if self.row.animations_enabled {
                 32
             } else {
@@ -395,23 +416,11 @@ impl Renderable for StatusIndicator<'_> {
                 .frame_requester
                 .schedule_frame_in(Duration::from_millis(interval_ms));
         }
-        Paragraph::new(Text::from(self.lines(area.width))).render(area, buf);
+        Paragraph::new(Text::from(
+            self.lines(area.width, /*advance_animation*/ true),
+        ))
+        .render(area, buf);
     }
-}
-
-fn fmt_bytes(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = KIB * 1024;
-    let (divisor, unit) = if bytes >= MIB {
-        (MIB, "MiB")
-    } else if bytes >= KIB {
-        (KIB, "KiB")
-    } else {
-        return format!("{bytes} B");
-    };
-    let whole = bytes / divisor;
-    let thousandths = bytes % divisor * 1000 / divisor;
-    format!("{whole}.{thousandths:03} {unit}")
 }
 
 #[cfg(test)]

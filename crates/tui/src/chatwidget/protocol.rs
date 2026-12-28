@@ -35,9 +35,15 @@ impl ChatWidget {
         }
         match notification {
             ServerNotification::ThreadTokenUsageUpdated(notification) => {
-                self.set_token_info(Some(token_usage_info_from_app_server(
-                    notification.token_usage,
-                )));
+                let info = token_usage_info_from_app_server(notification.token_usage);
+                if !from_replay && self.bottom_pane.is_task_running() {
+                    let snapshot = self.status_state.on_banner_token_usage_updated(
+                        info.total_token_usage.output_tokens,
+                        info.last_token_usage.output_tokens,
+                    );
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+                self.set_token_info(Some(info));
             }
             ServerNotification::ThreadNameUpdated(notification) => {
                 match ThreadId::from_string(&notification.thread_id) {
@@ -71,21 +77,20 @@ impl ChatWidget {
                 }
             }
             ServerNotification::ModelRequestProgress(notification) => {
-                let phase = match notification.phase {
-                    codex_app_server_protocol::ModelRequestProgressPhase::Sending => {
-                        self.clear_foreground_unified_exec_calls();
-                        crate::status_indicator_widget::ModelTransferPhase::Sending
-                    }
-                    codex_app_server_protocol::ModelRequestProgressPhase::Receiving => {
-                        crate::status_indicator_widget::ModelTransferPhase::Receiving
-                    }
-                };
-                let status = self.status_state.update_model_transfer(
-                    phase,
-                    notification.sent_bytes,
-                    notification.received_bytes,
-                );
-                self.bottom_pane.update_model_transfer(Some(status));
+                if matches!(
+                    notification.phase,
+                    codex_app_server_protocol::ModelRequestProgressPhase::Sending
+                ) {
+                    self.clear_foreground_unified_exec_calls();
+                }
+                if !from_replay {
+                    let snapshot = self.status_state.on_model_request_progress(
+                        notification.phase,
+                        notification.received_bytes,
+                        Instant::now(),
+                    );
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
             }
             ServerNotification::TurnCompleted(notification) => {
                 self.handle_turn_completed_notification(notification, replay_kind);
@@ -98,16 +103,44 @@ impl ChatWidget {
             }
             ServerNotification::AgentMessageDelta(notification) => {
                 self.clear_foreground_unified_exec_calls();
+                if !from_replay && self.bottom_pane.is_task_running() {
+                    let snapshot = self
+                        .status_state
+                        .on_banner_text_delta(notification.delta.len(), Instant::now());
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
                 self.on_agent_message_delta(notification.delta);
             }
             ServerNotification::PlanDelta(notification) => {
                 self.clear_foreground_unified_exec_calls();
+                if !from_replay && self.bottom_pane.is_task_running() {
+                    let snapshot = self
+                        .status_state
+                        .on_banner_text_delta(notification.delta.len(), Instant::now());
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
                 self.on_plan_delta(notification.delta);
             }
             ServerNotification::ReasoningSummaryTextDelta(notification) => {
+                if !from_replay && self.bottom_pane.is_task_running() {
+                    let snapshot = self.status_state.on_banner_reasoning_summary_delta(
+                        &notification.item_id,
+                        notification.delta.len(),
+                        Instant::now(),
+                    );
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
                 self.on_agent_reasoning_delta(notification.delta);
             }
             ServerNotification::ReasoningTextDelta(notification) => {
+                if !from_replay && self.bottom_pane.is_task_running() {
+                    let snapshot = self.status_state.on_banner_reasoning_raw_delta(
+                        &notification.item_id,
+                        notification.delta.len(),
+                        Instant::now(),
+                    );
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
                 if self.config.show_raw_agent_reasoning {
                     self.on_agent_reasoning_delta(notification.delta);
                 }
@@ -257,6 +290,21 @@ impl ChatWidget {
                     self.on_shutdown_complete();
                 }
             }
+            ServerNotification::FileChangePatchUpdated(notification) => {
+                if !from_replay && self.bottom_pane.is_task_running() {
+                    let total_diff_bytes: usize = notification
+                        .changes
+                        .iter()
+                        .map(|change| change.diff.len())
+                        .sum();
+                    let snapshot = self.status_state.on_banner_file_change_patch_updated(
+                        &notification.item_id,
+                        total_diff_bytes,
+                        Instant::now(),
+                    );
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+            }
             ServerNotification::ServerRequestResolved(_)
             | ServerNotification::AccountUpdated(_)
             | ServerNotification::AccountRateLimitsUpdated(_)
@@ -273,7 +321,6 @@ impl ChatWidget {
             | ServerNotification::ProcessOutputDelta(_)
             | ServerNotification::ProcessExited(_)
             | ServerNotification::McpServerEventStream(_)
-            | ServerNotification::FileChangePatchUpdated(_)
             | ServerNotification::McpServerOauthLoginCompleted(_)
             | ServerNotification::EnvironmentConnected(_)
             | ServerNotification::EnvironmentDisconnected(_)
@@ -393,6 +440,29 @@ impl ChatWidget {
         {
             self.transcript.saw_effective_model_output_this_turn = true;
         }
+        if replay_kind.is_none() && self.bottom_pane.is_task_running() {
+            match &notification.item {
+                ThreadItem::Reasoning { .. } => {
+                    let snapshot = self
+                        .status_state
+                        .on_banner_reasoning_started(Instant::now());
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+                ThreadItem::CommandExecution { .. }
+                | ThreadItem::FileChange { .. }
+                | ThreadItem::McpToolCall { .. }
+                | ThreadItem::DynamicToolCall { .. }
+                | ThreadItem::WebSearch(_)
+                | ThreadItem::ImageGeneration(_)
+                | ThreadItem::SubagentToolCall { .. } => {
+                    let snapshot = self
+                        .status_state
+                        .on_banner_tool_activity_started(Instant::now());
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+                _ => {}
+            }
+        }
         match notification.item {
             ThreadItem::ContextCompaction { id }
                 if !matches!(replay_kind, Some(ReplayKind::ResumeInitialMessages)) =>
@@ -450,6 +520,38 @@ impl ChatWidget {
         }
         let is_context_compaction =
             matches!(&notification.item, ThreadItem::ContextCompaction { .. });
+        if replay_kind.is_none()
+            && self.bottom_pane.is_task_running()
+            && matches!(&notification.item, ThreadItem::Reasoning { .. })
+        {
+            let snapshot = self
+                .status_state
+                .on_banner_reasoning_completed(Instant::now());
+            self.bottom_pane.update_banner_metrics(snapshot);
+        }
+        if replay_kind.is_none() && self.bottom_pane.is_task_running() {
+            match &notification.item {
+                ThreadItem::Reasoning { .. } => {
+                    let snapshot = self
+                        .status_state
+                        .on_banner_reasoning_started(Instant::now());
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+                ThreadItem::CommandExecution { .. }
+                | ThreadItem::FileChange { .. }
+                | ThreadItem::McpToolCall { .. }
+                | ThreadItem::DynamicToolCall { .. }
+                | ThreadItem::WebSearch(_)
+                | ThreadItem::ImageGeneration(_)
+                | ThreadItem::SubagentToolCall { .. } => {
+                    let snapshot = self
+                        .status_state
+                        .on_banner_tool_activity_started(Instant::now());
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+                _ => {}
+            }
+        }
         match notification.item {
             item @ ThreadItem::CommandExecution { .. } => self.on_command_execution_completed(item),
             item => self.handle_thread_item(

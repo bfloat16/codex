@@ -41,7 +41,7 @@ fn renders_with_working_header() {
 }
 
 #[test]
-fn renders_receiving_transfer_progress() {
+fn renders_receiving_and_sending_token_and_thinking_status() {
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
     let tx = AppEventSender::new(tx_raw);
     let mut widget = StatusIndicatorWidget::new(
@@ -49,23 +49,62 @@ fn renders_receiving_transfer_progress() {
         crate::tui::FrameRequester::test_dummy(),
         /*animations_enabled*/ false,
     );
-    widget.update_model_transfer(Some(ModelTransferStatus {
-        phase: ModelTransferPhase::Receiving,
-        sent_bytes: 2048,
-        received_bytes: 1024 * 1024,
-    }));
     let mut timer = StatusTimer::default();
     timer.pause_at(timer.last_resume_at);
-    let mut terminal = Terminal::new(TestBackend::new(80, 1)).expect("terminal");
-    terminal
-        .draw(|frame| {
-            widget
-                .with_timer(&timer)
-                .render(frame.area(), frame.buffer_mut())
-        })
-        .expect("draw");
-    insta::assert_snapshot!(terminal.backend(), @r###"
-"Working (0s • ↑ 2.000 KiB ↓ 1.000 MiB)                                          "
+    let now = Instant::now();
+
+    let render = |widget: &StatusIndicatorWidget, width: u16| -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, 1)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                widget
+                    .with_timer(&timer)
+                    .render(frame.area(), frame.buffer_mut())
+            })
+            .expect("draw");
+        terminal.backend().to_string()
+    };
+
+    widget.update_banner_metrics(BannerStatusSnapshot {
+        direction: BannerTransferDirection::Receiving,
+        target_output_units: 1_240 * BANNER_BYTES_PER_TOKEN,
+        thinking: Some(ThinkingPhase::Active { started_at: now }),
+    });
+    insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
+"Working (0s · ↓ 1.2k tokens · thinking)                                         "
+"###);
+
+    widget.update_banner_metrics(BannerStatusSnapshot {
+        direction: BannerTransferDirection::Receiving,
+        target_output_units: 1_520 * BANNER_BYTES_PER_TOKEN,
+        thinking: Some(ThinkingPhase::Finished {
+            started_at: now - Duration::from_secs(6),
+            ended_at: now - Duration::from_secs(1),
+        }),
+    });
+    insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
+"Working (0s · ↓ 1.5k tokens · thought for 5s)                                   "
+"###);
+
+    widget.update_banner_metrics(BannerStatusSnapshot {
+        direction: BannerTransferDirection::Sending,
+        target_output_units: 1_520 * BANNER_BYTES_PER_TOKEN,
+        thinking: None,
+    });
+    insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
+"Working (0s · ↑ 1.5k tokens)                                                    "
+"###);
+
+    // Narrow width drops tokens first while preserving thinking status.
+    widget.update_banner_metrics(BannerStatusSnapshot {
+        direction: BannerTransferDirection::Receiving,
+        target_output_units: 1_240 * BANNER_BYTES_PER_TOKEN,
+        thinking: Some(ThinkingPhase::Active {
+            started_at: now - Duration::from_secs(32),
+        }),
+    });
+    insta::assert_snapshot!(render(&widget, /*width*/ 34), @r###"
+"Working (0s · thinking more)      "
 "###);
 }
 
@@ -338,13 +377,6 @@ fn details_args_can_disable_capitalization_and_limit_lines() {
             .is_some_and(|span| span.content.as_ref().contains('…')),
         "expected one-line details to be ellipsized, got {last:?}"
     );
-}
-
-#[test]
-fn fmt_bytes_formats_fractional_kib_and_mib_accurately() {
-    assert_eq!(fmt_bytes(/*bytes*/ 512), "512 B");
-    assert_eq!(fmt_bytes(/*bytes*/ 1_536), "1.500 KiB");
-    assert_eq!(fmt_bytes(/*bytes*/ 1_572_864), "1.500 MiB");
 }
 
 #[test]
