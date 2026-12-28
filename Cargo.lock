@@ -1658,6 +1658,7 @@ dependencies = [
  "codex-utils-absolute-path",
  "codex-utils-cargo-bin",
  "codex-utils-cli",
+ "codex-utils-path-uri",
  "codex-utils-sandbox-summary",
  "codex-worktree",
  "core_test_support",

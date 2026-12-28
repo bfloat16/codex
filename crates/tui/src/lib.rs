@@ -164,6 +164,7 @@ mod notifications;
 pub(crate) mod onboarding;
 mod pager_overlay;
 pub(crate) mod public_widgets;
+mod remote_environment;
 mod render;
 mod resize_reflow_cap;
 mod resume_picker;
@@ -1092,10 +1093,27 @@ async fn run_ratatui_app(
                 ),
             )
             .await??;
+        let default_environment_is_remote = environment_manager
+            .default_environment()
+            .is_some_and(|environment| environment.is_remote());
+        let default_environments = if !uses_remote_workspace && default_environment_is_remote {
+            startup_draft
+                .run_until(
+                    &mut tui,
+                    remote_environment::resolve_default_remote_environments(
+                        environment_manager.as_ref(),
+                        cli.cwd.as_deref(),
+                    ),
+                )
+                .await??
+        } else {
+            None
+        };
         app_server = Some(
             AppServerSession::new(initial_app_server, app_server_target.thread_params_mode())
                 .with_local_codex_home(&initial_config.codex_home)
-                .with_remote_cwd_override(remote_cwd_override.clone()),
+                .with_remote_cwd_override(remote_cwd_override.clone())
+                .with_default_environments(default_environments.clone()),
         );
         let remote_project_trust =
             if uses_remote_workspace && let Some(remote_cwd) = remote_cwd_override.as_deref() {
@@ -1113,7 +1131,9 @@ async fn run_ratatui_app(
                 None
             };
         let should_show_trust_screen_flag = remote_project_trust.is_some()
-            || (!uses_remote_workspace && should_show_trust_screen(&initial_config));
+            || (!uses_remote_workspace
+                && !default_environment_is_remote
+                && should_show_trust_screen(&initial_config));
         #[cfg(target_os = "windows")]
         let mut trust_decision_was_made = false;
         let startup_model_provider = initial_config.model_provider_id.clone();
@@ -1433,7 +1453,8 @@ async fn run_ratatui_app(
         }
 
         set_default_client_residency_requirement(config.enforce_residency.value());
-        let should_show_trust_screen = should_show_trust_screen(&config);
+        let should_show_trust_screen =
+            !default_environment_is_remote && should_show_trust_screen(&config);
         #[cfg(target_os = "windows")]
         let windows_sandbox_level = crate::windows_sandbox::level_from_config(&config);
         #[cfg(target_os = "windows")]
@@ -1447,7 +1468,8 @@ async fn run_ratatui_app(
                 .is_some()
             && !crate::windows_sandbox::sandbox_setup_is_complete(config.codex_home.as_path());
         #[cfg(target_os = "windows")]
-        let should_prompt_windows_sandbox_nux_at_startup = !crate::windows_sandbox::is_mxc_active()
+        let should_prompt_windows_sandbox_nux_at_startup = !default_environment_is_remote
+            && !crate::windows_sandbox::is_mxc_active()
             && ((trust_decision_was_made
                 && windows_sandbox_level == WindowsSandboxLevel::Disabled)
                 || required_elevated_sandbox_needs_setup);
@@ -1500,7 +1522,8 @@ async fn run_ratatui_app(
             app_server = Some(
                 AppServerSession::new(started, app_server_target.thread_params_mode())
                     .with_local_codex_home(&config.codex_home)
-                    .with_remote_cwd_override(remote_cwd_override.clone()),
+                    .with_remote_cwd_override(remote_cwd_override.clone())
+                    .with_default_environments(default_environments.clone()),
             );
         }
 

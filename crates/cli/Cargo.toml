@@ -127,6 +127,10 @@ name = "doctor_path_safety"
 path = "test/doctor_path_safety.rs"
 
 [[test]]
+name = "exec_server"
+path = "test/exec_server.rs"
+
+[[test]]
 name = "execpolicy"
 path = "test/execpolicy.rs"
 

@@ -10,6 +10,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
+mod remote_environment;
 mod worktree;
 
 pub use cli::Cli;
@@ -56,6 +57,7 @@ use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
+use codex_app_server_protocol::TurnEnvironmentParams;
 use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -209,6 +211,7 @@ struct ExecRunArgs {
     in_process_start_args: InProcessClientStartArgs,
     command: Option<ExecCommand>,
     config: Config,
+    default_environments: Option<Vec<TurnEnvironmentParams>>,
     resume_approvals_reviewer_override: Option<codex_app_server_protocol::ApprovalsReviewer>,
     dangerously_bypass_approvals_and_sandbox: bool,
     exec_span: tracing::Span,
@@ -280,6 +283,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         dangerously_bypass_approvals_and_sandbox,
         bypass_hook_trust,
         cwd,
+        environment,
         mut add_dir,
         worktree,
     } = shared;
@@ -331,14 +335,6 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         }
     };
 
-    let mut resolved_cwd = cwd.clone();
-    let mut config_cwd = match resolved_cwd.as_deref() {
-        Some(path) => {
-            AbsolutePathBuf::from_absolute_path(canonicalize_existing_preserving_symlinks(path)?)?
-        }
-        None => AbsolutePathBuf::current_dir()?,
-    };
-
     // we load config.toml here to determine project state.
     #[allow(clippy::print_stderr)]
     let codex_home = match find_codex_home() {
@@ -348,6 +344,34 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
             std::process::exit(1);
         }
     };
+    let mut prepared_environment_manager = if ignore_user_config {
+        EnvironmentManager::prepare_from_env().await?
+    } else {
+        EnvironmentManager::prepare_from_codex_home(&codex_home).await?
+    };
+    if let Some(environment_id) = environment.as_deref() {
+        prepared_environment_manager.select_default_environment(environment_id)?;
+    }
+    let default_environment_is_remote =
+        prepared_environment_manager.default_environment_is_remote();
+
+    let remote_cwd_override = if default_environment_is_remote {
+        cwd.clone()
+    } else {
+        None
+    };
+    let mut resolved_cwd = if default_environment_is_remote {
+        None
+    } else {
+        cwd.clone()
+    };
+    let mut config_cwd = match resolved_cwd.as_deref() {
+        Some(path) => {
+            AbsolutePathBuf::from_absolute_path(canonicalize_existing_preserving_symlinks(path)?)?
+        }
+        None => AbsolutePathBuf::current_dir()?,
+    };
+
     let user_config_path = config_profile_v2
         .as_ref()
         .map(|profile_v2| resolve_profile_v2_config_path(&codex_home, profile_v2));
@@ -359,11 +383,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         ..Default::default()
     };
 
-    if worktree
-        && EnvironmentManager::prepare_from_codex_home(&codex_home)
-            .await?
-            .default_environment_is_remote()
-    {
+    if worktree && default_environment_is_remote {
         anyhow::bail!("--worktree requires local execution");
     }
 
@@ -608,17 +628,13 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     let local_runtime_paths = local_runtime_paths.with_allowed_symlinked_codex_home(
         codex_config::allowed_symlinked_codex_home(&config.config_layer_stack, &config.codex_home),
     );
-    let environment_manager = if run_loader_overrides.ignore_user_config {
-        EnvironmentManager::from_env(Some(local_runtime_paths), config.http_client_factory())
-            .await?
-    } else {
-        EnvironmentManager::from_codex_home(
-            config.codex_home.clone(),
-            Some(local_runtime_paths),
-            config.http_client_factory(),
-        )
-        .await?
-    };
+    let environment_manager = prepared_environment_manager
+        .build(Some(local_runtime_paths), config.http_client_factory())?;
+    let default_environments = remote_environment::resolve_default_remote_environments(
+        &environment_manager,
+        remote_cwd_override.as_deref(),
+    )
+    .await?;
     let in_process_start_args = InProcessClientStartArgs {
         arg0_paths,
         config: std::sync::Arc::new(config.clone()),
@@ -643,6 +659,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         in_process_start_args,
         command,
         config,
+        default_environments,
         resume_approvals_reviewer_override,
         dangerously_bypass_approvals_and_sandbox,
         exec_span: exec_span.clone(),
@@ -746,6 +763,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         mut in_process_start_args,
         command,
         config,
+        default_environments,
         resume_approvals_reviewer_override,
         dangerously_bypass_approvals_and_sandbox,
         exec_span,
@@ -888,6 +906,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     // since the user is explicitly running in an externally sandboxed environment.
     if !skip_git_repo_check
         && !dangerously_bypass_approvals_and_sandbox
+        && default_environments.is_none()
         && get_git_repo_root(&default_cwd).is_none()
     {
         eprintln!("Not inside a trusted directory and --skip-git-repo-check was not specified.");
@@ -933,9 +952,15 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                     .map_err(anyhow::Error::msg)?;
             (session_configured.thread_id, session_configured)
         } else {
-            let response = start_thread(&client, &mut request_ids, &config, &thread_source)
-                .await
-                .map_err(anyhow::Error::msg)?;
+            let response = start_thread(
+                &client,
+                &mut request_ids,
+                &config,
+                &thread_source,
+                default_environments.as_deref(),
+            )
+            .await
+            .map_err(anyhow::Error::msg)?;
             let session_configured =
                 session_configured_from_thread_start_response(&response, &config)
                     .map_err(anyhow::Error::msg)?;
@@ -1008,9 +1033,15 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?;
         (session_configured.thread_id, session_configured)
     } else {
-        let response = start_thread(&client, &mut request_ids, &config, &thread_source)
-            .await
-            .map_err(anyhow::Error::msg)?;
+        let response = start_thread(
+            &client,
+            &mut request_ids,
+            &config,
+            &thread_source,
+            default_environments.as_deref(),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
         let session_configured = session_configured_from_thread_start_response(&response, &config)
             .map_err(anyhow::Error::msg)?;
         (session_configured.thread_id, session_configured)
@@ -1318,8 +1349,10 @@ async fn start_thread(
     request_ids: &mut RequestIdSequencer,
     config: &Config,
     thread_source: &ThreadSource,
+    default_environments: Option<&[TurnEnvironmentParams]>,
 ) -> Result<ThreadStartResponse, String> {
     let mut params = thread_start_params_from_config(config, thread_source);
+    params.environments = default_environments.map(ToOwned::to_owned);
     loop {
         match client
             .request_typed(ClientRequest::ThreadStart {

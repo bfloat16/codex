@@ -158,3 +158,45 @@ async fn prepared_environment_manager_builds_with_the_explicit_http_policy() {
         OutboundProxyPolicy::RespectSystemProxy
     );
 }
+
+#[test]
+fn select_default_environment_switches_between_local_remote_and_none() {
+    let mut prepared = PreparedEnvironmentManager {
+        source: PreparedEnvironmentSource::Snapshot(EnvironmentProviderSnapshot {
+            environments: vec![(
+                "a100-s04".to_string(),
+                ExecServerTransportParams::websocket_url(
+                    "ws://127.0.0.1:8765".to_string(),
+                    DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT,
+                ),
+            )],
+            default: EnvironmentDefault::EnvironmentId(LOCAL_ENVIRONMENT_ID.to_string()),
+            include_local: true,
+        }),
+    };
+
+    assert!(!prepared.default_environment_is_remote());
+
+    prepared
+        .select_default_environment("a100-s04")
+        .expect("configured remote environment should be selectable");
+    assert!(prepared.default_environment_is_remote());
+
+    prepared
+        .select_default_environment("local")
+        .expect("local environment should be selectable when include_local is true");
+    assert!(!prepared.default_environment_is_remote());
+
+    prepared
+        .select_default_environment("none")
+        .expect("none should disable default environment");
+    assert!(!prepared.default_environment_is_remote());
+
+    let err = prepared
+        .select_default_environment("missing")
+        .expect_err("unknown environment id should fail");
+    assert_eq!(
+        err.to_string(),
+        "exec-server protocol error: environment `missing` is not configured in environments.toml (available: local, a100-s04)"
+    );
+}

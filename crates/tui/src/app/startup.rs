@@ -18,6 +18,7 @@ fn spawn_startup_thread_start(
     let request_handle = app_server.request_handle();
     let thread_params_mode = app_server.thread_params_mode();
     let remote_cwd_override = app_server.remote_cwd_override().map(Path::to_path_buf);
+    let default_environments = app_server.default_environments().map(ToOwned::to_owned);
     let thread_tool_transport = app_server.thread_tool_transport();
     tokio::spawn(async move {
         let result = crate::app_server_session::start_thread_with_request_handle(
@@ -26,6 +27,7 @@ fn spawn_startup_thread_start(
             config,
             thread_params_mode,
             remote_cwd_override,
+            default_environments,
             thread_tool_transport,
         )
         .await

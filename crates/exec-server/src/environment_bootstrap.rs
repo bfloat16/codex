@@ -3,6 +3,8 @@ use codex_http_client::HttpClientFactory;
 use crate::EnvironmentManager;
 use crate::ExecServerError;
 use crate::ExecServerRuntimePaths;
+use crate::LOCAL_ENVIRONMENT_ID;
+use crate::REMOTE_ENVIRONMENT_ID;
 use crate::environment_provider::EnvironmentDefault;
 use crate::environment_provider::EnvironmentProviderSnapshot;
 use crate::remote::NoiseRendezvousEnvironmentConfig;
@@ -24,6 +26,64 @@ pub struct PreparedEnvironmentManager {
 }
 
 impl PreparedEnvironmentManager {
+    /// Overrides the default environment id to use for this invocation.
+    ///
+    /// Accepts `"local"` (when local execution is enabled), `"none"` (case-insensitive)
+    /// to disable default environment access, or any configured environment id from
+    /// `environments.toml`.
+    pub fn select_default_environment(
+        &mut self,
+        environment_id: &str,
+    ) -> Result<(), ExecServerError> {
+        let environment_id = environment_id.trim();
+        if environment_id.is_empty() {
+            return Err(ExecServerError::Protocol(
+                "environment id cannot be empty".to_string(),
+            ));
+        }
+        match &mut self.source {
+            PreparedEnvironmentSource::Noise(_) => {
+                if environment_id == REMOTE_ENVIRONMENT_ID {
+                    Ok(())
+                } else {
+                    Err(ExecServerError::Protocol(format!(
+                        "environment `{environment_id}` is not configured (available: {REMOTE_ENVIRONMENT_ID})"
+                    )))
+                }
+            }
+            PreparedEnvironmentSource::Snapshot(snapshot) => {
+                if environment_id.eq_ignore_ascii_case("none") {
+                    snapshot.default = EnvironmentDefault::Disabled;
+                    return Ok(());
+                }
+                let is_local = snapshot.include_local && environment_id == LOCAL_ENVIRONMENT_ID;
+                let is_remote = snapshot
+                    .environments
+                    .iter()
+                    .any(|(configured_id, _)| configured_id == environment_id);
+                if is_local || is_remote {
+                    snapshot.default =
+                        EnvironmentDefault::EnvironmentId(environment_id.to_string());
+                    Ok(())
+                } else {
+                    let mut available = Vec::new();
+                    if snapshot.include_local {
+                        available.push(LOCAL_ENVIRONMENT_ID);
+                    }
+                    available.extend(snapshot.environments.iter().map(|(id, _)| id.as_str()));
+                    let available_display = if available.is_empty() {
+                        "none".to_string()
+                    } else {
+                        available.join(", ")
+                    };
+                    Err(ExecServerError::Protocol(format!(
+                        "environment `{environment_id}` is not configured in environments.toml (available: {available_display})"
+                    )))
+                }
+            }
+        }
+    }
+
     /// Returns whether the discovered default environment is remote.
     pub fn default_environment_is_remote(&self) -> bool {
         match &self.source {

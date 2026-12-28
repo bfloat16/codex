@@ -38,6 +38,7 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 mod cloud_config;
 mod doctor;
+mod exec_server_cmd;
 mod mcp_cmd;
 mod queue_cmd;
 #[cfg(target_os = "windows")]
@@ -46,6 +47,7 @@ mod state_db_recovery;
 #[cfg(not(windows))]
 mod wsl_paths;
 
+use crate::exec_server_cmd::ExecServerCli;
 use crate::mcp_cmd::McpCli;
 use crate::queue_cmd::QueueCommand;
 use doctor::DoctorCommand;
@@ -118,6 +120,9 @@ enum Subcommand {
 
     /// Start Codex as an MCP server (stdio).
     McpServer(McpServerCommand),
+
+    /// Start a Codex exec-server for remote filesystem and command execution.
+    ExecServer(ExecServerCli),
 
     /// Generate shell completion scripts.
     Completion(CompletionCommand),
@@ -604,6 +609,9 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
                 strict_config || root_strict_config,
             )
             .await?;
+        }
+        Some(Subcommand::ExecServer(exec_server_cli)) => {
+            exec_server_cmd::run_exec_server(exec_server_cli, arg0_paths.clone()).await?;
         }
         Some(Subcommand::Mcp(mut mcp_cli)) => {
             // Propagate any root-level config overrides (e.g. `-c key=value`).
@@ -1161,6 +1169,7 @@ fn unsupported_subcommand_name_for_strict_config(
         | Some(Subcommand::Fork(_))
         | Some(Subcommand::Doctor(_)) => None,
         Some(Subcommand::Mcp(_)) => Some("mcp"),
+        Some(Subcommand::ExecServer(_)) => Some("exec-server"),
         Some(Subcommand::Login(_)) => Some("login"),
         Some(Subcommand::Logout(_)) => Some("logout"),
         Some(Subcommand::Completion(_)) => Some("completion"),

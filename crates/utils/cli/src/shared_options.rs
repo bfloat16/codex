@@ -67,6 +67,10 @@ pub struct SharedCliOptions {
     #[clap(long = "cd", short = 'C', value_name = "DIR")]
     pub cwd: Option<PathBuf>,
 
+    /// Select the execution environment id from `environments.toml` (for example: `local` or `a100-s04`).
+    #[arg(long = "env", value_name = "ENV")]
+    pub environment: Option<String>,
+
     /// Run the session in a new managed Git worktree.
     #[arg(long = "worktree", default_value_t = false)]
     pub worktree: bool,
@@ -106,6 +110,7 @@ impl SharedCliOptions {
             dangerously_bypass_approvals_and_sandbox,
             bypass_hook_trust,
             cwd,
+            environment,
             worktree,
             add_dir,
         } = self;
@@ -119,6 +124,7 @@ impl SharedCliOptions {
             dangerously_bypass_approvals_and_sandbox: root_dangerously_bypass_approvals_and_sandbox,
             bypass_hook_trust: root_bypass_hook_trust,
             cwd: root_cwd,
+            environment: root_environment,
             worktree: root_worktree,
             add_dir: root_add_dir,
         } = root;
@@ -140,6 +146,9 @@ impl SharedCliOptions {
         }
         if cwd.is_none() {
             cwd.clone_from(root_cwd);
+        }
+        if environment.is_none() {
+            environment.clone_from(root_environment);
         }
         *worktree |= *root_worktree;
         if !root_images.is_empty() {
@@ -173,6 +182,7 @@ impl SharedCliOptions {
             dangerously_bypass_approvals_and_sandbox,
             bypass_hook_trust,
             cwd,
+            environment,
             worktree,
             add_dir,
         } = subcommand;
@@ -194,6 +204,9 @@ impl SharedCliOptions {
         }
         if let Some(cwd) = cwd {
             self.cwd = Some(cwd);
+        }
+        if let Some(environment) = environment {
+            self.environment = Some(environment);
         }
         self.worktree |= worktree;
         if !images.is_empty() {

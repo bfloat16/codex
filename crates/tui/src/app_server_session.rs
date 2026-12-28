@@ -112,6 +112,7 @@ use codex_app_server_protocol::ThreadUnarchiveResponse;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
 use codex_app_server_protocol::Turn;
+use codex_app_server_protocol::TurnEnvironmentParams;
 use codex_app_server_protocol::TurnInterruptParams;
 use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -300,6 +301,7 @@ pub(crate) struct AppServerSession {
     task_tool_capabilities_dir: Option<AbsolutePathBuf>,
     task_search_generation: Arc<AtomicU64>,
     remote_cwd_override: Option<PathBuf>,
+    default_environments: Option<Vec<TurnEnvironmentParams>>,
     thread_params_mode: ThreadParamsMode,
     history_support: ThreadHistorySupport,
     thread_settings_update_supported: bool,
@@ -390,6 +392,7 @@ impl AppServerSession {
             task_tool_capabilities_dir: None,
             task_search_generation: Arc::new(AtomicU64::new(0)),
             remote_cwd_override: None,
+            default_environments: None,
             thread_params_mode,
             history_support: ThreadHistorySupport::Paginated,
             thread_settings_update_supported: true,
@@ -436,12 +439,13 @@ impl AppServerSession {
                     })
             })
             .transpose()?;
-        let thread_start_params = thread_start_params_from_config(
+        let mut thread_start_params = thread_start_params_from_config(
             &config,
             self.thread_params_mode(),
             self.remote_cwd_override(),
             /*session_start_source*/ None,
         );
+        thread_start_params.environments = self.default_environments.clone();
         self.dynamic_tool_mcp = Some(Arc::new(
             DynamicToolMcpServer::start(
                 self.request_handle(),
@@ -479,6 +483,18 @@ impl AppServerSession {
 
     pub(crate) fn remote_cwd_override(&self) -> Option<&std::path::Path> {
         self.remote_cwd_override.as_deref()
+    }
+
+    pub(crate) fn with_default_environments(
+        mut self,
+        default_environments: Option<Vec<TurnEnvironmentParams>>,
+    ) -> Self {
+        self.default_environments = default_environments;
+        self
+    }
+
+    pub(crate) fn default_environments(&self) -> Option<&[TurnEnvironmentParams]> {
+        self.default_environments.as_deref()
     }
 
     pub(crate) fn uses_remote_workspace(&self) -> bool {
@@ -698,6 +714,7 @@ impl AppServerSession {
             remote_cwd_override.or(self.remote_cwd_override.as_deref()),
             session_start_source,
         );
+        params.environments = self.default_environments.clone();
         if let Some(selected_profile) = selected_profile {
             params.runtime_workspace_roots = None;
             params.permissions = Some(selected_profile.profile_id.clone());
@@ -1592,6 +1609,7 @@ pub(crate) async fn start_thread_with_request_handle(
     config: Config,
     thread_params_mode: ThreadParamsMode,
     remote_cwd_override: Option<PathBuf>,
+    default_environments: Option<Vec<TurnEnvironmentParams>>,
     thread_tool_transport: ThreadToolTransport,
 ) -> Result<AppServerStartedThread> {
     let request_id = RequestId::String(format!("startup-thread-start-{}", Uuid::new_v4()));
@@ -1601,6 +1619,7 @@ pub(crate) async fn start_thread_with_request_handle(
         remote_cwd_override.as_deref(),
         /*session_start_source*/ None,
     );
+    params.environments = default_environments;
     thread_tool_transport.configure(&mut params);
     let (response, _history_support, task_tools_available) =
         request_thread_start_with_history_fallback(&request_handle, request_id, params)

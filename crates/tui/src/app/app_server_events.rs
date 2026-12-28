@@ -325,6 +325,9 @@ impl App {
                     app_server_client.remote_cwd_override(),
                     /*session_start_source*/ None,
                 );
+            thread_start_params.environments = app_server_client
+                .default_environments()
+                .map(ToOwned::to_owned);
             app_server_client
                 .thread_tool_transport()
                 .configure(&mut thread_start_params);

@@ -53,3 +53,19 @@ fn inherits_and_overrides_audio_attachments() {
     });
     assert_eq!(options.audio, vec![PathBuf::from("override.m4a")]);
 }
+
+#[test]
+fn inherits_and_overrides_environment_selection() {
+    let mut options = SharedCliOptions::default();
+    options.inherit_exec_root_options(&SharedCliOptions {
+        environment: Some("a100-s04".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(options.environment.as_deref(), Some("a100-s04"));
+
+    options.apply_subcommand_overrides(SharedCliOptions {
+        environment: Some("local".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(options.environment.as_deref(), Some("local"));
+}

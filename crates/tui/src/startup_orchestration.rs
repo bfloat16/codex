@@ -81,13 +81,18 @@ pub(super) async fn run_main_inner(
             /*can_reuse_implicit_local_daemon*/ false,
             std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
         )?;
-        let validation_environment_manager =
+        let mut validation_environment_manager =
             if should_load_configured_environments(&loader_overrides, &validation_target) {
                 EnvironmentManager::prepare_from_codex_home(&codex_home).await
             } else {
                 EnvironmentManager::prepare_from_env().await
             }
             .map_err(std::io::Error::other)?;
+        if let Some(environment_id) = cli.shared.environment.as_deref() {
+            validation_environment_manager
+                .select_default_environment(environment_id)
+                .map_err(std::io::Error::other)?;
+        }
         let validation_cwd = config_cwd_for_app_server_target(
             cli.cwd.as_deref(),
             &validation_target,
@@ -183,7 +188,7 @@ pub(super) async fn run_main_inner(
         arg0_paths.codex_self_exe.clone(),
         arg0_paths.codex_linux_sandbox_exe.clone(),
     )?;
-    let prepared_environment_manager =
+    let mut prepared_environment_manager =
         if should_load_configured_environments(&loader_overrides, &app_server_target) {
             startup_draft
                 .run_until(EnvironmentManager::prepare_from_codex_home(&codex_home))
@@ -194,6 +199,11 @@ pub(super) async fn run_main_inner(
                 .await?
         }
         .map_err(std::io::Error::other)?;
+    if let Some(environment_id) = cli.shared.environment.as_deref() {
+        prepared_environment_manager
+            .select_default_environment(environment_id)
+            .map_err(std::io::Error::other)?;
+    }
     if cli.shared.worktree
         && (app_server_target.uses_remote_workspace()
             || prepared_environment_manager.default_environment_is_remote())
@@ -235,7 +245,10 @@ pub(super) async fn run_main_inner(
         .await??;
     let _bootstrap_config_toml = &bootstrap_config.config_toml;
 
-    let cwd_override = if app_server_target.uses_remote_workspace() {
+    let default_environment_is_remote =
+        prepared_environment_manager.default_environment_is_remote();
+    let cwd_override = if app_server_target.uses_remote_workspace() || default_environment_is_remote
+    {
         None
     } else {
         cwd.clone()
