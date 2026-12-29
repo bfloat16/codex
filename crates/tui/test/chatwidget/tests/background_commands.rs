@@ -898,20 +898,20 @@ async fn background_task_completions_persist_lines_in_main_transcript() {
         "expected persistent subagent completion line, got {agent_lines:?}"
     );
 
-    // 2. Background shell completion persists a line in history.
+    // 2a. Short background shell completion (< 10s) stays footer-only and does not clutter history.
     handle_turn_started(&mut chat, "turn-1");
-    let shell_item = begin_unified_exec_startup(&mut chat, "call-sh", "3001", "cargo test");
-    let mut terminal = chat.unified_exec_processes[0].terminal.clone();
-    terminal.is_backgrounded = Some(true);
-    terminal.started_at_ms = Some(10_000);
-    chat.update_tasks_view_shells(vec![terminal]);
+    let short_shell_item = begin_unified_exec_startup(&mut chat, "call-sh-short", "3000", "ls");
+    let mut short_terminal = chat.unified_exec_processes[0].terminal.clone();
+    short_terminal.is_backgrounded = Some(true);
+    short_terminal.started_at_ms = Some(10_000);
+    chat.update_tasks_view_shells(vec![short_terminal]);
     let _ = drain_history_lines(&mut rx);
     chat.handle_server_notification(
         ServerNotification::ItemCompleted(ItemCompletedNotification {
             thread_id: test_thread_id(&chat),
             turn_id: "turn-1".into(),
             completed_at_ms: 15_000,
-            item: match shell_item {
+            item: match short_shell_item {
                 AppServerThreadItem::CommandExecution {
                     id,
                     command,
@@ -939,15 +939,99 @@ async fn background_task_completions_persist_lines_in_main_transcript() {
         }),
         /*replay_kind*/ None,
     );
+    let short_shell_lines = drain_history_lines(&mut rx);
+    assert!(
+        !short_shell_lines
+            .iter()
+            .any(|line| line.contains("Shell completed")),
+        "short shell completion should not persist in transcript, got {short_shell_lines:?}"
+    );
+
+    // 2b. Long background shell completion (>= 10s) persists a line in history.
+    let shell_item = begin_unified_exec_startup(&mut chat, "call-sh", "3001", "cargo test");
+    let mut terminal = chat.unified_exec_processes[0].terminal.clone();
+    terminal.is_backgrounded = Some(true);
+    terminal.started_at_ms = Some(10_000);
+    chat.update_tasks_view_shells(vec![terminal]);
+    let _ = drain_history_lines(&mut rx);
+    chat.handle_server_notification(
+        ServerNotification::ItemCompleted(ItemCompletedNotification {
+            thread_id: test_thread_id(&chat),
+            turn_id: "turn-1".into(),
+            completed_at_ms: 25_000,
+            item: match shell_item {
+                AppServerThreadItem::CommandExecution {
+                    id,
+                    command,
+                    cwd,
+                    process_id,
+                    source,
+                    command_actions,
+                    ..
+                } => AppServerThreadItem::CommandExecution {
+                    id,
+                    command,
+                    cwd,
+                    process_id,
+                    plugin_id: None,
+                    script_path: None,
+                    source,
+                    status: AppServerCommandExecutionStatus::Completed,
+                    command_actions,
+                    aggregated_output: None,
+                    exit_code: Some(0),
+                    duration_ms: Some(15_000),
+                },
+                other => other,
+            },
+        }),
+        /*replay_kind*/ None,
+    );
     let shell_lines = drain_history_lines(&mut rx);
     assert!(
         shell_lines
             .iter()
-            .any(|line| line == "✓ Shell completed · cargo test · 5s"),
+            .any(|line| line == "✓ Shell completed · cargo test · 15s"),
         "expected persistent shell completion line, got {shell_lines:?}"
     );
 
-    // 3. Background MCP task completion persists a line in history.
+    // 3a. Short successful MCP task (< 10s) does not clutter history.
+    let mut short_mcp = McpTask {
+        task_id: "mcp-short".into(),
+        server: "github".into(),
+        tool: "get_issue".into(),
+        arguments_preview: None,
+        status: McpTaskStatus::Running,
+        is_backgrounded: true,
+        started_at_ms: 2_000,
+        ended_at_ms: None,
+        progress: None,
+        total: None,
+        progress_message: None,
+        result_preview: None,
+        error: None,
+        output_file: None,
+    };
+    chat.update_tasks_view_mcp_tasks(vec![short_mcp.clone()]);
+    let _ = drain_history_lines(&mut rx);
+    short_mcp.status = McpTaskStatus::Completed;
+    short_mcp.ended_at_ms = Some(5_000);
+    chat.handle_server_notification(
+        ServerNotification::McpTaskUpdated(McpTaskUpdatedNotification {
+            thread_id: test_thread_id(&chat),
+            task: short_mcp,
+        }),
+        /*replay_kind*/ None,
+    );
+    let short_mcp_lines = drain_history_lines(&mut rx);
+    assert!(
+        !short_mcp_lines
+            .iter()
+            .any(|line| line.contains("MCP task completed")),
+        "short MCP task completion should not persist in transcript, got {short_mcp_lines:?}"
+    );
+
+    // 3b. Long or failed background MCP task persists a line in history.
     let mut mcp_task = McpTask {
         task_id: "mcp-1".into(),
         server: "github".into(),

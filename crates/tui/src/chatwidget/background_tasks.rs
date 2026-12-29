@@ -25,6 +25,12 @@ use crate::render::renderable::ColumnRenderable;
 
 pub(crate) const BACKGROUND_EXIT_VIEW_ID: &str = "background_exit_confirmation";
 const MAX_BACKGROUND_EXIT_ITEMS: usize = 5;
+const PERSIST_TASK_NOTICE_MIN_DURATION_MS: i64 = 10_000;
+
+enum TaskNoticePersistence {
+    PersistInTranscript,
+    FooterOnly,
+}
 
 /// Only calls present when Ctrl+B was pressed are eligible for its acknowledgement.
 pub(super) struct BackgroundRequest {
@@ -232,7 +238,7 @@ impl ChatWidget {
 
     /// Notify only once on a live transition. A list refresh or session replay is silent.
     pub(super) fn notify_background_completion(&mut self, event: &ServerNotification) {
-        let (label, result, detail) = match event {
+        let (label, result, detail, persistence) = match event {
             ServerNotification::ItemCompleted(update) => {
                 let ThreadItem::CommandExecution {
                     id,
@@ -309,7 +315,12 @@ impl ChatWidget {
                     parts.push(duration);
                 }
                 let detail = (!parts.is_empty()).then(|| parts.join(" · "));
-                (task.description.clone(), result, detail)
+                (
+                    task.description.clone(),
+                    result,
+                    detail,
+                    TaskNoticePersistence::PersistInTranscript,
+                )
             }
             ServerNotification::McpTaskUpdated(update) => {
                 let task = &update.task;
@@ -333,11 +344,16 @@ impl ChatWidget {
                     McpTaskStatus::Killed => format!("■ {kind} stopped").dim(),
                 };
                 let detail = format_background_duration(Some(task.started_at_ms), task.ended_at_ms);
-                (label, result, detail)
+                let persistence = task_notice_persistence(
+                    task.status == McpTaskStatus::Failed,
+                    Some(task.started_at_ms),
+                    task.ended_at_ms,
+                );
+                (label, result, detail, persistence)
             }
             _ => return,
         };
-        self.show_task_notice(&label, result, detail.as_deref());
+        self.show_task_notice(&label, result, detail.as_deref(), persistence);
     }
 
     fn show_terminal_notice(&mut self, terminal: &ThreadBackgroundTerminal) {
@@ -351,7 +367,10 @@ impl ChatWidget {
             None => format!("■ {kind} stopped").dim(),
         };
         let detail = format_background_duration(terminal.started_at_ms, terminal.ended_at_ms);
-        self.show_task_notice(label, result, detail.as_deref());
+        let is_failed = terminal.exit_code.is_some_and(|code| code != 0);
+        let persistence =
+            task_notice_persistence(is_failed, terminal.started_at_ms, terminal.ended_at_ms);
+        self.show_task_notice(label, result, detail.as_deref(), persistence);
     }
 
     fn show_task_notice(
@@ -359,18 +378,21 @@ impl ChatWidget {
         label: &str,
         result: ratatui::text::Span<'static>,
         detail: Option<&str>,
+        persistence: TaskNoticePersistence,
     ) {
         let mut line = Line::from(result);
         if !label.trim().is_empty() {
             line.push_span(format!(" · {}", crate::text_formatting::collapse_inline(label)).dim());
         }
-        let mut history_line = line.clone();
-        if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
-            history_line.push_span(format!(" · {detail}").dim());
+        if matches!(persistence, TaskNoticePersistence::PersistInTranscript) {
+            let mut history_line = line.clone();
+            if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
+                history_line.push_span(format!(" · {detail}").dim());
+            }
+            self.add_to_history(crate::history_cell::PlainHistoryCell::new(vec![
+                history_line,
+            ]));
         }
-        self.add_to_history(crate::history_cell::PlainHistoryCell::new(vec![
-            history_line,
-        ]));
         if !self.bottom_pane.has_active_view() {
             self.bottom_pane
                 .show_footer_flash(line, Duration::from_secs(/*secs*/ 3));
@@ -506,6 +528,22 @@ impl ChatWidget {
             items,
             ..Default::default()
         });
+    }
+}
+
+fn task_notice_persistence(
+    is_failed: bool,
+    started_at_ms: Option<i64>,
+    ended_at_ms: Option<i64>,
+) -> TaskNoticePersistence {
+    let is_long_running = started_at_ms
+        .zip(ended_at_ms)
+        .and_then(|(start, end)| end.checked_sub(start))
+        .is_some_and(|elapsed_ms| elapsed_ms >= PERSIST_TASK_NOTICE_MIN_DURATION_MS);
+    if is_failed || is_long_running {
+        TaskNoticePersistence::PersistInTranscript
+    } else {
+        TaskNoticePersistence::FooterOnly
     }
 }
 
