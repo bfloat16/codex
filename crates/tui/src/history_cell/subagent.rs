@@ -8,6 +8,13 @@ use super::*;
 use codex_app_server_protocol::SubagentToolCallStatus;
 use codex_app_server_protocol::SubagentToolKind;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Compact,
+    Transcript,
+    Group,
+}
+
 /// State of a single subagent tool call entry inside a single or grouped cell.
 #[derive(Clone, Debug)]
 pub(crate) struct SubagentCallEntry {
@@ -22,6 +29,8 @@ pub(crate) struct SubagentCallEntry {
     pub(crate) total_tokens: i64,
     pub(crate) duration_ms: i64,
     pub(crate) last_activity: Option<String>,
+    pub(crate) recent_activities: Vec<String>,
+    pub(crate) prompt: Option<String>,
     pub(crate) result_preview: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) started_at: Instant,
@@ -33,22 +42,27 @@ impl SubagentCallEntry {
         self.status == SubagentToolCallStatus::InProgress
     }
 
+    fn role(&self) -> &str {
+        match self.agent_type.trim() {
+            "" | "general-purpose" => "Agent",
+            role => role,
+        }
+    }
+
     fn header_label(&self) -> String {
         match self.tool {
             SubagentToolKind::Agent => {
-                if self.description.is_empty() {
-                    self.agent_type.clone()
+                if self.description.trim().is_empty() {
+                    self.role().to_string()
                 } else {
-                    format!("{}({})", self.agent_type, self.description)
+                    format!("{}({})", self.role(), self.description.trim())
                 }
             }
             SubagentToolKind::SendMessage => {
                 let target = if !self.description.is_empty() {
                     self.description.as_str()
-                } else if let Some(id) = self.agent_id.as_deref() {
-                    id
                 } else {
-                    "agent"
+                    self.agent_id.as_deref().unwrap_or("agent")
                 };
                 format!("SendMessage({target})")
             }
@@ -64,7 +78,7 @@ impl SubagentCallEntry {
         }
     }
 
-    fn stats_summary(&self) -> Option<String> {
+    fn stats_summary(&self, view: View) -> Option<String> {
         let mut parts = Vec::new();
         if self.tool_use_count > 0 {
             let noun = if self.tool_use_count == 1 {
@@ -77,10 +91,10 @@ impl SubagentCallEntry {
         if self.total_tokens > 0 {
             parts.push(format!(
                 "{} tokens",
-                format_compact_tokens(self.total_tokens)
+                format_compact_tokens(self.total_tokens).replace(".0", "")
             ));
         }
-        if !self.is_running() {
+        if view != View::Group && self.status == SubagentToolCallStatus::Completed {
             let ms = if self.duration_ms > 0 {
                 self.duration_ms
             } else if let Some(completed_at) = self.completed_at {
@@ -93,63 +107,87 @@ impl SubagentCallEntry {
             } else {
                 0
             };
-            if ms > 0 {
-                parts.push(format_compact_duration_ms(ms));
+            if ms >= 60_000 {
+                let seconds = ms.saturating_add(500) / 1_000;
+                let minutes = seconds / 60;
+                let hours = minutes / 60;
+                parts.push(if hours >= 24 {
+                    format!("{}d {}h {}m", hours / 24, hours % 24, minutes % 60)
+                } else if hours > 0 {
+                    format!("{hours}h {}m {}s", minutes % 60, seconds % 60)
+                } else {
+                    format!("{minutes}m {}s", seconds % 60)
+                });
+            } else if ms >= 1_000 {
+                parts.push(format!("{}s", ms / 1_000));
             }
         }
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
-    fn status_summary_spans(&self) -> Vec<Span<'static>> {
+    fn status_summary_spans(&self, view: View) -> Vec<Span<'static>> {
         match self.status {
             SubagentToolCallStatus::InProgress => {
-                if let Some(stats) = self.stats_summary() {
-                    vec![stats.dim()]
-                } else {
-                    vec!["Running…".dim()]
-                }
+                let status = match self.tool {
+                    SubagentToolKind::Agent if self.is_background => "Launching in background…",
+                    SubagentToolKind::Agent
+                        if self.tool_use_count == 0 && self.total_tokens == 0 =>
+                    {
+                        "Initializing…"
+                    }
+                    SubagentToolKind::Agent => "In progress…",
+                    SubagentToolKind::SendMessage => "Sending…",
+                    SubagentToolKind::TaskStop => "Stopping…",
+                };
+                vec![status.dim()]
             }
             SubagentToolCallStatus::AsyncLaunched => match self.tool {
-                SubagentToolKind::Agent => {
-                    vec!["Backgrounded agent".cyan(), " · /agents to manage".dim()]
-                }
-                SubagentToolKind::SendMessage => {
-                    vec!["Resumed agent in background".cyan(), " · /agents".dim()]
-                }
+                SubagentToolKind::Agent => vec!["Backgrounded agent".cyan()],
+                SubagentToolKind::SendMessage => vec!["Resumed agent in background".cyan()],
                 SubagentToolKind::TaskStop => vec!["Stopped".dim()],
             },
             SubagentToolCallStatus::Completed => match self.tool {
-                SubagentToolKind::Agent => match self.stats_summary() {
+                SubagentToolKind::Agent if view == View::Group => vec!["Done".dim()],
+                SubagentToolKind::Agent => match self.stats_summary(view) {
                     Some(stats) => vec!["Done".green(), format!(" ({stats})").dim()],
                     None => vec!["Done".green()],
                 },
-                SubagentToolKind::SendMessage => {
-                    let preview = self
-                        .result_preview
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or("Delivered");
-                    vec![truncate_text(preview, 80).dim()]
-                }
-                SubagentToolKind::TaskStop => {
-                    let preview = self
-                        .result_preview
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or("Stopped background task");
-                    vec![truncate_text(preview, 80).dim()]
-                }
+                SubagentToolKind::SendMessage => vec!["Message queued".dim()],
+                SubagentToolKind::TaskStop => vec!["Stopped background task".dim()],
             },
             SubagentToolCallStatus::Failed => {
-                let err = self
-                    .error
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("Failed");
-                vec!["Failed: ".red(), truncate_text(err, 120).red()]
+                if view != View::Group
+                    && let Some(err) = self
+                        .error
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                {
+                    let detail = sanitize_inline(err);
+                    let detail = if view == View::Compact {
+                        truncate_text(&detail, /*max_graphemes*/ 120)
+                    } else {
+                        detail
+                    };
+                    vec![format!("Failed: {detail}").red()]
+                } else {
+                    vec!["Failed".red()]
+                }
             }
-            SubagentToolCallStatus::Killed => vec!["Stopped".dim()],
+            SubagentToolCallStatus::Killed => vec!["Interrupted".dim()],
         }
+    }
+
+    fn progress_line(&self) -> Vec<Span<'static>> {
+        if self.is_running()
+            && let Some(activity) = self
+                .last_activity
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+        {
+            return vec![sanitize_inline(activity).dim()];
+        }
+        self.status_summary_spans(View::Group)
     }
 }
 
@@ -189,9 +227,14 @@ impl SubagentCell {
     pub(crate) fn upsert_entry(&mut self, next: SubagentCallEntry) {
         if let Some(existing) = self.entries.iter_mut().find(|e| e.item_id == next.item_id) {
             let started_at = existing.started_at;
-            let last_activity = next
-                .last_activity
-                .or_else(|| existing.last_activity.clone());
+            let mut next = next;
+            if next.prompt.is_none() {
+                next.prompt = existing.prompt.take();
+            }
+            if next.recent_activities.is_empty() {
+                next.recent_activities = std::mem::take(&mut existing.recent_activities);
+            }
+            let last_activity = next.last_activity.or_else(|| existing.last_activity.take());
             let tool_use_count = next.tool_use_count.max(existing.tool_use_count);
             let total_tokens = next.total_tokens.max(existing.total_tokens);
             *existing = SubagentCallEntry {
@@ -218,6 +261,7 @@ impl SubagentCell {
         tool_use_count: u32,
         total_tokens: i64,
         last_activity: Option<String>,
+        recent_activities: &[String],
     ) -> bool {
         let entry = if let Some(found) = self.entries.iter_mut().find(|e| e.item_id == item_id) {
             Some(found)
@@ -235,18 +279,32 @@ impl SubagentCell {
         if entry.agent_id.is_none() && !agent_id.is_empty() {
             entry.agent_id = Some(agent_id.to_string());
         }
-        entry.tool_use_count = entry.tool_use_count.max(tool_use_count);
-        entry.total_tokens = entry.total_tokens.max(total_tokens);
-        if let Some(activity) = last_activity {
-            let cleaned = sanitize_inline(&activity);
-            if !cleaned.is_empty() {
-                entry.last_activity = Some(cleaned);
+        if tool_use_count >= entry.tool_use_count {
+            if !recent_activities.is_empty() {
+                let start = recent_activities.len().saturating_sub(5);
+                entry.recent_activities = recent_activities[start..].to_vec();
+                entry.last_activity = entry.recent_activities.last().cloned();
+            } else if let Some(activity) = last_activity.filter(|value| !value.trim().is_empty())
+                && (tool_use_count > entry.tool_use_count
+                    || entry.last_activity.as_ref() != Some(&activity))
+            {
+                if entry.recent_activities.is_empty()
+                    && let Some(previous) = entry.last_activity.take()
+                {
+                    entry.recent_activities.push(previous);
+                }
+                entry.recent_activities.push(activity.clone());
+                let excess = entry.recent_activities.len().saturating_sub(5);
+                entry.recent_activities.drain(..excess);
+                entry.last_activity = Some(activity);
             }
         }
+        entry.tool_use_count = entry.tool_use_count.max(tool_use_count);
+        entry.total_tokens = entry.total_tokens.max(total_tokens);
         true
     }
 
-    /// Marks the matching running entry as backgrounded (e.g. after `Ctrl+B`).
+    /// Marks the matching running entry as backgrounded.
     pub(crate) fn mark_entry_backgrounded(&mut self, item_id: &str, agent_id: &str) -> bool {
         let entry = if let Some(found) = self.entries.iter_mut().find(|e| e.item_id == item_id) {
             Some(found)
@@ -256,6 +314,7 @@ impl SubagentCell {
                 .find(|e| e.is_running() && e.agent_id.as_deref() == Some(agent_id))
         };
         if let Some(entry) = entry
+            && entry.is_running()
             && !entry.is_background
         {
             entry.is_background = true;
@@ -273,12 +332,12 @@ impl SubagentCell {
             .collect()
     }
 
-    /// Transitions all in-progress entries to `Failed` when the turn aborts or errors.
+    /// Turn cleanup interrupts unfinished calls. Explicit tool failures arrive via `upsert_entry`.
     pub(crate) fn mark_failed(&mut self) {
         let now = Instant::now();
         for entry in &mut self.entries {
             if entry.is_running() {
-                entry.status = SubagentToolCallStatus::Failed;
+                entry.status = SubagentToolCallStatus::Killed;
                 entry.completed_at = Some(now);
             }
         }
@@ -292,300 +351,250 @@ impl SubagentCell {
         self.entries.iter().any(SubagentCallEntry::is_running)
     }
 
-    pub(crate) fn has_foreground_running_agent(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|e| e.tool == SubagentToolKind::Agent && e.is_running() && !e.is_background)
-    }
-
-    fn bullet_span(&self, running: bool, failed: bool, completed: bool) -> Span<'static> {
-        if running {
-            let motion = MotionMode::from_animations_enabled(self.animations_enabled);
-            activity_indicator(
+    fn bullet_span(&self, status: SubagentToolCallStatus) -> Span<'static> {
+        match status {
+            SubagentToolCallStatus::InProgress => activity_indicator(
                 self.entries.first().map(|entry| entry.started_at),
-                motion,
+                MotionMode::from_animations_enabled(self.animations_enabled),
                 ReducedMotionIndicator::StaticBullet,
             )
-            .unwrap_or_else(|| "●".dim())
-        } else if failed {
-            "●".red().bold()
-        } else if completed {
-            "●".green().bold()
-        } else {
-            "●".cyan()
+            .unwrap_or_else(|| "●".dim()),
+            SubagentToolCallStatus::Failed | SubagentToolCallStatus::Killed => "●".red().bold(),
+            SubagentToolCallStatus::Completed => "●".green().bold(),
+            SubagentToolCallStatus::AsyncLaunched => "●".cyan(),
         }
     }
 
-    fn render_single(&self, entry: &SubagentCallEntry) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
-        let bullet = self.bullet_span(
-            entry.is_running(),
-            entry.status == SubagentToolCallStatus::Failed,
-            entry.status == SubagentToolCallStatus::Completed,
+    fn render_single(
+        &self,
+        entry: &SubagentCallEntry,
+        width: u16,
+        view: View,
+    ) -> Vec<Line<'static>> {
+        let mut header = vec![sanitize_inline(&entry.header_label()).bold()];
+        let show_activity = matches!(
+            entry.status,
+            SubagentToolCallStatus::InProgress
+                | SubagentToolCallStatus::Failed
+                | SubagentToolCallStatus::Killed
         );
-        lines.push(Line::from(vec![
-            bullet,
-            " ".into(),
-            sanitize_inline(&entry.header_label()).bold(),
-        ]));
-
-        let mut detail_spans = vec!["  └ ".dim()];
-        detail_spans.extend(entry.status_summary_spans());
-        if entry.is_running()
-            && let Some(activity) = entry.last_activity.as_deref()
-        {
-            detail_spans.push(" · ".dim());
-            detail_spans.push(truncate_text(&sanitize_inline(activity), 72).dim());
+        if show_activity && let Some(stats) = entry.stats_summary(view) {
+            header.push(format!(" · {stats}").dim());
         }
-        lines.push(Line::from(detail_spans));
+        let mut lines = PrefixedWrappedHistoryCell::new(
+            Line::from(header),
+            vec![self.bullet_span(entry.status), " ".into()],
+            "  ",
+        )
+        .display_lines(width);
 
-        if entry.is_running()
-            && entry.tool == SubagentToolKind::Agent
-            && !entry.is_background
-            && self.background_tasks_enabled
+        let mut details = Vec::new();
+        if view == View::Transcript
+            && let Some(prompt) = entry
+                .prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
         {
-            lines.push(Line::from(vec![
-                "    ".into(),
-                "ctrl+b to background".dim(),
-            ]));
-        } else if entry.status == SubagentToolCallStatus::Completed
-            && entry.tool == SubagentToolKind::Agent
+            details.push(Line::from("Prompt".bold()));
+            details.extend(prompt.lines().map(|line| Line::from(line.to_string())));
+        }
+        if show_activity
+            || (view == View::Transcript && entry.status == SubagentToolCallStatus::Completed)
+        {
+            let activities = if entry.recent_activities.is_empty() {
+                entry.last_activity.as_slice()
+            } else {
+                entry.recent_activities.as_slice()
+            };
+            let limit = if view == View::Compact { 3 } else { 5 };
+            details.extend(
+                activities
+                    .iter()
+                    .skip(activities.len().saturating_sub(limit))
+                    .map(|activity| Line::from(sanitize_inline(activity).dim())),
+            );
+        }
+        if view == View::Transcript
             && let Some(preview) = entry
                 .result_preview
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         {
-            let first_line = preview.lines().next().unwrap_or(preview);
-            lines.push(Line::from(vec![
-                "    ".into(),
-                truncate_text(first_line, 100).dim(),
-            ]));
+            let label = if entry.status == SubagentToolCallStatus::Failed {
+                "Partial response"
+            } else {
+                "Response"
+            };
+            details.push(Line::from(label.bold()));
+            details.extend(preview.lines().map(|line| Line::from(line.to_string())));
         }
-
+        if !entry.is_running() || entry.is_background || details.is_empty() {
+            let mut status = entry.status_summary_spans(view);
+            if entry.status == SubagentToolCallStatus::AsyncLaunched
+                && view == View::Compact
+                && self.background_tasks_enabled
+            {
+                status.push(" · /tasks to manage".dim());
+            }
+            details.push(Line::from(status));
+        }
+        lines.extend(
+            PrefixedWrappedHistoryCell::new(Text::from(details), "  └ ".dim(), "    ")
+                .display_lines(width),
+        );
         lines
     }
 
-    fn render_group(&self) -> Vec<Line<'static>> {
+    fn render_group(&self, width: u16) -> Vec<Line<'static>> {
         let total = self.entries.len();
-        let running_count = self.entries.iter().filter(|e| e.is_running()).count();
-        let failed_count = self
-            .entries
-            .iter()
-            .filter(|e| e.status == SubagentToolCallStatus::Failed)
-            .count();
-        let async_count = self
-            .entries
-            .iter()
-            .filter(|e| e.status == SubagentToolCallStatus::AsyncLaunched)
-            .count();
-
-        let header_text = if running_count == total {
-            format!("Running {total} agents…")
-        } else if running_count > 0 {
-            format!("{running_count} of {total} agents running…")
-        } else if async_count == total {
-            format!("{total} background agents launched")
-        } else if failed_count == 0 {
-            format!("{total} agents finished")
+        let role = self.entries[0].role();
+        let same_role = self.entries.iter().all(|entry| entry.role() == role);
+        let agents = if same_role && role != "Agent" {
+            format!("{} agents", sanitize_inline(role))
         } else {
-            format!("{total} agents finished ({failed_count} failed)")
+            "agents".to_string()
         };
-
-        let bullet = self.bullet_span(
-            running_count > 0,
-            running_count == 0 && failed_count > 0,
-            running_count == 0 && failed_count == 0 && async_count < total,
-        );
-        let mut lines = vec![Line::from(vec![bullet, " ".into(), header_text.bold()])];
-
+        let background = self.entries.iter().all(|entry| {
+            entry.is_background || entry.status == SubagentToolCallStatus::AsyncLaunched
+        });
+        let launched = self
+            .entries
+            .iter()
+            .filter(|entry| entry.status == SubagentToolCallStatus::AsyncLaunched)
+            .count();
+        let done = launched
+            + self
+                .entries
+                .iter()
+                .filter(|entry| entry.status == SubagentToolCallStatus::Completed)
+                .count();
+        let mut header = Vec::new();
+        let status = if self.has_running_entries() {
+            header.extend([
+                "Running ".into(),
+                total.to_string().bold(),
+                format!(" {agents}…").into(),
+            ]);
+            SubagentToolCallStatus::InProgress
+        } else {
+            let count = if done == total {
+                total.to_string()
+            } else {
+                format!("{done} of {total}")
+            };
+            header.push(count.bold());
+            if background {
+                header.push(" background agents launched".into());
+                if self.background_tasks_enabled && done > 0 {
+                    header.push(" · /tasks to manage".dim());
+                }
+            } else if launched > 0 {
+                // A successful launch finishes the tool call while the agent continues working.
+                header.push(" agent calls finished".into());
+            } else {
+                header.push(format!(" {agents} finished").into());
+            }
+            if done < total {
+                SubagentToolCallStatus::Failed
+            } else if background {
+                SubagentToolCallStatus::AsyncLaunched
+            } else {
+                SubagentToolCallStatus::Completed
+            }
+        };
+        let mut lines = PrefixedWrappedHistoryCell::new(
+            Line::from(header),
+            vec![self.bullet_span(status), " ".into()],
+            "  ",
+        )
+        .display_lines(width);
         for (idx, entry) in self.entries.iter().enumerate() {
             let is_last = idx + 1 == total;
             let branch = if is_last { "  └─ " } else { "  ├─ " };
-            let child_pad = if is_last { "     " } else { "  │  " };
-
-            let mut row_spans = vec![
-                branch.dim(),
-                sanitize_inline(&entry.header_label()).into(),
-                " · ".dim(),
-            ];
-            row_spans.extend(entry.status_summary_spans());
-            lines.push(Line::from(row_spans));
-
-            if entry.is_running()
-                && let Some(activity) = entry.last_activity.as_deref()
-            {
-                lines.push(Line::from(vec![
-                    child_pad.dim(),
-                    "└ ".dim(),
-                    truncate_text(&sanitize_inline(activity), 72).dim(),
-                ]));
+            let pad = if is_last { "     " } else { "  │  " };
+            let description = sanitize_inline(&entry.description);
+            let mut row = if same_role && !description.is_empty() {
+                vec![description.bold()]
+            } else {
+                let mut spans = vec![sanitize_inline(entry.role()).bold()];
+                if !description.is_empty() {
+                    spans.push(format!(" ({description})").into());
+                }
+                spans
+            };
+            let launched = entry.status == SubagentToolCallStatus::AsyncLaunched;
+            if !launched && let Some(stats) = entry.stats_summary(View::Group) {
+                row.push(format!(" · {stats}").dim());
+            }
+            let row = Line::from(row);
+            let row = if entry.is_running() { row.dim() } else { row };
+            lines.extend(
+                PrefixedWrappedHistoryCell::new(row, branch.dim(), pad.dim()).display_lines(width),
+            );
+            if !launched || !background {
+                lines.extend(
+                    PrefixedWrappedHistoryCell::new(
+                        Line::from(entry.progress_line()),
+                        format!("{pad}└ ").dim(),
+                        format!("{pad}  ").dim(),
+                    )
+                    .display_lines(width),
+                );
             }
         }
-
-        if self.has_foreground_running_agent() && self.background_tasks_enabled {
-            lines.push(Line::from(vec!["  ".into(), "ctrl+b to background".dim()]));
-        }
-
         lines
     }
 }
 
 impl HistoryCell for SubagentCell {
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let raw = if self.entries.len() == 1 {
-            self.render_single(&self.entries[0])
+        if self.entries.len() == 1 {
+            self.render_single(&self.entries[0], width, View::Compact)
         } else {
-            self.render_group()
-        };
-        let wrap_width = usize::from(width.max(1));
-        raw.into_iter()
-            .flat_map(|line| {
-                adaptive_wrap_line(
-                    &line,
-                    RtOptions::new(wrap_width)
-                        .initial_indent("".into())
-                        .subsequent_indent("    ".into()),
-                )
-                .into_iter()
-                .map(|wrapped| line_to_static(&wrapped))
-                .collect::<Vec<_>>()
-            })
-            .collect()
+            self.render_group(width)
+        }
     }
 
     fn transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        let wrap_width = usize::from(width).saturating_sub(4).max(1);
-        let multiple = self.entries.len() > 1;
-        for (idx, entry) in self.entries.iter().enumerate() {
-            if idx > 0 {
+        for entry in &self.entries {
+            if !lines.is_empty() {
                 lines.push(Line::from(""));
             }
-            let bullet = self.bullet_span(
-                entry.is_running(),
-                entry.status == SubagentToolCallStatus::Failed,
-                entry.status == SubagentToolCallStatus::Completed,
-            );
-            let mut header_spans = vec![
-                bullet,
-                " ".into(),
-                sanitize_inline(&entry.header_label()).bold(),
-                " · ".dim(),
-            ];
-            header_spans.extend(entry.status_summary_spans());
-            let header_line = Line::from(header_spans);
-            let wrapped_header = adaptive_wrap_line(
-                &header_line,
-                RtOptions::new(usize::from(width.max(1)))
-                    .initial_indent("".into())
-                    .subsequent_indent("  ".into()),
-            );
-            lines.extend(wrapped_header.iter().map(line_to_static));
-
-            if let Some(preview) = entry
-                .result_preview
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
-                let label = if multiple {
-                    format!("{}: {preview}", sanitize_inline(&entry.header_label()))
-                } else {
-                    preview.to_string()
-                };
-                let preview_line = Line::from(label.dim());
-                let wrapped = adaptive_wrap_line(
-                    &preview_line,
-                    RtOptions::new(wrap_width)
-                        .initial_indent("".into())
-                        .subsequent_indent("".into()),
-                );
-                lines.extend(prefix_lines(
-                    wrapped.iter().map(line_to_static).collect(),
-                    "  └ ".dim(),
-                    "    ".into(),
-                ));
-            }
-            if let Some(err) = entry.error.as_deref().filter(|s| !s.trim().is_empty()) {
-                let err_line = Line::from(format!("Error: {err}").red());
-                let wrapped = adaptive_wrap_line(
-                    &err_line,
-                    RtOptions::new(wrap_width)
-                        .initial_indent("".into())
-                        .subsequent_indent("".into()),
-                );
-                lines.extend(prefix_lines(
-                    wrapped.iter().map(line_to_static).collect(),
-                    "  └ ".dim(),
-                    "    ".into(),
-                ));
-            }
+            lines.extend(self.render_single(entry, width, View::Transcript));
         }
         lines
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        plain_lines(self.display_lines(u16::MAX))
+        plain_lines(self.transcript_lines(u16::MAX))
     }
 
     fn tool_activity(&self) -> Option<ToolActivity> {
-        let count = self.entries.len();
-        let failed = self
-            .entries
-            .iter()
-            .filter(|entry| entry.status == SubagentToolCallStatus::Failed)
-            .count();
-        (count > 0).then_some(ToolActivity {
-            call_count: count,
-            subagents: count,
-            failed,
-            ..ToolActivity::default()
-        })
+        // Only a successful standalone run can be summarized as "Ran 1 agent".
+        // Keep live activity, launch handoffs, interruptions and parallel trees visible.
+        let [entry] = self.entries.as_slice() else {
+            return None;
+        };
+        (entry.tool == SubagentToolKind::Agent && entry.status == SubagentToolCallStatus::Completed)
+            .then_some(ToolActivity {
+                call_count: 1,
+                subagents: 1,
+                ..ToolActivity::default()
+            })
     }
 
     fn tool_group_preview_lines(&self) -> Vec<Line<'static>> {
         self.entries
             .iter()
             .map(|entry| {
-                let mut spans = match entry.tool {
-                    SubagentToolKind::Agent => vec![
-                        "Agent".cyan(),
-                        " ".into(),
-                        sanitize_inline(&entry.header_label()).into(),
-                    ],
-                    SubagentToolKind::SendMessage => {
-                        let target = if !entry.description.is_empty() {
-                            entry.description.as_str()
-                        } else if let Some(id) = entry.agent_id.as_deref() {
-                            id
-                        } else {
-                            "agent"
-                        };
-                        vec![
-                            "SendMessage".cyan(),
-                            format!("({})", sanitize_inline(target)).into(),
-                        ]
-                    }
-                    SubagentToolKind::TaskStop => {
-                        let target = entry
-                            .agent_id
-                            .as_deref()
-                            .filter(|s| !s.is_empty())
-                            .or((!entry.description.is_empty())
-                                .then_some(entry.description.as_str()))
-                            .unwrap_or("task");
-                        vec![
-                            "TaskStop".cyan(),
-                            format!("({})", sanitize_inline(target)).into(),
-                        ]
-                    }
-                };
-                if let Some(activity) = entry
-                    .last_activity
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    spans.extend([" · ".dim(), sanitize_inline(activity).dim()]);
+                let mut spans = vec![sanitize_inline(&entry.header_label()).cyan(), " · ".dim()];
+                if entry.is_running() {
+                    spans.extend(entry.progress_line());
+                } else {
+                    spans.extend(entry.status_summary_spans(View::Compact));
                 }
                 spans.into()
             })

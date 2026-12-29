@@ -221,6 +221,8 @@ pub(crate) enum AppEvent {
     },
     /// Refresh all background tasks (shells, subagents, and MCP tasks) for the open `/tasks` view.
     RefreshBackgroundTasks,
+    /// Fetch terminal metadata after a foreground handoff, even while the picker is closed.
+    RefreshBackgroundTerminals,
     /// Deliver the loaded background terminals snapshot to the open `/tasks` view.
     BackgroundTerminalsLoaded {
         thread_id: ThreadId,

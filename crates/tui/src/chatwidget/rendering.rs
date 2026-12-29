@@ -120,7 +120,7 @@ impl ExternalWriterNotice {
 
 impl ChatWidget {
     pub(crate) fn bottom_pane_renderable(&self) -> RenderableItem<'_> {
-        if self.bottom_pane.config_is_open() {
+        if self.bottom_pane.has_full_screen_view() {
             return RenderableItem::Borrowed(&self.bottom_pane);
         }
         let bottom = if self.external_writer_view && !self.bottom_pane.has_active_view() {
@@ -137,7 +137,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn as_renderable(&self) -> RenderableItem<'_> {
-        if self.bottom_pane.config_is_open() {
+        if self.bottom_pane.has_full_screen_view() {
             return RenderableItem::Borrowed(&self.bottom_pane);
         }
         let active_cell_renderable = match &self.transcript.active_cell {

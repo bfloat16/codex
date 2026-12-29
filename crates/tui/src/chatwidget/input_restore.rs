@@ -239,7 +239,7 @@ impl ChatWidget {
             self.interrupted_unified_exec_calls.extend(
                 self.unified_exec_processes
                     .iter()
-                    .map(|process| process.call_id.clone()),
+                    .map(|process| process.terminal.item_id.clone()),
             );
         }
         let output_free_turn_id = (reason == TurnAbortReason::Interrupted

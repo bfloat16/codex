@@ -67,6 +67,7 @@ struct CopyNotice {
 
 enum OwnedScreenMouseAction {
     Ignored,
+    FooterClick(Position),
     Redraw,
     CloseDiffPanel,
     Copy(String),
@@ -313,6 +314,11 @@ impl OwnedScreen {
             MouseInteractionKind::LeftUp => {
                 match self.selection.left_up(self.last_selection_area, position) {
                     SelectionRelease::Ignored => OwnedScreenMouseAction::Ignored,
+                    SelectionRelease::Click(position)
+                        if position.y >= self.last_conversation_area.bottom() =>
+                    {
+                        OwnedScreenMouseAction::FooterClick(position)
+                    }
                     SelectionRelease::Click(position) => {
                         self.viewport
                             .handle_left_click(self.last_conversation_area, position);
@@ -641,6 +647,11 @@ impl App {
             });
         match action {
             OwnedScreenMouseAction::Ignored => false,
+            OwnedScreenMouseAction::FooterClick(position) => {
+                self.chat_widget.handle_agent_panel_click(position);
+                tui.frame_requester().schedule_frame();
+                true
+            }
             OwnedScreenMouseAction::Redraw => {
                 tui.frame_requester().schedule_frame();
                 true

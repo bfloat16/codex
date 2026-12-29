@@ -1,11 +1,11 @@
 ---
 source: crates/tui/src/../test/chatwidget/tests/background_commands.rs
-expression: "frames.join(\"\n---\n\")"
+expression: "frames.join(\"\\n---\\n\")"
 ---
 ● Checking dependencies…
 ---
 ● Checking dependencies…
-  Read Only · ctrl + b to background
+  Read Only · ctrl+b to background
 ---
 ● Checking dependencies…
-  Read Only · 1 background terminal · ↓ to manage
+  Read Only · 1 shell (↓ to manage)

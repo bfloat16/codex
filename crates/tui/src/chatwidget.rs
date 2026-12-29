@@ -305,6 +305,7 @@ use crate::status_indicator_widget::STATUS_DETAILS_DEFAULT_MAX_LINES;
 use crate::status_indicator_widget::StatusDetailsCapitalization;
 use crate::text_formatting::truncate_text;
 use crate::tui::FrameRequester;
+mod background_tasks;
 mod command_lifecycle;
 mod constructor;
 mod exec_state;
@@ -581,7 +582,7 @@ pub(crate) struct ChatWidget {
     foreground_subagent_calls: HashSet<String>,
     mcp_tasks: HashMap<String, codex_app_server_protocol::McpTask>,
     foreground_mcp_calls: HashSet<String>,
-    pending_background_kinds: Option<(bool, bool, bool)>,
+    pending_background_request: Option<background_tasks::BackgroundRequest>,
     suppressed_exec_calls: HashSet<String>,
     interrupted_unified_exec_calls: HashSet<String>,
     skills_all: Vec<SkillMetadata>,
@@ -589,6 +590,8 @@ pub(crate) struct ChatWidget {
     turn_lifecycle: TurnLifecycleState,
     task_complete_pending: bool,
     unified_exec_processes: Vec<UnifiedExecProcessSummary>,
+    recent_terminals: Vec<codex_app_server_protocol::ThreadBackgroundTerminal>,
+    pending_terminal_notices: HashMap<String, Instant>,
     /// Unified exec `call_id`s still blocking their initial foreground tool call
     /// mapped to the time their Ctrl+B hint becomes visible.
     foreground_unified_exec_calls: HashMap<String, Instant>,
@@ -930,9 +933,12 @@ impl ChatWidget {
 
     pub(crate) fn update_agents_view_list(
         &mut self,
-        tasks: Vec<codex_app_server_protocol::SubagentTask>,
+        mut tasks: Vec<codex_app_server_protocol::SubagentTask>,
         available_agents: Vec<codex_app_server_protocol::SubagentDefinitionSummary>,
     ) {
+        for task in &mut tasks {
+            self.reconcile_subagent(task);
+        }
         self.subagent_tasks.clear();
         for task in &tasks {
             self.subagent_tasks
@@ -947,11 +953,13 @@ impl ChatWidget {
 
     pub(crate) fn update_agents_view_detail(
         &mut self,
-        task: codex_app_server_protocol::SubagentTask,
+        mut task: codex_app_server_protocol::SubagentTask,
         transcript: Vec<codex_app_server_protocol::SubagentTranscriptEntry>,
     ) {
+        self.reconcile_subagent(&mut task);
         self.subagent_tasks
             .insert(task.agent_id.clone(), task.clone());
+        self.sync_background_tasks_footer_state();
         self.bottom_pane
             .update_agents_view_detail(task.clone(), transcript.clone());
         self.bottom_pane
@@ -975,32 +983,6 @@ impl ChatWidget {
         self.mcp_tasks.values().cloned().collect()
     }
 
-    pub(crate) fn cached_background_terminals(
-        &self,
-    ) -> Vec<codex_app_server_protocol::ThreadBackgroundTerminal> {
-        self.unified_exec_processes
-            .iter()
-            .filter(|process| {
-                !self
-                    .foreground_unified_exec_calls
-                    .contains_key(&process.call_id)
-            })
-            .map(
-                |process| codex_app_server_protocol::ThreadBackgroundTerminal {
-                    item_id: process.call_id.clone(),
-                    process_id: process.key.clone(),
-                    command: process.command_display.clone(),
-                    cwd: self.config.cwd.clone().into(),
-                    output_file: None,
-                    started_at_ms: None,
-                    os_pid: None,
-                    cpu_percent: None,
-                    rss_kb: None,
-                },
-            )
-            .collect()
-    }
-
     pub(crate) fn has_active_agents_view(&self) -> bool {
         self.bottom_pane.has_active_agents_view()
     }
@@ -1018,20 +1000,6 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    pub(crate) fn update_tasks_view_shells(
-        &mut self,
-        mut shells: Vec<codex_app_server_protocol::ThreadBackgroundTerminal>,
-    ) {
-        // App servers can list live foreground processes alongside background ones.
-        shells.retain(|shell| {
-            !self
-                .foreground_unified_exec_calls
-                .contains_key(&shell.item_id)
-        });
-        self.bottom_pane.update_tasks_view_shells(shells);
-        self.request_redraw();
-    }
-
     pub(crate) fn update_tasks_view_shell_detail(
         &mut self,
         terminal: codex_app_server_protocol::ThreadBackgroundTerminal,
@@ -1039,6 +1007,8 @@ impl ChatWidget {
         total_bytes: u64,
         truncated: bool,
     ) {
+        self.reconcile_terminal(terminal.clone());
+        self.sync_background_tasks_footer_state();
         self.bottom_pane
             .update_tasks_view_shell_detail(terminal, output, total_bytes, truncated);
         self.request_redraw();
@@ -1056,8 +1026,11 @@ impl ChatWidget {
 
     pub(crate) fn update_tasks_view_mcp_tasks(
         &mut self,
-        tasks: Vec<codex_app_server_protocol::McpTask>,
+        mut tasks: Vec<codex_app_server_protocol::McpTask>,
     ) {
+        for task in &mut tasks {
+            self.reconcile_mcp(task);
+        }
         self.mcp_tasks.clear();
         for task in &tasks {
             self.mcp_tasks.insert(task.task_id.clone(), task.clone());
@@ -1069,12 +1042,14 @@ impl ChatWidget {
 
     pub(crate) fn update_tasks_view_mcp_detail(
         &mut self,
-        task: codex_app_server_protocol::McpTask,
+        mut task: codex_app_server_protocol::McpTask,
         output: String,
         total_bytes: u64,
         truncated: bool,
     ) {
+        self.reconcile_mcp(&mut task);
         self.mcp_tasks.insert(task.task_id.clone(), task.clone());
+        self.sync_background_tasks_footer_state();
         self.bottom_pane
             .update_tasks_view_mcp_detail(task, output, total_bytes, truncated);
         self.request_redraw();

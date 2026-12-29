@@ -1,0 +1,15 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/tasks_view_tests.rs
+expression: "render_view_text(&view, 88, 16)"
+---
+
+  Watch build output · Monitor
+  failed · 11.0s · exit 2 · pid 77
+  Command    cargo watch -x test
+  Directory  /repo
+  Log        /tmp/proc-77.output
+
+  Output · tail of 256 B
+  │ build failed
+
+  ↑↓ scroll · r refresh · Esc back · q close

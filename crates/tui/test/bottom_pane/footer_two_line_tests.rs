@@ -154,7 +154,7 @@ fn two_line_footer_idle_with_all_three_background_task_kinds() {
     props.background_tasks.background_mcp_count = 2;
     let rendered =
         render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 110);
-    assert!(rendered.contains("4 background tasks (1 shell, 1 agent, 2 MCP)"));
+    assert!(rendered.contains("↳ 4 background"));
     assert!(rendered.contains("to manage"));
 }
 
@@ -216,7 +216,7 @@ fn single_line_fallback_when_status_line_disabled() {
     assert!(!uses_two_line_footer(&props));
     let rendered =
         render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 80);
-    assert!(rendered.contains("1 background terminal"));
+    assert!(rendered.contains("1 shell"));
     assert!(rendered.contains("esc to stop"));
 }
 
@@ -246,4 +246,16 @@ fn permission_badge_parses_all_known_labels() {
         PermissionModeBadge::from_label("Custom permissions"),
         PermissionModeBadge::Custom("Custom permissions".to_string())
     );
+}
+
+#[test]
+fn two_line_footer_monitor_count_and_draft_shortcut() {
+    let mut props = base_props();
+    props.background_tasks.background_monitor_count = 1;
+    let idle =
+        render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 90);
+    props.mode = FooterMode::ComposerHasDraft;
+    let draft =
+        render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 90);
+    insta::assert_snapshot!(format!("{idle}\n{draft}"));
 }

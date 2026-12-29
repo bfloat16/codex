@@ -1,0 +1,17 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_lines_snapshot(cell.transcript_lines(42), 42)"
+---
+"● Explore(Inspect core)                   "
+"  └ Prompt                                "
+"    Inspect the core task driver          "
+"    Read: task.rs                         "
+"    Response                              "
+"    Located worker.                       "
+"    No further changes.                   "
+"    Done (1 tool use)                     "
+"                                          "
+"● Explore(Check UI)                       "
+"  └ Partial response                      "
+"    Found configuration                   "
+"    Failed: Could not open workspace      "

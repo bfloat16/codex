@@ -1,0 +1,448 @@
+//! Live rows below the composer footer. Selection follows a run, not its position
+//! in the list, so a completion never redirects an X press to a different agent.
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::time::Duration;
+
+use codex_app_server_protocol::SubagentTask;
+use codex_app_server_protocol::SubagentTaskStatus;
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
+use ratatui::layout::Rect;
+use ratatui::style::Stylize;
+use ratatui::text::Line;
+use ratatui::widgets::Widget;
+
+use super::AgentsView;
+use super::BottomPane;
+use crate::app_event::AppEvent;
+use crate::key_hint;
+use crate::line_truncation::truncate_str_to_width;
+use crate::render::renderable::Renderable;
+use crate::status_indicator_widget::format_banner_duration;
+use crate::status_indicator_widget::format_banner_tokens;
+use crate::text_formatting::collapse_inline;
+use crate::width::display_width;
+
+const MAX_ROWS: usize = 5;
+pub(super) const KEEP_FINISHED_MS: i64 = 30_000;
+
+#[derive(Default, PartialEq)]
+enum Focus {
+    #[default]
+    Composer,
+    Tasks,
+    Main,
+    Agent(String),
+}
+
+struct Row {
+    agent_id: String,
+    call_id: String,
+    name: String,
+    named: bool,
+    background: bool,
+    summary: String,
+    status: SubagentTaskStatus,
+    start: i64,
+    end: Option<i64>,
+    tokens: i64,
+    has_activity: bool,
+}
+
+#[derive(Default)]
+pub(super) struct AgentPanel {
+    rows: Vec<Row>,
+    focus: Focus,
+    tasks: super::BackgroundTasksFooterState,
+    dismissed: HashSet<String>,
+    now_ms: i64,
+    hit_rows: RefCell<Vec<(Rect, String)>>,
+}
+
+impl AgentPanel {
+    pub(super) fn set_other_tasks(&mut self, tasks: super::BackgroundTasksFooterState) {
+        self.tasks = tasks;
+        if !self.has_other_tasks() && self.focus == Focus::Tasks {
+            self.focus = Focus::Main;
+        }
+    }
+
+    fn has_other_tasks(&self) -> bool {
+        self.tasks.total_background_count() > self.tasks.background_agent_count
+            || self.tasks.has_recent_tasks()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(super) fn focused(&self) -> bool {
+        self.focus != Focus::Composer
+    }
+
+    pub(super) fn blur(&mut self) {
+        self.focus = Focus::Composer;
+    }
+
+    fn sync(&mut self, tasks: &HashMap<String, SubagentTask>, now_ms: i64) {
+        self.dismissed
+            .retain(|id| tasks.values().any(|task| task.tool_call_id == *id));
+        self.rows.clear();
+        for task in tasks.values() {
+            // Successful background work moves to Completed in /tasks. Other terminal
+            // states stay visible briefly so the user can inspect or dismiss them.
+            if (task.is_backgrounded && task.status == SubagentTaskStatus::Completed)
+                || self.dismissed.contains(&task.tool_call_id)
+            {
+                continue;
+            }
+            let name = task.name.as_deref().filter(|s| !s.trim().is_empty());
+            let activity = task
+                .last_activity
+                .as_deref()
+                .or_else(|| task.recent_activities.last().map(String::as_str))
+                .filter(|s| !s.trim().is_empty());
+            self.rows.push(Row {
+                agent_id: task.agent_id.clone(),
+                call_id: task.tool_call_id.clone(),
+                name: collapse_inline(name.unwrap_or(&task.agent_type)),
+                named: name.is_some(),
+                background: task.is_backgrounded,
+                summary: collapse_inline(activity.unwrap_or(&task.description)),
+                status: task.status,
+                start: task.started_at_ms,
+                end: (task.status != SubagentTaskStatus::Running)
+                    .then_some(task.ended_at_ms.unwrap_or(task.started_at_ms)),
+                tokens: task.total_tokens,
+                has_activity: activity.is_some(),
+            });
+        }
+        self.rows
+            .sort_by(|a, b| (a.start, &a.agent_id).cmp(&(b.start, &b.agent_id)));
+        self.tick(now_ms);
+    }
+
+    pub(super) fn tick(&mut self, now_ms: i64) {
+        self.now_ms = now_ms;
+        self.rows.retain(|row| {
+            row.end
+                .is_none_or(|end| now_ms.saturating_sub(end) < KEEP_FINISHED_MS)
+        });
+        if self.rows.is_empty() {
+            self.blur();
+        } else if let Focus::Agent(call) = &self.focus
+            && !self.rows.iter().any(|r| &r.call_id == call)
+        {
+            self.focus = Focus::Main;
+        }
+    }
+
+    pub(super) fn hints(&self, width: u16) -> Option<Line<'static>> {
+        let mut keys = vec!["↑↓ select"];
+        match self.focus {
+            Focus::Composer => return None,
+            Focus::Tasks => keys.push("Enter view tasks"),
+            Focus::Main => {}
+            Focus::Agent(_) => {
+                keys.push("Enter view");
+                if self
+                    .selected()
+                    .is_some_and(|i| self.rows[i].status == SubagentTaskStatus::Running)
+                {
+                    keys.push("x stop");
+                } else {
+                    keys.push("x clear");
+                }
+                if width >= 85
+                    && self
+                        .rows
+                        .iter()
+                        .filter(|row| row.status == SubagentTaskStatus::Running && row.background)
+                        .count()
+                        > 1
+                {
+                    keys.push("ctrl+x ctrl+k stop all agents");
+                }
+            }
+        }
+        keys.push("Esc collapse");
+        Some(Line::from(keys.join(" · ").dim()))
+    }
+
+    fn selected(&self) -> Option<usize> {
+        match &self.focus {
+            Focus::Agent(call) => self.rows.iter().position(|row| &row.call_id == call),
+            Focus::Main | Focus::Tasks | Focus::Composer => None,
+        }
+    }
+}
+
+impl BottomPane {
+    pub(crate) fn sync_agent_panel(&mut self, tasks: &HashMap<String, SubagentTask>) {
+        if tasks.is_empty()
+            && self.composer.agent_panel.rows.is_empty()
+            && self.composer.agent_panel.dismissed.is_empty()
+        {
+            return;
+        }
+        self.composer
+            .agent_panel
+            .sync(tasks, chrono::Utc::now().timestamp_millis());
+        self.request_redraw();
+    }
+
+    pub(crate) fn handle_agent_panel_click(
+        &mut self,
+        position: Position,
+        tasks: &HashMap<String, SubagentTask>,
+    ) {
+        if self.has_active_view() || self.composer.popup_active() {
+            return;
+        }
+        let panel = &mut self.composer.agent_panel;
+        let target = panel
+            .hit_rows
+            .borrow()
+            .iter()
+            .find(|(rect, _)| rect.contains(position))
+            .map(|(_, id)| id.clone());
+        panel.blur();
+        if let Some(call_id) = target
+            && let Some(row) = panel.rows.iter().find(|row| row.call_id == call_id)
+            && let Some(task) = tasks.get(&row.agent_id)
+            && task.tool_call_id == call_id
+        {
+            let view = AgentsView::inspect(task.clone(), self.app_event_tx.clone());
+            self.show_view(Box::new(view));
+        }
+    }
+
+    pub(crate) fn handle_agent_panel_key(
+        &mut self,
+        key: KeyEvent,
+        tasks: &HashMap<String, SubagentTask>,
+    ) -> bool {
+        if self.has_active_view() || key.kind == KeyEventKind::Release {
+            return false;
+        }
+        // The draft shortcut shares Shift+Down with reasoning effort. Resolve
+        // it before global chat bindings, while the editor still owns focus.
+        if key.kind == KeyEventKind::Press
+            && key_hint::shift(KeyCode::Down).is_press(key)
+            && self.composer.handle_tasks_shortcut(key)
+        {
+            return true;
+        }
+        if self.composer.agent_panel.rows.is_empty() {
+            return false;
+        }
+        if !self.composer.agent_panel_navigation_available() {
+            self.composer.agent_panel.blur();
+            return false;
+        }
+        let panel = &mut self.composer.agent_panel;
+        let down = key_hint::plain(KeyCode::Down).is_press(key);
+        if !panel.focused() && !down {
+            return false;
+        }
+        let selected = panel.selected();
+        if down || key_hint::ctrl(KeyCode::Char('n')).is_press(key) {
+            if !panel.focused() && panel.has_other_tasks() {
+                panel.focus = Focus::Tasks;
+            } else if !panel.focused() || panel.focus == Focus::Tasks {
+                panel.focus = Focus::Main;
+            } else if let Some(next) = panel.rows.get(selected.map_or(0, |i| i + 1)) {
+                panel.focus = Focus::Agent(next.call_id.clone());
+            }
+        } else if key_hint::plain(KeyCode::Up).is_press(key)
+            || key_hint::ctrl(KeyCode::Char('p')).is_press(key)
+        {
+            panel.focus = match selected {
+                None if panel.focus == Focus::Main && panel.has_other_tasks() => Focus::Tasks,
+                None => Focus::Composer,
+                Some(0) => Focus::Main,
+                Some(i) => Focus::Agent(panel.rows[i - 1].call_id.clone()),
+            };
+        } else if key.code == KeyCode::Esc {
+            panel.blur();
+        } else if key_hint::plain(KeyCode::Enter).is_press(key) {
+            if panel.focus == Focus::Tasks {
+                panel.blur();
+                self.app_event_tx.send(AppEvent::OpenTasksView {
+                    initial_tab: super::TasksViewTab::All,
+                });
+            } else if let Some(i) = selected
+                && let Some(task) = tasks.get(&panel.rows[i].agent_id)
+            {
+                let view = AgentsView::inspect(task.clone(), self.app_event_tx.clone());
+                self.show_view(Box::new(view));
+            } else {
+                panel.blur();
+            }
+        } else if key_hint::plain(KeyCode::Char('x')).is_press(key) {
+            if let Some(i) = selected
+                && key.kind == KeyEventKind::Press
+            {
+                let row = &panel.rows[i];
+                if row.status == SubagentTaskStatus::Running {
+                    self.app_event_tx.send(AppEvent::StopSubagent {
+                        agent_id: row.agent_id.clone(),
+                    });
+                } else {
+                    panel.dismissed.insert(row.call_id.clone());
+                    panel.rows.remove(i);
+                    panel.focus = if panel.rows.is_empty() {
+                        Focus::Composer
+                    } else if i == 0 {
+                        Focus::Main
+                    } else {
+                        Focus::Agent(panel.rows[i - 1].call_id.clone())
+                    };
+                }
+            }
+        } else {
+            panel.blur();
+            self.request_redraw();
+            return false;
+        }
+        self.request_redraw();
+        true
+    }
+}
+
+impl Renderable for AgentPanel {
+    fn desired_height(&self, _width: u16) -> u16 {
+        if self.is_empty() {
+            return 0;
+        }
+        // One separator, main, up to five children, and an overflow line.
+        (2 + self.rows.len().min(MAX_ROWS) + usize::from(self.rows.len() > MAX_ROWS)) as u16
+    }
+
+    fn render(&self, area: Rect, buf: &mut Buffer) {
+        let mut hits = self.hit_rows.borrow_mut();
+        hits.clear();
+        if self.is_empty() || area.is_empty() {
+            return;
+        }
+        let selected = self.selected();
+        let width = usize::from(area.width.saturating_sub(4));
+        let mut lines = Vec::<Line>::new();
+        let height = usize::from(area.height);
+        let header = usize::from(height >= 2);
+        let gap = usize::from(height >= 3);
+        let overflow = height > 4 && self.rows.len() > height - header - gap;
+        let count = (height - header - gap - usize::from(overflow)).min(MAX_ROWS);
+        let start = (selected.unwrap_or_default() + 1).saturating_sub(count);
+        let end = (start + count).min(self.rows.len());
+        if gap > 0 {
+            lines.push(Line::default());
+        }
+        if header > 0 {
+            let mut main = Line::from(if self.focus == Focus::Main {
+                "❯ ● main".cyan().bold()
+            } else {
+                "  ● main".bold()
+            });
+            if start > 0 {
+                let more = format!("↑ {start} more");
+                main.push_span(
+                    " ".repeat(width.saturating_sub(main.width() + display_width(&more))),
+                );
+                main.push_span(more.dim());
+            }
+            lines.push(main);
+        }
+        let label_width = self
+            .rows
+            .iter()
+            .map(|r| display_width(&r.name))
+            .max()
+            .unwrap_or_default()
+            .clamp(4, 28)
+            .min((width / 3).max(4));
+        for (i, row) in self.rows.iter().enumerate().take(end).skip(start) {
+            let rect = Rect::new(
+                area.x,
+                area.y + lines.len() as u16,
+                area.width,
+                /*height*/ 1,
+            );
+            hits.push((rect, row.call_id.clone()));
+            let active = selected == Some(i);
+            let mut line = Line::from(if active {
+                "❯ ".cyan().bold()
+            } else {
+                "  ".into()
+            });
+            let marker = match row.status {
+                SubagentTaskStatus::Running if active => "○ ".cyan(),
+                SubagentTaskStatus::Running => "○ ".dim(),
+                SubagentTaskStatus::Completed => "○ ".green(),
+                SubagentTaskStatus::Failed | SubagentTaskStatus::Killed => "○ ".red(),
+            };
+            line.push_span(marker);
+            let name = truncate_str_to_width(&row.name, label_width);
+            let padding = label_width.saturating_sub(display_width(&name));
+            line.push_span(if active {
+                name.cyan()
+            } else if row.named {
+                name.into()
+            } else {
+                name.dim()
+            });
+            line.push_span(" ".repeat(padding + 2));
+            let elapsed = row
+                .end
+                .unwrap_or(self.now_ms)
+                .saturating_sub(row.start)
+                .max(0) as u64;
+            let time = format_banner_duration(Duration::from_millis(elapsed));
+            let mut status = match row.status {
+                SubagentTaskStatus::Failed => format!("failed · {time}"),
+                SubagentTaskStatus::Killed => format!("stopped · {time}"),
+                SubagentTaskStatus::Completed if row.named => "idle".to_string(),
+                _ => time,
+            };
+            let available = width.saturating_sub(line.width());
+            if row.tokens > 0 && status != "idle" {
+                let direction = if row.has_activity { "↓" } else { "↑" };
+                let tokens = format_banner_tokens(row.tokens as u64);
+                let extra = format!(" · {direction} {tokens} tokens");
+                if display_width(&status) + display_width(&extra) + 6 <= available {
+                    status.push_str(&extra);
+                }
+            }
+            let room = available.saturating_sub(display_width(&status));
+            let summary = truncate_str_to_width(&row.summary, room.saturating_sub(1));
+            let space = room.saturating_sub(display_width(&summary));
+            line.push_span(if active {
+                summary.cyan()
+            } else {
+                summary.dim()
+            });
+            line.push_span(" ".repeat(space));
+            line.push_span(if active { status.into() } else { status.dim() });
+            lines.push(line);
+        }
+        if overflow && end < self.rows.len() {
+            lines.push(format!("  ↓ {} more", self.rows.len() - end).dim().into());
+        }
+        for (mut rect, line) in area.rows().zip(lines) {
+            if rect.width > 4 {
+                rect.x += 2;
+                rect.width -= 4;
+            }
+            Widget::render(line, rect, buf);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../test/bottom_pane/agent_panel_tests.rs"]
+mod tests;

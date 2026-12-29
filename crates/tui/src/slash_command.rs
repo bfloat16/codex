@@ -37,6 +37,7 @@ pub enum SlashCommand {
     Goal,
     Persistent,
     Agents,
+    #[strum(to_string = "tasks", serialize = "bashes")]
     Tasks,
     Side,
     Btw,

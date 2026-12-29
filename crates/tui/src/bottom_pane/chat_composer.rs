@@ -507,6 +507,7 @@ pub(crate) struct ChatComposer {
     history: ChatComposerHistory,
     agents_navigation_enabled: bool,
     footer: FooterState,
+    pub(super) agent_panel: super::agent_panel::AgentPanel,
     has_focus: bool,
     frame_requester: Option<FrameRequester>,
     effort_tier: Option<EffortTier>,
@@ -634,6 +635,7 @@ impl ChatComposer {
             app_event_tx,
             history: ChatComposerHistory::new(),
             agents_navigation_enabled: true,
+            agent_panel: super::agent_panel::AgentPanel::default(),
             footer: FooterState {
                 quit_shortcut_expires_at: None,
                 quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
@@ -1064,7 +1066,10 @@ impl ChatComposer {
         area: Rect,
         textarea_right_reserve: u16,
     ) -> Option<(u16, u16)> {
-        if !self.draft.input_enabled || self.attachments.selected_remote_image_index.is_some() {
+        if self.agent_panel.focused()
+            || !self.draft.input_enabled
+            || self.attachments.selected_remote_image_index.is_some()
+        {
             return None;
         }
 
@@ -3914,24 +3919,7 @@ impl ChatComposer {
             return true;
         }
 
-        let has_background_tasks = self.footer.background_tasks.total_background_count() > 0;
-        let tasks_shortcut_allowed = has_background_tasks
-            && self.has_focus
-            && self.draft.input_enabled
-            && !self.draft.is_bash_mode
-            && self.draft.textarea.vim_query().is_none()
-            && !self.is_in_paste_burst()
-            && !self.popup_active()
-            && !self.draft.textarea.is_vim_operator_pending();
-        if tasks_shortcut_allowed
-            && (key_hint::shift(KeyCode::Down).is_press(*key_event)
-                || (self.is_empty()
-                    && !self.history.is_navigating()
-                    && key_hint::plain(KeyCode::Down).is_press(*key_event)))
-        {
-            self.app_event_tx.send(AppEvent::OpenTasksView {
-                initial_tab: super::TasksViewTab::All,
-            });
+        if self.handle_tasks_shortcut(*key_event) {
             return true;
         }
 
@@ -3994,7 +3982,11 @@ impl ChatComposer {
             },
             active_agent_label: self.footer.active_agent_label.clone(),
             permission_mode_badge: self.footer.permission_mode_badge.clone(),
-            background_tasks: self.footer.background_tasks,
+            background_tasks: BackgroundTasksFooterState {
+                agent_panel_visible: !self.agent_panel.is_empty()
+                    && self.agent_panel_navigation_available(),
+                ..self.footer.background_tasks
+            },
             background_tasks_disabled: is_background_tasks_disabled(),
         }
     }
@@ -4038,7 +4030,7 @@ impl ChatComposer {
             return Some(1);
         }
         let two_line = uses_two_line_footer(&self.footer_props());
-        if self.footer.flash_visible() {
+        if self.footer.flash_visible() || self.agent_panel.focused() {
             return Some(if two_line { 2 } else { 1 });
         }
         self.footer.hint_override.as_ref().map(|items| {
@@ -4490,6 +4482,7 @@ impl ChatComposer {
         if self.footer.background_tasks == state {
             return false;
         }
+        self.agent_panel.set_other_tasks(state);
         self.footer.background_tasks = state;
         true
     }
@@ -4801,6 +4794,9 @@ impl ChatComposer {
                             0
                         };
                         can_show_left_with_context(row2_rect, left_width, right_width)
+                    } else if let Some(hints) = self.agent_panel.hints(row2_rect.width) {
+                        render_footer_line(row2_rect, buf, hints);
+                        false
                     } else if let Some(items) = active_footer_hint_override {
                         render_footer_hint_items(row2_rect, buf, items);
                         can_show_left_with_context(
@@ -4841,6 +4837,10 @@ impl ChatComposer {
                     {
                         frame_requester.schedule_frame_in(EFFORT_STATUS_LINE_FRAME_TICK);
                     }
+                } else if !self.footer.flash_visible()
+                    && let Some(hints) = self.agent_panel.hints(hint_rect.width)
+                {
+                    render_footer_line(hint_rect, buf, hints);
                 } else {
                     let available_width =
                         hint_rect.width.saturating_sub(FOOTER_INDENT_COLS as u16) as usize;

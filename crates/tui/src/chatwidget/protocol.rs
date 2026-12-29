@@ -27,11 +27,18 @@ impl ChatWidget {
                 ..
             })
         );
-        // Neither stream progress nor a terminal poll implies model recovery.
+        if !from_replay {
+            self.notify_background_completion(&notification);
+        }
+        // Stream progress and independent task updates do not imply model recovery.
         let is_request_progress = matches!(
             &notification,
             ServerNotification::ModelRequestProgress(_)
                 | ServerNotification::TerminalInteraction(_)
+                | ServerNotification::SubagentTaskUpdated(_)
+                | ServerNotification::SubagentToolCallProgress(_)
+                | ServerNotification::McpTaskUpdated(_)
+                | ServerNotification::McpToolCallProgress(_)
         );
         if !is_resume_initial_replay && !is_retry_error && !is_request_progress {
             self.restore_retry_status_header_if_present();

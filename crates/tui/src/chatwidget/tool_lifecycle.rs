@@ -178,6 +178,9 @@ impl ChatWidget {
             agent_type,
             description,
             run_in_background: is_background,
+            prompt,
+            recent_activities,
+            last_activity,
             result_preview,
             error,
             tool_use_count,
@@ -209,7 +212,9 @@ impl ChatWidget {
             tool_use_count,
             total_tokens,
             duration_ms,
-            last_activity: None,
+            last_activity: last_activity.or_else(|| recent_activities.last().cloned()),
+            recent_activities,
+            prompt,
             result_preview,
             error,
             started_at: Instant::now(),
@@ -252,6 +257,9 @@ impl ChatWidget {
             agent_type,
             description,
             run_in_background: is_background,
+            prompt,
+            recent_activities,
+            last_activity,
             result_preview,
             error,
             tool_use_count,
@@ -278,7 +286,9 @@ impl ChatWidget {
             tool_use_count,
             total_tokens,
             duration_ms,
-            last_activity: None,
+            last_activity: last_activity.or_else(|| recent_activities.last().cloned()),
+            recent_activities,
+            prompt,
             result_preview,
             error,
             started_at: Instant::now(),
@@ -328,6 +338,34 @@ impl ChatWidget {
         &mut self,
         notification: codex_app_server_protocol::SubagentToolCallProgressNotification,
     ) {
+        // Progress can precede the next task snapshot. Do not apply late deltas to
+        // a new run of the same named agent or to a finished task.
+        if let Some(task) = self.subagent_tasks.get_mut(&notification.agent_id)
+            && task.tool_call_id == notification.item_id
+            && task.status == codex_app_server_protocol::SubagentTaskStatus::Running
+            && notification.tool_use_count >= task.tool_use_count
+        {
+            task.total_tokens = task.total_tokens.max(notification.total_tokens);
+            task.tool_use_count = notification.tool_use_count;
+            if !notification.recent_activities.is_empty() {
+                task.recent_activities
+                    .clone_from(&notification.recent_activities);
+            }
+            if let Some(activity) = notification
+                .last_activity
+                .as_ref()
+                .or_else(|| notification.recent_activities.last())
+            {
+                task.last_activity = Some(activity.clone());
+            }
+            if self.bottom_pane.has_active_tasks_view() || self.bottom_pane.has_active_agents_view()
+            {
+                let task = task.clone();
+                self.bottom_pane.update_agents_view_task(task.clone());
+                self.bottom_pane.update_tasks_view_agent_task(task);
+            }
+            self.bottom_pane.sync_agent_panel(&self.subagent_tasks);
+        }
         if let Some(cell) = self
             .transcript
             .active_cell
@@ -339,6 +377,7 @@ impl ChatWidget {
                 notification.tool_use_count,
                 notification.total_tokens,
                 notification.last_activity.clone(),
+                &notification.recent_activities,
             )
         {
             self.bump_active_cell_revision();
@@ -363,6 +402,7 @@ impl ChatWidget {
                             notification.tool_use_count,
                             notification.total_tokens,
                             notification.last_activity.clone(),
+                            &notification.recent_activities,
                         )
                     })
             };
@@ -376,7 +416,8 @@ impl ChatWidget {
         &mut self,
         notification: codex_app_server_protocol::SubagentTaskUpdatedNotification,
     ) {
-        let task = notification.task;
+        let mut task = notification.task;
+        self.reconcile_subagent(&mut task);
         if task.is_backgrounded
             || task.status != codex_app_server_protocol::SubagentTaskStatus::Running
         {
@@ -450,7 +491,8 @@ impl ChatWidget {
         &mut self,
         notification: codex_app_server_protocol::McpTaskUpdatedNotification,
     ) {
-        let task = notification.task;
+        let mut task = notification.task;
+        self.reconcile_mcp(&mut task);
         if task.is_backgrounded || task.status != codex_app_server_protocol::McpTaskStatus::Running
         {
             self.foreground_mcp_calls.remove(&task.task_id);

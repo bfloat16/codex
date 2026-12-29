@@ -1,0 +1,18 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/tasks_view_tests.rs
+expression: "render_view_text(&view, 88, 20)"
+---
+
+  Background  4 running
+
+    Shells
+    ▶ cargo watch -x test · pid 102 · running
+
+    Monitors
+  › ▶ Watch indexing · 40% indexed · running · 4.6s
+    ▶ Watch build output · pid 101 · running
+
+    MCP tasks
+    ▶ docs/deep_search · 40% indexed · running · 4.6s
+
+  ↑↓ select · Enter view · x stop · r refresh · Esc/q close

@@ -3,4 +3,4 @@ source: crates/tui/src/bottom_pane/../../test/bottom_pane/footer_two_line_tests.
 expression: rendered
 ---
 "  gpt-5.4 · high · codex · 100% left                                                      "
-"  ⏵⏵ Full Access · 1 background terminal · ↓ to manage · esc to stop · ← for agents       "
+"  ⏵⏵ Full Access · 1 shell (↓ to manage) · esc to stop                                    "

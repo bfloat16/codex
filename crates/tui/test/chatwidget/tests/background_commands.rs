@@ -18,7 +18,11 @@ async fn terminal_wait_keeps_the_live_banner_and_only_returned_shells_appear_in_
     let render = |chat: &ChatWidget| {
         render_bottom_popup(chat, /*width*/ 90)
             .lines()
-            .filter(|line| line.contains("Checking dependencies") || line.contains("background"))
+            .filter(|line| {
+                line.contains("Checking dependencies")
+                    || line.contains("background")
+                    || line.contains("to manage")
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -419,4 +423,245 @@ async fn status_banner_renders_live_tokens_thinking_and_request_direction() {
         sending_frame.contains("↑ ") && sending_frame.contains("tokens"),
         "expected upward arrow during next request, got:\n{sending_frame}"
     );
+}
+
+#[tokio::test]
+async fn only_confirmed_background_agents_stop_and_late_reads_cannot_revive_them() {
+    use codex_app_server_protocol::SubagentTask;
+    use codex_app_server_protocol::SubagentTaskStatus;
+    use codex_app_server_protocol::SubagentTaskUpdatedNotification;
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let foreground = SubagentTask {
+        agent_id: "foreground".into(),
+        tool_call_id: "call-1".into(),
+        agent_type: "Explore".into(),
+        name: None,
+        description: "Inspect files".into(),
+        prompt: "Inspect files".into(),
+        model: None,
+        status: SubagentTaskStatus::Running,
+        is_backgrounded: false,
+        started_at_ms: 1,
+        ended_at_ms: None,
+        tool_use_count: 1,
+        total_tokens: 120,
+        last_activity: None,
+        recent_activities: Vec::new(),
+        result_preview: None,
+        error: None,
+        worktree_path: None,
+        worktree_branch: None,
+        output_file: None,
+    };
+    let background = SubagentTask {
+        agent_id: "background".into(),
+        tool_call_id: "call-2".into(),
+        is_backgrounded: true,
+        ..foreground.clone()
+    };
+    chat.update_agents_view_list(vec![foreground, background.clone()], Vec::new());
+    let chord = |chat: &mut ChatWidget| {
+        for key in ['x', 'k'] {
+            chat.handle_key_event(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
+        }
+    };
+    chord(&mut chat);
+    insta::assert_snapshot!(
+        render_bottom_popup(&chat, /*width*/ 80)
+            .lines()
+            .find(|line| line.contains("ctrl+x"))
+            .expect("confirmation")
+    );
+    chord(&mut chat);
+    let mut stops = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::StopSubagent { agent_id } = event {
+            stops.push(agent_id);
+        }
+    }
+    assert_eq!(stops, vec!["background"]);
+    let finished = SubagentTask {
+        status: SubagentTaskStatus::Killed,
+        ended_at_ms: Some(100),
+        ..background.clone()
+    };
+    chat.handle_server_notification(
+        ServerNotification::SubagentTaskUpdated(SubagentTaskUpdatedNotification {
+            thread_id: test_thread_id(&chat),
+            task: finished.clone(),
+        }),
+        /*replay_kind*/ None,
+    );
+    insta::assert_snapshot!(
+        "background_agent_stopped",
+        render_bottom_popup(&chat, /*width*/ 80)
+            .lines()
+            .find(|line| line.contains("Agent stopped"))
+            .expect("stopped notice")
+    );
+    chat.update_agents_view_detail(background, Vec::new());
+    assert_eq!(chat.subagent_tasks.get("background"), Some(&finished));
+}
+
+#[tokio::test]
+async fn background_acknowledgement_keeps_new_foreground_calls_eligible() {
+    let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    begin_unified_exec_startup(&mut chat, "shell-1", "1001", "cargo check");
+    chat.foreground_subagent_calls.insert("agent-1".into());
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    assert_eq!(ops.try_recv(), Ok(Op::BackgroundForegroundCommands));
+    begin_unified_exec_startup(&mut chat, "shell-2", "1002", "cargo build");
+    chat.foreground_subagent_calls.insert("agent-2".into());
+    chat.on_foreground_commands_backgrounded(/*backgrounded*/ 2);
+    assert_eq!(
+        chat.cached_background_terminals()
+            .into_iter()
+            .map(|shell| shell.item_id)
+            .collect::<Vec<_>>(),
+        ["shell-1"]
+    );
+    assert_eq!(
+        chat.foreground_subagent_calls,
+        std::collections::HashSet::from(["agent-2".to_string()])
+    );
+}
+
+#[tokio::test]
+async fn live_terminals_leave_reopenable_history_and_only_background_work_flashes() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    let foreground = begin_unified_exec_startup(&mut chat, "fg", "1001", "pwd");
+    let shell = begin_unified_exec_startup(&mut chat, "build", "1002", "cargo build");
+    let monitor = begin_unified_exec_startup(&mut chat, "watch", "1003", "tail -f build.log");
+    let mut terminals: Vec<_> = chat
+        .unified_exec_processes
+        .iter()
+        .map(|p| p.terminal.clone())
+        .collect();
+    terminals[0].is_backgrounded = Some(false);
+    terminals[1].is_backgrounded = Some(true);
+    terminals[2].is_backgrounded = Some(true);
+    terminals[2].monitor_description = Some("Watch build output".into());
+    chat.update_tasks_view_shells(terminals.clone());
+    assert_eq!(chat.cached_background_terminals(), terminals[1..].to_vec());
+    end_exec(&mut chat, foreground, "", "", /*exit_code*/ 0);
+    assert!(!render_bottom_popup(&chat, /*width*/ 90).contains("Shell completed"));
+    handle_turn_completed(&mut chat, "turn-1", /*duration_ms*/ None);
+    let mut notices = Vec::new();
+    for (item, code, label) in [
+        (shell, 0, "Shell completed"),
+        (monitor, 2, "Monitor failed"),
+    ] {
+        end_exec(&mut chat, item, "", "", code);
+        notices.push(
+            render_bottom_popup(&chat, /*width*/ 90)
+                .lines()
+                .find(|line| line.contains(label))
+                .expect("live completion notice")
+                .to_string(),
+        );
+    }
+    insta::assert_snapshot!("background_terminal_notices", notices.join("\n"));
+    chat.update_tasks_view_shells(terminals);
+    assert!(!chat.has_running_terminals());
+    assert_eq!(chat.cached_background_terminals().len(), 2);
+    for (draft, modifiers) in [("", KeyModifiers::NONE), ("draft", KeyModifiers::SHIFT)] {
+        chat.bottom_pane
+            .set_composer_text(draft.into(), Vec::new(), Vec::new());
+        while rx.try_recv().is_ok() {}
+        chat.handle_key_event(KeyEvent::new(KeyCode::Down, modifiers));
+        let events = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, AppEvent::OpenTasksView { .. })),
+            "draft={draft:?}, events={events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mcp_monitor_uses_its_description_in_the_live_notice() {
+    use codex_app_server_protocol::McpTask;
+    use codex_app_server_protocol::McpTaskStatus;
+    use codex_app_server_protocol::McpTaskUpdatedNotification;
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let mut task = McpTask {
+        task_id: "watch".into(),
+        server: "codex-monitor".into(),
+        tool: "Watch indexing".into(),
+        arguments_preview: None,
+        status: McpTaskStatus::Running,
+        is_backgrounded: true,
+        started_at_ms: 1_000,
+        ended_at_ms: None,
+        progress: None,
+        total: None,
+        progress_message: None,
+        result_preview: None,
+        error: None,
+        output_file: None,
+    };
+    chat.update_tasks_view_mcp_tasks(vec![task.clone()]);
+    assert!(render_bottom_popup(&chat, /*width*/ 90).contains("1 monitor"));
+    task.status = McpTaskStatus::Completed;
+    task.ended_at_ms = Some(4_000);
+    chat.handle_server_notification(
+        ServerNotification::McpTaskUpdated(McpTaskUpdatedNotification {
+            thread_id: test_thread_id(&chat),
+            task,
+        }),
+        /*replay_kind*/ None,
+    );
+    insta::assert_snapshot!(
+        "background_mcp_monitor_notice",
+        render_bottom_popup(&chat, /*width*/ 90)
+            .lines()
+            .find(|line| line.contains("Monitor completed"))
+            .expect("completion notice")
+    );
+}
+
+#[tokio::test]
+async fn monitor_finishing_during_startup_waits_for_confirmed_background_metadata() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    let item = begin_unified_exec_startup(&mut chat, "short-watch", "1001", "echo ready");
+    let mut terminal = chat.unified_exec_processes[0].terminal.clone();
+    end_exec(&mut chat, item, "ready", "", /*exit_code*/ 0);
+    assert!(chat.cached_background_terminals().is_empty());
+    terminal.is_backgrounded = Some(true);
+    terminal.monitor_description = Some("Watch readiness".into());
+    terminal.ended_at_ms = Some(chrono::Utc::now().timestamp_millis());
+    terminal.exit_code = Some(0);
+    chat.update_tasks_view_shells(vec![terminal]);
+    let popup = render_bottom_popup(&chat, /*width*/ 90);
+    let notice = popup
+        .lines()
+        .find(|line| line.contains("Monitor completed"))
+        .expect("confirmed completion");
+    insta::assert_snapshot!("short_monitor_notice", notice);
+}
+
+#[tokio::test]
+async fn expired_monitor_history_returns_shift_down_to_reasoning_shortcuts() {
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    let item = begin_unified_exec_startup(&mut chat, "watch", "1001", "echo ready");
+    let mut terminal = chat.unified_exec_processes[0].terminal.clone();
+    end_exec(&mut chat, item, "ready", "", /*exit_code*/ 0);
+    terminal.is_backgrounded = Some(true);
+    terminal.monitor_description = Some("Readiness".into());
+    terminal.ended_at_ms = Some(chrono::Utc::now().timestamp_millis() - 31_000);
+    terminal.exit_code = Some(0);
+    chat.update_tasks_view_shells(vec![terminal]);
+    assert_eq!(chat.cached_background_terminals().len(), 1);
+    chat.bottom_pane
+        .set_composer_text("draft".into(), Vec::new(), Vec::new());
+    while rx.try_recv().is_ok() {}
+    chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert!(matches!(rx.try_recv(), Ok(AppEvent::InsertHistoryCell(_))));
+    chat.update_tasks_view_shells(Vec::new());
+    assert!(chat.cached_background_terminals().is_empty());
 }

@@ -1,0 +1,17 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/tasks_view_tests.rs
+expression: "&detail"
+---
+
+  Scan TUI modules · Agent
+  running · 1m 12s · researcher · 4 tools · 1.5k tokens · gpt-5
+  Explore · ag-1
+
+  Progress
+    Listed TUI modules
+  › Read chatwidget.rs
+
+  Prompt
+  Scan all TUI modules
+
+  ↑↓ scroll · f transcript · x stop · r refresh · Esc back · q close

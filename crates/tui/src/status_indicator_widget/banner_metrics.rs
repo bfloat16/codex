@@ -230,7 +230,7 @@ pub(crate) fn format_banner_tokens(tokens: u64) -> String {
     tokens.to_string()
 }
 
-pub(super) fn format_banner_duration(elapsed: Duration) -> String {
+pub(crate) fn format_banner_duration(elapsed: Duration) -> String {
     let mut seconds = elapsed.as_secs();
     if seconds >= 60 && elapsed.subsec_millis() >= 500 {
         seconds += 1;

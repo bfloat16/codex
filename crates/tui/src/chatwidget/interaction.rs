@@ -17,6 +17,19 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_key_event(&mut self, key_event: KeyEvent) {
+        if self.bottom_pane.handle_agent_stop_key(
+            key_event,
+            &self.subagent_tasks,
+            std::time::Instant::now(),
+        ) {
+            return;
+        }
+        if self
+            .bottom_pane
+            .handle_agent_panel_key(key_event, &self.subagent_tasks)
+        {
+            return;
+        }
         if self.bottom_pane.has_active_view()
             && !matches!(
                 key_event,
@@ -165,15 +178,11 @@ impl ChatWidget {
             && self.bottom_pane.no_modal_or_popup_active()
             && !self.bottom_pane.composer_is_vim_normal_mode()
         {
-            self.pending_background_kinds = Some((
-                !self.foreground_unified_exec_calls.is_empty(),
-                !self.foreground_subagent_calls.is_empty(),
-                !self.foreground_mcp_calls.is_empty(),
-            ));
+            self.pending_background_request = Some(self.background_request());
             if self.submit_op(AppCommand::background_foreground_commands()) {
                 self.request_redraw();
             } else {
-                self.pending_background_kinds = None;
+                self.pending_background_request = None;
             }
             return;
         }

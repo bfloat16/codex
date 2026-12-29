@@ -1,0 +1,9 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&cell, 60)"
+---
+"● Explore(Inspect files) · 6 tool uses · 7k tokens          "
+"  └ Read: file4                                             "
+"    Read: file5                                             "
+"    Read: file6                                             "
+"    Interrupted                                             "

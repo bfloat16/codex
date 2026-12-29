@@ -6,7 +6,7 @@
 //!   and optional active-agent label.
 //! - Row 2: active permission/collaboration mode badge, live foreground
 //!   backgrounding (`ctrl+b to background`) and running background terminal
-//!   status (`1 background terminal · /ps · esc to stop`), plus contextual
+//!   status (`1 shell (↓ to manage)`), plus contextual
 //!   action hints (`← for agents`, `tab to queue message`, `? for shortcuts`).
 
 use std::time::Instant;
@@ -46,13 +46,30 @@ pub(crate) struct BackgroundTasksFooterState {
     pub(crate) background_agent_count: usize,
     /// Live background MCP tool call tasks running in this session.
     pub(crate) background_mcp_count: usize,
+    /// Terminal and MCP monitors have their own label and are counted only here.
+    pub(crate) background_monitor_count: usize,
+    pub(crate) latest_task_end_ms: Option<i64>,
+    /// The inline agent list already identifies the agents managed with Down.
+    pub(crate) agent_panel_visible: bool,
     /// Earliest time to offer Ctrl+B for an active foreground task.
     pub(crate) background_hint_at: Option<Instant>,
 }
 
 impl BackgroundTasksFooterState {
     pub(crate) fn total_background_count(self) -> usize {
-        self.background_terminal_count + self.background_agent_count + self.background_mcp_count
+        self.background_terminal_count
+            + self.background_agent_count
+            + self.background_mcp_count
+            + self.background_monitor_count
+    }
+
+    // Let the user reopen a recent completion without permanently taking
+    // Shift+Down away from the reasoning shortcut.
+    pub(super) fn has_recent_tasks(self) -> bool {
+        self.latest_task_end_ms.is_some_and(|end| {
+            chrono::Utc::now().timestamp_millis().saturating_sub(end)
+                < super::agent_panel::KEEP_FINISHED_MS
+        })
     }
 
     fn show_background_hint(self) -> bool {
@@ -61,7 +78,9 @@ impl BackgroundTasksFooterState {
     }
 
     pub(crate) fn is_empty(self) -> bool {
-        self.total_background_count() == 0 && !self.show_background_hint()
+        !self.agent_panel_visible
+            && self.total_background_count() == 0
+            && !self.show_background_hint()
     }
 }
 
@@ -169,7 +188,7 @@ pub(crate) fn uses_two_line_footer(props: &FooterProps) -> bool {
 #[derive(Clone, Copy, Debug)]
 struct ActionRowOptions {
     show_cycle_hint: bool,
-    show_ps_hint: bool,
+    show_manage_hint: bool,
     show_stop_hint: bool,
     show_agents_hint: bool,
     show_shortcuts_hint: bool,
@@ -227,7 +246,7 @@ pub(crate) fn build_action_row_left(
         badge.as_ref(),
         ActionRowOptions {
             show_cycle_hint: false,
-            show_ps_hint: false,
+            show_manage_hint: false,
             show_stop_hint: false,
             show_agents_hint: false,
             show_shortcuts_hint: false,
@@ -255,7 +274,7 @@ fn try_fit_action_row(
     let badge = effective_badge(props, params.collaboration_mode_indicator);
     let bg = props.background_tasks;
     let primary_item_count = usize::from(badge.is_some())
-        + usize::from(bg.total_background_count() > 0)
+        + usize::from(bg.total_background_count() > 0 || bg.agent_panel_visible)
         + usize::from(bg.show_background_hint());
 
     // Mirror Claude Code: hide the `(shift+tab to cycle)` parenthetical once
@@ -266,7 +285,8 @@ fn try_fit_action_row(
     } else {
         QueueHintMode::None
     };
-    let allow_agents_hint = props.mode == FooterMode::ComposerEmpty
+    let allow_agents_hint = bg.is_empty()
+        && props.mode == FooterMode::ComposerEmpty
         && !props.is_task_running
         && props.key_hints.agents.is_some();
     let allow_shortcuts_hint = !params.two_line_active
@@ -277,7 +297,7 @@ fn try_fit_action_row(
     let candidates = [
         ActionRowOptions {
             show_cycle_hint: allow_cycle_hint,
-            show_ps_hint: true,
+            show_manage_hint: true,
             show_stop_hint: true,
             show_agents_hint: allow_agents_hint,
             show_shortcuts_hint: allow_shortcuts_hint,
@@ -285,7 +305,7 @@ fn try_fit_action_row(
         },
         ActionRowOptions {
             show_cycle_hint: false,
-            show_ps_hint: true,
+            show_manage_hint: true,
             show_stop_hint: true,
             show_agents_hint: allow_agents_hint,
             show_shortcuts_hint: allow_shortcuts_hint,
@@ -293,7 +313,7 @@ fn try_fit_action_row(
         },
         ActionRowOptions {
             show_cycle_hint: false,
-            show_ps_hint: false,
+            show_manage_hint: false,
             show_stop_hint: true,
             show_agents_hint: allow_agents_hint,
             show_shortcuts_hint: false,
@@ -305,7 +325,7 @@ fn try_fit_action_row(
         },
         ActionRowOptions {
             show_cycle_hint: false,
-            show_ps_hint: false,
+            show_manage_hint: false,
             show_stop_hint: false,
             show_agents_hint: false,
             show_shortcuts_hint: false,
@@ -338,77 +358,39 @@ fn render_action_row_candidate(
     }
 
     if props.background_tasks.show_background_hint() {
-        segments.push(vec![
-            key_hint::ctrl(KeyCode::Char('b')).into(),
-            " to background".dim(),
-        ]);
+        segments.push(vec!["ctrl+b".into(), " to background".dim()]);
     }
 
-    let term_count = props.background_tasks.background_terminal_count;
-    let agent_count = props.background_tasks.background_agent_count;
-    let mcp_count = props.background_tasks.background_mcp_count;
-    let total_bg = term_count + agent_count + mcp_count;
-    let active_kinds =
-        usize::from(term_count > 0) + usize::from(agent_count > 0) + usize::from(mcp_count > 0);
-    let manage_key: Span<'static> = if props.mode == FooterMode::ComposerHasDraft {
-        key_hint::shift(KeyCode::Down).into()
-    } else {
-        key_hint::plain(KeyCode::Down).into()
-    };
-    if active_kinds > 1 {
-        let mut parts = Vec::new();
-        if term_count > 0 {
-            let noun = if term_count == 1 { "shell" } else { "shells" };
-            parts.push(format!("{term_count} {noun}"));
+    let bg = props.background_tasks;
+    let count = bg.total_background_count();
+    if bg.agent_panel_visible && count == bg.background_agent_count {
+        if options.show_manage_hint {
+            segments.push(vec!["↓ to manage".dim()]);
         }
-        if agent_count > 0 {
-            let noun = if agent_count == 1 { "agent" } else { "agents" };
-            parts.push(format!("{agent_count} {noun}"));
-        }
-        if mcp_count > 0 {
-            parts.push(format!("{mcp_count} MCP"));
-        }
-        segments.push(vec![
-            Span::from(format!(
-                "{total_bg} background tasks ({})",
-                parts.join(", ")
-            ))
-            .cyan(),
-        ]);
-        if options.show_ps_hint {
-            segments.push(vec![manage_key, " to manage".dim()]);
-        }
-    } else if agent_count > 0 {
-        let label = if agent_count == 1 {
-            "1 local agent".to_string()
-        } else {
-            format!("{agent_count} local agents")
-        };
-        segments.push(vec![Span::from(label).cyan()]);
-        if options.show_ps_hint {
-            segments.push(vec![manage_key, " to manage".dim()]);
-        }
-    } else if mcp_count > 0 {
-        let label = if mcp_count == 1 {
+    } else if count > 0 {
+        let label = if count > 1 {
+            format!("↳ {count} background")
+        } else if bg.background_monitor_count == 1 {
+            "1 monitor".to_string()
+        } else if bg.background_agent_count == 1 {
+            "1 background agent".to_string()
+        } else if bg.background_mcp_count == 1 {
             "1 MCP task".to_string()
         } else {
-            format!("{mcp_count} MCP tasks")
+            "1 shell".to_string()
         };
-        segments.push(vec![Span::from(label).cyan()]);
-        if options.show_ps_hint {
-            segments.push(vec![manage_key, " to manage".dim()]);
+        let mut task = vec![label.cyan()];
+        if options.show_manage_hint {
+            let key = if props.mode == FooterMode::ComposerHasDraft {
+                "shift+↓"
+            } else {
+                "↓"
+            };
+            task.push(format!(" ({key} to manage)").dim());
         }
-    } else if term_count > 0 {
-        let label = if term_count == 1 {
-            "1 background terminal".to_string()
-        } else {
-            format!("{term_count} background terminals")
-        };
-        segments.push(vec![Span::from(label).cyan()]);
-        if options.show_ps_hint {
-            segments.push(vec![manage_key, " to manage".dim()]);
-        }
-        if options.show_stop_hint && !props.is_task_running {
+        segments.push(task);
+        if options.show_stop_hint && !props.is_task_running && bg.background_terminal_count == count
+        {
             segments.push(vec![key_hint::plain(KeyCode::Esc).into(), " to stop".dim()]);
         }
     }

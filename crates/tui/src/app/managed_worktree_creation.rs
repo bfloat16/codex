@@ -96,6 +96,7 @@ impl App {
                     params: ThreadBackgroundTerminalsListParams {
                         thread_id: tracked_id.to_string(),
                         cursor: None,
+                        include_history: Some(false),
                         limit: Some(1),
                     },
                 };

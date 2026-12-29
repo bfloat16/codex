@@ -19,7 +19,7 @@ impl ChatWidget {
             .chain(
                 self.unified_exec_processes
                     .iter()
-                    .map(|process| process.call_id.clone()),
+                    .map(|process| process.terminal.item_id.clone()),
             )
             .chain(self.interrupted_unified_exec_calls.iter().cloned())
             .chain(self.transcript.running_tool_cells.keys().cloned())
@@ -31,6 +31,8 @@ impl ChatWidget {
         self.stream_controller = None;
         self.plan_stream_controller = None;
         self.unified_exec_processes.clear();
+        self.recent_terminals.clear();
+        self.pending_terminal_notices.clear();
         self.foreground_unified_exec_calls.clear();
         self.interrupted_unified_exec_calls.clear();
         self.foreground_subagent_calls.clear();

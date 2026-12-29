@@ -32,9 +32,13 @@ pub(super) fn render_subagent_row(
         }
         _ => (task.agent_type.clone(), None),
     };
-    let mode_tag = if task.is_backgrounded { "bg" } else { "fg" };
+    let mode_tag = if task.is_backgrounded {
+        "background"
+    } else {
+        "foreground"
+    };
     let mut stats = format!(
-        "{mode_tag} · {} tools · {} tok",
+        "{mode_tag} · {} tools · {} tokens",
         task.tool_use_count,
         format_compact_tokens(task.total_tokens)
     );
@@ -82,15 +86,15 @@ pub(super) fn build_subagent_detail_sections(
         SubagentTaskStatus::Failed => "failed".red().bold(),
         SubagentTaskStatus::Killed => "stopped".dim().bold(),
     };
-    let title = task.name.as_deref().unwrap_or(task.agent_type.as_str());
+    let title = match task.name.as_deref() {
+        Some(name) if !name.is_empty() && name != task.agent_type => {
+            format!("{name} ({})", task.agent_type)
+        }
+        _ => task.agent_type.clone(),
+    };
     let mut header = vec![
         truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![
-                "Agent: ".dim(),
-                title.to_string().bold(),
-                format!(" ({}) · ", task.agent_type).dim(),
-                status_span,
-            ]),
+            Line::from(vec![title.bold(), " · ".dim(), status_span]),
             max_width,
         ),
         truncate_line_with_ellipsis_if_overflow(
@@ -150,32 +154,16 @@ pub(super) fn build_subagent_detail_sections(
         }
         if !transcript.is_empty() {
             body.push(Line::from("Transcript".dim().bold()));
-            for entry in transcript {
-                let role_label = if entry.role == "assistant" {
-                    "assistant: ".cyan()
-                } else {
-                    "user: ".dim()
-                };
-                for (idx, line_str) in entry.text.lines().take(6).enumerate() {
-                    let prefix = if idx == 0 {
-                        role_label.clone()
-                    } else {
-                        "  ".into()
-                    };
-                    body.push(truncate_line_with_ellipsis_if_overflow(
-                        Line::from(vec![prefix, line_str.to_string().into()]),
-                        max_width,
-                    ));
-                }
-            }
-        } else if let Some(result) = task.result_preview.as_deref() {
+            body.extend(transcript_lines(transcript, max_width));
+        } else if let Some(result) = task.result_preview.as_deref()
+            && task.error.is_none()
+        {
             body.push(Line::from("Result".dim().bold()));
-            for line_str in result.lines().take(10) {
-                body.push(truncate_line_with_ellipsis_if_overflow(
-                    Line::from(line_str.to_string()),
-                    max_width,
-                ));
-            }
+            body.extend(
+                textwrap::wrap(result, max_width.max(1))
+                    .into_iter()
+                    .map(|line| Line::from(line.into_owned())),
+            );
         } else if let Some(err) = task.error.as_deref() {
             body.push(truncate_line_with_ellipsis_if_overflow(
                 Line::from(vec!["Error: ".red(), err.to_string().red()]),
@@ -187,4 +175,29 @@ pub(super) fn build_subagent_detail_sections(
     }
 
     (header, body)
+}
+
+/// Both browsers show every line returned by the bounded subagent transcript API.
+pub(super) fn transcript_lines(
+    transcript: &[SubagentTranscriptEntry],
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    for entry in transcript {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        let role = match entry.role.as_str() {
+            "assistant" => "Assistant".cyan().bold(),
+            "user" => "User".bold(),
+            role => role.to_string().dim().bold(),
+        };
+        lines.push(Line::from(role));
+        lines.extend(
+            textwrap::wrap(&entry.text, width.max(1))
+                .into_iter()
+                .map(|s| Line::from(s.into_owned())),
+        );
+    }
+    lines
 }

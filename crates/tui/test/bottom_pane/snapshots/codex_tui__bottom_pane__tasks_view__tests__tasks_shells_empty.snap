@@ -1,0 +1,10 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/tasks_view_tests.rs
+expression: "render_view_text(&view, 74, 10)"
+---
+
+  Background
+
+    No shells currently running
+
+  r refresh · Esc/q close

@@ -1,0 +1,5 @@
+---
+source: crates/tui/src/../test/chatwidget/tests/background_commands.rs
+expression: notice
+---
+  ✓ Monitor completed · Watch readiness

@@ -2238,15 +2238,17 @@ impl App {
                 self.chat_widget.show_tasks_view(initial_tab);
                 self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
             }
-            AppEvent::RefreshBackgroundTasks => {
-                self.app_event_tx.send(AppEvent::RefreshSubagents);
+            AppEvent::RefreshBackgroundTasks | AppEvent::RefreshBackgroundTerminals => {
+                let terminals_only = matches!(event, AppEvent::RefreshBackgroundTerminals);
+                if !terminals_only {
+                    self.app_event_tx.send(AppEvent::RefreshSubagents);
+                }
                 if let Some(thread_id) = self
                     .current_displayed_thread_id()
                     .or(self.primary_thread_id)
                 {
                     let request_handle = app_server.request_handle();
                     let shells_req_id = app_server.next_request_id();
-                    let mcp_req_id = app_server.next_request_id();
                     let tx_shells = self.app_event_tx.clone();
                     let handle_shells = request_handle.clone();
                     tokio::spawn(async move {
@@ -2256,7 +2258,8 @@ impl App {
                                 params: codex_app_server_protocol::ThreadBackgroundTerminalsListParams {
                                     thread_id: thread_id.to_string(),
                                     cursor: None,
-                                    limit: Some(64),
+                                    limit: None,
+                                    include_history: Some(true),
                                 },
                             };
                         let result = match tokio::time::timeout(
@@ -2272,6 +2275,10 @@ impl App {
                         tx_shells.send(AppEvent::BackgroundTerminalsLoaded { thread_id, result });
                     });
 
+                    if terminals_only {
+                        return Ok(AppRunControl::Continue);
+                    }
+                    let mcp_req_id = app_server.next_request_id();
                     let tx_mcp = self.app_event_tx.clone();
                     tokio::spawn(async move {
                         let req = codex_app_server_protocol::ClientRequest::ThreadMcpTaskList {

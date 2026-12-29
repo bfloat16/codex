@@ -1,0 +1,14 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/tasks_view_tests.rs
+expression: "render_view_text(&view, 80, 18)"
+---
+
+  docs/deep_search · MCP task
+  running · 4.6s · 40% indexed
+  Task ID  mcp-1
+  Args     {"q":"codex"}
+
+  Output
+  Loading output…
+
+  ↑↓ scroll · x stop · r refresh · Esc back · q close

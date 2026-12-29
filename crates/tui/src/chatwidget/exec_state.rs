@@ -12,9 +12,8 @@ pub(super) struct RunningCommand {
 }
 
 pub(super) struct UnifiedExecProcessSummary {
-    pub(super) key: String,
-    pub(super) call_id: String,
-    pub(super) command_display: String,
+    pub(super) terminal: codex_app_server_protocol::ThreadBackgroundTerminal,
+    pub(super) local: bool,
     pub(super) recent_chunks: Vec<String>,
 }
 

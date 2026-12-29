@@ -209,6 +209,8 @@ fn owned_screen_folds_web_search_images_mcp_and_subagents_into_one_group() {
             total_tokens: 1200,
             duration_ms: 800,
             last_activity: None,
+            recent_activities: Vec::new(),
+            prompt: None,
             result_preview: Some("Found 3 files".to_string()),
             error: None,
             started_at: Instant::now(),

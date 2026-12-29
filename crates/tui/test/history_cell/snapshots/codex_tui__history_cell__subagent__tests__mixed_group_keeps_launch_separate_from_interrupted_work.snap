@@ -1,0 +1,9 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&cell, 60)"
+---
+"● 1 of 2 agent calls finished                               "
+"  ├─ Explore (Review changes)                               "
+"  │  └ Interrupted                                          "
+"  └─ Plan (Check docs)                                      "
+"     └ Backgrounded agent                                   "

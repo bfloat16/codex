@@ -13,7 +13,6 @@ use codex_app_server_protocol::SubagentTaskStatus;
 use codex_app_server_protocol::SubagentTranscriptEntry;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
-use crossterm::event::KeyModifiers;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -22,9 +21,10 @@ use super::bottom_pane_view::BottomPaneView;
 use super::scroll_state::ScrollState;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
-use crate::key_hint;
 use crate::render::renderable::Renderable;
 use std::cell::Cell;
+use std::time::Duration;
+use std::time::Instant;
 
 mod render;
 
@@ -59,6 +59,10 @@ pub(crate) struct AgentsView {
     pub(super) available_agents: Vec<SubagentDefinitionSummary>,
     pub(super) active_tab: AgentsViewTab,
     user_selected_tab: bool,
+    from_panel: bool,
+    guard_replacement: bool,
+    page_size: Cell<usize>,
+    next_read: Option<Instant>,
     screen: AgentsViewScreen,
     pub(super) running_scroll: ScrollState,
     pub(super) library_scroll: ScrollState,
@@ -83,6 +87,10 @@ impl AgentsView {
             available_agents,
             active_tab,
             user_selected_tab: false,
+            from_panel: false,
+            guard_replacement: false,
+            page_size: Cell::new(render::MAX_VISIBLE_ROWS),
+            next_read: None,
             screen: AgentsViewScreen::List,
             running_scroll: ScrollState::new(),
             library_scroll: ScrollState::new(),
@@ -91,6 +99,16 @@ impl AgentsView {
             app_event_tx,
         };
         view.clamp_selections(/*preserve_agent_id*/ None);
+        view
+    }
+
+    pub(super) fn inspect(task: SubagentTask, tx: AppEventSender) -> Self {
+        let mut view = Self::new(vec![task], Vec::new(), tx);
+        view.from_panel = true;
+        view.open_selected_detail();
+        if let AgentsViewScreen::TaskDetail { scroll, .. } = &mut view.screen {
+            *scroll = usize::MAX;
+        }
         view
     }
 
@@ -175,7 +193,7 @@ impl AgentsView {
             .iter()
             .filter(|t| t.status != SubagentTaskStatus::Running)
             .collect();
-        running.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
+        running.sort_by_key(|task| std::cmp::Reverse(task.started_at_ms));
         completed.sort_by(|a, b| {
             b.ended_at_ms
                 .unwrap_or(b.started_at_ms)
@@ -203,18 +221,20 @@ impl AgentsView {
     fn clamp_selections(&mut self, preserve_agent_id: Option<&str>) {
         let rows = self.visible_running_rows();
         let running_len = rows.len();
-        if let Some(target_id) = preserve_agent_id
-            && let Some(new_idx) = rows.iter().position(|t| t.agent_id == target_id)
-        {
-            self.running_scroll.selected_idx = Some(new_idx);
+        if let Some(target_id) = preserve_agent_id {
+            if let Some(new_idx) = rows.iter().position(|t| t.agent_id == target_id) {
+                self.running_scroll.selected_idx = Some(new_idx);
+            } else {
+                self.guard_replacement = true;
+            }
         }
         self.running_scroll.clamp_selection(running_len);
         self.running_scroll
-            .ensure_visible(running_len, render::MAX_VISIBLE_ROWS);
+            .ensure_visible(running_len, self.page_size.get());
         let lib_len = self.available_agents.len();
         self.library_scroll.clamp_selection(lib_len);
         self.library_scroll
-            .ensure_visible(lib_len, render::MAX_VISIBLE_ROWS);
+            .ensure_visible(lib_len, self.page_size.get());
     }
 
     fn active_scroll_and_len(&mut self) -> (&mut ScrollState, usize) {
@@ -237,6 +257,8 @@ impl AgentsView {
                 let rows = self.visible_running_rows();
                 if let Some(task) = selected.and_then(|idx| rows.get(idx)).copied() {
                     let agent_id = task.agent_id.clone();
+                    self.next_read = (task.status == SubagentTaskStatus::Running)
+                        .then(|| Instant::now() + Duration::from_secs(/*secs*/ 2));
                     self.screen = AgentsViewScreen::TaskDetail {
                         agent_id: agent_id.clone(),
                         loading: true,
@@ -263,6 +285,11 @@ impl AgentsView {
     }
 
     fn stop_selected_running_task(&mut self) {
+        if matches!(self.screen, AgentsViewScreen::List)
+            && std::mem::take(&mut self.guard_replacement)
+        {
+            return;
+        }
         let agent_id = match &self.screen {
             AgentsViewScreen::List if self.active_tab == AgentsViewTab::Running => self
                 .running_scroll
@@ -305,108 +332,99 @@ impl BottomPaneView for AgentsView {
         CancellationEvent::Handled
     }
 
-    fn handle_key_event(&mut self, key_event: KeyEvent) {
-        if key_event.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key_event.code, KeyCode::Char('c'))
+    fn next_frame_delay(&self) -> Option<Duration> {
+        self.next_read.map(|due| {
+            due.saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(/*millis*/ 250))
+        })
+    }
+
+    fn pre_draw_tick(&mut self, now: Instant) -> bool {
+        if let AgentsViewScreen::TaskDetail {
+            agent_id, loading, ..
+        } = &mut self.screen
+            && !*loading
+            && let Some(due) = self.next_read
         {
-            self.complete = true;
-            return;
+            let running = self
+                .tasks
+                .iter()
+                .any(|t| t.agent_id == *agent_id && t.status == SubagentTaskStatus::Running);
+            if !running || due <= now {
+                self.next_read = running.then(|| now + Duration::from_secs(/*secs*/ 2));
+                *loading = true;
+                self.app_event_tx.send(AppEvent::ReadSubagentDetail {
+                    agent_id: agent_id.clone(),
+                });
+            }
         }
+        false
+    }
 
-        let no_ctrl_or_alt = !key_hint::has_ctrl_or_alt(key_event.modifiers);
-        let max_detail_scroll = self.last_detail_max_scroll.get();
-
-        match &mut self.screen {
-            AgentsViewScreen::List => match key_event.code {
-                KeyCode::Esc => {
+    fn handle_key_event(&mut self, key_event: KeyEvent) {
+        let Some(code) = super::background_controls::browser_key(key_event) else {
+            return;
+        };
+        let page = self.page_size.get().max(1);
+        match code {
+            KeyCode::Char('q') => self.complete = true,
+            KeyCode::Esc | KeyCode::Left | KeyCode::Backspace
+                if !matches!(self.screen, AgentsViewScreen::List) =>
+            {
+                self.next_read = None;
+                if self.from_panel {
                     self.complete = true;
-                }
-                KeyCode::Char('q') if no_ctrl_or_alt => {
-                    self.complete = true;
-                }
-                KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
-                    self.user_selected_tab = true;
-                    self.active_tab = match self.active_tab {
-                        AgentsViewTab::Running => AgentsViewTab::Library,
-                        AgentsViewTab::Library => AgentsViewTab::Running,
-                    };
-                }
-                KeyCode::Up => {
-                    let (scroll, len) = self.active_scroll_and_len();
-                    scroll.move_up_wrap(len);
-                    scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Char('k') if no_ctrl_or_alt => {
-                    let (scroll, len) = self.active_scroll_and_len();
-                    scroll.move_up_wrap(len);
-                    scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Down => {
-                    let (scroll, len) = self.active_scroll_and_len();
-                    scroll.move_down_wrap(len);
-                    scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Char('j') if no_ctrl_or_alt => {
-                    let (scroll, len) = self.active_scroll_and_len();
-                    scroll.move_down_wrap(len);
-                    scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Enter => {
-                    self.open_selected_detail();
-                }
-                KeyCode::Char('x') if no_ctrl_or_alt => {
-                    self.stop_selected_running_task();
-                }
-                KeyCode::Char('r') if no_ctrl_or_alt => {
-                    self.app_event_tx.send(AppEvent::RefreshSubagents);
-                }
-                _ => {}
-            },
-            AgentsViewScreen::TaskDetail {
-                agent_id, scroll, ..
-            } => match key_event.code {
-                KeyCode::Esc | KeyCode::Left | KeyCode::Backspace => {
+                } else {
                     self.screen = AgentsViewScreen::List;
                 }
-                KeyCode::Char('q') if no_ctrl_or_alt => {
-                    self.complete = true;
+            }
+            KeyCode::Char('x') => self.stop_selected_running_task(),
+            _ => match &mut self.screen {
+                AgentsViewScreen::List => match code {
+                    KeyCode::Esc => self.complete = true,
+                    KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
+                        self.user_selected_tab = true;
+                        self.active_tab = match self.active_tab {
+                            AgentsViewTab::Running => AgentsViewTab::Library,
+                            AgentsViewTab::Library => AgentsViewTab::Running,
+                        };
+                    }
+                    KeyCode::Enter => self.open_selected_detail(),
+                    KeyCode::Char('f') if self.active_tab == AgentsViewTab::Running => {
+                        self.open_selected_detail();
+                        if let AgentsViewScreen::TaskDetail { scroll, .. } = &mut self.screen {
+                            *scroll = usize::MAX;
+                        }
+                    }
+                    KeyCode::Char('r') => self.app_event_tx.send(AppEvent::RefreshSubagents),
+                    _ => {
+                        let (scroll, len) = self.active_scroll_and_len();
+                        if super::background_controls::navigate_list(code, scroll, len, page) {
+                            self.guard_replacement = false;
+                        }
+                    }
+                },
+                AgentsViewScreen::TaskDetail {
+                    agent_id,
+                    scroll,
+                    loading,
+                    ..
+                } => {
+                    if code == KeyCode::Char('r') && !*loading {
+                        *loading = true;
+                        self.app_event_tx.send(AppEvent::ReadSubagentDetail {
+                            agent_id: agent_id.clone(),
+                        });
+                    } else {
+                        super::background_controls::navigate_detail(
+                            code,
+                            scroll,
+                            self.last_detail_max_scroll.get(),
+                            page,
+                        );
+                    }
                 }
-                KeyCode::Up => {
-                    *scroll = (*scroll).min(max_detail_scroll).saturating_sub(1);
-                }
-                KeyCode::Char('k') if no_ctrl_or_alt => {
-                    *scroll = (*scroll).min(max_detail_scroll).saturating_sub(1);
-                }
-                KeyCode::Down => {
-                    *scroll = scroll.saturating_add(1).min(max_detail_scroll);
-                }
-                KeyCode::Char('j') if no_ctrl_or_alt => {
-                    *scroll = scroll.saturating_add(1).min(max_detail_scroll);
-                }
-                KeyCode::PageUp => {
-                    *scroll = (*scroll).min(max_detail_scroll).saturating_sub(6);
-                }
-                KeyCode::PageDown => {
-                    *scroll = scroll.saturating_add(6).min(max_detail_scroll);
-                }
-                KeyCode::Char('x') if no_ctrl_or_alt => {
-                    self.stop_selected_running_task();
-                }
-                KeyCode::Char('r') if no_ctrl_or_alt => {
-                    let id = agent_id.clone();
-                    self.app_event_tx
-                        .send(AppEvent::ReadSubagentDetail { agent_id: id });
-                }
-                _ => {}
-            },
-            AgentsViewScreen::RoleDetail { .. } => match key_event.code {
-                KeyCode::Esc | KeyCode::Left | KeyCode::Backspace => {
-                    self.screen = AgentsViewScreen::List;
-                }
-                KeyCode::Char('q') if no_ctrl_or_alt => {
-                    self.complete = true;
-                }
-                _ => {}
+                AgentsViewScreen::RoleDetail { .. } => {}
             },
         }
     }
@@ -416,7 +434,6 @@ impl Renderable for AgentsView {
     fn desired_height(&self, width: u16) -> u16 {
         render::desired_height(self, width)
     }
-
     fn render(&self, area: Rect, buf: &mut Buffer) {
         render::render(self, area, buf);
     }

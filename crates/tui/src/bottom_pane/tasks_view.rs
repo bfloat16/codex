@@ -1,11 +1,15 @@
 //! Claude Code-aligned unified background tasks bottom-pane view (`/tasks`, `/ps`, `↓`, `Shift+Down`).
 //!
-//! Displays and manages all three background task categories in one interactive manager:
+//! Displays and manages background tasks in one interactive manager:
 //! - **Shells** (`local_bash` / `unified_exec`): inspect live output tail, runtime, cwd, output file, and stop individually (`x`).
+//! - **Monitors**: follow terminal, WebSocket or MCP activity and reopen recent output.
 //! - **Local Agents** (`local_agent` / subagents): inspect live recent tool activity + scrollable transcript, and stop individually (`x`).
 //! - **MCP Tasks** (`mcp_task`): inspect live server progress, arguments, and scrollable output/error, and cancel individually (`x`).
 
 use std::cell::Cell;
+use std::cmp::Reverse;
+use std::time::Duration;
+use std::time::Instant;
 
 use codex_app_server_protocol::McpTask;
 use codex_app_server_protocol::McpTaskStatus;
@@ -15,7 +19,6 @@ use codex_app_server_protocol::SubagentTranscriptEntry;
 use codex_app_server_protocol::ThreadBackgroundTerminal;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
-use crossterm::event::KeyModifiers;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -24,40 +27,46 @@ use super::bottom_pane_view::BottomPaneView;
 use super::scroll_state::ScrollState;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
-use crate::key_hint;
 use crate::render::renderable::Renderable;
 
+mod navigation;
 mod render;
 
 /// Stable view ID used to live-refresh an open `/tasks` view on background task notifications.
 pub(crate) const TASKS_VIEW_ID: &str = "tasks";
 
-const MAX_RECENT_COMPLETED_PER_KIND: usize = 5;
+pub(crate) const MAX_RECENT_COMPLETED_PER_KIND: usize = 5;
+pub(crate) const MONITOR_SERVER: &str = "codex-monitor";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TasksViewTab {
     All,
     Shells,
-    Agents,
-    Mcp,
 }
 
-impl TasksViewTab {
-    fn next(self) -> Self {
-        match self {
-            Self::All => Self::Shells,
-            Self::Shells => Self::Agents,
-            Self::Agents => Self::Mcp,
-            Self::Mcp => Self::All,
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Section {
+    Shells,
+    Monitors,
+    Mcp,
+    Agents,
+    Completed,
+}
+
+impl Section {
+    fn terminal(shell: &ThreadBackgroundTerminal) -> Self {
+        if shell.monitor_description.is_some() {
+            Self::Monitors
+        } else {
+            Self::Shells
         }
     }
 
-    fn prev(self) -> Self {
-        match self {
-            Self::All => Self::Mcp,
-            Self::Shells => Self::All,
-            Self::Agents => Self::Shells,
-            Self::Mcp => Self::Agents,
+    fn mcp(task: &McpTask) -> Self {
+        if task.server == MONITOR_SERVER {
+            Self::Monitors
+        } else {
+            Self::Mcp
         }
     }
 }
@@ -112,6 +121,12 @@ pub(crate) struct TasksView {
     pub(super) active_tab: TasksViewTab,
     pub(super) screen: TasksViewScreen,
     skipped_list_on_mount: bool,
+    pub(super) transcript_mode: bool,
+    parent_scroll: Option<usize>,
+    pub(super) page_size: Cell<usize>,
+    guard_replacement: bool,
+    last_read: Instant,
+    final_read: bool,
     pub(super) scroll: ScrollState,
     pub(super) last_detail_max_scroll: Cell<usize>,
     complete: bool,
@@ -133,6 +148,12 @@ impl TasksView {
             active_tab: initial_tab,
             screen: TasksViewScreen::List,
             skipped_list_on_mount: false,
+            transcript_mode: false,
+            parent_scroll: None,
+            page_size: Cell::new(render::MAX_VISIBLE_ROWS),
+            guard_replacement: false,
+            last_read: Instant::now(),
+            final_read: false,
             scroll: ScrollState::new(),
             last_detail_max_scroll: Cell::new(0),
             complete: false,
@@ -140,22 +161,22 @@ impl TasksView {
         };
         view.clamp_selection(/*preserve*/ None);
 
-        // Mirror Claude Code's BackgroundTasksDialog: when opened in unified `All` mode
-        // with exactly 1 running task, jump directly to its detail screen.
-        if initial_tab == TasksViewTab::All {
-            let running = view.running_row_ids();
-            if running.len() == 1
-                && let Some(only) = running.into_iter().next()
-            {
-                view.skipped_list_on_mount = true;
-                view.open_detail_for(only);
-            }
+        if initial_tab == TasksViewTab::All
+            && let [only] = view.visible_row_ids().as_slice()
+            && view.running_row_ids().contains(only)
+        {
+            view.skipped_list_on_mount = true;
+            view.open_detail_for(only.clone());
         }
         view
     }
 
     pub(crate) fn select_tab(&mut self, tab: TasksViewTab) {
         self.active_tab = tab;
+        self.transcript_mode = false;
+        self.parent_scroll = None;
+        self.final_read = false;
+        self.guard_replacement = false;
         self.screen = TasksViewScreen::List;
         self.skipped_list_on_mount = false;
         self.clamp_selection(/*preserve*/ None);
@@ -169,13 +190,22 @@ impl TasksView {
             if let Some(existing) = self
                 .shells
                 .iter()
-                .find(|s| s.process_id == incoming.process_id)
+                .find(|s| s.process_id == incoming.process_id && s.item_id == incoming.item_id)
             {
+                if existing.ended_at_ms.is_some() && incoming.ended_at_ms.is_none() {
+                    incoming.clone_from(existing);
+                    continue;
+                }
                 if incoming.output_file.is_none() {
                     incoming.output_file = existing.output_file.clone();
                 }
                 if incoming.started_at_ms.is_none() {
                     incoming.started_at_ms = existing.started_at_ms;
+                }
+                if incoming.monitor_description.is_none() {
+                    incoming
+                        .monitor_description
+                        .clone_from(&existing.monitor_description);
                 }
             }
         }
@@ -261,12 +291,15 @@ impl TasksView {
         truncated: bool,
     ) {
         let process_id = terminal.process_id.clone();
+        let prev = self.selected_row_id();
         if let Some(existing) = self
             .shells
             .iter_mut()
-            .find(|s| s.process_id == terminal.process_id)
+            .find(|s| s.process_id == terminal.process_id && s.item_id == terminal.item_id)
+            && (existing.ended_at_ms.is_none() || terminal.ended_at_ms.is_some())
         {
             *existing = terminal;
+            self.clamp_selection(prev.as_ref());
         }
         if let TasksViewScreen::Detail(TaskDetailScreen::Shell {
             process_id: open_id,
@@ -390,99 +423,90 @@ impl TasksView {
         }
     }
 
-    pub(super) fn visible_agents(&self) -> Vec<&SubagentTask> {
-        let mut running: Vec<&SubagentTask> = self
-            .agents
-            .iter()
-            .filter(|t| t.status == SubagentTaskStatus::Running)
-            .collect();
-        let mut completed: Vec<&SubagentTask> = self
-            .agents
-            .iter()
-            .filter(|t| t.status != SubagentTaskStatus::Running)
-            .collect();
-        running.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
-        completed.sort_by(|a, b| {
-            b.ended_at_ms
-                .unwrap_or(b.started_at_ms)
-                .cmp(&a.ended_at_ms.unwrap_or(a.started_at_ms))
-        });
-        completed.truncate(MAX_RECENT_COMPLETED_PER_KIND);
-        running.extend(completed);
-        running
-    }
-
-    pub(super) fn visible_mcp_tasks(&self) -> Vec<&McpTask> {
-        let mut running: Vec<&McpTask> = self
-            .mcp_tasks
-            .iter()
-            .filter(|t| t.status == McpTaskStatus::Running)
-            .collect();
-        let mut completed: Vec<&McpTask> = self
-            .mcp_tasks
-            .iter()
-            .filter(|t| t.status != McpTaskStatus::Running)
-            .collect();
-        running.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
-        completed.sort_by(|a, b| {
-            b.ended_at_ms
-                .unwrap_or(b.started_at_ms)
-                .cmp(&a.ended_at_ms.unwrap_or(a.started_at_ms))
-        });
-        completed.truncate(MAX_RECENT_COMPLETED_PER_KIND);
-        running.extend(completed);
-        running
+    fn running_row_ids(&self) -> Vec<TaskRowId> {
+        let mut rows = Vec::new();
+        for shell in &self.shells {
+            if shell.is_backgrounded != Some(false) && shell.ended_at_ms.is_none() {
+                rows.push((
+                    Section::terminal(shell),
+                    Reverse(shell.started_at_ms),
+                    TaskRowId::Shell(shell.process_id.clone()),
+                ));
+            }
+        }
+        if self.active_tab == TasksViewTab::All {
+            for task in &self.mcp_tasks {
+                if task.is_backgrounded && task.status == McpTaskStatus::Running {
+                    rows.push((
+                        Section::mcp(task),
+                        Reverse(Some(task.started_at_ms)),
+                        TaskRowId::Mcp(task.task_id.clone()),
+                    ));
+                }
+            }
+            for task in &self.agents {
+                if task.is_backgrounded && task.status == SubagentTaskStatus::Running {
+                    rows.push((
+                        Section::Agents,
+                        Reverse(Some(task.started_at_ms)),
+                        TaskRowId::Agent(task.agent_id.clone()),
+                    ));
+                }
+            }
+        }
+        rows.sort_by_key(|(section, time, _)| (*section, *time));
+        rows.into_iter().map(|(_, _, id)| id).collect()
     }
 
     pub(super) fn visible_row_ids(&self) -> Vec<TaskRowId> {
-        let mut ids = Vec::new();
-        if matches!(self.active_tab, TasksViewTab::All | TasksViewTab::Shells) {
-            for shell in &self.shells {
-                ids.push(TaskRowId::Shell(shell.process_id.clone()));
-            }
+        let mut ids = self.running_row_ids();
+        let mut completed = Vec::new();
+        let mut append_recent = |mut tasks: Vec<(i64, TaskRowId)>| {
+            tasks.sort_by_key(|(time, _)| Reverse(*time));
+            completed.extend(tasks.into_iter().take(MAX_RECENT_COMPLETED_PER_KIND));
+        };
+        append_recent(
+            self.shells
+                .iter()
+                .filter(|t| t.is_backgrounded != Some(false))
+                .filter_map(|t| Some((t.ended_at_ms?, TaskRowId::Shell(t.process_id.clone()))))
+                .collect(),
+        );
+        if self.active_tab == TasksViewTab::All {
+            append_recent(
+                self.mcp_tasks
+                    .iter()
+                    .filter(|t| t.is_backgrounded && t.status != McpTaskStatus::Running)
+                    .map(|t| {
+                        (
+                            t.ended_at_ms.unwrap_or(t.started_at_ms),
+                            TaskRowId::Mcp(t.task_id.clone()),
+                        )
+                    })
+                    .collect(),
+            );
+            append_recent(
+                self.agents
+                    .iter()
+                    .filter(|t| t.is_backgrounded && t.status != SubagentTaskStatus::Running)
+                    .map(|t| {
+                        (
+                            t.ended_at_ms.unwrap_or(t.started_at_ms),
+                            TaskRowId::Agent(t.agent_id.clone()),
+                        )
+                    })
+                    .collect(),
+            );
         }
-        if matches!(self.active_tab, TasksViewTab::All | TasksViewTab::Agents) {
-            for agent in self.visible_agents() {
-                ids.push(TaskRowId::Agent(agent.agent_id.clone()));
-            }
-        }
-        if matches!(self.active_tab, TasksViewTab::All | TasksViewTab::Mcp) {
-            for task in self.visible_mcp_tasks() {
-                ids.push(TaskRowId::Mcp(task.task_id.clone()));
-            }
-        }
-        ids
-    }
-
-    fn running_row_ids(&self) -> Vec<TaskRowId> {
-        let mut ids = Vec::new();
-        for shell in &self.shells {
-            ids.push(TaskRowId::Shell(shell.process_id.clone()));
-        }
-        for agent in &self.agents {
-            if agent.status == SubagentTaskStatus::Running {
-                ids.push(TaskRowId::Agent(agent.agent_id.clone()));
-            }
-        }
-        for task in &self.mcp_tasks {
-            if task.status == McpTaskStatus::Running {
-                ids.push(TaskRowId::Mcp(task.task_id.clone()));
-            }
-        }
+        completed.sort_by_key(|(time, _)| Reverse(*time));
+        ids.extend(completed.into_iter().map(|(_, id)| id));
         ids
     }
 
     pub(super) fn running_agent_count(&self) -> usize {
         self.agents
             .iter()
-            .filter(|t| t.status == SubagentTaskStatus::Running)
-            .count()
-    }
-
-    pub(super) fn running_mcp_count(&self) -> usize {
-        self.mcp_tasks
-            .iter()
-            .filter(|t| t.status == McpTaskStatus::Running)
+            .filter(|t| t.is_backgrounded && t.status == SubagentTaskStatus::Running)
             .count()
     }
 
@@ -494,17 +518,32 @@ impl TasksView {
     fn clamp_selection(&mut self, preserve: Option<&TaskRowId>) {
         let rows = self.visible_row_ids();
         let len = rows.len();
-        if let Some(target) = preserve
-            && let Some(pos) = rows.iter().position(|row| row == target)
-        {
-            self.scroll.selected_idx = Some(pos);
+        if let Some(target) = preserve {
+            if let Some(pos) = rows.iter().position(|row| row == target) {
+                self.scroll.selected_idx = Some(pos);
+            } else {
+                // A live update moved another task under the pointer. Don't stop it by accident.
+                self.guard_replacement = true;
+            }
         }
         self.scroll.clamp_selection(len);
-        self.scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
+        self.scroll.ensure_visible(len, self.page_size.get());
+        // A list response can supply history after we opened the sole cached task.
+        let reveal_history = self.skipped_list_on_mount
+            && !self.transcript_mode
+            && len > 1
+            && len > self.running_row_ids().len();
+        if let Some(id) = self.detail_id()
+            && (!rows.contains(&id) || reveal_history)
+        {
+            self.leave_detail();
+        }
     }
 
     fn open_detail_for(&mut self, id: TaskRowId) {
         self.last_detail_max_scroll.set(0);
+        self.final_read = self.running_row_ids().contains(&id);
+        self.last_read = Instant::now();
         match id {
             TaskRowId::Shell(process_id) => {
                 self.screen = TasksViewScreen::Detail(TaskDetailScreen::Shell {
@@ -515,7 +554,7 @@ impl TasksView {
                     total_bytes: 0,
                     truncated: false,
                     error: None,
-                    scroll: 0,
+                    scroll: usize::MAX,
                 });
                 self.app_event_tx
                     .send(AppEvent::ReadBackgroundTerminal { process_id });
@@ -548,8 +587,28 @@ impl TasksView {
     }
 
     fn stop_selected_task(&mut self) {
-        let target = match &self.screen {
-            TasksViewScreen::List => self.selected_row_id(),
+        if matches!(self.screen, TasksViewScreen::List)
+            && std::mem::take(&mut self.guard_replacement)
+        {
+            return;
+        }
+        let target = self.detail_id().or_else(|| self.selected_row_id());
+        if let Some(target) = target
+            && self.running_row_ids().contains(&target)
+        {
+            self.app_event_tx.send(match target {
+                TaskRowId::Shell(process_id) => {
+                    AppEvent::TerminateBackgroundTerminal { process_id }
+                }
+                TaskRowId::Agent(agent_id) => AppEvent::StopSubagent { agent_id },
+                TaskRowId::Mcp(task_id) => AppEvent::StopMcpTask { task_id },
+            });
+        }
+    }
+
+    fn detail_id(&self) -> Option<TaskRowId> {
+        match &self.screen {
+            TasksViewScreen::List => None,
             TasksViewScreen::Detail(TaskDetailScreen::Shell { process_id, .. }) => {
                 Some(TaskRowId::Shell(process_id.clone()))
             }
@@ -558,35 +617,6 @@ impl TasksView {
             }
             TasksViewScreen::Detail(TaskDetailScreen::Mcp { task_id, .. }) => {
                 Some(TaskRowId::Mcp(task_id.clone()))
-            }
-        };
-        let Some(target) = target else {
-            return;
-        };
-        match target {
-            TaskRowId::Shell(process_id) => {
-                if self.shells.iter().any(|s| s.process_id == process_id) {
-                    self.app_event_tx
-                        .send(AppEvent::TerminateBackgroundTerminal { process_id });
-                }
-            }
-            TaskRowId::Agent(agent_id) => {
-                if self
-                    .agents
-                    .iter()
-                    .any(|t| t.agent_id == agent_id && t.status == SubagentTaskStatus::Running)
-                {
-                    self.app_event_tx.send(AppEvent::StopSubagent { agent_id });
-                }
-            }
-            TaskRowId::Mcp(task_id) => {
-                if self
-                    .mcp_tasks
-                    .iter()
-                    .any(|t| t.task_id == task_id && t.status == McpTaskStatus::Running)
-                {
-                    self.app_event_tx.send(AppEvent::StopMcpTask { task_id });
-                }
             }
         }
     }
@@ -598,6 +628,9 @@ impl TasksView {
                 loading,
                 ..
             }) => {
+                if *loading {
+                    return;
+                }
                 *loading = true;
                 self.app_event_tx.send(AppEvent::ReadBackgroundTerminal {
                     process_id: process_id.clone(),
@@ -606,6 +639,9 @@ impl TasksView {
             TasksViewScreen::Detail(TaskDetailScreen::Agent {
                 agent_id, loading, ..
             }) => {
+                if *loading {
+                    return;
+                }
                 *loading = true;
                 self.app_event_tx.send(AppEvent::ReadSubagentDetail {
                     agent_id: agent_id.clone(),
@@ -614,6 +650,9 @@ impl TasksView {
             TasksViewScreen::Detail(TaskDetailScreen::Mcp {
                 task_id, loading, ..
             }) => {
+                if *loading {
+                    return;
+                }
                 *loading = true;
                 self.app_event_tx.send(AppEvent::ReadMcpTaskDetail {
                     task_id: task_id.clone(),
@@ -626,7 +665,13 @@ impl TasksView {
     }
 
     fn leave_detail(&mut self) {
-        if self.skipped_list_on_mount && self.visible_row_ids().len() <= 1 {
+        self.transcript_mode = false;
+        self.parent_scroll = None;
+        self.final_read = false;
+        let rows = self.visible_row_ids();
+        if self.skipped_list_on_mount
+            && (rows.is_empty() || (rows.len() == 1 && self.detail_id().as_ref() == rows.first()))
+        {
             self.complete = true;
         } else {
             self.skipped_list_on_mount = false;
@@ -658,104 +703,23 @@ impl BottomPaneView for TasksView {
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
-        if key_event.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key_event.code, KeyCode::Char('c'))
-        {
-            self.complete = true;
-            return;
-        }
+        self.navigate(key_event);
+    }
 
-        let no_ctrl_or_alt = !key_hint::has_ctrl_or_alt(key_event.modifiers);
-        let max_detail_scroll = self.last_detail_max_scroll.get();
+    fn next_frame_delay(&self) -> Option<Duration> {
+        (!self.running_row_ids().is_empty() || self.final_read)
+            .then_some(Duration::from_secs(/*secs*/ 1))
+    }
 
-        match &mut self.screen {
-            TasksViewScreen::List => match key_event.code {
-                KeyCode::Esc => self.complete = true,
-                KeyCode::Char('q') if no_ctrl_or_alt => self.complete = true,
-                KeyCode::Tab | KeyCode::Right => {
-                    self.active_tab = self.active_tab.next();
-                    self.clamp_selection(/*preserve*/ None);
-                }
-                KeyCode::BackTab | KeyCode::Left => {
-                    self.active_tab = self.active_tab.prev();
-                    self.clamp_selection(/*preserve*/ None);
-                }
-                KeyCode::Up => {
-                    let len = self.visible_row_ids().len();
-                    self.scroll.move_up_wrap(len);
-                    self.scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Char('k') if no_ctrl_or_alt => {
-                    let len = self.visible_row_ids().len();
-                    self.scroll.move_up_wrap(len);
-                    self.scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Down => {
-                    let len = self.visible_row_ids().len();
-                    self.scroll.move_down_wrap(len);
-                    self.scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Char('j') if no_ctrl_or_alt => {
-                    let len = self.visible_row_ids().len();
-                    self.scroll.move_down_wrap(len);
-                    self.scroll.ensure_visible(len, render::MAX_VISIBLE_ROWS);
-                }
-                KeyCode::Enter => {
-                    if let Some(id) = self.selected_row_id() {
-                        self.open_detail_for(id);
-                    }
-                }
-                KeyCode::Char('x') if no_ctrl_or_alt => {
-                    self.stop_selected_task();
-                }
-                KeyCode::Char('r') if no_ctrl_or_alt => {
-                    self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
-                }
-                _ => {}
-            },
-            TasksViewScreen::Detail(detail) => {
-                let scroll = match detail {
-                    TaskDetailScreen::Shell { scroll, .. }
-                    | TaskDetailScreen::Agent { scroll, .. }
-                    | TaskDetailScreen::Mcp { scroll, .. } => scroll,
-                };
-                match key_event.code {
-                    KeyCode::Esc | KeyCode::Left | KeyCode::Backspace => {
-                        self.leave_detail();
-                    }
-                    KeyCode::Char('q') if no_ctrl_or_alt => {
-                        self.complete = true;
-                    }
-                    KeyCode::Up => *scroll = (*scroll).min(max_detail_scroll).saturating_sub(1),
-                    KeyCode::Char('k') if no_ctrl_or_alt => {
-                        *scroll = (*scroll).min(max_detail_scroll).saturating_sub(1);
-                    }
-                    KeyCode::Down => *scroll = scroll.saturating_add(1).min(max_detail_scroll),
-                    KeyCode::Char('j') if no_ctrl_or_alt => {
-                        *scroll = scroll.saturating_add(1).min(max_detail_scroll)
-                    }
-                    KeyCode::PageUp => {
-                        *scroll = (*scroll).min(max_detail_scroll).saturating_sub(6);
-                    }
-                    KeyCode::PageDown => {
-                        *scroll = scroll.saturating_add(6).min(max_detail_scroll);
-                    }
-                    KeyCode::Char('x') if no_ctrl_or_alt => {
-                        self.stop_selected_task();
-                    }
-                    KeyCode::Char('r') if no_ctrl_or_alt => {
-                        self.refresh_current_detail();
-                    }
-                    _ => {}
-                }
-            }
-        }
+    fn pre_draw_tick(&mut self, now: Instant) -> bool {
+        self.refresh_live_detail(now);
+        false
     }
 }
 
 impl Renderable for TasksView {
-    fn desired_height(&self, width: u16) -> u16 {
-        render::desired_height(self, width)
+    fn desired_height(&self, _width: u16) -> u16 {
+        u16::MAX
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {

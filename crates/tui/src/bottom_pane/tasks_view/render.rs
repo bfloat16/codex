@@ -1,7 +1,10 @@
-//! Rendering logic for the unified Claude Code-aligned `/tasks` bottom-pane view.
+//! The background task picker, detail panels and focused agent transcript.
 
+use codex_app_server_protocol::McpTask;
 use codex_app_server_protocol::McpTaskStatus;
+use codex_app_server_protocol::SubagentTask;
 use codex_app_server_protocol::SubagentTaskStatus;
+use codex_app_server_protocol::ThreadBackgroundTerminal;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
@@ -10,627 +13,397 @@ use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
-use super::TaskDetailScreen;
+use super::Section;
 use super::TaskRowId;
 use super::TasksView;
 use super::TasksViewScreen;
 use super::TasksViewTab;
-use crate::bottom_pane::selection_popup_common::render_menu_surface;
-use crate::bottom_pane::subagent_render::build_subagent_detail_sections;
-use crate::bottom_pane::subagent_render::render_subagent_row;
+use crate::bottom_pane::selection_popup_common::menu_surface_inset;
 use crate::history_cell::format_compact_duration_ms;
+use crate::history_cell::format_compact_tokens;
 use crate::line_truncation::fit_line_with_flexible_middle;
+use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::line_truncation::truncate_str_to_width;
 use crate::style::accent_style;
 use crate::text_formatting::collapse_inline;
+use crate::width::display_width;
+
+mod detail;
 
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
-const MAX_VIEW_HEIGHT: u16 = 22;
-const MAX_CONTENT_ROWS: usize = (MAX_VIEW_HEIGHT as usize).saturating_sub(2);
-
-pub(super) fn desired_height(view: &TasksView, width: u16) -> u16 {
-    let lines = build_lines(view, width.saturating_sub(4) as usize, MAX_CONTENT_ROWS);
-    (lines.len() as u16).saturating_add(2).min(MAX_VIEW_HEIGHT)
-}
 
 pub(super) fn render(view: &TasksView, area: Rect, buf: &mut Buffer) {
-    if area.height == 0 || area.width == 0 {
+    let area = menu_surface_inset(area);
+    if area.is_empty() {
         return;
     }
-    let content_area = render_menu_surface(area, buf);
-    if content_area.height == 0 || content_area.width == 0 {
-        return;
+    let width = area.width as usize;
+    let height = area.height as usize;
+    let lines = match &view.screen {
+        TasksViewScreen::List => build_list_lines(view, width, height),
+        TasksViewScreen::Detail(detail) => detail::build_detail_lines(view, detail, width, height),
     }
-    let lines = build_lines(
-        view,
-        content_area.width as usize,
-        content_area.height as usize,
-    );
-    Paragraph::new(lines).render(content_area, buf);
+    .into_iter()
+    .map(|line| truncate_line_with_ellipsis_if_overflow(line, width))
+    .collect::<Vec<_>>();
+    Paragraph::new(lines).render(area, buf);
 }
 
-fn build_lines(view: &TasksView, max_width: usize, max_rows: usize) -> Vec<Line<'static>> {
-    match &view.screen {
-        TasksViewScreen::List => build_list_lines(view, max_width),
-        TasksViewScreen::Detail(detail) => build_detail_lines(view, detail, max_width, max_rows),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Running,
+    Completed,
+    Failed,
+    Stopped,
+    Exited,
+}
+
+impl Status {
+    fn elapsed(self, start: i64, end: Option<i64>) -> Option<String> {
+        let end =
+            end.or_else(|| (self == Self::Running).then(|| chrono::Utc::now().timestamp_millis()))?;
+        Some(format_compact_duration_ms(end.saturating_sub(start)))
     }
-}
 
-fn tab_span(label: String, active: bool) -> Span<'static> {
-    if active {
-        format!("[{label}]").bold().patch_style(accent_style())
-    } else {
-        label.dim()
-    }
-}
-
-fn format_elapsed_ms(started_at_ms: i64, ended_at_ms: Option<i64>) -> String {
-    let end = ended_at_ms.unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-    let delta = end.saturating_sub(started_at_ms).max(0);
-    format_compact_duration_ms(delta)
-}
-
-fn format_bytes(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
+    fn spans(self) -> (Span<'static>, Span<'static>) {
+        match self {
+            Self::Running => ("▶ ".cyan(), "running".cyan()),
+            Self::Completed => ("✓ ".green(), "completed".green()),
+            Self::Failed => ("✗ ".red(), "failed".red()),
+            Self::Stopped => ("■ ".dim(), "stopped".dim()),
+            Self::Exited => ("■ ".dim(), "exited".dim()),
+        }
     }
 }
 
-fn build_list_lines(view: &TasksView, max_width: usize) -> Vec<Line<'static>> {
-    let shell_n = view.shells.len();
-    let agent_n = view.running_agent_count();
-    let mcp_n = view.running_mcp_count();
-    let total_active = shell_n + agent_n + mcp_n;
+struct Summary {
+    section: Section,
+    label: String,
+    status: Status,
+    elapsed: Option<String>,
+    metadata: Vec<String>,
+}
 
-    let all_label = if total_active > 0 {
-        format!("All ({total_active})")
-    } else {
-        "All".to_string()
-    };
-    let shells_label = if shell_n > 0 {
-        format!("Shells ({shell_n})")
-    } else {
-        "Shells".to_string()
-    };
-    let agents_label = if agent_n > 0 {
-        format!("Agents ({agent_n})")
-    } else {
-        "Agents".to_string()
-    };
-    let mcp_label = if mcp_n > 0 {
-        format!("MCP ({mcp_n})")
-    } else {
-        "MCP".to_string()
-    };
-
-    let mut lines = vec![
-        truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![
-                "Background tasks".bold(),
-                "  ".into(),
-                tab_span(all_label, view.active_tab == TasksViewTab::All),
-                "  ".into(),
-                tab_span(shells_label, view.active_tab == TasksViewTab::Shells),
-                "  ".into(),
-                tab_span(agents_label, view.active_tab == TasksViewTab::Agents),
-                "  ".into(),
-                tab_span(mcp_label, view.active_tab == TasksViewTab::Mcp),
-            ]),
-            max_width,
-        ),
-        Line::from(""),
-    ];
-
-    let rows = view.visible_row_ids();
-    if rows.is_empty() {
-        let empty_msg = match view.active_tab {
-            TasksViewTab::All => "  No running or recent background tasks in this session.",
-            TasksViewTab::Shells => "  No running background shells.",
-            TasksViewTab::Agents => "  No running or recent subagents.",
-            TasksViewTab::Mcp => "  No running or recent background MCP tasks.",
+impl Summary {
+    fn shell(shell: &ThreadBackgroundTerminal) -> Self {
+        let status = match (shell.ended_at_ms, shell.exit_code) {
+            (None, _) => Status::Running,
+            (Some(_), Some(0)) => Status::Completed,
+            (Some(_), Some(_)) => Status::Failed,
+            (Some(_), None) => Status::Stopped,
         };
-        lines.push(Line::from(empty_msg.dim()));
-        lines.push(Line::from(
-            "  Press Ctrl+B while a shell, agent, or MCP tool is running to move it to background."
-                .dim(),
-        ));
-    } else {
-        let selected = view.scroll.selected_idx.unwrap_or(0);
-        let visible_start = view.scroll.scroll_top.min(rows.len());
-        let visible_end = (visible_start + MAX_VISIBLE_ROWS).min(rows.len());
-        let show_sections = view.active_tab == TasksViewTab::All;
-        let mut last_section: Option<&'static str> = None;
-
-        for (idx, row_id) in rows
-            .iter()
-            .enumerate()
-            .skip(visible_start)
-            .take(visible_end - visible_start)
-        {
-            let section = match row_id {
-                TaskRowId::Shell(_) => "Shells",
-                TaskRowId::Agent(_) => "Local agents",
-                TaskRowId::Mcp(_) => "MCP tasks",
-            };
-            if show_sections && last_section != Some(section) {
-                if last_section.is_some() {
-                    lines.push(Line::from(""));
-                }
-                lines.push(Line::from(format!("  {section}").dim().bold()));
-                last_section = Some(section);
-            }
-
-            let is_selected = idx == selected;
-            let prefix = if is_selected {
-                "› ".bold().patch_style(accent_style())
-            } else {
-                "  ".into()
-            };
-
-            let row_line = match row_id {
-                TaskRowId::Shell(pid) => {
-                    render_shell_row(view, pid, prefix, is_selected, max_width)
-                }
-                TaskRowId::Agent(id) => render_agent_row(view, id, prefix, is_selected, max_width),
-                TaskRowId::Mcp(id) => render_mcp_row(view, id, prefix, is_selected, max_width),
-            };
-            lines.push(row_line);
+        let mut metadata = Vec::new();
+        if let Some(code) = shell.exit_code {
+            metadata.push(format!("exit {code}"));
+        }
+        metadata.push(format!("pid {}", shell.process_id));
+        Self {
+            section: Section::terminal(shell),
+            label: collapse_inline(
+                shell
+                    .monitor_description
+                    .as_deref()
+                    .unwrap_or(&shell.command),
+            ),
+            status,
+            elapsed: shell
+                .started_at_ms
+                .and_then(|start| status.elapsed(start, shell.ended_at_ms)),
+            metadata,
         }
     }
 
-    lines.push(Line::from(""));
-    lines.push(truncate_line_with_ellipsis_if_overflow(
-        Line::from(vec![
-            "Tab".bold(),
-            " switch tab · ".dim(),
-            "Enter".bold(),
-            " inspect · ".dim(),
-            "x".bold(),
-            " stop · ".dim(),
-            "r".bold(),
-            " refresh · ".dim(),
-            "Esc".bold(),
-            " close".dim(),
-        ]),
-        max_width,
-    ));
+    fn agent(task: &SubagentTask) -> Self {
+        let status = match task.status {
+            SubagentTaskStatus::Running => Status::Running,
+            SubagentTaskStatus::Completed => Status::Completed,
+            SubagentTaskStatus::Failed => Status::Failed,
+            SubagentTaskStatus::Killed => Status::Stopped,
+        };
+        let name = task
+            .name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&task.agent_type);
+        let count = task.tool_use_count;
+        let tools = if count == 1 { "tool" } else { "tools" };
+        let mut metadata = vec![
+            collapse_inline(name),
+            format!("{count} {tools}"),
+            format!("{} tokens", format_compact_tokens(task.total_tokens)),
+        ];
+        if let Some(model) = &task.model {
+            metadata.push(model.clone());
+        }
+        Self {
+            section: Section::Agents,
+            label: if task.description.trim().is_empty() {
+                "Background agent".into()
+            } else {
+                collapse_inline(&task.description)
+            },
+            status,
+            elapsed: status.elapsed(task.started_at_ms, task.ended_at_ms),
+            metadata,
+        }
+    }
 
+    fn mcp(task: &McpTask) -> Self {
+        let status = match task.status {
+            McpTaskStatus::Running => Status::Running,
+            McpTaskStatus::Completed => Status::Completed,
+            McpTaskStatus::Failed => Status::Failed,
+            McpTaskStatus::Killed => Status::Stopped,
+        };
+        let mut metadata = Vec::new();
+        if status == Status::Running {
+            if let Some(progress) = task
+                .progress_message
+                .as_deref()
+                .filter(|msg| !msg.trim().is_empty())
+            {
+                metadata.push(collapse_inline(progress));
+            } else if let (Some(done), Some(total)) = (task.progress, task.total) {
+                metadata.push(format!("{done}/{total}"));
+            }
+        }
+        Self {
+            section: Section::mcp(task),
+            label: if Section::mcp(task) == Section::Monitors {
+                collapse_inline(&task.tool)
+            } else {
+                format!("{}/{}", task.server, task.tool)
+            },
+            status,
+            elapsed: status.elapsed(task.started_at_ms, task.ended_at_ms),
+            metadata,
+        }
+    }
+
+    fn status_spans(&self) -> Vec<Span<'static>> {
+        let (_, status) = self.status.spans();
+        let mut spans = vec![status];
+        if let Some(elapsed) = &self.elapsed {
+            spans.push(format!(" · {elapsed}").dim());
+        }
+        spans
+    }
+
+    fn row(&self, cursor: Span<'static>, width: usize) -> Line<'static> {
+        let (icon, _) = self.status.spans();
+        let mut suffix = vec![" · ".dim()];
+        suffix.extend(self.status_spans());
+        // Keep a readable label alongside the status. Drop secondary stats first.
+        let mut budget = width.saturating_sub(
+            4 + display_width(&self.label).min(14)
+                + suffix
+                    .iter()
+                    .map(|span| display_width(&span.content))
+                    .sum::<usize>(),
+        );
+        let mut metadata = Vec::new();
+        for value in &self.metadata {
+            let cost = display_width(value) + 3;
+            if cost <= budget {
+                metadata.push(format!(" · {value}").dim());
+                budget -= cost;
+            } else if self.section == Section::Mcp && budget > 5 {
+                let progress = truncate_str_to_width(value, budget - 3);
+                metadata.push(format!(" · {progress}").dim());
+            }
+        }
+        metadata.extend(suffix);
+        fit_line_with_flexible_middle(
+            vec![cursor, icon],
+            self.label.clone().into(),
+            metadata,
+            width,
+        )
+    }
+}
+
+fn shortcuts(
+    view: &TasksView,
+    selected: Option<&Summary>,
+    width: usize,
+    height: usize,
+) -> Vec<Line<'static>> {
+    let list = matches!(view.screen, TasksViewScreen::List);
+    let back = !list
+        && (view.transcript_mode
+            || !view.skipped_list_on_mount
+            || view.visible_row_ids().len() > 1);
+    let mut keys = Vec::new();
+    if let Some(task) = selected {
+        if list {
+            keys.extend([("↑↓", "select"), ("Enter", "view")]);
+        } else {
+            keys.push(("↑↓", "scroll"));
+        }
+        if !view.transcript_mode && task.section == Section::Agents {
+            keys.push(("f", "transcript"));
+        }
+        if task.status == Status::Running {
+            keys.push(("x", "stop"));
+        }
+    }
+    if view.active_tab == TasksViewTab::All && view.running_agent_count() > 1 {
+        keys.push(("ctrl+x ctrl+k", "stop all agents"));
+    }
+    keys.push(("r", "refresh"));
+    let escape = if back {
+        ("Esc", "back")
+    } else {
+        ("Esc/q", "close")
+    };
+    keys.push(escape);
+    if back {
+        keys.push(("q", "close"));
+    }
+
+    // Keep each shortcut together, reserving space for Esc on the final line.
+    let max_lines = height.saturating_sub(3).clamp(1, 3);
+    let mut lines = Vec::new();
+    let mut line = Line::default();
+    let mut escape_pending = true;
+    for (key, action) in keys {
+        let cost = display_width(key) + 1 + action.len();
+        if !line.spans.is_empty()
+            && line_width(&line) + 3 + cost > width
+            && lines.len() + 1 < max_lines
+        {
+            lines.push(std::mem::take(&mut line));
+        }
+        if key == escape.0 {
+            escape_pending = false;
+        }
+        let reserve = if lines.len() + 1 == max_lines && escape_pending {
+            4 + escape.0.len() + escape.1.len()
+        } else {
+            0
+        };
+        let gap = if line.spans.is_empty() { 0 } else { 3 };
+        if line_width(&line) + gap + cost + reserve > width && key != escape.0 {
+            continue;
+        }
+        if gap > 0 {
+            line.spans.push(" · ".dim());
+        }
+        line.spans.extend([key.bold(), format!(" {action}").dim()]);
+    }
+    lines.push(line);
     lines
 }
 
-fn render_shell_row(
-    view: &TasksView,
-    process_id: &str,
-    prefix: Span<'static>,
-    is_selected: bool,
-    max_width: usize,
-) -> Line<'static> {
-    let Some(shell) = view.shells.iter().find(|s| s.process_id == process_id) else {
-        return truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![prefix, format!("shell #{process_id}").dim()]),
-            max_width,
-        );
-    };
-    let cmd = collapse_inline(&shell.command);
-    let elapsed = shell
-        .started_at_ms
-        .map(|ts| format_elapsed_ms(ts, /*ended_at_ms*/ None));
-    let prefix_spans = vec![prefix, "▶".cyan(), " ".into()];
-    let middle = if is_selected { cmd.bold() } else { cmd.into() };
-    let mut suffix_spans = vec![format!(" · pid {}", shell.process_id).dim()];
-    if let Some(elapsed) = elapsed {
-        suffix_spans.push(format!(" · {elapsed}").dim());
-    }
-    suffix_spans.push(" (running)".cyan());
-    fit_line_with_flexible_middle(prefix_spans, middle, suffix_spans, max_width)
-}
-
-fn render_agent_row(
-    view: &TasksView,
-    agent_id: &str,
-    prefix: Span<'static>,
-    is_selected: bool,
-    max_width: usize,
-) -> Line<'static> {
-    let Some(task) = view.agents.iter().find(|t| t.agent_id == agent_id) else {
-        return truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![prefix, format!("agent {agent_id}").dim()]),
-            max_width,
-        );
-    };
-    render_subagent_row(task, prefix, is_selected, max_width)
-}
-
-fn render_mcp_row(
-    view: &TasksView,
-    task_id: &str,
-    prefix: Span<'static>,
-    is_selected: bool,
-    max_width: usize,
-) -> Line<'static> {
-    let Some(task) = view.mcp_tasks.iter().find(|t| t.task_id == task_id) else {
-        return truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![prefix, format!("mcp {task_id}").dim()]),
-            max_width,
-        );
-    };
-    let icon = match task.status {
-        McpTaskStatus::Running => "▶".cyan(),
-        McpTaskStatus::Completed => "✓".green(),
-        McpTaskStatus::Failed => "✗".red(),
-        McpTaskStatus::Killed => "■".dim(),
-    };
-    let name = format!("{}/{}", task.server, task.tool);
-    let elapsed = format_elapsed_ms(task.started_at_ms, task.ended_at_ms);
-    let mut spans = vec![
-        prefix,
-        icon,
-        " ".into(),
-        if is_selected {
-            name.bold()
+fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'static>> {
+    let ids = view.visible_row_ids();
+    let mut scroll = view.scroll;
+    let available = height.saturating_sub(2).max(1);
+    scroll.scroll_top = scroll.scroll_top.min(ids.len().saturating_sub(available));
+    scroll.ensure_visible(ids.len(), available);
+    let start = scroll.scroll_top;
+    let selected = scroll
+        .selected_idx
+        .unwrap_or_default()
+        .saturating_sub(start);
+    let rows: Vec<_> = ids
+        .iter()
+        .skip(start)
+        .take(height)
+        .filter_map(|id| match id {
+            TaskRowId::Shell(pid) => view
+                .shells
+                .iter()
+                .find(|t| t.process_id == *pid)
+                .map(Summary::shell),
+            TaskRowId::Mcp(id) => view
+                .mcp_tasks
+                .iter()
+                .find(|t| t.task_id == *id)
+                .map(Summary::mcp),
+            TaskRowId::Agent(id) => view
+                .agents
+                .iter()
+                .find(|t| t.agent_id == *id)
+                .map(Summary::agent),
+        })
+        .collect();
+    let active = view.running_row_ids().len();
+    let shells_only = active == ids.len()
+        && view
+            .shells
+            .iter()
+            .all(|shell| shell.monitor_description.is_none())
+        && active == view.shells.len();
+    let footer = shortcuts(view, rows.get(selected), width, height);
+    let budget = height.saturating_sub(footer.len() + 1).max(1);
+    let mut body = Vec::new();
+    let mut positions = Vec::new();
+    let mut section = None;
+    for (index, row) in rows.iter().enumerate() {
+        let group = if row.status == Status::Running {
+            row.section
         } else {
-            name.into()
-        },
-        format!(" · {elapsed}").dim(),
-    ];
-    let progress = task
-        .progress_message
-        .as_deref()
-        .map(collapse_inline)
-        .filter(|msg| !msg.is_empty());
-    if let Some(progress) = progress
-        && task.status == McpTaskStatus::Running
-    {
-        spans.push(format!(" · {progress}").cyan());
-    } else {
-        let status_label = match task.status {
-            McpTaskStatus::Running => " (running)".cyan(),
-            McpTaskStatus::Completed => " (done)".green(),
-            McpTaskStatus::Failed => " (failed)".red(),
-            McpTaskStatus::Killed => " (stopped)".dim(),
+            Section::Completed
         };
-        spans.push(status_label);
-    }
-    truncate_line_with_ellipsis_if_overflow(Line::from(spans), max_width)
-}
-
-fn build_detail_lines(
-    view: &TasksView,
-    detail: &TaskDetailScreen,
-    max_width: usize,
-    max_rows: usize,
-) -> Vec<Line<'static>> {
-    match detail {
-        TaskDetailScreen::Shell {
-            process_id,
-            loading,
-            output,
-            total_bytes,
-            truncated,
-            error,
-            scroll,
-            ..
-        } => build_shell_detail_lines(
-            view,
-            process_id,
-            *loading,
-            output,
-            *total_bytes,
-            *truncated,
-            error.as_deref(),
-            *scroll,
-            max_width,
-            max_rows,
-        ),
-        TaskDetailScreen::Agent {
-            agent_id,
-            loading,
-            transcript,
-            error,
-            scroll,
-        } => build_agent_detail_lines(
-            view,
-            agent_id,
-            *loading,
-            transcript,
-            error.as_deref(),
-            *scroll,
-            max_width,
-            max_rows,
-        ),
-        TaskDetailScreen::Mcp {
-            task_id,
-            loading,
-            output,
-            total_bytes,
-            truncated,
-            error,
-            scroll,
-        } => build_mcp_detail_lines(
-            view,
-            task_id,
-            *loading,
-            output,
-            *total_bytes,
-            *truncated,
-            error.as_deref(),
-            *scroll,
-            max_width,
-            max_rows,
-        ),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_shell_detail_lines(
-    view: &TasksView,
-    process_id: &str,
-    loading: bool,
-    output: &str,
-    total_bytes: u64,
-    truncated: bool,
-    error: Option<&str>,
-    scroll: usize,
-    max_width: usize,
-    max_rows: usize,
-) -> Vec<Line<'static>> {
-    let shell = view.shells.iter().find(|s| s.process_id == process_id);
-    let mut header = vec![truncate_line_with_ellipsis_if_overflow(
-        Line::from(vec![
-            "Shell details · ".bold(),
-            format!("pid {process_id}").dim(),
-            " · ".dim(),
-            if shell.is_some() {
-                "running".cyan().bold()
-            } else {
-                "exited".dim().bold()
-            },
-        ]),
-        max_width,
-    )];
-
-    if let Some(shell) = shell {
-        header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec![
-                "Command: ".dim(),
-                collapse_inline(&shell.command).into(),
-            ]),
-            max_width,
-        ));
-        let mut meta = vec![format!("cwd {}", shell.cwd.render_for_ui())];
-        if let Some(started_at) = shell.started_at_ms {
-            meta.push(format!(
-                "runtime {}",
-                format_elapsed_ms(started_at, /*ended_at_ms*/ None)
-            ));
+        if !shells_only && section != Some(group) {
+            if section.is_some() {
+                body.push(Line::default());
+            }
+            let heading = match group {
+                Section::Shells => "  Shells",
+                Section::Monitors => "  Monitors",
+                Section::Mcp => "  MCP tasks",
+                Section::Agents => "  Background agents",
+                Section::Completed => "  Completed",
+            };
+            body.push(Line::from(heading.bold()));
+            section = Some(group);
         }
-        if total_bytes > 0 {
-            meta.push(format!("output {}", format_bytes(total_bytes)));
-        }
-        header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(meta.join(" · ").dim()),
-            max_width,
-        ));
-        if let Some(path) = shell.output_file.as_deref() {
-            header.push(truncate_line_with_ellipsis_if_overflow(
-                Line::from(vec!["Log: ".dim(), path.to_string().dim()]),
-                max_width,
-            ));
+        positions.push(body.len());
+        let cursor = if index == selected {
+            "› ".bold().patch_style(accent_style())
+        } else {
+            "  ".into()
+        };
+        let line = row.row(cursor, width);
+        body.push(if index == selected { line.bold() } else { line });
+    }
+    if body.is_empty() {
+        let message = match view.active_tab {
+            TasksViewTab::All => "  No tasks currently running",
+            TasksViewTab::Shells => "  No shells currently running",
+        };
+        body.push(Line::from(message.dim()));
+    }
+    let mut title = vec!["Background".bold()];
+    if !ids.is_empty() {
+        title.push(format!("  {active} running").dim());
+        if ids.len() > rows.len() || body.len() > budget {
+            title.push(format!(" · {}/{}", start + selected + 1, ids.len()).dim());
         }
     }
-    header.push(Line::from(""));
-
-    let mut body = Vec::new();
-    if let Some(err) = error {
-        body.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Error: ".red(), err.to_string().red()]),
-            max_width,
-        ));
-    } else if loading && output.is_empty() {
-        body.push(Line::from("Loading output…".dim()));
-    } else if output.trim().is_empty() {
-        body.push(Line::from("No output recorded yet.".dim()));
-    } else {
-        if truncated {
-            body.push(Line::from(
-                format!("… showing tail of {} …", format_bytes(total_bytes)).dim(),
-            ));
-        }
-        for line in output.lines() {
-            body.push(truncate_line_with_ellipsis_if_overflow(
-                Line::from(line.to_string()),
-                max_width,
-            ));
-        }
+    let mut lines = Vec::new();
+    if height >= 3 {
+        lines.push(Line::from(title));
     }
-
-    finalize_detail_screen(
-        view,
-        header,
-        body,
-        scroll,
-        shell.is_some(),
-        max_width,
-        max_rows,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_agent_detail_lines(
-    view: &TasksView,
-    agent_id: &str,
-    loading: bool,
-    transcript: &[codex_app_server_protocol::SubagentTranscriptEntry],
-    error: Option<&str>,
-    scroll: usize,
-    max_width: usize,
-    max_rows: usize,
-) -> Vec<Line<'static>> {
-    let Some(task) = view.agents.iter().find(|t| t.agent_id == agent_id) else {
-        view.last_detail_max_scroll.set(0);
-        return vec![
-            Line::from("Subagent not found.".red()),
-            Line::from("Press Esc to go back.".dim()),
-        ];
-    };
-    let is_running = task.status == SubagentTaskStatus::Running;
-    let (header, body) =
-        build_subagent_detail_sections(task, loading, transcript, error, max_width);
-    finalize_detail_screen(view, header, body, scroll, is_running, max_width, max_rows)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_mcp_detail_lines(
-    view: &TasksView,
-    task_id: &str,
-    loading: bool,
-    output: &str,
-    total_bytes: u64,
-    truncated: bool,
-    error: Option<&str>,
-    scroll: usize,
-    max_width: usize,
-    max_rows: usize,
-) -> Vec<Line<'static>> {
-    let Some(task) = view.mcp_tasks.iter().find(|t| t.task_id == task_id) else {
-        view.last_detail_max_scroll.set(0);
-        return vec![
-            Line::from("MCP task not found.".red()),
-            Line::from("Press Esc to go back.".dim()),
-        ];
-    };
-    let is_running = task.status == McpTaskStatus::Running;
-    let status_span = match task.status {
-        McpTaskStatus::Running => "running".cyan().bold(),
-        McpTaskStatus::Completed => "completed".green().bold(),
-        McpTaskStatus::Failed => "failed".red().bold(),
-        McpTaskStatus::Killed => "stopped".dim().bold(),
-    };
-    let mut header = vec![truncate_line_with_ellipsis_if_overflow(
-        Line::from(vec![
-            "MCP task details · ".bold(),
-            format!("{}/{}", task.server, task.tool).cyan().bold(),
-            " · ".dim(),
-            status_span,
-        ]),
-        max_width,
-    )];
-
-    let mut meta = vec![format!(
-        "runtime {}",
-        format_elapsed_ms(task.started_at_ms, task.ended_at_ms)
-    )];
-    if total_bytes > 0 {
-        meta.push(format!("output {}", format_bytes(total_bytes)));
+    if body.len() < budget {
+        lines.push(Line::default());
     }
-    header.push(fit_line_with_flexible_middle(
-        vec!["id ".dim()],
-        task.task_id.clone().dim(),
-        vec![format!(" · {}", meta.join(" · ")).dim()],
-        max_width,
-    ));
-
-    if let Some(args) = task.arguments_preview.as_deref()
-        && !args.trim().is_empty()
-    {
-        header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Args: ".dim(), collapse_inline(args).dim()]),
-            max_width,
-        ));
+    // Section headings and gaps consume space, but never count as page steps.
+    let focus = positions.get(selected).copied().unwrap_or_default();
+    let offset = (focus + 1).saturating_sub(budget);
+    let visible = positions
+        .iter()
+        .filter(|&&pos| (offset..offset + budget).contains(&pos));
+    let end = visible.clone().next_back().map_or(1, |pos| pos + 1);
+    view.page_size.set(visible.count().max(1));
+    lines.extend(body.into_iter().take(end).skip(offset));
+    if lines.len() + footer.len() < height {
+        lines.push(Line::default());
     }
-
-    if let Some(progress) = task.progress_message.as_deref()
-        && is_running
-    {
-        header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Progress: ".dim(), collapse_inline(progress).cyan()]),
-            max_width,
-        ));
-    }
-
-    if let Some(path) = task.output_file.as_deref() {
-        header.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Log: ".dim(), path.to_string().dim()]),
-            max_width,
-        ));
-    }
-    header.push(Line::from(""));
-
-    let mut body = Vec::new();
-    if let Some(err) = error {
-        body.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Error: ".red(), err.to_string().red()]),
-            max_width,
-        ));
-    } else if loading && output.is_empty() {
-        body.push(Line::from("Loading MCP task output…".dim()));
-    } else if !output.trim().is_empty() {
-        if truncated {
-            body.push(Line::from(
-                format!("… showing tail of {} …", format_bytes(total_bytes)).dim(),
-            ));
-        }
-        for line in output.lines() {
-            body.push(truncate_line_with_ellipsis_if_overflow(
-                Line::from(line.to_string()),
-                max_width,
-            ));
-        }
-    } else if let Some(err) = task.error.as_deref() {
-        body.push(truncate_line_with_ellipsis_if_overflow(
-            Line::from(vec!["Error: ".red(), err.to_string().red()]),
-            max_width,
-        ));
-    } else if is_running {
-        body.push(Line::from("Waiting for MCP server response…".dim()));
-    } else {
-        body.push(Line::from("No output recorded.".dim()));
-    }
-
-    finalize_detail_screen(view, header, body, scroll, is_running, max_width, max_rows)
-}
-
-fn finalize_detail_screen(
-    view: &TasksView,
-    mut lines: Vec<Line<'static>>,
-    body: Vec<Line<'static>>,
-    scroll: usize,
-    can_stop: bool,
-    max_width: usize,
-    max_rows: usize,
-) -> Vec<Line<'static>> {
-    let footer_rows = 2usize;
-    let body_budget = max_rows
-        .min(MAX_CONTENT_ROWS)
-        .saturating_sub(lines.len())
-        .saturating_sub(footer_rows)
-        .max(1);
-    let max_scroll = body.len().saturating_sub(body_budget);
-    view.last_detail_max_scroll.set(max_scroll);
-    let clamped_scroll = scroll.min(max_scroll);
-
-    lines.extend(body.into_iter().skip(clamped_scroll).take(body_budget));
-    lines.push(Line::from(""));
-
-    let mut hints = vec!["↑/↓".bold(), " scroll · ".dim()];
-    if can_stop {
-        hints.extend(["x".bold(), " stop · ".dim()]);
-    }
-    hints.extend([
-        "r".bold(),
-        " refresh · ".dim(),
-        "←/Esc".bold(),
-        " back · ".dim(),
-        "q".bold(),
-        " close".dim(),
-    ]);
-    lines.push(truncate_line_with_ellipsis_if_overflow(
-        Line::from(hints),
-        max_width,
-    ));
+    lines.extend(footer);
+    lines.truncate(height);
     lines
 }

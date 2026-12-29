@@ -114,9 +114,9 @@ impl ChatWidget {
         process_id: Option<&str>,
     ) -> bool {
         let key = process_id.unwrap_or(call_id);
-        self.unified_exec_processes
-            .iter()
-            .any(|process| process.key == key || process.call_id == call_id)
+        self.unified_exec_processes.iter().any(|process| {
+            process.terminal.process_id == key || process.terminal.item_id == call_id
+        })
     }
 
     pub(super) fn track_unified_exec_process_begin(
@@ -127,23 +127,29 @@ impl ChatWidget {
     ) {
         let key = process_id.unwrap_or(call_id).to_string();
         let command = split_command_string(command);
-        let command_display = strip_bash_lc_and_escape(&command);
-        if let Some(existing) = self
-            .unified_exec_processes
-            .iter_mut()
-            .find(|process| process.key == key)
-        {
-            existing.call_id = call_id.to_string();
-            existing.command_display = command_display;
-            existing.recent_chunks.clear();
-        } else {
-            self.unified_exec_processes.push(UnifiedExecProcessSummary {
-                key,
-                call_id: call_id.to_string(),
-                command_display,
-                recent_chunks: Vec::new(),
-            });
-        }
+        self.recent_terminals
+            .retain(|shell| shell.process_id != key);
+        self.unified_exec_processes
+            .retain(|process| process.terminal.process_id != key);
+        self.unified_exec_processes.push(UnifiedExecProcessSummary {
+            terminal: codex_app_server_protocol::ThreadBackgroundTerminal {
+                item_id: call_id.to_string(),
+                process_id: key,
+                command: strip_bash_lc_and_escape(&command),
+                cwd: self.config.cwd.clone().into(),
+                output_file: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                exit_code: None,
+                monitor_description: None,
+                is_backgrounded: None,
+                os_pid: None,
+                cpu_percent: None,
+                rss_kb: None,
+            },
+            local: true,
+            recent_chunks: Vec::new(),
+        });
         self.sync_background_tasks_footer_state();
         if self.has_active_tasks_view() {
             let shells = self.cached_background_terminals();
@@ -158,14 +164,35 @@ impl ChatWidget {
         process_id: Option<&str>,
     ) {
         let key = process_id.unwrap_or(call_id);
-        self.unified_exec_processes
-            .retain(|process| process.key != key && process.call_id != call_id);
+        self.unified_exec_processes.retain(|process| {
+            process.terminal.process_id != key && process.terminal.item_id != call_id
+        });
         self.foreground_unified_exec_calls.remove(call_id);
         self.sync_background_tasks_footer_state();
         if self.has_active_tasks_view() {
             let shells = self.cached_background_terminals();
             self.bottom_pane.update_tasks_view_shells(shells);
             self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
+        }
+    }
+
+    fn refresh_background_handoff(&mut self, had_shells: bool) {
+        for process in &mut self.unified_exec_processes {
+            if process.local
+                && !self
+                    .foreground_unified_exec_calls
+                    .contains_key(&process.terminal.item_id)
+            {
+                process.terminal.is_backgrounded = Some(true);
+            }
+        }
+        self.sync_background_tasks_footer_state();
+        if self.has_active_tasks_view() {
+            let shells = self.cached_background_terminals();
+            self.bottom_pane.update_tasks_view_shells(shells);
+            self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
+        } else if had_shells {
+            self.app_event_tx.send(AppEvent::RefreshBackgroundTerminals);
         }
     }
 
@@ -186,6 +213,7 @@ impl ChatWidget {
         }
         // A returned shell call may keep its process alive. It no longer
         // suppresses stall detection for the model's next request.
+        let had_shells = !self.foreground_unified_exec_calls.is_empty();
         for (id, _) in self.foreground_unified_exec_calls.drain() {
             if let Some(snapshot) = self.status_state.on_banner_tool_completed(&id) {
                 self.bottom_pane.update_banner_metrics(snapshot);
@@ -193,38 +221,46 @@ impl ChatWidget {
         }
         self.foreground_subagent_calls.clear();
         self.foreground_mcp_calls.clear();
-        self.sync_background_tasks_footer_state();
-        if self.has_active_tasks_view() {
-            self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
-        }
+        self.refresh_background_handoff(had_shells);
     }
 
     pub(super) fn sync_background_tasks_footer_state(&mut self) {
-        let background_terminal_count = self
-            .unified_exec_processes
-            .iter()
-            .filter(|process| {
-                !self
-                    .foreground_unified_exec_calls
-                    .contains_key(&process.call_id)
-            })
-            .count();
-        let background_agent_count = self
+        self.bottom_pane.sync_agent_panel(&self.subagent_tasks);
+        let mut background_terminal_count = 0;
+        let mut background_monitor_count = 0;
+        let mut background_agent_count = 0;
+        let mut background_mcp_count = 0;
+        let mut latest_task_end_ms = self
+            .recent_terminals
+            .first()
+            .and_then(|task| task.ended_at_ms);
+        for shell in self.active_background_terminals() {
+            if shell.monitor_description.is_some() {
+                background_monitor_count += 1;
+            } else {
+                background_terminal_count += 1;
+            }
+        }
+        for task in self
             .subagent_tasks
             .values()
-            .filter(|task| {
-                task.status == codex_app_server_protocol::SubagentTaskStatus::Running
-                    && task.is_backgrounded
-            })
-            .count();
-        let background_mcp_count = self
-            .mcp_tasks
-            .values()
-            .filter(|task| {
-                task.status == codex_app_server_protocol::McpTaskStatus::Running
-                    && task.is_backgrounded
-            })
-            .count();
+            .filter(|task| task.is_backgrounded)
+        {
+            if task.status == codex_app_server_protocol::SubagentTaskStatus::Running {
+                background_agent_count += 1;
+            } else {
+                latest_task_end_ms = latest_task_end_ms.max(task.ended_at_ms);
+            }
+        }
+        for task in self.mcp_tasks.values().filter(|task| task.is_backgrounded) {
+            if task.status != codex_app_server_protocol::McpTaskStatus::Running {
+                latest_task_end_ms = latest_task_end_ms.max(task.ended_at_ms);
+            } else if task.server == crate::bottom_pane::MONITOR_SERVER {
+                background_monitor_count += 1;
+            } else {
+                background_mcp_count += 1;
+            }
+        }
         let background_hint_at = if !self.can_background_foreground_command() {
             None
         } else if !self.foreground_subagent_calls.is_empty()
@@ -239,22 +275,41 @@ impl ChatWidget {
                 background_terminal_count,
                 background_agent_count,
                 background_mcp_count,
+                background_monitor_count,
+                latest_task_end_ms,
                 background_hint_at,
+                ..Default::default()
             },
         );
     }
 
     pub(crate) fn on_foreground_commands_backgrounded(&mut self, backgrounded: u32) {
-        let captured = self.pending_background_kinds.take();
+        let captured = self.pending_background_request.take();
         if backgrounded == 0 {
             return;
         }
-        let (had_shells, had_agents, had_mcp) = captured.unwrap_or((
-            !self.foreground_unified_exec_calls.is_empty(),
-            !self.foreground_subagent_calls.is_empty(),
-            !self.foreground_mcp_calls.is_empty(),
-        ));
-        self.clear_foreground_unified_exec_calls();
+        let captured = captured.unwrap_or_else(|| self.background_request());
+        let had_shells = !captured.shells.is_empty();
+        let had_agents = !captured.agents.is_empty();
+        let had_mcp = !captured.mcp.is_empty();
+        // A partial reply carries only a count. In that case the per-task events and
+        // return to the model identify which calls actually left the foreground.
+        if backgrounded as usize
+            >= captured.shells.len() + captured.agents.len() + captured.mcp.len()
+        {
+            for id in captured.shells {
+                if self.foreground_unified_exec_calls.remove(&id).is_some()
+                    && let Some(snapshot) = self.status_state.on_banner_tool_completed(&id)
+                {
+                    self.bottom_pane.update_banner_metrics(snapshot);
+                }
+            }
+            self.foreground_subagent_calls
+                .retain(|id| !captured.agents.contains(id));
+            self.foreground_mcp_calls
+                .retain(|id| !captured.mcp.contains(id));
+        }
+        self.refresh_background_handoff(had_shells);
         let kinds = usize::from(had_shells) + usize::from(had_agents) + usize::from(had_mcp);
         let label = if kinds > 1 {
             format!("Moved {backgrounded} tasks to background (/tasks or ↓ to manage)")
@@ -284,7 +339,7 @@ impl ChatWidget {
         let Some(process) = self
             .unified_exec_processes
             .iter_mut()
-            .find(|process| process.call_id == call_id)
+            .find(|process| process.terminal.item_id == call_id)
         else {
             return;
         };
@@ -296,7 +351,7 @@ impl ChatWidget {
             .filter(|line| !line.is_empty())
             .map(str::to_string)
             .collect();
-        let process_key = process.key.clone();
+        let process_key = process.terminal.process_id.clone();
         process.recent_chunks.extend(new_lines.iter().cloned());
 
         const MAX_RECENT_CHUNKS: usize = 3;

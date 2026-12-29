@@ -1,0 +1,9 @@
+---
+source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
+expression: "render_cell_snapshot(&cell, 42)"
+---
+"● Running 2 Explore agents…               "
+"  ├─ Inspect core · 1 tool use            "
+"  │  └ Read: task.rs                      "
+"  └─ Check UI                             "
+"     └ Initializing…                      "

@@ -57,12 +57,14 @@ use std::time::Instant;
 
 mod action_required_title;
 mod actionable_banner;
+mod agent_panel;
 mod agents_view;
 mod app_link_view;
 mod apply_patch_header;
 mod approval_overlay;
 mod ask_user_question;
 mod auto_compact_config_view;
+mod background_controls;
 mod config_view;
 mod hook_status;
 mod mcp_server_elicitation;
@@ -105,6 +107,8 @@ pub(crate) use rewind_view::RewindRestoreAction;
 pub(crate) use rewind_view::RewindRestoreOption;
 pub(crate) use rewind_view::RewindViewParams;
 pub(crate) use status_line_style::status_line_from_segments;
+pub(crate) use tasks_view::MAX_RECENT_COMPLETED_PER_KIND;
+pub(crate) use tasks_view::MONITOR_SERVER;
 pub(crate) use tasks_view::TasksView;
 pub(crate) use tasks_view::TasksViewTab;
 mod bottom_pane_view;
@@ -243,6 +247,7 @@ pub(crate) struct BottomPane {
     delayed_approval_requests: VecDeque<DelayedApprovalRequest>,
     last_composer_activity_at: Option<Instant>,
     unanswered_deletions: Rc<Cell<u8>>,
+    agent_stop: background_controls::StopAgentsShortcut,
 
     app_event_tx: AppEventSender,
     frame_requester: FrameRequester,
@@ -318,6 +323,7 @@ impl BottomPane {
         Self {
             composer,
             view_stack: Vec::new(),
+            agent_stop: background_controls::StopAgentsShortcut::default(),
             delayed_approval_requests: VecDeque::new(),
             last_composer_activity_at: None,
             unanswered_deletions: Rc::default(),
@@ -835,6 +841,7 @@ impl BottomPane {
     }
 
     pub fn handle_paste(&mut self, pasted: String) {
+        self.composer.agent_panel.blur();
         let has_pasted_text = !pasted.is_empty();
         if let Some(view) = self.view_stack.last_mut() {
             let needs_redraw = view.handle_paste(pasted);
@@ -868,6 +875,14 @@ impl BottomPane {
 
     fn pre_draw_tick_at(&mut self, now: Instant) {
         self.composer.sync_popups();
+        if !self.composer.agent_panel.is_empty() {
+            self.composer
+                .agent_panel
+                .tick(chrono::Utc::now().timestamp_millis());
+            if self.view_stack.is_empty() {
+                self.request_redraw_in(Duration::from_secs(/*secs*/ 1));
+            }
+        }
         self.maybe_show_delayed_approval_requests_at(now);
         self.tick_active_view(now);
         self.schedule_active_view_frame();
@@ -1475,7 +1490,10 @@ impl BottomPane {
     /// overlays or popups and not running a task. This is the safe context to
     /// use Esc-Esc for backtracking from the main view.
     pub(crate) fn is_normal_backtrack_mode(&self) -> bool {
-        !self.is_task_running && self.view_stack.is_empty() && !self.composer.popup_active()
+        !self.is_task_running
+            && !self.composer.agent_panel.focused()
+            && self.view_stack.is_empty()
+            && !self.composer.popup_active()
     }
 
     /// Return true when no popups or modal views are active, regardless of task state.
@@ -2107,6 +2125,12 @@ impl BottomPane {
                 }))
             };
             flex2.push(/*flex*/ 0, composer);
+            if !self.composer.popup_active() && !self.composer.agent_panel.is_empty() {
+                flex2.push(
+                    /*flex*/ 1,
+                    RenderableItem::Borrowed(&self.composer.agent_panel),
+                );
+            }
             RenderableItem::Owned(Box::new(flex2))
         }
     }
@@ -2197,9 +2221,10 @@ impl Renderable for ChatComposerRightReserveRenderable<'_> {
 impl Renderable for BottomPane {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.as_renderable().render(area, buf);
+        self.render_stop_notice(area, buf);
     }
     fn desired_height(&self, width: u16) -> u16 {
-        if self.config_is_open() {
+        if self.has_full_screen_view() {
             return u16::MAX;
         }
         self.as_renderable().desired_height(width)
