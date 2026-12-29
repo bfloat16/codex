@@ -1,5 +1,7 @@
 //! Unified `/config` menu builder and submenu dispatch for `ChatWidget`.
 
+mod pages;
+
 use std::collections::BTreeMap;
 
 use codex_config::types::AltScreenMode;
@@ -27,7 +29,15 @@ impl ChatWidget {
         self.bottom_pane.show_view(Box::new(view));
     }
 
-    pub(crate) fn open_auto_compact_config_menu(&mut self) {
+    pub(crate) fn restore_config_items(&mut self) {
+        let items = self.build_config_setting_items();
+        let keymap = self.bottom_pane.list_keymap();
+        if let Some(view) = self.bottom_pane.active_config_mut() {
+            view.refresh_items(items, keymap);
+        }
+    }
+
+    fn open_auto_compact_config_menu(&mut self) {
         let entries = self.build_auto_compact_model_entries();
         let view = AutoCompactConfigView::new(
             entries,

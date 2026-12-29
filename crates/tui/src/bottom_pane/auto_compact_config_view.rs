@@ -555,6 +555,10 @@ pub(crate) fn parse_token_limit_input(input: &str) -> Result<i64, &'static str> 
 }
 
 impl BottomPaneView for AutoCompactConfigView {
+    fn prefer_esc_to_handle_key_event(&self) -> bool {
+        true
+    }
+
     fn handle_key_event(&mut self, key_event: KeyEvent) {
         if self.editor.is_some() {
             self.handle_editor_key(key_event);
@@ -570,7 +574,6 @@ impl BottomPaneView for AutoCompactConfigView {
                 self.search_focused = false;
             } else {
                 self.complete = true;
-                self.app_event_tx.send(AppEvent::OpenConfigMenu);
             }
             return;
         }
@@ -595,7 +598,6 @@ impl BottomPaneView for AutoCompactConfigView {
                 }
                 Some(ListAction::Cancel) => {
                     self.complete = true;
-                    self.app_event_tx.send(AppEvent::OpenConfigMenu);
                     return;
                 }
                 Some(ListAction::PageUp) => {

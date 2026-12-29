@@ -1,0 +1,18 @@
+---
+source: crates/tui/src/bottom_pane/config_view_tests.rs
+expression: "render_view(&view, 32, 14)"
+---
+"                                "
+"  Settings  Status   Config     "
+"   Usage   Stats                "
+"                                "
+"  ⌕ Search settings…            "
+"                                "
+"  ↑ Animations                  "
+"      on                        "
+"  ❯ Alternate screen            "
+"      ‹ auto ›                  "
+"                                "
+"  ↑/↓ navigate · ←/→ adjust     "
+"  / search · Esc close          "
+"                                "

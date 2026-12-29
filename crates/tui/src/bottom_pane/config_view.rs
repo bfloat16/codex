@@ -4,35 +4,25 @@
 //! `value` on the right) where boolean toggles and enums persist directly to
 //! `config.toml` and submenu rows open dedicated pickers.
 
+mod render;
+
 use codex_config::types::AltScreenMode;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::text::Span;
-use ratatui::widgets::Widget;
+use std::cell::Cell;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
-use crate::key_hint;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
-use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::render::Insets;
-use crate::render::RectExt as _;
-use crate::render::renderable::ColumnRenderable;
-use crate::render::renderable::Renderable;
-use crate::style::accent_style;
-use crate::width::display_width;
 
+use super::BottomPane;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
-use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
-use super::selection_popup_common::render_menu_surface;
+use super::textarea::TextArea;
 
 /// Identifies each setting row in the unified `/config` view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -100,7 +90,7 @@ pub(crate) struct ConfigSettingItem {
 impl ConfigSettingItem {
     fn display_value(&self) -> String {
         match &self.kind {
-            ConfigItemKind::Bool(value) => value.to_string(),
+            ConfigItemKind::Bool(value) => if *value { "on" } else { "off" }.to_string(),
             ConfigItemKind::Enum { selected, options } => options
                 .get(*selected)
                 .copied()
@@ -121,6 +111,7 @@ impl ConfigSettingItem {
         self.label.to_ascii_lowercase().contains(&needle)
             || self.keywords.to_ascii_lowercase().contains(&needle)
             || self.display_value().to_ascii_lowercase().contains(&needle)
+            || matches!(&self.kind, ConfigItemKind::Enum { options, .. } if options.iter().any(|option| option.contains(&needle)))
     }
 }
 
@@ -133,11 +124,51 @@ struct ActiveTextPrompt {
     error: Option<&'static str>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConfigTab {
+    Status,
+    Config,
+    Usage,
+    Stats,
+}
+
+const TABS: [ConfigTab; 4] = [
+    ConfigTab::Status,
+    ConfigTab::Config,
+    ConfigTab::Usage,
+    ConfigTab::Stats,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    Tabs,
+    Search,
+    List,
+}
+
+impl BottomPane {
+    // Child pickers share the screen until the parent settings view is popped.
+    pub(crate) fn config_is_open(&self) -> bool {
+        self.view_stack
+            .iter()
+            .any(|view| view.view_id() == Some("config"))
+    }
+
+    pub(crate) fn active_config_mut(&mut self) -> Option<&mut ConfigView> {
+        self.view_stack.last_mut()?.as_any_mut()?.downcast_mut()
+    }
+}
+
 pub(crate) struct ConfigView {
     items: Vec<ConfigSettingItem>,
     filtered_indices: Vec<usize>,
-    search_query: String,
-    search_focused: bool,
+    search: TextArea,
+    focus: Focus,
+    tab: usize,
+    pub(crate) info: Vec<Line<'static>>,
+    pub(crate) refresh_pending: bool,
+    offset: Cell<usize>,
+    page_size: Cell<usize>,
     state: ScrollState,
     complete: bool,
     app_event_tx: AppEventSender,
@@ -160,8 +191,13 @@ impl ConfigView {
         Self {
             items,
             filtered_indices,
-            search_query: String::new(),
-            search_focused: false,
+            search: TextArea::new(),
+            focus: Focus::Search,
+            tab: ConfigTab::Config as usize,
+            info: Vec::new(),
+            refresh_pending: false,
+            offset: Cell::default(),
+            page_size: Cell::new(1),
             state,
             complete: false,
             app_event_tx,
@@ -171,47 +207,36 @@ impl ConfigView {
         }
     }
 
+    pub(crate) fn tab(&self) -> ConfigTab {
+        TABS[self.tab]
+    }
+
+    pub(crate) fn refresh_items(&mut self, items: Vec<ConfigSettingItem>, keymap: ListKeymap) {
+        self.refresh_pending = false;
+        self.keymap = keymap;
+        if self.items != items {
+            let selected = self.selected_item_index().map(|i| self.items[i].id);
+            self.items = items;
+            self.refilter();
+            if let Some(index) = self
+                .filtered_indices
+                .iter()
+                .position(|&i| Some(self.items[i].id) == selected)
+            {
+                self.state.selected_idx = Some(index);
+            }
+        }
+    }
+
     fn refilter(&mut self) {
-        let previous_item = self
-            .state
-            .selected_idx
-            .and_then(|idx| self.filtered_indices.get(idx).copied());
         self.filtered_indices = self
             .items
             .iter()
             .enumerate()
-            .filter_map(|(idx, item)| item.matches_query(&self.search_query).then_some(idx))
+            .filter_map(|(idx, item)| item.matches_query(self.search.text()).then_some(idx))
             .collect();
-        if self.filtered_indices.is_empty() {
-            self.state.selected_idx = None;
-            self.state.scroll_top = 0;
-        } else {
-            let next_idx = previous_item
-                .and_then(|prev| self.filtered_indices.iter().position(|&i| i == prev))
-                .unwrap_or(0);
-            self.state.selected_idx = Some(next_idx);
-            let visible = MAX_POPUP_ROWS.min(self.filtered_indices.len());
-            self.state
-                .ensure_visible(self.filtered_indices.len(), visible);
-        }
-    }
-
-    fn move_up(&mut self) {
-        let len = self.filtered_indices.len();
-        if len == 0 {
-            return;
-        }
-        self.state.move_up_wrap(len);
-        self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
-    }
-
-    fn move_down(&mut self) {
-        let len = self.filtered_indices.len();
-        if len == 0 {
-            return;
-        }
-        self.state.move_down_wrap(len);
-        self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+        self.state
+            .jump_top(self.filtered_indices.len(), self.page_size.get());
     }
 
     fn selected_item_index(&self) -> Option<usize> {
@@ -247,12 +272,15 @@ impl ConfigView {
                         .send(AppEvent::PersistConfigSetting(update));
                 }
             }
-            ConfigItemKind::Submenu { .. } => {
-                self.complete = true;
+            ConfigItemKind::Submenu { .. } if step > 0 => {
                 self.app_event_tx.send(AppEvent::OpenConfigSubmenu(item_id));
             }
+            ConfigItemKind::Submenu { .. } => {}
             #[cfg(target_os = "windows")]
             ConfigItemKind::TextPrompt { placeholder, .. } => {
+                if step < 0 {
+                    return;
+                }
                 self.text_prompt = Some(ActiveTextPrompt {
                     item_id,
                     label: item_label,
@@ -313,168 +341,6 @@ impl ConfigView {
             _ => {}
         }
     }
-
-    fn header(&self) -> ColumnRenderable<'static> {
-        let mut header = ColumnRenderable::new();
-        header.push(Line::from(vec![
-            "Settings".bold(),
-            " · ".dim(),
-            "Config".cyan().bold(),
-        ]));
-        header.push(Line::from(
-            "Configure Codex settings (saved to config.toml).".dim(),
-        ));
-        header
-    }
-
-    fn search_line(&self, width: u16) -> Line<'static> {
-        let line = if self.search_query.is_empty() && !self.search_focused {
-            Line::from(vec!["⌕ ".dim(), "Search settings…".dim()])
-        } else if self.search_query.is_empty() {
-            Line::from(vec!["⌕ ".cyan(), "Type to filter…".dim()])
-        } else {
-            Line::from(vec![
-                "⌕ ".cyan(),
-                self.search_query.clone().into(),
-                if self.search_focused {
-                    "▏".cyan()
-                } else {
-                    "".into()
-                },
-            ])
-        };
-        truncate_line_with_ellipsis_if_overflow(line, usize::from(width))
-    }
-
-    fn footer_line(&self) -> Line<'static> {
-        #[cfg(target_os = "windows")]
-        if self.text_prompt.is_some() {
-            return Line::from(vec![
-                "Enter".cyan(),
-                " apply".dim(),
-                " · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " back".dim(),
-            ]);
-        }
-        if self.search_focused || !self.search_query.is_empty() {
-            Line::from(vec![
-                "Type to filter".dim(),
-                " · ".dim(),
-                "↑/↓".cyan(),
-                " select".dim(),
-                " · ".dim(),
-                "Enter".cyan(),
-                " change".dim(),
-                " · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " clear".dim(),
-            ])
-        } else {
-            Line::from(vec![
-                "Space/Enter".cyan(),
-                " change".dim(),
-                " · ".dim(),
-                "←/→".cyan(),
-                " cycle".dim(),
-                " · ".dim(),
-                "/".cyan(),
-                " search".dim(),
-                " · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " close".dim(),
-            ])
-        }
-    }
-
-    fn build_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let mut lines = Vec::new();
-        let width_usize = usize::from(width);
-
-        #[cfg(target_os = "windows")]
-        if let Some(prompt) = &self.text_prompt {
-            lines.push(Line::from(prompt.label.bold()));
-            lines.push(Line::from(prompt.placeholder.dim()));
-            lines.push(Line::from(""));
-            let input_line = if prompt.input.is_empty() {
-                Line::from(vec!["› ".cyan(), "C:\\path\\to\\dir".dim()])
-            } else {
-                Line::from(vec!["› ".cyan(), prompt.input.clone().into(), "▏".cyan()])
-            };
-            lines.push(truncate_line_with_ellipsis_if_overflow(
-                input_line,
-                width_usize,
-            ));
-            if let Some(error) = prompt.error {
-                lines.push(Line::from(error.red()));
-            }
-            lines.push(Line::from(""));
-            lines.push(self.footer_line());
-            return lines;
-        }
-
-        lines.push(self.search_line(width));
-        lines.push(Line::from(""));
-
-        let total = self.filtered_indices.len();
-        if total == 0 {
-            lines.push(Line::from(
-                format!("No settings match \"{}\"", self.search_query)
-                    .dim()
-                    .italic(),
-            ));
-            lines.push(Line::from(""));
-            lines.push(self.footer_line());
-            return lines;
-        }
-
-        let visible_cap = MAX_POPUP_ROWS.min(total);
-        let scroll_top = self.state.scroll_top.min(total.saturating_sub(visible_cap));
-        let label_col_width = width_usize.saturating_sub(22).clamp(16, 38);
-
-        if scroll_top > 0 {
-            lines.push(Line::from(format!("↑ {scroll_top} more above").dim()));
-        }
-
-        for (offset, &item_idx) in self.filtered_indices[scroll_top..scroll_top + visible_cap]
-            .iter()
-            .enumerate()
-        {
-            let visible_idx = scroll_top + offset;
-            let is_selected = self.state.selected_idx == Some(visible_idx);
-            let item = &self.items[item_idx];
-            let pointer = if is_selected { "› " } else { "  " };
-            let raw_label = format!("{pointer}{}", item.label);
-            let label_width = display_width(&raw_label);
-            let padded_label = if label_width < label_col_width {
-                format!("{raw_label}{}", " ".repeat(label_col_width - label_width))
-            } else {
-                format!("{raw_label} ")
-            };
-            let value_text = item.display_value();
-            let row_line = if is_selected {
-                Line::from(vec![
-                    Span::styled(padded_label, accent_style()),
-                    Span::styled(value_text, accent_style()),
-                ])
-            } else {
-                Line::from(vec![Span::from(padded_label), value_text.dim()])
-            };
-            lines.push(truncate_line_with_ellipsis_if_overflow(
-                row_line,
-                width_usize,
-            ));
-        }
-
-        let remaining_below = total.saturating_sub(scroll_top + visible_cap);
-        if remaining_below > 0 {
-            lines.push(Line::from(format!("↓ {remaining_below} more below").dim()));
-        }
-
-        lines.push(Line::from(""));
-        lines.push(self.footer_line());
-        lines
-    }
 }
 
 fn setting_update_for_bool(id: ConfigSettingId, value: bool) -> Option<ConfigSettingUpdate> {
@@ -511,127 +377,55 @@ impl BottomPaneView for ConfigView {
             return;
         }
 
-        if matches!(key_event.code, KeyCode::Esc) {
-            if !self.search_query.is_empty() {
-                self.search_query.clear();
-                self.search_focused = false;
-                self.refilter();
-            } else if self.search_focused {
-                self.search_focused = false;
-            } else {
-                self.complete = true;
-            }
+        if self.focus != Focus::Search && key_event.code == KeyCode::Esc {
+            self.complete = true;
             return;
         }
-
-        if !self.search_focused {
-            match self.keymap.action_for(key_event) {
-                Some(ListAction::MoveUp) => {
-                    self.move_up();
-                    return;
-                }
-                Some(ListAction::MoveDown) => {
-                    self.move_down();
-                    return;
-                }
-                Some(ListAction::PageUp) => {
-                    let len = self.filtered_indices.len();
-                    self.state.page_up_clamped(len, MAX_POPUP_ROWS.min(len));
-                    return;
-                }
-                Some(ListAction::PageDown) => {
-                    let len = self.filtered_indices.len();
-                    self.state.page_down_clamped(len, MAX_POPUP_ROWS.min(len));
-                    return;
-                }
-                Some(ListAction::JumpTop) => {
-                    let len = self.filtered_indices.len();
-                    self.state.jump_top(len, MAX_POPUP_ROWS.min(len));
-                    return;
-                }
-                Some(ListAction::JumpBottom) => {
-                    let len = self.filtered_indices.len();
-                    self.state.jump_bottom(len, MAX_POPUP_ROWS.min(len));
-                    return;
-                }
-                Some(ListAction::Cancel) => {
-                    self.complete = true;
-                    return;
-                }
-                Some(ListAction::MoveLeft)
-                | Some(ListAction::MoveRight)
-                | Some(ListAction::Accept)
-                | None => {}
-            }
+        match self.focus {
+            Focus::Tabs => self.handle_tabs(key_event),
+            Focus::Search => self.handle_search(key_event),
+            Focus::List => self.handle_list(key_event),
         }
+    }
 
-        match key_event {
-            KeyEvent {
-                code: KeyCode::Up, ..
-            } => {
-                self.search_focused = false;
-                self.move_up();
-            }
-            KeyEvent {
-                code: KeyCode::Down,
-                ..
-            } => {
-                self.search_focused = false;
-                self.move_down();
-            }
-            KeyEvent {
-                code: KeyCode::Enter,
-                ..
-            } => {
-                self.activate_selected(/*step*/ 1);
-            }
-            KeyEvent {
-                code: KeyCode::Char(' '),
-                modifiers: KeyModifiers::NONE,
-                ..
-            } if !self.search_focused => {
-                self.activate_selected(/*step*/ 1);
-            }
-            KeyEvent {
-                code: KeyCode::Right,
-                ..
-            } if !self.search_focused => {
-                self.activate_selected(/*step*/ 1);
-            }
-            KeyEvent {
-                code: KeyCode::Left,
-                ..
-            } if !self.search_focused => {
-                self.activate_selected(/*step*/ -1);
-            }
-            KeyEvent {
-                code: KeyCode::Char('/'),
-                modifiers: KeyModifiers::NONE,
-                ..
-            } if !self.search_focused => {
-                self.search_focused = true;
-            }
-            KeyEvent {
-                code: KeyCode::Backspace,
-                ..
-            } => {
-                if self.search_query.pop().is_some() {
-                    self.refilter();
-                }
-            }
-            KeyEvent {
-                code: KeyCode::Char(ch),
-                modifiers,
-                ..
-            } if !modifiers.contains(KeyModifiers::CONTROL)
-                && !modifiers.contains(KeyModifiers::ALT) =>
-            {
-                self.search_focused = true;
-                self.search_query.push(ch);
-                self.refilter();
-            }
-            _ => {}
+    fn handle_paste(&mut self, pasted: String) -> bool {
+        #[cfg(target_os = "windows")]
+        if let Some(prompt) = &mut self.text_prompt {
+            prompt.input.push_str(pasted.trim());
+            prompt.error = None;
+            return true;
         }
+        if self.focus != Focus::Tabs
+            && let Some(query) = crate::clipboard_paste::normalize_pasted_search_query(&pasted)
+        {
+            if self.focus != Focus::Search {
+                self.search.set_text_clearing_elements("");
+            }
+            self.focus = Focus::Search;
+            self.search.insert_str(&query);
+            self.refilter();
+            return true;
+        }
+        false
+    }
+
+    fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
+        if self.focus == Focus::Search {
+            return crate::keymap::KeymapContextSet::default();
+        }
+        crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
+    }
+
+    fn view_id(&self) -> Option<&'static str> {
+        Some("config")
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn prefer_esc_to_handle_key_event(&self) -> bool {
+        true
     }
 
     fn is_complete(&self) -> bool {
@@ -644,48 +438,103 @@ impl BottomPaneView for ConfigView {
     }
 }
 
-impl Renderable for ConfigView {
-    fn desired_height(&self, width: u16) -> u16 {
-        let inner_width = width.saturating_sub(4).max(1);
-        let header_height = self.header().desired_height(inner_width);
-        let body_height = self.build_lines(inner_width).len() as u16;
-        // 2 rows padding from menu surface + 1 blank line between header and body.
-        header_height.saturating_add(body_height).saturating_add(3)
+impl ConfigView {
+    fn handle_search(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Up => self.focus = Focus::Tabs,
+            KeyCode::Down | KeyCode::Enter => {
+                if !self.filtered_indices.is_empty() {
+                    self.focus = Focus::List;
+                    self.state
+                        .jump_top(self.filtered_indices.len(), self.page_size.get());
+                }
+            }
+            KeyCode::Esc | KeyCode::Backspace if self.search.text().is_empty() => {
+                self.focus = Focus::List
+            }
+            KeyCode::Esc => {
+                self.search.set_text_clearing_elements("");
+                self.refilter();
+            }
+            KeyCode::Tab | KeyCode::BackTab => {}
+            _ => {
+                self.search.input(key);
+                self.refilter();
+            }
+        }
     }
 
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        if area.height == 0 || area.width == 0 {
-            return;
+    fn handle_list(&mut self, key: KeyEvent) {
+        let len = self.filtered_indices.len();
+        let rows = self.page_size.get();
+        match self.keymap.action_for(key) {
+            Some(ListAction::MoveUp) if self.state.selected_idx == Some(0) => {
+                self.focus = Focus::Search
+            }
+            Some(ListAction::MoveUp) => self.state.move_up_wrap(len),
+            Some(ListAction::MoveDown) => self.state.move_down_wrap(len),
+            Some(ListAction::PageUp) => self.state.page_up_clamped(len, rows),
+            Some(ListAction::PageDown) => self.state.page_down_clamped(len, rows),
+            Some(ListAction::JumpTop) => self.state.jump_top(len, rows),
+            Some(ListAction::JumpBottom) => self.state.jump_bottom(len, rows),
+            Some(ListAction::Cancel) => self.complete = true,
+            Some(ListAction::MoveLeft) => self.activate_selected(/*step*/ -1),
+            Some(ListAction::MoveRight | ListAction::Accept) => {
+                self.activate_selected(/*step*/ 1)
+            }
+            None if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('u') => {
+                self.state.page_up_clamped(len, rows.div_ceil(2));
+            }
+            None if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('d') => {
+                self.state.page_down_clamped(len, rows.div_ceil(2));
+            }
+            None => {
+                if let KeyCode::Char(ch) = key.code
+                    && !crate::key_hint::has_ctrl_or_alt(key.modifiers)
+                {
+                    if ch == ' ' {
+                        self.activate_selected(/*step*/ 1);
+                    } else {
+                        self.focus = Focus::Search;
+                        self.search.set_text_clearing_elements("");
+                        if ch != '/' {
+                            self.search.input(key);
+                        }
+                        self.refilter();
+                    }
+                }
+            }
         }
-        let content_area = render_menu_surface(area, buf);
-        let inner = content_area.inset(Insets::vh(/*vertical*/ 0, /*horizontal*/ 1));
-        if inner.height == 0 || inner.width == 0 {
-            return;
-        }
+        self.state.ensure_visible(len, rows);
+    }
 
-        let header = self.header();
-        let header_height = header.desired_height(inner.width).min(inner.height);
-        let header_rect = Rect {
-            height: header_height,
-            ..inner
-        };
-        header.render(header_rect, buf);
-
-        let body_y = inner.y.saturating_add(header_height).saturating_add(1);
-        let body_height = inner.bottom().saturating_sub(body_y);
-        if body_height == 0 {
+    fn handle_tabs(&mut self, key: KeyEvent) {
+        let action = self.keymap.action_for(key);
+        let previous = key.code == KeyCode::BackTab
+            || (key.code == KeyCode::Tab && key.modifiers.contains(KeyModifiers::SHIFT));
+        if previous || action == Some(ListAction::MoveLeft) {
+            self.tab = (self.tab + TABS.len() - 1) % TABS.len();
+        } else if key.code == KeyCode::Tab || action == Some(ListAction::MoveRight) {
+            self.tab = (self.tab + 1) % TABS.len();
+        } else if self.tab() == ConfigTab::Config {
+            if matches!(action, Some(ListAction::MoveDown | ListAction::Accept)) {
+                self.focus = Focus::Search;
+            }
+            return;
+        } else {
+            let offset = self.offset.get();
+            self.offset.set(match action {
+                Some(ListAction::MoveDown) => offset.saturating_add(1),
+                Some(ListAction::MoveUp) => offset.saturating_sub(1),
+                Some(ListAction::PageDown) => offset.saturating_add(self.page_size.get()),
+                Some(ListAction::PageUp) => offset.saturating_sub(self.page_size.get()),
+                Some(ListAction::JumpTop) => 0,
+                Some(ListAction::JumpBottom) => usize::MAX,
+                _ => offset,
+            });
             return;
         }
-        let lines = self.build_lines(inner.width);
-        for (idx, line) in lines.into_iter().take(usize::from(body_height)).enumerate() {
-            let row_rect = Rect {
-                x: inner.x,
-                y: body_y.saturating_add(idx as u16),
-                width: inner.width,
-                height: 1,
-            };
-            line.render(row_rect, buf);
-        }
+        self.offset.set(0);
     }
 }
 

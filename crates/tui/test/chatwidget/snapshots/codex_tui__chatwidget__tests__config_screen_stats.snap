@@ -1,0 +1,24 @@
+---
+source: crates/tui/src/../test/chatwidget/tests/config_screen_tests.rs
+expression: terminal.backend().to_string()
+---
+"                                                                "
+"  Settings  Status   Config   Usage   Stats                     "
+"                                                                "
+"  Session tokens                                                "
+"  Input           2,000                                         "
+"  Cached input    1,000                                         "
+"  Output          500                                           "
+"  Reasoning       300                                           "
+"  Total           2,500                                         "
+"                                                                "
+"  Last request                                                  "
+"  Input           100                                           "
+"  Cached input    0                                             "
+"  Output          50                                            "
+"  Reasoning       0                                             "
+"  Total           150                                           "
+"                                                                "
+"                                                                "
+"  ←/→ or Tab switch · ↑/↓ scroll · Esc close                    "
+"                                                                "

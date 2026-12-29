@@ -808,9 +808,6 @@ pub(crate) enum AppEvent {
         service_tier: Option<String>,
     },
 
-    /// Open (or return to) the unified `/config` settings panel.
-    OpenConfigMenu,
-
     /// Open a dedicated submenu or picker selected from `/config`.
     OpenConfigSubmenu(crate::bottom_pane::ConfigSettingId),
 

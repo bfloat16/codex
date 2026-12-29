@@ -1810,9 +1810,6 @@ impl App {
                     }
                 }
             }
-            AppEvent::OpenConfigMenu => {
-                self.chat_widget.open_config_menu();
-            }
             AppEvent::OpenConfigSubmenu(id) => {
                 self.chat_widget.handle_config_submenu_selected(id);
             }
@@ -1909,6 +1906,7 @@ impl App {
                     }
                     Err(err) => {
                         tracing::error!(error = %err, "failed to persist config setting");
+                        self.chat_widget.restore_config_items();
                         self.chat_widget
                             .add_error_message(format!("Failed to save setting: {err}"));
                     }

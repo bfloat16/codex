@@ -96,6 +96,7 @@ pub(crate) use config_view::ConfigItemKind;
 pub(crate) use config_view::ConfigSettingId;
 pub(crate) use config_view::ConfigSettingItem;
 pub(crate) use config_view::ConfigSettingUpdate;
+pub(crate) use config_view::ConfigTab;
 pub(crate) use config_view::ConfigView;
 pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
@@ -622,6 +623,9 @@ impl BottomPane {
     }
 
     fn on_view_stack_depth_decreased(&mut self) {
+        if let Some(config) = self.active_config_mut() {
+            config.refresh_pending = true;
+        }
         if self.view_stack.is_empty() {
             self.on_active_view_complete();
         }
@@ -2195,6 +2199,9 @@ impl Renderable for BottomPane {
         self.as_renderable().render(area, buf);
     }
     fn desired_height(&self, width: u16) -> u16 {
+        if self.config_is_open() {
+            return u16::MAX;
+        }
         self.as_renderable().desired_height(width)
     }
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {

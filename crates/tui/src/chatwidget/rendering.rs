@@ -120,6 +120,9 @@ impl ExternalWriterNotice {
 
 impl ChatWidget {
     pub(crate) fn bottom_pane_renderable(&self) -> RenderableItem<'_> {
+        if self.bottom_pane.config_is_open() {
+            return RenderableItem::Borrowed(&self.bottom_pane);
+        }
         let bottom = if self.external_writer_view && !self.bottom_pane.has_active_view() {
             RenderableItem::Owned(Box::new(ExternalWriterNotice {
                 transcript_hint: self.bottom_pane.transcript_shortcut_hint(),
@@ -134,6 +137,9 @@ impl ChatWidget {
     }
 
     pub(crate) fn as_renderable(&self) -> RenderableItem<'_> {
+        if self.bottom_pane.config_is_open() {
+            return RenderableItem::Borrowed(&self.bottom_pane);
+        }
         let active_cell_renderable = match &self.transcript.active_cell {
             Some(cell) => RenderableItem::Owned(Box::new(TranscriptAreaRenderable {
                 child: cell.as_ref(),

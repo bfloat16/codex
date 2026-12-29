@@ -121,5 +121,4 @@ fn configures_custom_limit_disables_and_returns_to_config_menu() {
     // Esc from model list returns to /config.
     view.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(view.is_complete());
-    assert!(matches!(rx.try_recv(), Ok(AppEvent::OpenConfigMenu)));
 }

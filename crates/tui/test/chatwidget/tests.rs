@@ -109,6 +109,8 @@ macro_rules! assert_chatwidget_snapshot {
 
 #[path = "tests/background_commands.rs"]
 mod background_commands;
+#[path = "tests/config_screen_tests.rs"]
+mod config_screen;
 #[path = "tests/helpers.rs"]
 pub(crate) mod helpers;
 #[path = "tests/persistent_mode.rs"]
