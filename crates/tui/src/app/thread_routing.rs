@@ -1087,10 +1087,10 @@ impl App {
                 ServerNotification::TurnStarted(turn_started) => {
                     self.bind_turn_id_to_latest_unbound_user_cell(&turn_started.turn.id);
                 }
-                ServerNotification::ItemCompleted(item_completed)
-                    if matches!(item_completed.item, ThreadItem::UserMessage { .. }) =>
-                {
-                    self.bind_turn_id_to_latest_unbound_user_cell(&item_completed.turn_id);
+                ServerNotification::ItemCompleted(item_completed) => {
+                    if let ThreadItem::UserMessage { id, .. } = &item_completed.item {
+                        self.bind_user_message_checkpoint_id(&item_completed.turn_id, id);
+                    }
                 }
                 _ => {}
             }

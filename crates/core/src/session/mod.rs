@@ -3614,9 +3614,6 @@ impl Session {
                 reference_context_item.clone(),
                 HistoryReplacement::Compaction,
             );
-            // Compaction establishes a hard rewind boundary: drop pre-compaction checkpoints to
-            // reclaim memory and disallow rewinding before the latest compaction.
-            state.clear_context_checkpoints();
             compacted_item.guardian_history = state.history.guardian_history_checkpoint();
             compacted_item.retained_context = Some(state.history.retained_context().clone());
             state.reasoning_effort_pin = ReasoningEffortPin::UseFirstRequest;
@@ -3640,14 +3637,6 @@ impl Session {
             thread_settings::applied_event(self).await,
         ));
         self.persist_rollout_items(&rollout_items).await;
-        if let Some(store) = &self.services.file_checkpoints
-            && let Err(err) = store.prune_all_snapshots().await
-        {
-            warn!(
-                error = %err,
-                "failed to prune pre-compaction file history snapshots after compaction"
-            );
-        }
         {
             let mut state = self.state.lock().await;
             state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
@@ -4296,6 +4285,28 @@ impl Session {
         // Persist the user message to history, but emit the turn item from `UserInput` so
         // UI-only `text_elements` are preserved. `ResponseItem::Message` does not carry
         // those spans, and `record_response_item_and_emit_turn_item` would drop them.
+        let mut user_message_item = UserMessageItem::new(input);
+        user_message_item.client_id = client_id;
+        // When a user steers an additional prompt into an already-running turn, capture a
+        // dedicated checkpoint keyed by `user_message_item.id` right before recording it so
+        // rewinding can target the steered prompt without discarding earlier work in the turn.
+        let is_steered_prompt = {
+            let state = self.state.lock().await;
+            state
+                .find_context_checkpoint(&turn_context.sub_id)
+                .is_some_and(|cp| {
+                    state
+                        .history
+                        .raw_items()
+                        .skip(cp.items.len())
+                        .any(crate::context_manager::is_user_turn_boundary)
+                })
+        };
+        if is_steered_prompt {
+            self.capture_turn_checkpoint(&user_message_item.id, /*is_user_turn*/ true)
+                .await;
+            self.make_file_history_snapshot(&user_message_item.id).await;
+        }
         let response_item = self.response_item_from_user_input(input.to_vec());
         self.record_annotated_conversation_items(
             turn_context,
@@ -4308,8 +4319,6 @@ impl Session {
             }],
         )
         .await;
-        let mut user_message_item = UserMessageItem::new(input);
-        user_message_item.client_id = client_id;
         let turn_item = TurnItem::UserMessage(user_message_item);
         self.emit_turn_item_started(turn_context, &turn_item).await;
         self.emit_turn_item_completed(turn_context, turn_item).await;

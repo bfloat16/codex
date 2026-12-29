@@ -1710,6 +1710,11 @@ fn collect_surviving_turn_ids(items: &[RolloutItem]) -> HashSet<String> {
             RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
                 turns.push(event.turn_id.clone());
             }
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+                if let codex_protocol::items::TurnItem::UserMessage(msg) = &event.item {
+                    turns.push(msg.id.clone());
+                }
+            }
             RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
                 if let Some(index) = turns.iter().rposition(|id| id == &rewound.before_turn_id) {
                     turns.truncate(index);

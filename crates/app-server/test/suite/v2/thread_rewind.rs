@@ -92,40 +92,17 @@ async fn rewind(
     Ok(response)
 }
 
-async fn rewind_expect_error(
-    mcp: &mut TestAppServer,
-    thread_id: &str,
-    before_turn_id: &str,
-    mode: ThreadRewindMode,
-) -> Result<String> {
-    let params = ThreadRewindParams {
-        thread_id: thread_id.to_string(),
-        before_turn_id: before_turn_id.to_string(),
-        mode,
-        feedback: None,
-    };
-    let req_id = mcp
-        .send_request("thread/rewind", Some(serde_json::to_value(params)?))
-        .await?;
-    let err = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(req_id)),
-    )
-    .await??;
-    Ok(err.error.message)
-}
-
 async fn restart_and_resume(
     mcp: &mut TestAppServer,
     home: &TempDir,
     thread_id: &str,
-) -> Result<()> {
+) -> Result<codex_app_server_protocol::Thread> {
     *mcp = TestAppServer::builder()
         .with_codex_home(home.path())
         .build()
         .await?;
     mcp.initialize().await?;
-    let _: ThreadResumeResponse = timeout(
+    let response: ThreadResumeResponse = timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.request(|request_id| ClientRequest::ThreadResume {
             request_id,
@@ -136,7 +113,7 @@ async fn restart_and_resume(
         }),
     )
     .await??;
-    Ok(())
+    Ok(response.thread)
 }
 
 fn conversation_texts(input: &[Value]) -> Vec<String> {
@@ -317,30 +294,50 @@ async fn rewind_across_compactions_matches_cold_resume_context_without_restartin
         .await?;
     }
 
-    // Rewinding to a turn BEFORE the latest compaction boundary must be rejected (both live and
-    // after cold resume) so pre-compaction history stays pruned.
-    let err_msg = rewind_expect_error(
+    // Rewinding to a turn BEFORE the latest compaction boundary must also succeed (both live
+    // and after cold resume), restoring pre-compaction context cleanly.
+    rewind(
         &mut mcp,
         &thread.id,
         &turn_1,
         ThreadRewindMode::Conversation,
+        /*feedback*/ None,
     )
     .await?;
-    assert!(
-        err_msg.contains("compaction boundary"),
-        "unexpected rewind error: {err_msg}"
-    );
+
+    server.reset().await;
+    let warm_pre_compact_mock = responses::mount_sse_once(
+        &server,
+        create_final_assistant_message_sse_response("RW_PRE_COMPACT_REPLY")?,
+    )
+    .await;
+    let probe_pre_compact = send_prompt(&mut mcp, &thread.id, "RW_PRE_COMPACT_PROBE").await?;
+    let warm_pre_compact_input = warm_pre_compact_mock.single_request().input();
+    let warm_pre_compact_json = serde_json::to_string(&warm_pre_compact_input)?;
+    assert!(!warm_pre_compact_json.contains("RW_SUMMARY_1"));
+    assert!(!warm_pre_compact_json.contains("RW_FIRST"));
+
+    rewind(
+        &mut mcp,
+        &thread.id,
+        &probe_pre_compact,
+        ThreadRewindMode::Conversation,
+        /*feedback*/ None,
+    )
+    .await?;
     restart_and_resume(&mut mcp, &home, &thread.id).await?;
-    let cold_err_msg = rewind_expect_error(
-        &mut mcp,
-        &thread.id,
-        &turn_1,
-        ThreadRewindMode::Conversation,
+
+    server.reset().await;
+    let cold_pre_compact_mock = responses::mount_sse_once(
+        &server,
+        create_final_assistant_message_sse_response("RW_PRE_COMPACT_REPLY")?,
     )
-    .await?;
-    assert!(
-        cold_err_msg.contains("compaction boundary"),
-        "unexpected cold rewind error: {cold_err_msg}"
+    .await;
+    let _probe_cold = send_prompt(&mut mcp, &thread.id, "RW_PRE_COMPACT_PROBE").await?;
+    let cold_pre_compact_input = cold_pre_compact_mock.single_request().input();
+    assert_eq!(
+        conversation_texts(&cold_pre_compact_input),
+        conversation_texts(&warm_pre_compact_input)
     );
 
     Ok(())
@@ -553,6 +550,179 @@ async fn summarize_from_here_preserves_prefix_and_summarizes_tail() -> Result<()
     assert!(resumed_json.contains("PREFIX_KEEP_ME"));
     assert!(resumed_json.contains("PARTIAL_TAIL_SUMMARY"));
     assert!(!resumed_json.contains("TAIL_TO_SUMMARIZE"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn rewind_steered_prompt_restores_context_before_steered_input() -> Result<()> {
+    let home = TempDir::new()?;
+    let server = responses::start_mock_server().await;
+    MockResponsesConfig::new(&server.uri())
+        .with_sandbox_mode("danger-full-access")
+        .with_approval_policy("never")
+        .write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build()
+        .await?;
+    mcp.initialize().await?;
+
+    let ThreadStartResponse { thread, .. } = mcp
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                model: Some("gpt-5.4".to_string()),
+                history_mode: Some(ThreadHistoryMode::Paginated),
+                ..Default::default()
+            },
+        })
+        .await?;
+
+    // Turn 1 starts with a tool call that pauses for user input, allowing us to steer a second
+    // prompt into the same turn before answering the tool call.
+    responses::mount_sse_sequence(
+        &server,
+        vec![
+            create_request_user_input_sse_response("STEER_CALL_1")?,
+            create_final_assistant_message_sse_response("STEER_FINAL_REPLY")?,
+        ],
+    )
+    .await;
+
+    let TurnStartResponse { turn: active_turn } = mcp
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: prompt_input("INITIAL_TURN_PROMPT"),
+                ..Default::default()
+            },
+        })
+        .await?;
+
+    let tool_req = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_request_message(),
+    )
+    .await??;
+
+    // Steer a mid-turn prompt into the active turn.
+    let steer_req_id = mcp
+        .send_turn_steer_request(codex_app_server_protocol::TurnSteerParams {
+            thread_id: thread.id.clone(),
+            client_user_message_id: None,
+            expected_turn_id: active_turn.id.clone(),
+            input: prompt_input("MID_TURN_STEERED_PROMPT"),
+            responsesapi_client_metadata: None,
+            additional_context: None,
+        })
+        .await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(steer_req_id)),
+    )
+    .await??;
+
+    // Answer the pending user-input tool call so the turn drains the steered prompt and completes.
+    let request_id = match tool_req {
+        codex_app_server_protocol::ServerRequest::ToolRequestUserInput { request_id, .. } => {
+            request_id
+        }
+        other => anyhow::bail!("expected ToolRequestUserInput, got {other:?}"),
+    };
+    mcp.send_response(request_id, serde_json::json!({ "answers": {} }))
+        .await?;
+
+    let completed: TurnCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("turn/completed"),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+
+    // Read the thread via resume to find the steered UserMessage item's ID.
+    let resumed = restart_and_resume(&mut mcp, &home, &thread.id).await?;
+    let steered_item_id = resumed
+        .turns
+        .iter()
+        .flat_map(|t| t.items.iter())
+        .find_map(|item| match item {
+            codex_app_server_protocol::ThreadItem::UserMessage { id, content, .. }
+                if content.iter().any(|c| {
+                    matches!(
+                        c,
+                        UserInput::Text { text, .. } if text == "MID_TURN_STEERED_PROMPT"
+                    )
+                }) =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        })
+        .expect("steered prompt should appear in resumed turn items");
+
+    // Rewind directly to the steered prompt's checkpoint ID.
+    rewind(
+        &mut mcp,
+        &thread.id,
+        &steered_item_id,
+        ThreadRewindMode::Conversation,
+        /*feedback*/ None,
+    )
+    .await?;
+
+    // Verify warm context keeps INITIAL_TURN_PROMPT but removes MID_TURN_STEERED_PROMPT.
+    server.reset().await;
+    let warm_mock = responses::mount_sse_once(
+        &server,
+        create_final_assistant_message_sse_response("AFTER_STEER_REWIND")?,
+    )
+    .await;
+    let probe = send_prompt(&mut mcp, &thread.id, "AFTER_STEER_PROBE").await?;
+    let warm_input = warm_mock.single_request().input();
+    let warm_json = serde_json::to_string(&warm_input)?;
+    assert!(warm_json.contains("INITIAL_TURN_PROMPT"));
+    assert!(!warm_json.contains("MID_TURN_STEERED_PROMPT"));
+    assert!(!warm_json.contains("STEER_FINAL_REPLY"));
+
+    // Cold resume must match warm context and thread/resume must omit the rewound steered item.
+    rewind(
+        &mut mcp,
+        &thread.id,
+        &probe,
+        ThreadRewindMode::Conversation,
+        /*feedback*/ None,
+    )
+    .await?;
+    let cold_resumed = restart_and_resume(&mut mcp, &home, &thread.id).await?;
+    let cold_user_texts: Vec<String> = cold_resumed
+        .turns
+        .iter()
+        .flat_map(|t| t.items.iter())
+        .filter_map(|item| match item {
+            codex_app_server_protocol::ThreadItem::UserMessage { content, .. } => {
+                content.iter().find_map(|c| match c {
+                    UserInput::Text { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cold_user_texts, vec!["INITIAL_TURN_PROMPT".to_string()]);
+
+    server.reset().await;
+    let cold_mock = responses::mount_sse_once(
+        &server,
+        create_final_assistant_message_sse_response("AFTER_STEER_REWIND")?,
+    )
+    .await;
+    send_prompt(&mut mcp, &thread.id, "AFTER_STEER_PROBE").await?;
+    assert_eq!(
+        conversation_texts(&cold_mock.single_request().input()),
+        conversation_texts(&warm_input)
+    );
 
     Ok(())
 }

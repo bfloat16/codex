@@ -125,6 +125,7 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
         thread_id.and_then(|thread_id| InlineVisualizationContext::from_config(config, thread_id))
     });
     let mut cells: TranscriptCells = Vec::new();
+    let mut seen_user_turns: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (turn_id, item) in items {
         match item {
             ThreadItem::UserMessage {
@@ -132,6 +133,13 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
                 client_id,
                 content,
             } => {
+                // The first prompt in a turn binds to the turn's checkpoint (`turn_id`);
+                // subsequent steered prompts bind to their own `UserMessage.id` checkpoint.
+                let checkpoint_id = match turn_id {
+                    Some(tid) if seen_user_turns.insert(tid.clone()) => Some(tid),
+                    Some(_) => Some(id.clone()),
+                    None => None,
+                };
                 let item = UserMessageItem {
                     id,
                     client_id,
@@ -147,7 +155,7 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
                     remote_image_urls: item.image_urls(),
                     local_audio_paths: item.local_audio_paths(),
                     remote_audio_urls: item.audio_urls(),
-                    turn_id,
+                    turn_id: checkpoint_id,
                 }));
             }
             ThreadItem::AgentMessage { text, .. } => {

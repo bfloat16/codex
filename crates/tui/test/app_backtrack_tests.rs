@@ -67,7 +67,7 @@ fn backtrack_target_requires_user_message() {
 }
 
 #[test]
-fn backtrack_blocks_prompts_before_compaction_boundary() {
+fn backtrack_allows_prompts_before_compaction_boundary() {
     let mut cells: Vec<Arc<dyn HistoryCell>> = vec![
         Arc::new(UserHistoryCell {
             message: "before compact".to_string(),
@@ -83,8 +83,9 @@ fn backtrack_blocks_prompts_before_compaction_boundary() {
     ];
 
     assert!(has_compaction_boundary(&cells));
-    assert!(!has_backtrack_target(&cells));
-    assert_eq!(user_count(&cells), 0);
+    assert!(has_backtrack_target(&cells));
+    assert_eq!(user_count(&cells), 1);
+    assert_eq!(user_position_by_turn_id(&cells, "turn-1"), Some(0));
 
     cells.push(Arc::new(UserHistoryCell {
         message: "after compact".to_string(),
@@ -97,8 +98,8 @@ fn backtrack_blocks_prompts_before_compaction_boundary() {
     }) as Arc<dyn HistoryCell>);
 
     assert!(has_backtrack_target(&cells));
-    assert_eq!(user_count(&cells), 1);
-    assert_eq!(user_position_by_turn_id(&cells, "turn-1"), None);
+    assert_eq!(user_count(&cells), 2);
+    assert_eq!(user_position_by_turn_id(&cells, "turn-1"), Some(0));
     assert_eq!(user_position_by_turn_id(&cells, "turn-2"), Some(2));
 }
 

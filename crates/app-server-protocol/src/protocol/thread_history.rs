@@ -1072,20 +1072,70 @@ impl ThreadHistoryBuilder {
     fn handle_thread_rewound(&mut self, payload: &ThreadRewoundEvent) {
         self.finish_current_turn();
 
-        let Some(cut_idx) = self
+        if let Some(cut_idx) = self
             .turns
             .iter()
             .rposition(|turn| turn.id == payload.before_turn_id)
-        else {
+        {
+            let removed_turn_ids = self.turns[cut_idx..]
+                .iter()
+                .map(|turn| turn.id.clone())
+                .collect();
+            self.record_removed_turn_ids(removed_turn_ids);
+            self.turns.truncate(cut_idx);
+        } else if let Some((turn_idx, item_idx)) =
+            self.turns
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(t_idx, turn)| {
+                    turn.items
+                        .iter()
+                        .rposition(|item| {
+                            matches!(
+                                item,
+                                ThreadItem::UserMessage { id, .. } if id == &payload.before_turn_id
+                            )
+                        })
+                        .map(|i_idx| (t_idx, i_idx))
+                })
+        {
+            let removed_turn_ids = self.turns[turn_idx + 1..]
+                .iter()
+                .map(|turn| turn.id.clone())
+                .collect();
+            self.record_removed_turn_ids(removed_turn_ids);
+            self.turns.truncate(turn_idx + 1);
+            let retained_items = self.turns[turn_idx]
+                .items
+                .drain(..item_idx)
+                .collect::<Vec<_>>();
+            self.turns[turn_idx].items.clear();
+            self.turns[turn_idx].item_index = TurnItemIndex::default();
+            for item in retained_items {
+                let turn = &mut self.turns[turn_idx];
+                turn.item_index.push(&mut turn.items, item);
+            }
+            if self.is_tracking_changes() {
+                let turn = &self.turns[turn_idx];
+                let snapshot = PendingTurn {
+                    id: turn.id.clone(),
+                    items: turn.items.clone(),
+                    item_index: TurnItemIndex::default(),
+                    error: turn.error.clone(),
+                    status: turn.status.clone(),
+                    started_at: turn.started_at,
+                    completed_at: turn.completed_at,
+                    duration_ms: turn.duration_ms,
+                    opened_explicitly: turn.opened_explicitly,
+                    saw_compaction: turn.saw_compaction,
+                    rollout_start_index: turn.rollout_start_index,
+                };
+                self.record_changed_pending_turn(&snapshot);
+            }
+        } else {
             return;
-        };
-
-        let removed_turn_ids = self.turns[cut_idx..]
-            .iter()
-            .map(|turn| turn.id.clone())
-            .collect();
-        self.record_removed_turn_ids(removed_turn_ids);
-        self.turns.truncate(cut_idx);
+        }
 
         let item_count: usize = self.turns.iter().map(|t| t.items.len()).sum();
         self.next_item_index = i64::try_from(item_count.saturating_add(1)).unwrap_or(i64::MAX);

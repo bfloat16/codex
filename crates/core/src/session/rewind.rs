@@ -83,12 +83,38 @@ impl Session {
         state.find_context_checkpoint(turn_id)
     }
 
-    /// Returns whether `before_turn_id` exists in the active post-compaction checkpoints.
+    /// Returns whether `before_turn_id` exists in the session's recorded checkpoints.
     ///
-    /// Pre-compaction checkpoints are intentionally dropped on compaction and on resume so
-    /// sessions cannot rewind across the latest compaction boundary.
+    /// If the session was resumed from a bounded post-compaction rollout slice, lazily hydrates
+    /// the full rollout checkpoints from disk so pre-compaction turns remain rewindable.
     pub(crate) async fn ensure_context_checkpoint(&self, before_turn_id: &str) -> bool {
-        self.find_context_checkpoint(before_turn_id).await.is_some()
+        if self.find_context_checkpoint(before_turn_id).await.is_some() {
+            return true;
+        }
+        let Ok(Some(rollout_path)) = self.current_rollout_path().await else {
+            return false;
+        };
+        let _ = self.flush_rollout().await;
+        let Ok(codex_history::InitialHistory::Resumed(resumed)) =
+            codex_rollout::RolloutRecorder::get_rollout_history(&rollout_path).await
+        else {
+            return false;
+        };
+        let turn_context = self
+            .new_turn_with_default_settings(uuid::Uuid::now_v7().to_string(), Default::default())
+            .await;
+        let reconstructed = self
+            .reconstruct_history_from_rollout(turn_context.as_ref(), &resumed.history)
+            .await;
+        let found = reconstructed
+            .checkpoints
+            .iter()
+            .any(|cp| cp.turn_id == before_turn_id);
+        if found {
+            let mut state = self.state.lock().await;
+            state.replace_context_checkpoints(reconstructed.checkpoints);
+        }
+        found
     }
 
     pub(crate) async fn install_partial_compaction(
@@ -116,23 +142,12 @@ impl Session {
             reference_context_item,
             crate::context_manager::HistoryReplacement::Compaction,
         );
-        // Compaction establishes a hard rewind boundary; drop pre-compaction checkpoints.
-        state.clear_context_checkpoints();
         if let Some(baseline) = world_state_baseline {
             state.history.set_world_state_baseline(baseline);
         }
         compacted_item.guardian_history = state.history.guardian_history_checkpoint();
         compacted_item.retained_context = Some(state.history.retained_context().clone());
         state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-        drop(state);
-        if let Some(store) = &self.services.file_checkpoints
-            && let Err(err) = store.prune_all_snapshots().await
-        {
-            warn!(
-                error = %err,
-                "failed to prune pre-compaction file history snapshots after partial compaction"
-            );
-        }
     }
 
     /// Snapshots all tracked workspace files for `turn_id` before any tool in the turn runs.
@@ -223,19 +238,10 @@ impl Session {
                 .ensure_context_checkpoint(&request.before_turn_id)
                 .await
         {
-            let has_compaction = self.state.lock().await.auto_compact_window_number() > 0;
-            let message = if has_compaction {
-                format!(
-                    "cannot rewind before the latest compaction boundary (turn `{}` is no longer rewindable)",
-                    request.before_turn_id
-                )
-            } else {
-                format!(
-                    "rewind target turn `{}` was not found in thread context",
-                    request.before_turn_id
-                )
-            };
-            return Err(CodexErr::InvalidRequest(message));
+            return Err(CodexErr::InvalidRequest(format!(
+                "rewind target turn `{}` was not found in thread context",
+                request.before_turn_id
+            )));
         }
         if needs_code {
             let Some(store) = &self.services.file_checkpoints else {
@@ -410,11 +416,10 @@ impl Session {
             return;
         }
 
-        let (has_checkpoints, has_compaction, target_turn_id) = {
+        let (has_checkpoints, target_turn_id) = {
             let state = self.state.lock().await;
             (
                 state.has_context_checkpoints(),
-                state.auto_compact_window_number() > 0,
                 state.nth_checkpoint_turn_id_from_end(num_turns),
             )
         };
@@ -437,19 +442,6 @@ impl Session {
             self.deliver_event_raw(Event {
                 id: sub_id,
                 msg: EventMsg::ThreadRolledBack(ThreadRolledBackEvent { num_turns }),
-            })
-            .await;
-            return;
-        }
-
-        if has_compaction {
-            self.send_event_raw(Event {
-                id: sub_id,
-                msg: EventMsg::Error(ErrorEvent {
-                    misalignment: None,
-                    message: "Cannot rollback before the latest compaction boundary.".to_string(),
-                    codex_error_info: Some(CodexErrorInfo::ThreadRollbackFailed),
-                }),
             })
             .await;
             return;

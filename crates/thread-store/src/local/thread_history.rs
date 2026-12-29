@@ -507,6 +507,36 @@ LIMIT 1
                 .execute(&mut **transaction)
                 .await
                 .map_err(thread_history_error)?;
+        } else if let Some(target_item_ordinal) = sqlx::query_scalar::<_, i64>(
+            r#"
+SELECT rollout_ordinal
+FROM thread_items
+WHERE thread_id = ?
+  AND item_id = ?
+ORDER BY rollout_ordinal DESC
+LIMIT 1
+            "#,
+        )
+        .bind(thread_id)
+        .bind(before_turn_id)
+        .fetch_optional(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?
+        {
+            // Mid-turn steered prompt rewind: delete the steered item and everything after it,
+            // plus any later turns, while keeping the enclosing turn and its earlier items.
+            sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND rollout_ordinal >= ?")
+                .bind(thread_id)
+                .bind(target_item_ordinal)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
+            sqlx::query("DELETE FROM thread_turns WHERE thread_id = ? AND rollout_ordinal > ?")
+                .bind(thread_id)
+                .bind(target_item_ordinal)
+                .execute(&mut **transaction)
+                .await
+                .map_err(thread_history_error)?;
         } else {
             // `before_turn_id` was not in this thread's own rows (e.g. a forked thread rewinding
             // to an inherited ancestor turn). Drop all child-owned rows and record the ancestor

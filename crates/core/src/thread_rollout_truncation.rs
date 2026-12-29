@@ -53,13 +53,9 @@ pub(crate) fn user_message_positions_in_rollout(items: &[RolloutItem]) -> Vec<us
                 user_positions.truncate(new_len);
             }
             RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
-                if let Some(cut_idx) = items[..idx].iter().rposition(|prior| {
-                    matches!(
-                        prior,
-                        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
-                            if event.turn_id == rewound.before_turn_id
-                    )
-                }) {
+                if let Some(cut_idx) =
+                    rewind_cut_index_in_rollout(&items[..idx], &rewound.before_turn_id)
+                {
                     user_positions.retain(|position| *position < cut_idx);
                 }
             }
@@ -112,13 +108,9 @@ pub(crate) fn fork_turn_positions_in_rollout(items: &[RolloutItem]) -> Vec<usize
                 fork_turn_positions.retain(|position| *position < rollback_start_idx);
             }
             RolloutItem::EventMsg(EventMsg::ThreadRewound(rewound)) => {
-                if let Some(cut_idx) = items[..idx].iter().rposition(|prior| {
-                    matches!(
-                        prior,
-                        RolloutItem::EventMsg(EventMsg::TurnStarted(event))
-                            if event.turn_id == rewound.before_turn_id
-                    )
-                }) {
+                if let Some(cut_idx) =
+                    rewind_cut_index_in_rollout(&items[..idx], &rewound.before_turn_id)
+                {
                     rollback_turn_positions.retain(|position| *position < cut_idx);
                     fork_turn_positions.retain(|position| *position < cut_idx);
                 }
@@ -127,6 +119,43 @@ pub(crate) fn fork_turn_positions_in_rollout(items: &[RolloutItem]) -> Vec<usize
         }
     }
     fork_turn_positions
+}
+
+fn rewind_cut_index_in_rollout(prior_items: &[RolloutItem], before_turn_id: &str) -> Option<usize> {
+    if let Some(turn_idx) = prior_items.iter().rposition(|prior| {
+        matches!(
+            prior,
+            RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+                if event.turn_id == before_turn_id
+        )
+    }) {
+        return Some(turn_idx);
+    }
+    let item_idx = prior_items.iter().rposition(|prior| {
+        matches!(
+            prior,
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+                if matches!(
+                    &event.item,
+                    TurnItem::UserMessage(msg) if msg.id == before_turn_id
+                )
+        )
+    })?;
+    // Cut right before the `ResponseItem::Message` that preceded `ItemCompleted(UserMessage)`.
+    prior_items[..item_idx]
+        .iter()
+        .rposition(|prior| {
+            matches!(
+                prior,
+                RolloutItem::ResponseItem(item)
+                    if matches!(&item.item, ResponseItem::Message { .. })
+                        && matches!(
+                            event_mapping::parse_turn_item(&item.item),
+                            Some(TurnItem::UserMessage(_))
+                        )
+            )
+        })
+        .or(Some(item_idx))
 }
 
 /// Return a prefix of `items` obtained by cutting strictly before the nth user message.

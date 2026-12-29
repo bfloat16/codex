@@ -74,6 +74,9 @@ pub(crate) struct BacktrackState {
     pub(crate) pending_rollback: Option<PendingBacktrackRollback>,
     /// Turn ID received from `TurnStarted` before the optimistic `InsertHistoryCell` was drained.
     pub(crate) pending_turn_id_for_user_cell: Option<String>,
+    /// Tracks the `turn_id` of the most recent `ItemCompleted(UserMessage)` so a second
+    /// `UserMessage` within the same turn (a steered prompt) binds to its own `item_id`.
+    pub(crate) last_user_message_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +151,15 @@ impl App {
         });
         self.transcript_cells[pos] = updated;
         self.sync_owned_screen_cells();
+    }
+
+    /// Binds a `UserMessage` item's rewind checkpoint ID: the first prompt in a turn uses
+    /// `turn_id`; subsequent mid-turn steered prompts use their own `item_id`.
+    pub(crate) fn bind_user_message_checkpoint_id(&mut self, turn_id: &str, item_id: &str) {
+        let is_steered = self.backtrack.last_user_message_turn_id.as_deref() == Some(turn_id);
+        self.backtrack.last_user_message_turn_id = Some(turn_id.to_string());
+        let checkpoint_id = if is_steered { item_id } else { turn_id };
+        self.bind_turn_id_to_latest_unbound_user_cell(checkpoint_id);
     }
 
     /// Applies an externally initiated `thread/rewound` notification to the currently displayed
@@ -301,12 +313,8 @@ impl App {
         }
         if !has_backtrack_target(&self.transcript_cells) {
             self.reset_backtrack_state();
-            let message = if has_compaction_boundary(&self.transcript_cells) {
-                "Cannot rewind before the latest compaction.".to_string()
-            } else {
-                NO_PREVIOUS_MESSAGE_TO_EDIT.to_string()
-            };
-            self.chat_widget.add_info_message(message, /*hint*/ None);
+            self.chat_widget
+                .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
             tui.frame_requester().schedule_frame();
             return;
         }
@@ -367,12 +375,8 @@ impl App {
         }
         if !has_backtrack_target(&self.transcript_cells) {
             self.reset_backtrack_state();
-            let message = if has_compaction_boundary(&self.transcript_cells) {
-                "Cannot rewind before the latest compaction.".to_string()
-            } else {
-                NO_PREVIOUS_MESSAGE_TO_EDIT.to_string()
-            };
-            self.chat_widget.add_info_message(message, /*hint*/ None);
+            self.chat_widget
+                .add_info_message(NO_PREVIOUS_MESSAGE_TO_EDIT.to_string(), /*hint*/ None);
             tui.frame_requester().schedule_frame();
             return;
         }
@@ -773,16 +777,12 @@ fn user_positions_iter(
     cells: &[Arc<dyn crate::history_cell::HistoryCell>],
 ) -> impl Iterator<Item = usize> + '_ {
     let session_start_type = TypeId::of::<SessionInfoCell>();
-    let compaction_boundary_type = TypeId::of::<CompactionBoundaryCell>();
     let user_type = TypeId::of::<UserHistoryCell>();
     let type_of = |cell: &Arc<dyn crate::history_cell::HistoryCell>| cell.as_any().type_id();
 
     let start = cells
         .iter()
-        .rposition(|cell| {
-            let id = type_of(cell);
-            id == session_start_type || id == compaction_boundary_type
-        })
+        .rposition(|cell| type_of(cell) == session_start_type)
         .map_or(0, |idx| idx + 1);
 
     cells

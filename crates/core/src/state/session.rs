@@ -206,10 +206,6 @@ impl SessionState {
         self.context_checkpoints.replace_all(checkpoints);
     }
 
-    pub(crate) fn clear_context_checkpoints(&mut self) {
-        self.context_checkpoints.clear();
-    }
-
     pub(crate) fn context_checkpoint_turn_ids(&self) -> Vec<String> {
         self.context_checkpoints.turn_ids()
     }
