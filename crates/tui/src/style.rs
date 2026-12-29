@@ -10,6 +10,23 @@ use crate::terminal_palette::stdout_color_level;
 use ratatui::style::Color;
 use ratatui::style::Style;
 
+/// RGB and ANSI warning colors shared by the status row and deletion prompts.
+pub(crate) fn warning_colors(light: bool) -> ((u8, u8, u8), Color) {
+    if light {
+        ((150, 108, 30), Color::Yellow)
+    } else {
+        ((255, 193, 7), Color::LightYellow)
+    }
+}
+
+pub(crate) fn warning_color() -> Color {
+    let (rgb, ansi) = warning_colors(default_bg().is_some_and(is_light));
+    match effective_stdout_color_level() {
+        StdoutColorLevel::TrueColor | StdoutColorLevel::Ansi256 => best_color(rgb),
+        StdoutColorLevel::Ansi16 | StdoutColorLevel::Unknown => ansi,
+    }
+}
+
 const LIGHT_BG_ACCENT_RGB: (u8, u8, u8) = (0, 95, 135);
 
 #[derive(Clone, Copy)]

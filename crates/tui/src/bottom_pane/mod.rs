@@ -15,8 +15,10 @@
 //! hint. The pane schedules redraws so those hints can expire even when the UI is otherwise idle.
 //! Inline banners sit above the composer. Number shortcuts apply only to an empty, idle composer;
 //! drafts, paste bursts, and active dialogs keep their normal input routing.
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_event::AppEvent;
@@ -238,6 +240,7 @@ pub(crate) struct BottomPane {
     view_stack: Vec<Box<dyn BottomPaneView>>,
     delayed_approval_requests: VecDeque<DelayedApprovalRequest>,
     last_composer_activity_at: Option<Instant>,
+    unanswered_deletions: Rc<Cell<u8>>,
 
     app_event_tx: AppEventSender,
     frame_requester: FrameRequester,
@@ -314,6 +317,7 @@ impl BottomPane {
             view_stack: Vec::new(),
             delayed_approval_requests: VecDeque::new(),
             last_composer_activity_at: None,
+            unanswered_deletions: Rc::default(),
             app_event_tx,
             frame_requester,
             thread_id: None,
@@ -657,6 +661,7 @@ impl BottomPane {
             first.request,
             self.app_event_tx.clone(),
             first.features,
+            Rc::clone(&self.unanswered_deletions),
             self.keymap.approval.clone(),
             self.keymap.list.clone(),
         );
@@ -749,6 +754,12 @@ impl BottomPane {
                 return InputResult::None;
             }
             let (input_result, needs_redraw) = self.composer.handle_key_event(key_event);
+            if matches!(
+                input_result,
+                InputResult::Submitted { .. } | InputResult::Queued { .. }
+            ) {
+                self.unanswered_deletions.set(0);
+            }
             if records_composer_activity {
                 self.record_composer_activity_at(Instant::now());
             }
@@ -862,8 +873,8 @@ impl BottomPane {
         let needs_redraw = view.pre_draw_tick(now);
         let view_complete = view.is_complete();
         if view_complete {
-            self.view_stack.clear();
-            self.on_active_view_complete();
+            let completion = view.completion();
+            self.pop_active_view_with_completion(completion);
         }
         if needs_redraw || view_complete {
             self.request_redraw();
@@ -1750,6 +1761,7 @@ impl BottomPane {
                 request,
                 self.app_event_tx.clone(),
                 features.clone(),
+                Rc::clone(&self.unanswered_deletions),
                 self.keymap.approval.clone(),
                 self.keymap.list.clone(),
             );

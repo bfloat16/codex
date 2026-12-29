@@ -257,7 +257,7 @@ impl Default for SelectionViewParams {
 /// change.
 pub(crate) struct ListSelectionView {
     view_id: Option<&'static str>,
-    footer_note: Option<Line<'static>>,
+    pub(super) footer_note: Option<Line<'static>>,
     footer_hint: Option<Line<'static>>,
     tab_footer_hints: Vec<(String, Line<'static>)>,
     items: Vec<SelectionItem>,

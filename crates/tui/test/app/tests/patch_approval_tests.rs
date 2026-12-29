@@ -214,6 +214,9 @@ async fn active_patch_approval_pager_preserves_changes_and_accepts_once() -> Res
             .contains_server_request(&self::request(thread_id))
     );
     assert_eq!(open_patch(&mut app, &mut rx).changes, expected_changes());
+    // This patch deletes a file. Let the initial input guard expire before
+    // simulating a deliberate confirmation after reviewing the diff.
+    tokio::time::sleep(Duration::from_millis(/*millis*/ 150)).await;
     app.chat_widget
         .handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
     assert_decision(

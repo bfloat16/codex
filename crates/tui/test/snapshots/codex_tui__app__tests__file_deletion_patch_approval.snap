@@ -12,4 +12,5 @@ expression: rendered
   2. No, continue without deleting (d)
   3. No, and tell Codex what to do differently (esc)
 
+  ⚠ Codex will automatically block this deletion in 2:00 if you don't respond.
   Press enter to confirm or esc to cancel

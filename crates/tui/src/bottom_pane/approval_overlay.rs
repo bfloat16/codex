@@ -11,8 +11,12 @@
 //! This module does not evaluate whether an action is safe to run; it only
 //! presents choices and routes user decisions.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+use std::time::Instant;
 
 use crate::app::app_server_requests::ResolvedAppServerRequest;
 use crate::app_event::AppEvent;
@@ -66,6 +70,8 @@ use ratatui::text::Line;
 use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Wrap;
+
+mod deletion;
 
 /// Request coming from the agent that needs user approval.
 #[derive(Clone, Debug)]
@@ -175,6 +181,9 @@ pub(crate) struct ApprovalOverlay {
     list: ListSelectionView,
     options: Vec<ApprovalOption>,
     current_complete: bool,
+    deletion_deadline: Option<Instant>,
+    deletion_accept_after: Option<Instant>,
+    unanswered_deletions: Rc<Cell<u8>>,
     done: bool,
     features: Features,
     approval_keymap: ApprovalKeymap,
@@ -186,6 +195,7 @@ impl ApprovalOverlay {
         request: ApprovalRequest,
         app_event_tx: AppEventSender,
         features: Features,
+        unanswered_deletions: Rc<Cell<u8>>,
         approval_keymap: ApprovalKeymap,
         list_keymap: ListKeymap,
     ) -> Self {
@@ -196,12 +206,15 @@ impl ApprovalOverlay {
             list: ListSelectionView::new(Default::default(), app_event_tx, list_keymap.clone()),
             options: Vec::new(),
             current_complete: false,
+            deletion_deadline: None,
+            deletion_accept_after: None,
+            unanswered_deletions,
             done: false,
             features,
             approval_keymap,
             list_keymap,
         };
-        view.set_current(request);
+        view.set_current(request, Instant::now());
         view
     }
 
@@ -219,23 +232,25 @@ impl ApprovalOverlay {
             .is_some_and(|current_request| current_request.matches_resolved_request(request))
         {
             self.current_complete = true;
-            self.advance_queue();
+            self.advance_queue(Instant::now());
             return true;
         }
 
         self.queue.len() != queue_len
     }
 
-    fn set_current(&mut self, request: ApprovalRequest) {
+    fn set_current(&mut self, request: ApprovalRequest, now: Instant) {
         self.current_complete = false;
         let header = build_header(&request);
-        let (options, params) = Self::build_options(
+        let (options, mut params) = Self::build_options(
             &request,
             header,
             &self.features,
             &self.approval_keymap,
             &self.list_keymap,
         );
+        self.arm_deletion_timer(&request, now);
+        params.footer_note = self.deletion_notice(now);
         self.current_request = Some(request);
         self.options = options;
         self.list =
@@ -249,6 +264,7 @@ impl ApprovalOverlay {
         approval_keymap: &ApprovalKeymap,
         list_keymap: &ListKeymap,
     ) -> (Vec<ApprovalOption>, SelectionViewParams) {
+        let deletes_files = request.is_deletion();
         let (options, title) = match request {
             ApprovalRequest::Exec(request) => {
                 let title = if request.kind == CommandExecutionApprovalKind::WriteStdin {
@@ -258,11 +274,7 @@ impl ApprovalOverlay {
                             format!("Would you like to send input to terminal {process_id}?")
                         },
                     )
-                } else if request
-                    .reason
-                    .as_deref()
-                    .is_some_and(is_file_deletion_reason)
-                {
+                } else if deletes_files {
                     "Would you like to delete files with the following command?".to_string()
                 } else {
                     request.network_approval_context.as_ref().map_or_else(
@@ -289,11 +301,7 @@ impl ApprovalOverlay {
                 permissions_options(approval_keymap),
                 "Would you like to grant these permissions?".to_string(),
             ),
-            ApprovalRequest::ApplyPatch(request) => {
-                let deletes_files = request
-                    .changes
-                    .values()
-                    .any(|change| matches!(change, FileChange::Delete { .. }));
+            ApprovalRequest::ApplyPatch(_) => {
                 let title = if deletes_files {
                     "Would you like to apply the following file deletions?".to_string()
                 } else {
@@ -340,6 +348,21 @@ impl ApprovalOverlay {
         let Some(option) = self.options.get(actual_idx) else {
             return;
         };
+        if self
+            .deletion_accept_after
+            .is_some_and(|at| Instant::now() < at)
+            && !matches!(
+                option.decision,
+                ApprovalDecision::Command(
+                    CommandExecutionApprovalDecision::Decline
+                        | CommandExecutionApprovalDecision::Cancel
+                ) | ApprovalDecision::FileChange(
+                    FileChangeApprovalDecision::Decline | FileChangeApprovalDecision::Cancel
+                )
+            )
+        {
+            return;
+        }
         if let Some(request) = self.current_request.as_ref() {
             match (request, &option.decision) {
                 (ApprovalRequest::Exec(request), ApprovalDecision::Command(decision)) => {
@@ -373,7 +396,7 @@ impl ApprovalOverlay {
         }
 
         self.current_complete = true;
-        self.advance_queue();
+        self.advance_queue(Instant::now());
     }
 
     fn handle_exec_decision(
@@ -500,9 +523,10 @@ impl ApprovalOverlay {
         );
     }
 
-    fn advance_queue(&mut self) {
+    fn advance_queue(&mut self, now: Instant) {
+        self.deletion_deadline = None;
         if let Some(next) = self.queue.pop() {
-            self.set_current(next);
+            self.set_current(next, now);
         } else {
             self.done = true;
         }
@@ -585,6 +609,10 @@ impl BottomPaneView for ApprovalOverlay {
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        if key_event.kind == KeyEventKind::Release || self.expire_deletion(Instant::now()) {
+            return;
+        }
+        self.note_approval_input();
         if self.try_handle_shortcut(&key_event) {
             return;
         }
@@ -594,7 +622,30 @@ impl BottomPaneView for ApprovalOverlay {
         }
     }
 
+    fn handle_paste(&mut self, _pasted: String) -> bool {
+        self.expire_deletion(Instant::now()) || self.note_approval_input()
+    }
+
+    fn pre_draw_tick(&mut self, now: Instant) -> bool {
+        if self.expire_deletion(now) {
+            return true;
+        }
+        if self.deletion_deadline.is_some() {
+            self.list.footer_note = self.deletion_notice(now);
+        }
+        false
+    }
+
+    fn next_frame_delay(&self) -> Option<Duration> {
+        self.deletion_deadline.map(|deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(1))
+        })
+    }
+
     fn on_ctrl_c(&mut self) -> CancellationEvent {
+        self.note_approval_input();
         self.cancel_current_request();
         CancellationEvent::Handled
     }
@@ -709,10 +760,10 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             }
             if let Some(reason) = &request.reason {
                 if is_file_deletion_reason(reason) {
-                    header.push(Line::from(vec![
-                        "Warning: ".yellow().bold(),
-                        reason.clone().yellow(),
-                    ]));
+                    header.push(
+                        Line::from(vec!["Warning: ".bold(), reason.clone().into()])
+                            .fg(crate::style::warning_color()),
+                    );
                 } else {
                     header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
                 }
@@ -760,10 +811,10 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             }
             if let Some(reason) = &request.reason {
                 if is_file_deletion_reason(reason) {
-                    header.push(Line::from(vec![
-                        "Warning: ".yellow().bold(),
-                        reason.clone().yellow(),
-                    ]));
+                    header.push(
+                        Line::from(vec!["Warning: ".bold(), reason.clone().into()])
+                            .fg(crate::style::warning_color()),
+                    );
                 } else {
                     header.push(Line::from(vec!["Reason: ".into(), reason.clone().italic()]));
                 }

@@ -1,0 +1,5 @@
+---
+source: crates/tui/src/bottom_pane/approval_overlay/deletion_tests.rs
+expression: "overlay.list.footer_note.as_ref().expect(\"countdown\").to_string()"
+---
+⚠ Codex will automatically block this deletion in 1:05 if you don't respond.
