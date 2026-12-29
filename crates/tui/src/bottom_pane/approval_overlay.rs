@@ -784,6 +784,11 @@ fn build_header(request: &ApprovalRequest) -> Box<dyn Renderable> {
             } else {
                 let full_cmd = strip_bash_lc_and_escape(&request.command);
                 let mut full_cmd_lines = highlight_bash_to_lines(&full_cmd);
+                if let Some(reason) = request.reason.as_deref()
+                    && is_file_deletion_reason(reason)
+                {
+                    full_cmd_lines = deletion::highlight_deletion_matches(full_cmd_lines, reason);
+                }
                 if let Some(first) = full_cmd_lines.first_mut() {
                     first.spans.insert(0, Span::from("$ "));
                 }

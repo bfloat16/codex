@@ -172,3 +172,67 @@ fn confirmation_near_a_transition_cannot_approve_an_unseen_deletion() {
         )]
     );
 }
+
+#[test]
+fn highlight_deletion_matches_marks_tokens_and_avoids_partial_word_false_positives() {
+    let expected_style = Style::default()
+        .fg(Color::Red)
+        .add_modifier(Modifier::BOLD | Modifier::REVERSED);
+    let highlighted_texts = |cmd: &str, reason: &str| -> Vec<String> {
+        let lines = highlight_deletion_matches(highlight_bash_to_lines(cmd), reason);
+        lines
+            .into_iter()
+            .flat_map(|line| line.spans)
+            .filter(|span| span.style == expected_style)
+            .map(|span| span.content.into_owned())
+            .collect()
+    };
+
+    // Single token: matches `rm` in compound command, ignores `format` / `confirm` / `my-rm`.
+    assert_eq!(
+        highlighted_texts(
+            "echo format confirm my-rm && /bin/rm -rf build",
+            "File deletion requires explicit approval (`rm`).",
+        ),
+        vec!["rm"]
+    );
+
+    // Multi-word patterns with separated flags/paths.
+    assert_eq!(
+        highlighted_texts(
+            "find . -name '*.tmp' -delete",
+            "File deletion requires explicit approval (`find -delete`).",
+        ),
+        vec!["-delete"]
+    );
+    assert_eq!(
+        highlighted_texts(
+            "git -C repo clean -fd",
+            "File deletion requires explicit approval (`git clean -f`).",
+        ),
+        vec!["clean", "-fd"]
+    );
+    assert_eq!(
+        highlighted_texts(
+            "git rm old.txt",
+            "File deletion requires explicit approval (`git rm`).",
+        ),
+        vec!["git rm"]
+    );
+
+    // Inline script substring & PowerShell case-insensitive method match.
+    assert_eq!(
+        highlighted_texts(
+            "python3 -c \"import shutil; shutil.rmtree('tmp')\"",
+            "File deletion requires explicit approval (inline script uses `shutil.rmtree`).",
+        ),
+        vec!["shutil.rmtree"]
+    );
+    assert_eq!(
+        highlighted_texts(
+            "[System.IO.File]::Delete('旧文件.txt')",
+            "File deletion requires explicit approval (PowerShell `::delete(`).",
+        ),
+        vec!["::Delete("]
+    );
+}
