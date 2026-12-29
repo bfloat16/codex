@@ -156,6 +156,43 @@ impl ChatWidget {
         self.request_redraw();
     }
 
+    pub(crate) fn set_viewed_agent_id(&mut self, agent_id: Option<String>) {
+        self.bottom_pane.set_viewed_agent_id(agent_id);
+    }
+
+    pub(crate) fn apply_primary_subagent_panel_notification(
+        &mut self,
+        notification: &ServerNotification,
+    ) {
+        match notification {
+            ServerNotification::SubagentTaskUpdated(update) => {
+                let mut task = update.task.clone();
+                self.reconcile_subagent(&mut task);
+                self.subagent_tasks.insert(task.agent_id.clone(), task);
+                self.bottom_pane.sync_agent_panel(&self.subagent_tasks);
+                self.sync_background_tasks_footer_state();
+            }
+            ServerNotification::SubagentToolCallProgress(progress) => {
+                if let Some(existing) = self.subagent_tasks.get_mut(&progress.agent_id)
+                    && existing.tool_call_id == progress.item_id
+                {
+                    existing.tool_use_count = progress.tool_use_count;
+                    if progress.total_tokens > 0 {
+                        existing.total_tokens = progress.total_tokens;
+                    }
+                    if progress.last_activity.is_some() {
+                        existing.last_activity = progress.last_activity.clone();
+                    }
+                    if !progress.recent_activities.is_empty() {
+                        existing.recent_activities = progress.recent_activities.clone();
+                    }
+                    self.bottom_pane.sync_agent_panel(&self.subagent_tasks);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn reconcile_subagent(&self, incoming: &mut SubagentTask) {
         let Some(current) = self.subagent_tasks.get(&incoming.agent_id) else {
             return;

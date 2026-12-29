@@ -1104,6 +1104,17 @@ impl App {
                 .note_turn_finished(&notification.turn.status, now);
             self.schedule_recap_check(thread_id, now);
         }
+        if self.primary_thread_id == Some(thread_id)
+            && self.current_displayed_thread_id() != Some(thread_id)
+            && matches!(
+                notification,
+                ServerNotification::SubagentTaskUpdated(_)
+                    | ServerNotification::SubagentToolCallProgress(_)
+            )
+        {
+            self.chat_widget
+                .apply_primary_subagent_panel_notification(&notification);
+        }
         if matches!(
             notification,
             ServerNotification::ThreadSettingsUpdated(_) | ServerNotification::ThreadArchived(_)

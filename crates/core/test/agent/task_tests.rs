@@ -118,7 +118,8 @@ fn progress_tracker_deduplicates_item_and_legacy_begin_events_and_caps_recent_ac
     );
     assert_eq!(tracker.last_activity().as_deref(), Some("Shell: echo 7"));
 
-    // Token usage & assistant message tracking (`input_tokens` already includes `cached_input_tokens`).
+    // Token usage & assistant message tracking: uses `last_token_usage` (latest API response)
+    // so multi-step tool loops report current context + output instead of N× cumulative input.
     assert!(
         tracker.observe_event(&EventMsg::TokenCount(TokenCountEvent {
             info: Some(TokenUsageInfo {
@@ -130,13 +131,48 @@ fn progress_tracker_deduplicates_item_and_legacy_begin_events_and_caps_recent_ac
                     total_tokens: 1_300,
                     ..Default::default()
                 },
-                last_token_usage: TokenUsage::default(),
+                last_token_usage: TokenUsage {
+                    input_tokens: 1_000,
+                    cached_input_tokens: 200,
+                    output_tokens: 300,
+                    reasoning_output_tokens: 0,
+                    total_tokens: 1_300,
+                    ..Default::default()
+                },
                 model_context_window: None,
             }),
             rate_limits: None,
         }))
     );
     assert_eq!(tracker.total_tokens(), 1_300);
+
+    // Second API call in the same turn: cumulative total_token_usage.input_tokens is 2,500,
+    // but latest single-call footprint is 1,500 + 400 = 1,900.
+    assert!(
+        tracker.observe_event(&EventMsg::TokenCount(TokenCountEvent {
+            info: Some(TokenUsageInfo {
+                total_token_usage: TokenUsage {
+                    input_tokens: 2_500,
+                    cached_input_tokens: 1_000,
+                    output_tokens: 700,
+                    reasoning_output_tokens: 0,
+                    total_tokens: 3_200,
+                    ..Default::default()
+                },
+                last_token_usage: TokenUsage {
+                    input_tokens: 1_500,
+                    cached_input_tokens: 800,
+                    output_tokens: 400,
+                    reasoning_output_tokens: 0,
+                    total_tokens: 1_900,
+                    ..Default::default()
+                },
+                model_context_window: None,
+            }),
+            rate_limits: None,
+        }))
+    );
+    assert_eq!(tracker.total_tokens(), 1_900);
 
     assert!(
         !tracker.observe_event(&EventMsg::AgentMessage(AgentMessageEvent {
@@ -168,7 +204,7 @@ fn task_entry_background_and_terminal_transitions() {
     let tracker = SubagentProgressTracker {
         tool_use_count: 4,
         latest_input_tokens: 900,
-        cumulative_output_tokens: 100,
+        latest_output_tokens: 100,
         recent_activities: VecDeque::from(["Shell: cargo test".to_string()]),
         seen_call_ids: HashSet::new(),
         last_assistant_text: Some("All green".to_string()),

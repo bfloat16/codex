@@ -17,7 +17,6 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Widget;
 
-use super::AgentsView;
 use super::BottomPane;
 use crate::app_event::AppEvent;
 use crate::key_hint;
@@ -58,10 +57,12 @@ struct Row {
 pub(super) struct AgentPanel {
     rows: Vec<Row>,
     focus: Focus,
+    viewed_agent_id: Option<String>,
+    retained_until: HashMap<String, i64>,
     tasks: super::BackgroundTasksFooterState,
     dismissed: HashSet<String>,
     now_ms: i64,
-    hit_rows: RefCell<Vec<(Rect, String)>>,
+    hit_rows: RefCell<Vec<(Rect, Option<String>)>>,
 }
 
 impl AgentPanel {
@@ -92,13 +93,13 @@ impl AgentPanel {
     fn sync(&mut self, tasks: &HashMap<String, SubagentTask>, now_ms: i64) {
         self.dismissed
             .retain(|id| tasks.values().any(|task| task.tool_call_id == *id));
+        self.retained_until
+            .retain(|agent_id, &mut until| until > now_ms && tasks.contains_key(agent_id));
         self.rows.clear();
         for task in tasks.values() {
-            // Successful background work moves to Completed in /tasks. Other terminal
-            // states stay visible briefly so the user can inspect or dismiss them.
-            if (task.is_backgrounded && task.status == SubagentTaskStatus::Completed)
-                || self.dismissed.contains(&task.tool_call_id)
-            {
+            // Completed, failed, and stopped subagents stay briefly so the user can inspect
+            // or clear them (and remain pinned indefinitely while currently viewed).
+            if self.dismissed.contains(&task.tool_call_id) {
                 continue;
             }
             let name = task.name.as_deref().filter(|s| !s.trim().is_empty());
@@ -129,10 +130,18 @@ impl AgentPanel {
 
     pub(super) fn tick(&mut self, now_ms: i64) {
         self.now_ms = now_ms;
+        let viewed = self.viewed_agent_id.as_deref();
+        let retained_until = &self.retained_until;
         self.rows.retain(|row| {
-            row.end
-                .is_none_or(|end| now_ms.saturating_sub(end) < KEEP_FINISHED_MS)
+            viewed == Some(row.agent_id.as_str())
+                || row.end.is_none_or(|end| {
+                    let deadline = end
+                        .saturating_add(KEEP_FINISHED_MS)
+                        .max(retained_until.get(&row.agent_id).copied().unwrap_or(0));
+                    now_ms < deadline
+                })
         });
+        self.retained_until.retain(|_, &mut until| until > now_ms);
         if self.rows.is_empty() {
             self.blur();
         } else if let Focus::Agent(call) = &self.focus
@@ -147,16 +156,22 @@ impl AgentPanel {
         match self.focus {
             Focus::Composer => return None,
             Focus::Tasks => keys.push("Enter view tasks"),
-            Focus::Main => {}
+            Focus::Main => {
+                if self.viewed_agent_id.is_some() {
+                    keys.push("Enter view");
+                }
+            }
             Focus::Agent(_) => {
-                keys.push("Enter view");
-                if self
-                    .selected()
-                    .is_some_and(|i| self.rows[i].status == SubagentTaskStatus::Running)
-                {
-                    keys.push("x stop");
-                } else {
-                    keys.push("x clear");
+                if let Some(i) = self.selected() {
+                    let row = &self.rows[i];
+                    if self.viewed_agent_id.as_deref() != Some(row.agent_id.as_str()) {
+                        keys.push("Enter view");
+                    }
+                    if row.status == SubagentTaskStatus::Running {
+                        keys.push("x stop");
+                    } else {
+                        keys.push("x clear");
+                    }
                 }
                 if width >= 85
                     && self
@@ -183,6 +198,27 @@ impl AgentPanel {
 }
 
 impl BottomPane {
+    pub(crate) fn set_viewed_agent_id(&mut self, agent_id: Option<String>) {
+        let panel = &mut self.composer.agent_panel;
+        if panel.viewed_agent_id != agent_id {
+            if let Some(prev) = panel.viewed_agent_id.take() {
+                let now_ms = if panel.now_ms > 0 {
+                    panel.now_ms
+                } else {
+                    chrono::Utc::now().timestamp_millis()
+                };
+                panel
+                    .retained_until
+                    .insert(prev, now_ms.saturating_add(KEEP_FINISHED_MS));
+            }
+            if let Some(next) = &agent_id {
+                panel.retained_until.remove(next);
+            }
+            panel.viewed_agent_id = agent_id;
+            self.request_redraw();
+        }
+    }
+
     pub(crate) fn sync_agent_panel(&mut self, tasks: &HashMap<String, SubagentTask>) {
         if tasks.is_empty()
             && self.composer.agent_panel.rows.is_empty()
@@ -205,20 +241,32 @@ impl BottomPane {
             return;
         }
         let panel = &mut self.composer.agent_panel;
-        let target = panel
+        let hit = panel
             .hit_rows
             .borrow()
             .iter()
             .find(|(rect, _)| rect.contains(position))
             .map(|(_, id)| id.clone());
         panel.blur();
-        if let Some(call_id) = target
-            && let Some(row) = panel.rows.iter().find(|row| row.call_id == call_id)
-            && let Some(task) = tasks.get(&row.agent_id)
-            && task.tool_call_id == call_id
-        {
-            let view = AgentsView::inspect(task.clone(), self.app_event_tx.clone());
-            self.show_view(Box::new(view));
+        match hit {
+            Some(None) => {
+                if panel.viewed_agent_id.is_some() {
+                    self.app_event_tx
+                        .send(AppEvent::SelectAgentPanelTarget { agent_id: None });
+                }
+            }
+            Some(Some(call_id)) => {
+                if let Some(row) = panel.rows.iter().find(|row| row.call_id == call_id)
+                    && let Some(task) = tasks.get(&row.agent_id)
+                    && task.tool_call_id == call_id
+                    && panel.viewed_agent_id.as_deref() != Some(task.agent_id.as_str())
+                {
+                    self.app_event_tx.send(AppEvent::SelectAgentPanelTarget {
+                        agent_id: Some(task.agent_id.clone()),
+                    });
+                }
+            }
+            None => {}
         }
     }
 
@@ -276,11 +324,25 @@ impl BottomPane {
                 self.app_event_tx.send(AppEvent::OpenTasksView {
                     initial_tab: super::TasksViewTab::All,
                 });
+            } else if panel.focus == Focus::Main {
+                let switch_to_main = panel.viewed_agent_id.is_some();
+                panel.blur();
+                if switch_to_main {
+                    self.app_event_tx
+                        .send(AppEvent::SelectAgentPanelTarget { agent_id: None });
+                }
             } else if let Some(i) = selected
                 && let Some(task) = tasks.get(&panel.rows[i].agent_id)
             {
-                let view = AgentsView::inspect(task.clone(), self.app_event_tx.clone());
-                self.show_view(Box::new(view));
+                let already_viewed =
+                    panel.viewed_agent_id.as_deref() == Some(task.agent_id.as_str());
+                let agent_id = task.agent_id.clone();
+                panel.blur();
+                if !already_viewed {
+                    self.app_event_tx.send(AppEvent::SelectAgentPanelTarget {
+                        agent_id: Some(agent_id),
+                    });
+                }
             } else {
                 panel.blur();
             }
@@ -294,7 +356,10 @@ impl BottomPane {
                         agent_id: row.agent_id.clone(),
                     });
                 } else {
+                    let was_viewed =
+                        panel.viewed_agent_id.as_deref() == Some(row.agent_id.as_str());
                     panel.dismissed.insert(row.call_id.clone());
+                    panel.retained_until.remove(&row.agent_id);
                     panel.rows.remove(i);
                     panel.focus = if panel.rows.is_empty() {
                         Focus::Composer
@@ -303,6 +368,11 @@ impl BottomPane {
                     } else {
                         Focus::Agent(panel.rows[i - 1].call_id.clone())
                     };
+                    if was_viewed {
+                        panel.viewed_agent_id = None;
+                        self.app_event_tx
+                            .send(AppEvent::SelectAgentPanelTarget { agent_id: None });
+                    }
                 }
             }
         } else {
@@ -344,10 +414,26 @@ impl Renderable for AgentPanel {
             lines.push(Line::default());
         }
         if header > 0 {
-            let mut main = Line::from(if self.focus == Focus::Main {
-                "❯ ● main".cyan().bold()
+            let main_rect = Rect::new(
+                area.x,
+                area.y + lines.len() as u16,
+                area.width,
+                /*height*/ 1,
+            );
+            hits.push((main_rect, None));
+            let main_viewed = self.viewed_agent_id.is_none();
+            let main_selected = self.focus == Focus::Main;
+            let bullet = if main_viewed { "●" } else { "○" };
+            let prefix = if main_selected { "❯ " } else { "  " };
+            let label = format!("{prefix}{bullet} main");
+            let mut main = Line::from(if main_selected && main_viewed {
+                label.cyan().bold()
+            } else if main_selected {
+                label.cyan()
+            } else if main_viewed {
+                label.bold()
             } else {
-                "  ● main".bold()
+                label.dim()
             });
             if start > 0 {
                 let more = format!("↑ {start} more");
@@ -373,24 +459,36 @@ impl Renderable for AgentPanel {
                 area.width,
                 /*height*/ 1,
             );
-            hits.push((rect, row.call_id.clone()));
+            hits.push((rect, Some(row.call_id.clone())));
             let active = selected == Some(i);
+            let viewed = self.viewed_agent_id.as_deref() == Some(row.agent_id.as_str());
             let mut line = Line::from(if active {
                 "❯ ".cyan().bold()
             } else {
                 "  ".into()
             });
+            let bullet = if viewed { "● " } else { "○ " };
             let marker = match row.status {
-                SubagentTaskStatus::Running if active => "○ ".cyan(),
-                SubagentTaskStatus::Running => "○ ".dim(),
-                SubagentTaskStatus::Completed => "○ ".green(),
-                SubagentTaskStatus::Failed | SubagentTaskStatus::Killed => "○ ".red(),
+                SubagentTaskStatus::Running if active && viewed => bullet.cyan().bold(),
+                SubagentTaskStatus::Running if active => bullet.cyan(),
+                SubagentTaskStatus::Running if viewed => bullet.bold(),
+                SubagentTaskStatus::Running => bullet.dim(),
+                SubagentTaskStatus::Completed if viewed => bullet.green().bold(),
+                SubagentTaskStatus::Completed => bullet.green(),
+                SubagentTaskStatus::Failed | SubagentTaskStatus::Killed if viewed => {
+                    bullet.red().bold()
+                }
+                SubagentTaskStatus::Failed | SubagentTaskStatus::Killed => bullet.red(),
             };
             line.push_span(marker);
             let name = truncate_str_to_width(&row.name, label_width);
             let padding = label_width.saturating_sub(display_width(&name));
-            line.push_span(if active {
+            line.push_span(if active && viewed {
+                name.cyan().bold()
+            } else if active {
                 name.cyan()
+            } else if viewed {
+                name.bold()
             } else if row.named {
                 name.into()
             } else {
@@ -421,13 +519,23 @@ impl Renderable for AgentPanel {
             let room = available.saturating_sub(display_width(&status));
             let summary = truncate_str_to_width(&row.summary, room.saturating_sub(1));
             let space = room.saturating_sub(display_width(&summary));
-            line.push_span(if active {
+            line.push_span(if active && viewed {
+                summary.cyan().bold()
+            } else if active {
                 summary.cyan()
+            } else if viewed {
+                summary.bold()
             } else {
                 summary.dim()
             });
             line.push_span(" ".repeat(space));
-            line.push_span(if active { status.into() } else { status.dim() });
+            line.push_span(if viewed {
+                status.bold()
+            } else if active {
+                status.into()
+            } else {
+                status.dim()
+            });
             lines.push(line);
         }
         if overflow && end < self.rows.len() {

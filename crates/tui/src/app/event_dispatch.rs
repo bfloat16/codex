@@ -2591,8 +2591,8 @@ impl App {
             }
             AppEvent::RefreshSubagents => {
                 if let Some(thread_id) = self
-                    .current_displayed_thread_id()
-                    .or(self.primary_thread_id)
+                    .primary_thread_id
+                    .or_else(|| self.current_displayed_thread_id())
                 {
                     let request_handle = app_server.request_handle();
                     let request_id = app_server.next_request_id();
@@ -2620,8 +2620,8 @@ impl App {
             }
             AppEvent::SubagentsListLoaded { thread_id, result } => {
                 if self
-                    .current_displayed_thread_id()
-                    .or(self.primary_thread_id)
+                    .primary_thread_id
+                    .or_else(|| self.current_displayed_thread_id())
                     != Some(thread_id)
                 {
                     return Ok(AppRunControl::Continue);
@@ -2703,8 +2703,8 @@ impl App {
             }
             AppEvent::StopSubagent { agent_id } => {
                 if let Some(thread_id) = self
-                    .current_displayed_thread_id()
-                    .or(self.primary_thread_id)
+                    .primary_thread_id
+                    .or_else(|| self.current_displayed_thread_id())
                 {
                     let request_handle = app_server.request_handle();
                     let request_id = app_server.next_request_id();
@@ -2741,8 +2741,8 @@ impl App {
                 result,
             } => {
                 if self
-                    .current_displayed_thread_id()
-                    .or(self.primary_thread_id)
+                    .primary_thread_id
+                    .or_else(|| self.current_displayed_thread_id())
                     != Some(thread_id)
                 {
                     return Ok(AppRunControl::Continue);
@@ -2763,6 +2763,23 @@ impl App {
                             "Failed to stop subagent {agent_id}: {err}"
                         ));
                     }
+                }
+            }
+            AppEvent::SelectAgentPanelTarget { agent_id } => {
+                let target_thread_id = match agent_id {
+                    None => self.primary_thread_id,
+                    Some(id) => match ThreadId::from_string(&id) {
+                        Ok(thread_id) => Some(thread_id),
+                        Err(err) => {
+                            self.chat_widget
+                                .add_error_message(format!("Failed to open subagent {id}: {err}"));
+                            None
+                        }
+                    },
+                };
+                if let Some(target_thread_id) = target_thread_id {
+                    self.select_agent_thread(tui, app_server, target_thread_id)
+                        .await?;
                 }
             }
             AppEvent::SuggestThreadName {

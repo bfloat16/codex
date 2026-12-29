@@ -276,6 +276,10 @@ impl App {
             self.chat_widget.add_info_message(message, /*hint*/ None);
         }
         self.refresh_pending_thread_approvals().await;
+        let viewed_agent_id =
+            (self.primary_thread_id != Some(thread_id)).then(|| thread_id.to_string());
+        self.chat_widget.set_viewed_agent_id(viewed_agent_id);
+        self.app_event_tx.send(AppEvent::RefreshSubagents);
 
         Ok(())
     }

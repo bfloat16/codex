@@ -97,21 +97,36 @@ fn agent_panel_follows_selected_agent_through_reorder_and_esc() {
     tasks.remove("agent-1");
     pane.composer.agent_panel.sync(&tasks, NOW + 1000);
     assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
-    assert!(
-        matches!(rx.try_recv(),Ok(AppEvent::ReadSubagentDetail{agent_id}) if agent_id=="agent-6")
-    );
-    pane.handle_key_event(KeyCode::Esc.into());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectAgentPanelTarget {
+            agent_id: Some(agent_id)
+        }) if agent_id == "agent-6"
+    ));
     assert!(!pane.has_active_view());
+    // Re-focus agent-6 and verify viewed indicator & stop/clear behavior.
+    pane.set_viewed_agent_id(Some("agent-6".into()));
+    for _ in 0..6 {
+        assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    }
     assert!(pane.handle_agent_panel_key(KeyCode::Char('x').into(), &tasks));
     assert!(matches!(rx.try_recv(),Ok(AppEvent::StopSubagent{agent_id}) if agent_id=="agent-6"));
-    assert!(pane.handle_agent_panel_key(KeyCode::Esc.into(), &tasks));
+    // Navigate up to main and press Enter to switch back to main.
+    for _ in 0..5 {
+        assert!(pane.handle_agent_panel_key(KeyCode::Up.into(), &tasks));
+    }
+    assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectAgentPanelTarget { agent_id: None })
+    ));
     assert!(pane.is_normal_backtrack_mode());
     pane.set_composer_text("draft".into(), Vec::new(), Vec::new());
     assert!(!pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
 }
 
 #[test]
-fn agent_panel_moves_background_success_to_tasks_and_expires_terminal_rows() {
+fn agent_panel_retains_viewed_and_completed_rows_until_eviction_or_clear() {
     let (mut pane, mut rx) = pane();
     let mut tasks = tasks(4);
     for (id, status) in [
@@ -125,15 +140,32 @@ fn agent_panel_moves_background_success_to_tasks_and_expires_terminal_rows() {
         t.ended_at_ms = Some(NOW);
     }
     pane.composer.agent_panel.sync(&tasks, NOW);
+    // All 4 terminal rows (including background completed `agent-1`) stay visible for 30s.
+    assert_eq!(pane.composer.agent_panel.rows.len(), 4);
     for _ in 0..2 {
         pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks);
     }
-    insta::assert_snapshot!(render(&pane, /*width*/ 75));
+    // Dismiss `agent-1` (not currently viewed) -> no thread switch, 3 rows remain.
     pane.handle_agent_panel_key(KeyCode::Char('x').into(), &tasks);
     assert!(rx.try_recv().is_err());
-    pane.composer.agent_panel.sync(&tasks, NOW + 29_999);
-    assert_eq!(pane.composer.agent_panel.rows.len(), 2);
-    pane.composer.agent_panel.tick(NOW + 30_000);
+    assert_eq!(pane.composer.agent_panel.rows.len(), 3);
+
+    // Pin `agent-2` as currently viewed: it must NOT expire even well past 30s.
+    pane.set_viewed_agent_id(Some("agent-2".into()));
+    pane.composer
+        .agent_panel
+        .tick(NOW + KEEP_FINISHED_MS + 60_000);
+    assert_eq!(pane.composer.agent_panel.rows.len(), 1);
+    assert_eq!(pane.composer.agent_panel.rows[0].agent_id, "agent-2");
+
+    // Pressing `x` on the currently viewed finished agent clears it and switches back to `main`.
+    pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks);
+    pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks);
+    pane.handle_agent_panel_key(KeyCode::Char('x').into(), &tasks);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectAgentPanelTarget { agent_id: None })
+    ));
     assert_eq!(pane.composer.agent_panel.desired_height(/*width*/ 75), 0);
 }
 
@@ -212,9 +244,26 @@ fn agent_panel_click_opens_the_rendered_run_after_an_insertion() {
     tasks.insert(first.agent_id.clone(), first);
     pane.composer.agent_panel.sync(&tasks, NOW);
     pane.handle_agent_panel_click(Position::new(/*x*/ 8, row as u16), &tasks);
-    assert!(
-        matches!(rx.try_recv(),Ok(AppEvent::ReadSubagentDetail {agent_id}) if agent_id=="agent-2")
-    );
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectAgentPanelTarget {
+            agent_id: Some(agent_id)
+        }) if agent_id == "agent-2"
+    ));
+    // Clicking main while viewing a subagent switches back to main.
+    pane.set_viewed_agent_id(Some("agent-2".into()));
+    let viewed_screen = render(&pane, /*width*/ 72);
+    assert!(viewed_screen.contains("○ main"), "{viewed_screen}");
+    assert!(viewed_screen.contains("● Explore"), "{viewed_screen}");
+    let main_row = viewed_screen
+        .lines()
+        .position(|s| s.contains("○ main"))
+        .expect("main row");
+    pane.handle_agent_panel_click(Position::new(/*x*/ 8, main_row as u16), &tasks);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectAgentPanelTarget { agent_id: None })
+    ));
 }
 
 #[test]

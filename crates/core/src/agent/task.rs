@@ -25,7 +25,7 @@ const MAX_RESULT_PREVIEW_CHARS: usize = 240;
 pub(crate) struct SubagentProgressTracker {
     pub(crate) tool_use_count: u32,
     latest_input_tokens: u64,
-    cumulative_output_tokens: u64,
+    latest_output_tokens: u64,
     recent_activities: VecDeque<String>,
     seen_call_ids: HashSet<String>,
     pub(crate) last_assistant_text: Option<String>,
@@ -34,7 +34,7 @@ pub(crate) struct SubagentProgressTracker {
 impl SubagentProgressTracker {
     pub(crate) fn total_tokens(&self) -> u64 {
         self.latest_input_tokens
-            .saturating_add(self.cumulative_output_tokens)
+            .saturating_add(self.latest_output_tokens)
     }
 
     pub(crate) fn last_activity(&self) -> Option<String> {
@@ -54,13 +54,27 @@ impl SubagentProgressTracker {
                 let Some(info) = token_count.info.as_ref() else {
                     return false;
                 };
-                let usage = &info.total_token_usage;
-                // In Codex's `TokenUsage`, `input_tokens` already includes `cached_input_tokens`.
-                let input = u64::try_from(usage.input_tokens.max(0)).unwrap_or(0);
-                let output = u64::try_from(usage.output_tokens.max(0)).unwrap_or(0);
+                // Match Claude Code's subagent token counter (`latestInputTokens + latestOutputTokens`
+                // from the latest API response) so multi-step tool loops report current context +
+                // output size instead of N× cumulative input tokens across every request.
+                // In Codex's `TokenUsage`, `input_tokens` already includes `cached_input_tokens`
+                // and `output_tokens` already includes `reasoning_output_tokens`.
+                let last = &info.last_token_usage;
+                let last_input = u64::try_from(last.input_tokens.max(0)).unwrap_or(0);
+                let last_output = u64::try_from(last.output_tokens.max(0)).unwrap_or(0);
                 let prev = self.total_tokens();
-                self.latest_input_tokens = input;
-                self.cumulative_output_tokens = output;
+                if last_input > 0 || last_output > 0 {
+                    if last_input > 0 {
+                        self.latest_input_tokens = last_input;
+                    }
+                    self.latest_output_tokens = last_output;
+                } else if prev == 0 {
+                    let total = &info.total_token_usage;
+                    self.latest_input_tokens =
+                        u64::try_from(total.input_tokens.max(0)).unwrap_or(0);
+                    self.latest_output_tokens =
+                        u64::try_from(total.output_tokens.max(0)).unwrap_or(0);
+                }
                 self.total_tokens() != prev
             }
             EventMsg::AgentMessage(ev) => {

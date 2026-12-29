@@ -59,7 +59,6 @@ pub(crate) struct AgentsView {
     pub(super) available_agents: Vec<SubagentDefinitionSummary>,
     pub(super) active_tab: AgentsViewTab,
     user_selected_tab: bool,
-    from_panel: bool,
     guard_replacement: bool,
     page_size: Cell<usize>,
     next_read: Option<Instant>,
@@ -87,7 +86,6 @@ impl AgentsView {
             available_agents,
             active_tab,
             user_selected_tab: false,
-            from_panel: false,
             guard_replacement: false,
             page_size: Cell::new(render::MAX_VISIBLE_ROWS),
             next_read: None,
@@ -99,16 +97,6 @@ impl AgentsView {
             app_event_tx,
         };
         view.clamp_selections(/*preserve_agent_id*/ None);
-        view
-    }
-
-    pub(super) fn inspect(task: SubagentTask, tx: AppEventSender) -> Self {
-        let mut view = Self::new(vec![task], Vec::new(), tx);
-        view.from_panel = true;
-        view.open_selected_detail();
-        if let AgentsViewScreen::TaskDetail { scroll, .. } = &mut view.screen {
-            *scroll = usize::MAX;
-        }
         view
     }
 
@@ -372,11 +360,7 @@ impl BottomPaneView for AgentsView {
                 if !matches!(self.screen, AgentsViewScreen::List) =>
             {
                 self.next_read = None;
-                if self.from_panel {
-                    self.complete = true;
-                } else {
-                    self.screen = AgentsViewScreen::List;
-                }
+                self.screen = AgentsViewScreen::List;
             }
             KeyCode::Char('x') => self.stop_selected_running_task(),
             _ => match &mut self.screen {

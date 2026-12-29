@@ -300,6 +300,10 @@ pub(crate) enum AppEvent {
         agent_id: String,
         result: Result<bool, String>,
     },
+    /// Switch the live conversation viewport from the bottom `AgentPanel` (`None` = main thread).
+    SelectAgentPanelTarget {
+        agent_id: Option<String>,
+    },
     /// Generate an editable title suggestion for the active rename prompt.
     SuggestThreadName {
         thread_id: ThreadId,
