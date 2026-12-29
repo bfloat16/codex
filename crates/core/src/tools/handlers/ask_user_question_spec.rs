@@ -134,16 +134,12 @@ pub fn create_ask_user_question_tool() -> ToolSpec {
 
 pub fn ask_user_question_tool_description() -> String {
     concat!(
-        "Asks the user one or more structured or free-text questions to gather information, clarify ambiguity, understand preferences, make decisions or offer them choices.\n\n",
-        "Use this tool when you need to ask the user questions during execution. This allows you to:\n",
-        "1. Gather user preferences or requirements\n",
-        "2. Clarify ambiguous instructions\n",
-        "3. Get decisions on implementation choices as you work\n",
-        "4. Offer choices to the user about what direction to take.\n\n",
-        "Usage notes:\n",
+        "Asks the user one or more structured or free-text questions in an interactive dialog and waits for the response. Use it for decisions only the user can make, including yes/no scope choices, preferences and missing requirements. Check the request and code first and use sensible defaults for minor details.\n\n",
+        "Ask each question in the dialog itself. Include the context needed to answer it, since the user may see only the dialog. Put the most important question first and prefer a few concrete choices. Use free text for open-ended questions.\n\n",
+        "Send updates and answers through commentary. Use the dedicated approval flow for execution permissions. A skipped question never grants consent.\n\n",
         "- Only `question` is required for each item; `header`, `options`, `description`, `preview`, and `multiSelect` can be provided as needed\n",
         "- Omit `options` for a free-text-only question, or provide up to 12 choices\n",
-        "- Users will always be able to select \"Other\" to provide custom text input, and may leave any question unanswered to let you use your best judgment\n",
+        "- Users can type their own answer or skip a question. Apply a default only when the decision is optional\n",
         "- Use multiSelect: true to allow multiple answers to be selected for a question\n",
         "- If you recommend a specific option, make that the first option in the list and add \"(Recommended)\" at the end of the label\n",
         "- Use the optional `preview` field on options (markdown format) when comparing concrete visual artifacts like ASCII mockups, code snippets, diagrams, or config examples (single-select questions only)\n\n",

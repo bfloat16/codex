@@ -60,6 +60,7 @@ use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelMessages;
+use codex_protocol::protocol::SessionSource;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::TOOL_SEARCH_TOOL_NAME;
 use codex_tools::ToolCall as ExtensionToolCall;
@@ -830,20 +831,23 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
         );
     }
 
-    if !turn_context.session_source.is_non_root_agent()
-        && turn_context.config.experimental_request_user_input_enabled
-    {
-        registry.add_with_exposure(AskUserQuestionHandler, ToolExposure::DirectModelOnly);
-    }
-
-    if !turn_context.session_source.is_non_root_agent()
-        && context
-            .model_info
-            .experimental_supported_tools
-            .iter()
-            .any(|tool| tool == "send_message_to_user_async")
-    {
-        registry.add_with_exposure(SendMessageToUserAsyncHandler, ToolExposure::DirectModelOnly);
+    if !turn_context.session_source.is_non_root_agent() {
+        let questions_enabled = turn_context.config.experimental_request_user_input_enabled;
+        if questions_enabled {
+            registry.add_with_exposure(AskUserQuestionHandler, ToolExposure::DirectModelOnly);
+        }
+        // The CLI already streams commentary. Exposing a fire-and-forget message
+        // alongside the dialog lets a decision bypass RequestUserInput entirely.
+        if !(questions_enabled && matches!(turn_context.session_source, SessionSource::Cli))
+            && context
+                .model_info
+                .experimental_supported_tools
+                .iter()
+                .any(|tool| tool == "send_message_to_user_async")
+        {
+            registry
+                .add_with_exposure(SendMessageToUserAsyncHandler, ToolExposure::DirectModelOnly);
+        }
     }
 
     if environment_mode.has_environment() && features.enabled(Feature::RequestPermissionsTool) {

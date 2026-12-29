@@ -37,14 +37,13 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
         let properties = BTreeMap::from([(
             "message".to_string(),
             JsonSchema::string(Some(
-                "The concise question or update to send to the user.".to_string(),
+                "A concise update or answer that requires no reply.".to_string(),
             )),
         )]);
 
         ToolSpec::Function(ResponsesApiTool {
             name: TOOL_NAME.to_string(),
-            description: "Send a concise message that needs the user's attention during ongoing work. The tool returns immediately without ending the turn or waiting for a reply; any reply arrives asynchronously as a new user message. Use this tool to report a critical blocker or a finding that may change the task's direction, or to answer a user question or status request received while work is still in progress. Use this tool when a message needs the user's immediate attention; use commentary for routine progress and intermediate context. Use clear formatting, such as bolding questions, to make requests easy to notice and answer."
-                .to_string(),
+            description: "Deliver an urgent update or answer during ongoing work. This sends a message and returns immediately. It cannot open a question dialog, collect a decision or obtain approval. Use ask_user_question for questions when available. Use commentary for routine progress.".to_string(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(
