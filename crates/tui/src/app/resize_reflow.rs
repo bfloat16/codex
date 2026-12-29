@@ -273,7 +273,7 @@ impl App {
         self.transcript_reflow.schedule_debounced(target_width)
     }
 
-    fn resize_reflow_max_rows(&self) -> Option<usize> {
+    pub(super) fn resize_reflow_max_rows(&self) -> Option<usize> {
         crate::resize_reflow_cap::resize_reflow_max_rows(
             self.local_settings.terminal_resize_reflow(),
         )
@@ -293,16 +293,7 @@ impl App {
     }
 
     fn clear_terminal_for_resize_replay(&mut self, tui: &mut tui::Tui) -> Result<()> {
-        if tui.is_alt_screen_active() {
-            tui.terminal.clear_visible_screen()?;
-        } else {
-            tui.terminal.clear_scrollback_and_visible_screen_ansi()?;
-        }
-        let mut area = tui.terminal.viewport_area;
-        if area.y > 0 {
-            area.y = 0;
-            tui.terminal.set_viewport_area(area);
-        }
+        tui.schedule_clear_for_replay();
         Ok(())
     }
 

@@ -519,6 +519,7 @@ pub struct Tui {
     event_broker: Arc<EventBroker>,
     pub(crate) terminal: Terminal,
     pending_history_lines: Vec<PendingHistoryLines>,
+    pending_clear_for_replay: bool,
     screen_size: ScreenSizePolicy,
     screen_session: ScreenSession,
     #[cfg(unix)]
@@ -570,6 +571,7 @@ impl Tui {
             event_broker: Arc::new(EventBroker::new()),
             terminal,
             pending_history_lines: vec![],
+            pending_clear_for_replay: false,
             screen_size: ScreenSizePolicy::default(),
             screen_session: ScreenSession::new(),
             #[cfg(unix)]
@@ -827,6 +829,35 @@ impl Tui {
         self.pending_history_lines.clear();
     }
 
+    /// Defers clearing scrollback and resetting the inline viewport to the next
+    /// synchronized draw frame so clear + history replay + viewport render happen
+    /// atomically without an intermediate blank frame.
+    pub(crate) fn schedule_clear_for_replay(&mut self) {
+        self.pending_clear_for_replay = true;
+        self.frame_requester().schedule_frame();
+    }
+
+    fn apply_pending_clear_for_replay(
+        terminal: &mut Terminal,
+        is_alt_screen_active: bool,
+        pending_clear_for_replay: &mut bool,
+    ) -> Result<bool> {
+        if !std::mem::take(pending_clear_for_replay) {
+            return Ok(false);
+        }
+        if is_alt_screen_active {
+            terminal.clear_visible_screen()?;
+        } else {
+            terminal.clear_scrollback_and_visible_screen_ansi()?;
+        }
+        let mut area = terminal.viewport_area;
+        if area.y > 0 {
+            area.y = 0;
+            terminal.set_viewport_area(area);
+        }
+        Ok(true)
+    }
+
     /// Resize the inline viewport for the resize-reflow path.
     ///
     /// Unlike the legacy draw path, this path does not scroll rows above the viewport when the
@@ -919,7 +950,13 @@ impl Tui {
                 prepared.apply(&mut self.terminal, &self.screen_session)?;
             }
 
+            let is_alt_screen_active = self.screen_session.is_active();
             let terminal = &mut self.terminal;
+            Self::apply_pending_clear_for_replay(
+                terminal,
+                is_alt_screen_active,
+                &mut self.pending_clear_for_replay,
+            )?;
             if let Some(new_area) = pending_viewport_area.take() {
                 terminal.set_viewport_area(new_area);
                 terminal.clear()?;
@@ -999,13 +1036,19 @@ impl Tui {
                 prepared.apply(&mut self.terminal, &self.screen_session)?;
             }
 
+            let is_alt_screen_active = self.screen_session.is_active();
             let terminal = &mut self.terminal;
+            let cleared_for_replay = Self::apply_pending_clear_for_replay(
+                terminal,
+                is_alt_screen_active,
+                &mut self.pending_clear_for_replay,
+            )?;
             let needs_full_repaint = Self::update_inline_viewport_for_resize_reflow(
                 terminal,
                 height,
                 screen_size,
                 self.scrollback,
-            )?;
+            )? || cleared_for_replay;
             // A zero- or one-row history region cannot isolate raw history writes from the
             // viewport, so replayed rows can leave stale cells inside the composer.
             let history_can_overlap_viewport =

@@ -131,27 +131,28 @@ where
     let wrap_width = area.width.max(1) as usize;
     let (wrapped, wrapped_rows) = wrap_history_hyperlink_lines(lines, wrap_width, wrap_policy);
     let wrapped_lines = wrapped_rows as u16;
+    let mut buf = Vec::with_capacity(wrapped.len().saturating_mul(64));
     match mode {
         InsertHistoryMode::FullScreen => {
             // The existing viewport is immediately replaced in the same draw pass. Clear it
             // before terminal scrolling can move composer contents into scrollback.
             terminal.clear_after_position(area.as_position())?;
-            let writer = terminal.backend_mut();
-            queue!(writer, MoveTo(/*x*/ 0, area.top()))?;
+            queue!(&mut buf, MoveTo(/*x*/ 0, area.top()))?;
             for (index, line) in wrapped.iter().enumerate() {
                 if index > 0 {
-                    queue!(writer, Print("\r\n"))?;
+                    queue!(&mut buf, Print("\r\n"))?;
                 }
-                write_history_line(writer, line, wrap_width)?;
+                write_history_line(&mut buf, line, wrap_width)?;
             }
 
             // Writing raw source text through the terminal preserves its soft-wrap metadata.
             // Advance through empty rows for the viewport so history ends immediately above the
             // composer even when a replay batch is taller than the visible history region.
             for _ in 0..area.height {
-                queue!(writer, Print("\r\n"), Clear(ClearType::UntilNewLine))?;
+                queue!(&mut buf, Print("\r\n"), Clear(ClearType::UntilNewLine))?;
             }
-            queue!(writer, MoveTo(last_cursor_pos.x, last_cursor_pos.y))?;
+            queue!(&mut buf, MoveTo(last_cursor_pos.x, last_cursor_pos.y))?;
+            terminal.backend_mut().write_all(&buf)?;
 
             let viewport_top = area
                 .top()
@@ -163,19 +164,18 @@ where
             }
         }
         InsertHistoryMode::Standard => {
-            let writer = terminal.backend_mut();
             let cursor_top = if area.bottom() < screen_size.height {
                 // If the viewport is not at the bottom of the screen, scroll it down to make room.
                 // Don't scroll it past the bottom of the screen.
                 let scroll_amount = wrapped_lines.min(screen_size.height - area.bottom());
 
                 let top_1based = area.top() + 1;
-                queue!(writer, SetScrollRegion(top_1based..screen_size.height))?;
-                queue!(writer, MoveTo(/*x*/ 0, area.top()))?;
+                queue!(&mut buf, SetScrollRegion(top_1based..screen_size.height))?;
+                queue!(&mut buf, MoveTo(/*x*/ 0, area.top()))?;
                 for _ in 0..scroll_amount {
-                    queue!(writer, Print("\x1bM"))?;
+                    queue!(&mut buf, Print("\x1bM"))?;
                 }
-                queue!(writer, ResetScrollRegion)?;
+                queue!(&mut buf, ResetScrollRegion)?;
 
                 let cursor_top = area.top().saturating_sub(1);
                 area.y += scroll_amount;
@@ -200,20 +200,21 @@ where
             // ││                            ││
             // │╰────────────────────────────╯│
             // └──────────────────────────────┘
-            queue!(writer, SetScrollRegion(1..area.top()))?;
+            queue!(&mut buf, SetScrollRegion(1..area.top()))?;
 
             // NB: we are using MoveTo instead of set_cursor_position here to avoid messing with the
             // terminal's last_known_cursor_position, which hopefully will still be accurate after we
             // fetch/restore the cursor position. insert_history_lines should be cursor-position-neutral :)
-            queue!(writer, MoveTo(/*x*/ 0, cursor_top))?;
+            queue!(&mut buf, MoveTo(/*x*/ 0, cursor_top))?;
 
             for line in &wrapped {
-                queue!(writer, Print("\r\n"))?;
-                write_history_line(writer, line, wrap_width)?;
+                queue!(&mut buf, Print("\r\n"))?;
+                write_history_line(&mut buf, line, wrap_width)?;
             }
 
-            queue!(writer, ResetScrollRegion)?;
-            queue!(writer, MoveTo(last_cursor_pos.x, last_cursor_pos.y))?;
+            queue!(&mut buf, ResetScrollRegion)?;
+            queue!(&mut buf, MoveTo(last_cursor_pos.x, last_cursor_pos.y))?;
+            terminal.backend_mut().write_all(&buf)?;
         }
     }
 

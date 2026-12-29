@@ -309,7 +309,11 @@ impl App {
         if external_writer {
             self.chat_widget.show_external_writer_thread();
         }
-        self.reset_for_thread_switch(tui)?;
+        let will_buffer_thread_switch_replay = (!snapshot.turns.is_empty()
+            || !snapshot.events.is_empty())
+            && self.resize_reflow_max_rows().is_some()
+            && self.overlay.is_none();
+        self.reset_for_thread_switch(tui, /*defer_clear*/ will_buffer_thread_switch_replay)?;
         self.replay_thread_snapshot(snapshot, resume_restored_queue);
         if external_writer {
             self.chat_widget.show_external_writer_thread();
@@ -323,11 +327,19 @@ impl App {
             .is_none_or(|channel| channel.attachment() != ThreadEventAttachment::Live)
     }
 
-    pub(super) fn reset_for_thread_switch(&mut self, tui: &mut tui::Tui) -> Result<()> {
+    pub(super) fn reset_for_thread_switch(
+        &mut self,
+        tui: &mut tui::Tui,
+        defer_clear: bool,
+    ) -> Result<()> {
         self.reset_app_ui_state_after_clear(tui);
         tui.clear_pending_history_lines();
         if !self.has_owned_screen() {
-            Self::clear_terminal_for_thread_switch(&mut tui.terminal)?;
+            if defer_clear {
+                tui.schedule_clear_for_replay();
+            } else {
+                Self::clear_terminal_for_thread_switch(&mut tui.terminal)?;
+            }
         }
         Ok(())
     }
