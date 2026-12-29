@@ -1,6 +1,12 @@
-# Compile
+# Codex (Personal Fork)
 
-This repository is a standalone Rust Cargo workspace (`Cargo.toml` at the root, crates under `crates/`).
+Personal Rust fork based on Codex `0.154.0`, focused on local CLI workflows (`codex`, `codex exec`, `codex review`), `codex app-server`, and `codex exec-server`.
+
+---
+
+## Build & Development
+
+Standalone Cargo workspace (`Cargo.toml` at the root, crates under `crates/`).
 
 ```shell
 git clone https://github.com/bfloat16/codex.git
@@ -13,7 +19,7 @@ cargo install --locked cargo-nextest
 cargo build --release --bin codex
 ```
 
-Common development commands (via `justfile`):
+Common `justfile` commands:
 
 ```shell
 just fmt                 # format Rust, Python scripts, and justfile
@@ -22,32 +28,144 @@ just test -p codex-tui   # run tests for a specific crate
 just test                # run the full workspace test suite
 ```
 
-# Scope & Fork Cleanup
+---
 
-Based on Codex `0.154.0`, this personal fork is streamlined for local CLI usage (`codex`, `codex exec`, `codex review`), `codex app-server`, and `codex exec-server`:
+## Fork Scope & Removals
 
-- **Authentication**: keeps only OpenAI official OAuth (browser login and `codex login --device-auth`), OpenAI official API keys (`codex login --with-api-key` / `OPENAI_API_KEY`), and custom `model_provider` entries in `config.toml`.
-- **Workspace & build**: flattened to a standard Cargo workspace under `crates/` with Bazel and GitHub Actions CI removed.
-- **Trimmed features**: removes `codex mcp-server`, Code Mode / V8 (`rusty_v8`), Plugins / Marketplaces, ChatGPT Apps / Connectors, Cloud tasks and cloud config sync, Voice / Desktop / Daemon / Remote Control, SDKs / npm wrappers, Ollama / LM Studio / OSS shortcuts, External Agent Migration, and TUI Pets.
-- **Local model catalog**: loads model definitions from `model_catalog_json` or the bundled `crates/models-manager/models.json` without background remote catalog downloads.
+- **Supported authentication**: OpenAI official OAuth (browser login and `codex login --device-auth`), OpenAI API key (`codex login --with-api-key` / `OPENAI_API_KEY`), and custom `model_provider` entries in `config.toml`.
+- **Workspace**: flattened Cargo workspace under `crates/`; Bazel and GitHub Actions CI are removed.
+- **Removed subsystems**: `codex mcp-server`, Code Mode / V8 (`rusty_v8`), Plugins / Marketplaces, ChatGPT Apps / Connectors, Cloud tasks and cloud config sync, Memories (`memories_1.sqlite`), Voice / Desktop / Remote Control, SDKs / npm wrappers, Ollama / LM Studio / OSS shortcuts, External Agent Migration, and TUI Pets.
+- **Local-only model catalog**: loads from `model_catalog_json`, `$CODEX_HOME/models.json`, or the bundled `crates/models-manager/models.json` (plus optional `$CODEX_HOME/models_modified.json` overlay). No background remote catalog downloads.
+- **Project instructions**: loads `AGENTS.md` first, falling back to `CLAUDE.md`.
+- **Hooks**: discovered only from `$CODEX_HOME/hooks.json` (no project-local `.codex/hooks.json`).
+- **Config overrides**: `model_provider` is read from `config.toml` (not `-c model_provider=...`); unknown `-c` keys are ignored.
 
-# Configuration (`config.toml`)
+---
 
-Codex loads user configuration from `$CODEX_HOME/config.toml` (defaults to `~/.codex/config.toml`, or `$CODEX_HOME/<name>.config.toml` when `--profile <name>` is passed).
+## Features Added / Modified in This Fork
 
-Key fork conventions:
+### 1. Subagents & Background Tasks
 
-- `model_provider` is resolved from `config.toml` (not `-c model_provider=...` overrides); inside an interactive session you can switch providers with `/provider`.
-- Unknown `-c` keys are ignored so shared CLI invocations remain portable.
-- Hook discovery is confined to `$CODEX_HOME/hooks.json`.
+- **Subagents (`agent`, `send_message`, `task_stop`)**:
+  - Built-in roles: `general-purpose`, `Explore` (read-only), and `Plan` (read-only), plus custom TOML roles under `$CODEX_HOME/agents/*.toml` or `[agents.<name>]` in `config.toml`.
+  - Agents run in the background by default (`run_in_background: true`) so they do not block the main thread. Set `run_in_background: false` when the next step directly depends on the result.
+  - Supports isolated git worktrees (`isolation: "worktree"`), context forking (`fork_context: true`), and continuing/resuming finished agents via `send_message`.
+  - When a background subagent finishes, fails, or is stopped, it injects a `<task-notification>` into the main session (automatically waking an idle main thread) and writes a completion line to the main transcript.
+- **Background shells, monitors, and MCP tasks**:
+  - `exec_command` supports `run_in_background: true`, auto-backgrounds after `yield_time_ms` (default 120s, max 600s; 10s floor on Windows), and persists large outputs to disk.
+  - `monitor` watches recurring stdout lines from a shell command, WebSocket messages, or progress updates from a running MCP task and delivers events as `<task-notification>`.
+  - `task_stop` stops running subagents, background shells/monitors, or MCP tasks.
+  - Set `CODEX_DISABLE_BACKGROUND_TASKS=1` to disable background execution globally (timeouts kill instead of auto-backgrounding).
+- **TUI background controls**:
+  - `Ctrl+B`: move currently running foreground shell, subagent, or MCP call to the background.
+  - `Ctrl+X Ctrl+K`: stop running background subagents (with confirmation).
+  - **Bottom AgentPanel**: shows live running subagents; click or navigate into any subagent to view its own hydrated transcript, live status banner, and interact with it, then switch back to `main`.
+  - `/tasks` and `/agents`: inspect running and recently completed shells, monitors, subagents, and MCP tasks, view output, or stop tasks.
+  - **Exit confirmation**: exiting (`/quit`, `/exit`, or double-press `Ctrl+C`/`Ctrl+D`) while background work is running opens a confirmation dialog (`Exit and stop tasks`, `Move to background and exit` when attached to a local daemon, or `Stay`). Pressing `Ctrl+C`/`Ctrl+D` again while the dialog is open stops tasks and exits.
 
-Example `$CODEX_HOME/config.toml`:
+### 2. Safety, File Deletion Approval & Hooks
+
+- **Mandatory file-deletion approval**:
+  - File deletions via shell commands (`rm`, `Remove-Item`, `git rm`, `find -delete`, nested shell wrappers, encoded PowerShell, etc.) and `apply_patch` are blocked outright in `read-only` mode.
+  - In writable modes, deletions require explicit human approval even under `--yolo` / `approval_policy = "never"`, with matched deletion tokens highlighted in the approval prompt and no "always allow" shortcut.
+  - Pass `--dangerously-bypass-deletion-approval` to let the active approval policy handle deletions without forcing confirmation (read-only mode and explicit `Forbidden` policy rules still block deletions).
+- **Hook controls**:
+  - `--dangerously-bypass-hook-trust`: run enabled hooks without persisted trust review for this invocation.
+  - `--disable-hooks`: disable all hooks (`CodexHooks`, legacy `notify`, and startup hook review) for this invocation.
+
+### 3. Rewind & File Checkpoints
+
+- Press `Esc` twice (or run `/rewind`) to open the staged rewind picker below the composer.
+- Rewinds both conversation history and turn-scoped file checkpoints (create / update / delete), with preview, restore, or discard options and conflict reporting.
+- Supports rewinding across compactions and mid-turn steered prompts, as well as interrupted, partial, and output-free turns.
+
+### 4. Interactive TUI & Slash Commands
+
+- **Owned full-screen terminal**: mouse-wheel scrolling, text selection copy, and raw copy mode (`tui.alternate_screen = "always" | "never" | "auto"`).
+- **Status banner**: live spinner, directional token counters, thinking indicator, request progress, stall warning, and retry countdown.
+- **Tool folding & large output**: consecutive tool calls and file edits fold cleanly; oversized tool/command outputs are saved to disk with truncated previews.
+- **`ask_user_question` dialog**: interactive multi-choice and free-text prompt supporting partial answers.
+- **Key slash commands**:
+  - `/config`: full-screen tabbed settings screen (model, reasoning effort, per-model auto-compact token limits, sandbox/approval, TUI options).
+  - `/diff`: persistent side panel listing modified and untracked files with live refresh.
+  - `/provider`: switch between configured `model_providers` during a session.
+  - `/persistent`: toggle `persistent` reasoning effort (e.g. `gpt-6.3-astra`, which includes an auto-renewing 12-hour turn budget; no manual timer setup required).
+  - `/tasks`, `/agents`, `/rewind`, `/compact`, `/clear`, `/quit` (`/exit`).
+
+### 5. Providers, Reasoning & Multi-Modal Input
+
+- **Dual wire protocols**:
+  - `openai_style`: OpenAI Responses API (`POST /responses`).
+  - `anthropic_style`: Anthropic Messages API (`POST /messages`, `x-api-key` + `anthropic-version`).
+- **Reasoning & token accounting**: full encrypted and unencrypted reasoning round-trip across OpenAI and Anthropic providers, with local and remote compaction (`local`, remote v1/v2) and per-model `auto_compact_token_limit`.
+- **Audio & image input**: attach images (`-i` / `--image`) and audio (`--audio`) from the CLI or TUI, with `view_audio` and `compact_audio` tool support.
+- **Windows shell handling**: injects `<platform_os>`, `<path_convention>`, and `<shell_flavor>` into `<environment_context>`, adapts guidance to Git Bash vs PowerShell, and avoids silent fallback to `cmd.exe` on unrecognized or mixed-case `shell` arguments.
+
+---
+
+## CLI Usage
+
+### Common Invocations
+
+```shell
+# Start interactive TUI
+codex
+
+# Resume or fork a previous session
+codex resume
+codex resume --last
+codex fork
+
+# Non-interactive execution & code review
+codex exec "run cargo test and fix failures"
+codex review
+
+# Attach images or audio
+codex -i screenshot.png "explain this error"
+codex --audio clip.mp3 "transcribe and summarize"
+
+# Run in a new managed git worktree or grant extra writable directories
+codex --worktree
+codex --add-dir ../shared-lib
+
+# Start app-server or exec-server
+codex app-server
+codex exec-server --listen stdio --cwd /path/to/repo
+```
+
+### Sandbox, Approval & Hook Flags
+
+These shared flags work across `codex`, `codex resume`, `codex fork`, `codex exec`, and `codex review`:
+
+| Flag | Description |
+|---|---|
+| `-s`, `--sandbox <MODE>` | Sandbox policy: `read-only`, `workspace-write`, or `danger-full-access` |
+| `--approve-for-me` (`--not-so-yolo`) | Route approvals through automatic review with `workspace-write` sandbox |
+| `--dangerously-bypass-approvals-and-sandbox` (`--yolo`) | Skip confirmation prompts and run without sandboxing (still prompts on file deletions unless paired with the flag below) |
+| `--dangerously-bypass-deletion-approval` | Allow bypassing mandatory file-deletion approval prompts when the active approval policy permits it (read-only mode still blocks deletions) |
+| `--dangerously-bypass-hook-trust` | Run enabled hooks without requiring persisted hook trust for this invocation |
+| `--disable-hooks` | Disable all hooks for this invocation |
+| `-C`, `--cd <DIR>` | Set working directory |
+| `-p`, `--profile <NAME>` | Layer `$CODEX_HOME/<NAME>.config.toml` on top of `config.toml` |
+| `--env <ENV>` | Select execution environment(s) from `environments.toml` (comma-separated or repeated) |
+
+Example for unattended automation inside an externally sandboxed container:
+
+```shell
+codex exec --yolo --dangerously-bypass-deletion-approval --disable-hooks "clean build artifacts and run tests"
+```
+
+---
+
+## Configuration (`config.toml`)
+
+Loaded from `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`). Full JSON Schema: `crates/core/config.schema.json`.
 
 ```toml
 # Default model & provider
 model = "gpt-5"
 model_provider = "openai"              # or a custom key under [model_providers.*]
-model_reasoning_effort = "medium"      # low | medium | high | xhigh
+model_reasoning_effort = "medium"      # low | medium | high | xhigh | max | ultra | persistent
 # model_catalog_json = "/path/to/models.json"
 
 # Optional context window & auto-compaction overrides
@@ -61,20 +179,20 @@ approval_policy = "on-request"         # untrusted | on-request | never
 # Custom OpenAI-compatible provider (Responses API: POST /responses)
 [model_providers.custom]
 name = "custom"
-# type = "openai_style"                # default; omit or set explicitly
+# type = "openai_style"                # default
 base_url = "https://api.example.com/v1"
 wire_api = "responses"
-env_key = "CUSTOM_API_KEY"             # read Bearer token from this environment variable
+env_key = "CUSTOM_API_KEY"
 # requires_openai_auth = false
 # env_http_headers = { "X-Custom-Header" = "CUSTOM_HEADER_ENV" }
-# compact = "local"                    # local | remote (override compaction strategy)
+# compact = "local"                    # local | remote
 
 # Anthropic Messages API provider (POST /messages)
 [model_providers.anthropic]
 name = "Anthropic"
 type = "anthropic_style"
 base_url = "https://api.anthropic.com/v1"
-env_key = "ANTHROPIC_API_KEY"          # sent via x-api-key; anthropic-version is added automatically
+env_key = "ANTHROPIC_API_KEY"
 # http_headers = { "anthropic-beta" = "..." }
 # compact = "local"
 
@@ -102,30 +220,28 @@ status_line = [
 # use_legacy_landlock = true
 ```
 
-The complete JSON Schema for `config.toml` lives at `crates/core/config.schema.json`.
+---
 
-# Remote Environments (`environments.toml`)
+## Remote Environments (`environments.toml`)
 
-`$CODEX_HOME/environments.toml` lets a local Codex client (which talks to your LLM API directly) execute shell commands and filesystem operations on one or more remote hosts running `codex exec-server`, without requiring outbound LLM API access or reverse port forwarding on the remote machine.
+`$CODEX_HOME/environments.toml` lets a local Codex client (talking directly to your LLM API) run shell and filesystem operations on remote hosts via `codex exec-server`, without needing outbound LLM API access or reverse port forwarding on the remote machine.
 
-## File schema
+### Schema
 
-- Top-level fields:
-  - `default` (optional, default `"local"`): default environment id used when `--env` is not passed; set `"none"` to disable default execution environments.
-  - `include_local` (optional, default `true`): whether the built-in `local` environment is registered.
-- Each `[[environments]]` entry must define `id` (ASCII letters, digits, `-`, `_`; `local` and `none` are reserved) and **exactly one** transport:
-  - **Stdio transport (recommended for SSH)**: `program`, optional `args`, `env`, `cwd` (local spawn directory), and `initialize_timeout_sec`. Connections are lazy and only spawned when the environment is selected.
-  - **WebSocket transport**: `url` (`ws://` or `wss://`), optional `connect_timeout_sec` and `initialize_timeout_sec`.
+- Top-level:
+  - `default` (optional, default `"local"`): default environment id when `--env` is omitted; `"none"` disables default environments.
+  - `include_local` (optional, default `true`): register the built-in `local` environment.
+- `[[environments]]` entries require `id` (ASCII letters, digits, `-`, `_`; `local` and `none` are reserved) and **one** transport:
+  - **Stdio (recommended for SSH)**: `program`, optional `args`, `env`, `cwd`, `initialize_timeout_sec`. Spawned lazily when selected.
+  - **WebSocket**: `url` (`ws://` or `wss://`), optional `connect_timeout_sec`, `initialize_timeout_sec`.
 
-## Example `$CODEX_HOME/environments.toml`
-
-Keep `default = "local"` so normal `codex` launches stay purely local and only connect remotely when you pass `--env`:
+### Example `$CODEX_HOME/environments.toml`
 
 ```toml
 default = "local"
 include_local = true
 
-# Linux / macOS OpenSSH (works with ssh_config ControlMaster connection sharing)
+# Linux / macOS OpenSSH
 [[environments]]
 id = "dev-gpu"
 program = "ssh"
@@ -137,7 +253,7 @@ args = [
 ]
 initialize_timeout_sec = 30
 
-# Windows PuTTY / plink (reuses an open PuTTY session with Connection Sharing enabled)
+# Windows PuTTY / plink (reuses an open PuTTY session with Connection Sharing)
 [[environments]]
 id = "dev-gpu-win"
 program = "C:\\path\\to\\plink.exe"
@@ -158,57 +274,43 @@ initialize_timeout_sec = 30
 # initialize_timeout_sec = 30
 ```
 
-## Remote host setup & CLI usage
+### Remote Setup & Usage
 
-1. Build and install `codex` on the remote Linux host so `codex exec-server --listen stdio --cwd <dir>` is available.
-2. For Linux sandboxing (`read-only` / `workspace-write`), install `bubblewrap` (`bwrap`) `>= 0.5.0` (recommended `>= 0.9.0`) on `PATH` **outside** the target working directory (for example `/usr/local/bin/bwrap`), or set `features.use_legacy_landlock = true` in `config.toml`.
-3. Select environments per invocation with `--env` (comma-separated or repeated; the first entry is the primary environment):
+1. Install `codex` on the remote Linux host so `codex exec-server --listen stdio --cwd <dir>` is runnable.
+2. For Linux sandboxing (`read-only` / `workspace-write`), install `bubblewrap` (`bwrap`) `>= 0.5.0` (recommended `>= 0.9.0`) on `PATH` outside the working directory, or set `features.use_legacy_landlock = true`.
+3. Select environments with `--env` (first entry is primary):
 
 ```shell
-# Local only (default)
-codex
-
-# Remote only (isolated from local filesystem)
-codex --env dev-gpu -C /home/dev/project
-
-# Remote primary + local accessible on demand via environment_id="local"
-codex --env "dev-gpu,local" -C /home/dev/project
-# Or repeat --env (avoids comma splitting in PowerShell wrapper functions)
-codex --env dev-gpu --env local -C /home/dev/project
-
-# Local primary + remote accessible on demand via environment_id="dev-gpu"
-codex --env "local,dev-gpu"
-
-# Non-interactive remote run
+codex                                                 # local only
+codex --env dev-gpu -C /home/dev/project              # remote only
+codex --env "dev-gpu,local" -C /home/dev/project      # remote primary + local on demand
+codex --env dev-gpu --env local -C /home/dev/project  # repeated flag (PowerShell-safe)
 codex exec --env dev-gpu -C /home/dev/project "run uname -a and cargo test"
-
-# Resume on a remote environment (pass -C when tui.resume_cwd = "current")
 codex --env dev-gpu -C /home/dev/project resume
 ```
 
-# Model Catalog Overrides (`models_modified.json`)
+---
 
-`$CODEX_HOME/models_modified.json` is an optional user-scoped overlay applied on top of whichever base model catalog is loaded (`model_catalog_json`, `$CODEX_HOME/models.json`, or the bundled `crates/models-manager/models.json`). It lets you tweak existing models or register custom models without maintaining a full copy of `models.json`.
+## Model Catalog Overrides (`models_modified.json`)
 
-## Supported shapes & merge behavior
+`$CODEX_HOME/models_modified.json` is an optional overlay applied on top of the active base catalog (`model_catalog_json`, `$CODEX_HOME/models.json`, or bundled `crates/models-manager/models.json`).
 
-- **Three accepted top-level JSON formats**:
-  - Wrapped array: `{"models": [{"slug": "...", ...}]}` (an optional top-level `"$schema"` key is ignored)
-  - Slug map: `{"<slug>": {...}}` (`slug` inside each object is optional and must match the key if present)
+### Merge Rules
+
+- **Accepted top-level shapes**:
+  - Wrapped array: `{"models": [{"slug": "...", ...}]}` (`"$schema"` ignored)
+  - Slug map: `{"<slug>": {...}}`
   - Top-level array: `[{"slug": "...", ...}]`
-- **Existing `slug` (deep merge)**: nested JSON objects merge recursively—only the fields you specify are overridden or added while unspecified sibling fields are preserved. Set an optional field to `null` to clear it.
-- **New `slug` (custom model)**: initialized from a visible default `ModelInfo` template (`visibility = "list"`, `open_source = false`) with your fields applied on top.
-- **Open-source model flag (`"open_source": true`)**: marks a model as open-source (default `false`), which:
-  - Omits `reasoning.encrypted_content` from Responses API `include` requests.
-  - Allows unsigned thinking replay (`AllowUnsigned` instead of `SignedOnly`) on `anthropic_style` providers.
-  - Forces local compaction (`CompactionMode::Local`) instead of remote compaction.
-  - Prevents mixing open-source and closed-source models within the same session.
-- **Legacy `base_instructions` shorthand**: a top-level `base_instructions` string is automatically mapped to `model_messages.instructions_template` unless `model_messages.instructions_template` is also explicitly provided.
-- Missing files are silently skipped; malformed JSON or invalid field types fail with an error.
+- **Existing `slug`**: deep-merges nested JSON objects; set an optional field to `null` to clear it.
+- **New `slug`**: created from a default visible `ModelInfo` template (`visibility = "list"`, `open_source = false`).
+- **`"open_source": true`**:
+  - Omits `reasoning.encrypted_content` from Responses API `include`.
+  - Allows unsigned thinking replay on `anthropic_style` providers.
+  - Forces local compaction (`CompactionMode::Local`).
+  - Prevents mixing open-source and closed-source models in the same session.
+- **`base_instructions` shorthand**: mapped to `model_messages.instructions_template` unless `model_messages.instructions_template` is explicitly set.
 
-## Examples
-
-Modify an existing model and register a custom model (`{"models": [...]}` form):
+### Examples
 
 ```json
 {
@@ -239,7 +341,7 @@ Modify an existing model and register a custom model (`{"models": [...]}` form):
 }
 ```
 
-Compact slug-map form (override instructions and clear a nested optional field with `null`):
+Compact slug-map form:
 
 ```json
 {
@@ -252,40 +354,10 @@ Compact slug-map form (override instructions and clear a nested optional field w
 }
 ```
 
-# New Features
+---
 
-## A more capable terminal workspace
+## Special Thanks
 
-- An owned full-screen terminal keeps the conversation viewport available for history navigation, mouse-wheel scrolling, text selection, and copy-friendly raw mode.
-- The persistent `/diff` panel docks beside the conversation, lists changed and untracked files, supports navigation and refresh, and preserves the selected file while the working tree changes.
-- File changes and tool output are grouped and folded independently, with live activity and clearer waiting states for long-running background terminals.
-- Permission mode, plan mode, model, and provider controls can be changed during an active session without losing the current conversation context. `/provider` switches among configured providers for the current session.
-
-## Rewind and recovery
-
-- A staged, Claude-style rewind picker lives below the composer and summarizes both conversation and file changes.
-- Prompt edits can be rolled back in place, while turn-scoped file checkpoints preview, restore, or discard changes with conflict and unavailable states reported explicitly.
-- Rewind handles completed, interrupted, partial, steered, paginated, and output-free turns; the selected transcript snapshot remains stable even when an Esc interruption arrives while rollback is pending.
-- Safety-buffered requests show progress and can offer one retry with a faster model by forking from the source thread.
-
-## Model lifecycle and context
-
-- Model metadata and context-window defaults have been refreshed, including models with context windows up to one million tokens; the status line can show usage and remaining capacity.
-- Compaction is now explicit and observable, with local, remote v1, and remote v2 modes, lifecycle progress, token accounting, and model-aware fallback behavior.
-- Active turns can refresh runtime settings and switch providers, request retries use bounded budgets, and request progress reports bytes sent and received.
-- Environment metadata (platform, path convention, and shell flavor) is supplied to the model, and shell guidance adapts to Windows Git Bash and PowerShell.
-- Subagents start with fresh v2 contexts by default; parallel tools, unified-exec waits, background-terminal polling, and session shutdown checkpoints have more consistent lifecycle handling.
-- Restricted commands are approved before execution, MCP execution authority can switch without reconnecting, and hook discovery is confined to `CODEX_HOME`.
-- Project instructions accept `AGENTS.md` first and use `CLAUDE.md` as a built-in fallback. Unknown `-c` configuration keys are ignored so shared configuration can be reused safely.
-
-## App Server and storage
-
-- Threads can be reverted in place while preserving durable history and reload state.
-- App Server v2 exposes provider and request lifecycle notifications, configurable compaction, thread provider updates, and file-change read/restore/discard APIs.
-- A dedicated file-checkpoint store records create, update, and delete operations and reports which files are restorable, conflicting, or unavailable.
-- Canonical file-change history is reconstructed correctly after reload, and generated JSON/TypeScript schemas stay aligned with the protocol.
-
-# Special Thanks
- - [TheSmallHanCat](https://github.com/TheSmallHanCat)
- - [Cometix Codex](https://linux.do/t/topic/1481797)
- - [LINUX DO](https://linux.do/)
+- [TheSmallHanCat](https://github.com/TheSmallHanCat)
+- [Cometix Codex](https://linux.do/t/topic/1481797)
+- [LINUX DO](https://linux.do/)
