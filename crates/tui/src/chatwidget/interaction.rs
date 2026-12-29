@@ -202,6 +202,17 @@ impl ChatWidget {
         }
 
         let had_modal_or_popup = !self.bottom_pane.no_modal_or_popup_active();
+        if !had_modal_or_popup
+            && key_event.kind == KeyEventKind::Press
+            && key_event.code == KeyCode::Esc
+            && !self.bottom_pane.is_task_running()
+            && self.quota_auto_resume.is_armed()
+            && !self.should_handle_vim_insert_escape(key_event)
+        {
+            self.cancel_quota_auto_resume(/*notify*/ true);
+            self.request_redraw();
+            return;
+        }
         let should_pause_active_goal = self.bottom_pane.should_interrupt_running_task(key_event);
         if should_pause_active_goal
             && key_event.code == KeyCode::Esc

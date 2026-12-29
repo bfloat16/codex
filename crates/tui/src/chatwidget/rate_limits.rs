@@ -190,6 +190,9 @@ impl ChatWidget {
         if !self.should_prefetch_rate_limits() {
             return None;
         }
+        if self.quota_auto_resume.is_armed() {
+            return Some(std::time::Duration::from_secs(/*secs*/ 60));
+        }
         // Ignore unrelated model buckets; watch ordinary usage and the selected model's bucket.
         let used_percent = self
             .rate_limit_snapshots_by_limit_id
@@ -357,7 +360,7 @@ impl ChatWidget {
                 let display =
                     rate_limit_snapshot_display_for_limit(&snapshot, limit_label, Local::now());
                 self.rate_limit_snapshots_by_limit_id
-                    .insert(limit_id, display);
+                    .insert(limit_id.clone(), display);
             }
 
             if !warnings.is_empty() {
@@ -366,6 +369,7 @@ impl ChatWidget {
                 }
                 self.request_redraw();
             }
+            self.on_quota_auto_resume_snapshot(&snapshot, &limit_id);
         } else {
             self.rate_limit_snapshots_by_limit_id.clear();
             self.codex_rate_limit_reached_type = None;

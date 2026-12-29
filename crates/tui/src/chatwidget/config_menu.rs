@@ -81,6 +81,7 @@ impl ChatWidget {
             | ConfigSettingId::VimMode
             | ConfigSettingId::ShowTooltips
             | ConfigSettingId::AutoRecap
+            | ConfigSettingId::AutoResumeOnUsageLimit
             | ConfigSettingId::ShowRawReasoning
             | ConfigSettingId::StatusLineColors
             | ConfigSettingId::AlternateScreen => {}
@@ -106,6 +107,13 @@ impl ChatWidget {
             ConfigSettingUpdate::AutoRecap(enabled) => {
                 self.local_settings.tui.auto_recap = *enabled;
                 self.config.tui_auto_recap = *enabled;
+            }
+            ConfigSettingUpdate::AutoResumeOnUsageLimit(enabled) => {
+                self.local_settings.tui.auto_resume_on_usage_limit = *enabled;
+                self.config.tui_auto_resume_on_usage_limit = *enabled;
+                if !*enabled {
+                    self.cancel_quota_auto_resume(/*notify*/ false);
+                }
             }
             ConfigSettingUpdate::ShowRawReasoning(enabled) => {
                 self.config.show_raw_agent_reasoning = *enabled;
@@ -261,6 +269,12 @@ impl ChatWidget {
                 label: "Session recap",
                 keywords: "auto recap summary unfocused",
                 kind: ConfigItemKind::Bool(self.local_settings.tui.auto_recap),
+            },
+            ConfigSettingItem {
+                id: ConfigSettingId::AutoResumeOnUsageLimit,
+                label: "Auto-resume after quota reset",
+                keywords: "quota usage rate limit auto resume continue reset",
+                kind: ConfigItemKind::Bool(self.local_settings.tui.auto_resume_on_usage_limit),
             },
             ConfigSettingItem {
                 id: ConfigSettingId::ShowRawReasoning,

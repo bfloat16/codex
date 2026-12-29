@@ -84,6 +84,8 @@ just test                # run the full workspace test suite
 - **Owned full-screen terminal**: mouse-wheel scrolling, text selection copy, and raw copy mode (`tui.alternate_screen = "always" | "never" | "auto"`).
 - **Status banner**: live spinner, directional token counters, thinking indicator, request progress, stall warning, and retry countdown.
 - **Tool folding & large output**: consecutive tool calls and file edits fold cleanly; oversized tool/command outputs are saved to disk with truncated previews.
+- **External editor (`Ctrl+G`)**: opens the current draft in `$VISUAL` / `$EDITOR` (or falls back automatically to `notepad.exe` on Windows, `nano`/`vim`/`vi`/`open -W -t` on macOS, and `sensible-editor`/`nano`/`vim`/`vi` on Linux). Save and close to populate the composer without auto-submitting, avoiding accidental sends when pasting multi-line prompts.
+- **Auto-resume after quota reset**: enable `tui.auto_resume_on_usage_limit = true` (or toggle `Auto-resume after quota reset` in `/config`) to poll usage every 60 seconds after a subscription `UsageLimitExceeded` error and automatically continue once quota resets (capped at 3 consecutive auto-resumes; press `Esc` or send a message to cancel).
 - **`ask_user_question` dialog**: interactive multi-choice and free-text prompt supporting partial answers.
 - **Key slash commands**:
   - `/config`: full-screen tabbed settings screen (model, reasoning effort, per-model auto-compact token limits, sandbox/approval, TUI options).
@@ -208,6 +210,7 @@ tool_timeout_sec = 120.0
 [tui]
 alternate_screen = "always"            # always | never | auto
 resume_cwd = "session"                 # session | current (prompt if omitted)
+auto_resume_on_usage_limit = false     # auto-continue once subscription quota resets
 status_line = [
     "model-with-reasoning",
     "current-dir",

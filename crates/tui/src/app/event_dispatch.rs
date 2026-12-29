@@ -1904,6 +1904,12 @@ impl App {
                             serde_json::json!(enabled),
                         )
                     }
+                    ConfigSettingUpdate::AutoResumeOnUsageLimit(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.auto_resume_on_usage_limit",
+                            serde_json::json!(enabled),
+                        )
+                    }
                     ConfigSettingUpdate::StatusLineColors(enabled) => {
                         crate::config_update::replace_config_value(
                             "tui.status_line_use_colors",
@@ -1945,6 +1951,10 @@ impl App {
                             ConfigSettingUpdate::AutoRecap(enabled) => {
                                 self.local_settings.tui.auto_recap = *enabled;
                                 self.config.tui_auto_recap = *enabled;
+                            }
+                            ConfigSettingUpdate::AutoResumeOnUsageLimit(enabled) => {
+                                self.local_settings.tui.auto_resume_on_usage_limit = *enabled;
+                                self.config.tui_auto_resume_on_usage_limit = *enabled;
                             }
                             ConfigSettingUpdate::ShowRawReasoning(enabled) => {
                                 self.config.show_raw_agent_reasoning = *enabled;

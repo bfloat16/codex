@@ -32,6 +32,7 @@ pub(crate) enum ConfigSettingId {
     VimMode,
     ShowTooltips,
     AutoRecap,
+    AutoResumeOnUsageLimit,
     ShowRawReasoning,
     StatusLineColors,
     AlternateScreen,
@@ -57,6 +58,7 @@ pub(crate) enum ConfigSettingUpdate {
     VimModeDefault(bool),
     ShowTooltips(bool),
     AutoRecap(bool),
+    AutoResumeOnUsageLimit(bool),
     ShowRawReasoning(bool),
     StatusLineColors(bool),
     AlternateScreen(AltScreenMode),
@@ -349,6 +351,9 @@ fn setting_update_for_bool(id: ConfigSettingId, value: bool) -> Option<ConfigSet
         ConfigSettingId::VimMode => Some(ConfigSettingUpdate::VimModeDefault(value)),
         ConfigSettingId::ShowTooltips => Some(ConfigSettingUpdate::ShowTooltips(value)),
         ConfigSettingId::AutoRecap => Some(ConfigSettingUpdate::AutoRecap(value)),
+        ConfigSettingId::AutoResumeOnUsageLimit => {
+            Some(ConfigSettingUpdate::AutoResumeOnUsageLimit(value))
+        }
         ConfigSettingId::ShowRawReasoning => Some(ConfigSettingUpdate::ShowRawReasoning(value)),
         ConfigSettingId::StatusLineColors => Some(ConfigSettingUpdate::StatusLineColors(value)),
         _ => None,

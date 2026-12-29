@@ -35,12 +35,22 @@ fn resolve_windows_program(program: &str) -> std::path::PathBuf {
     which::which(program).unwrap_or_else(|_| std::path::PathBuf::from(program))
 }
 
-/// Resolve the editor command from environment variables.
-/// Prefers `VISUAL` over `EDITOR`.
+/// Resolve the editor command from environment variables, with platform defaults.
+/// Prefers `VISUAL` over `EDITOR`, then falls back to the OS default editor
+/// (`notepad.exe` on Windows, `nano`/`vim`/`vi`/`open -W -t` on macOS,
+/// `sensible-editor`/`nano`/`vim`/`vi` on Linux).
 pub(crate) fn resolve_editor_command() -> std::result::Result<Vec<String>, EditorError> {
     let raw = env::var("VISUAL")
-        .or_else(|_| env::var("EDITOR"))
-        .map_err(|_| EditorError::MissingEditor)?;
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            env::var("EDITOR")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        });
+    let Some(raw) = raw else {
+        return default_platform_editor_command().ok_or(EditorError::MissingEditor);
+    };
     let parts = {
         #[cfg(windows)]
         {
@@ -55,6 +65,42 @@ pub(crate) fn resolve_editor_command() -> std::result::Result<Vec<String>, Edito
         return Err(EditorError::EmptyCommand);
     }
     Ok(parts)
+}
+
+fn default_platform_editor_command() -> Option<Vec<String>> {
+    #[cfg(windows)]
+    {
+        Some(vec!["notepad.exe".to_string()])
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for candidate in ["nano", "vim", "vi"] {
+            if which::which(candidate).is_ok() {
+                return Some(vec![candidate.to_string()]);
+            }
+        }
+        Some(vec!["open".to_string(), "-W".to_string(), "-t".to_string()])
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for candidate in ["sensible-editor", "nano", "vim", "vi"] {
+            if which::which(candidate).is_ok() {
+                return Some(vec![candidate.to_string()]);
+            }
+        }
+        None
+    }
+}
+
+fn normalize_editor_contents(contents: String) -> String {
+    let without_bom = contents.strip_prefix('\u{feff}').unwrap_or(&contents);
+    if without_bom.contains("\r\n") {
+        without_bom.replace("\r\n", "\n")
+    } else if without_bom.len() != contents.len() {
+        without_bom.to_string()
+    } else {
+        contents
+    }
 }
 
 pub(super) fn editor_directory(
@@ -226,7 +272,7 @@ pub(crate) async fn run_editor(
     }
 
     let contents = fs::read_to_string(&temp_path)?;
-    Ok(contents)
+    Ok(normalize_editor_contents(contents))
 }
 
 #[cfg(test)]

@@ -458,6 +458,9 @@ impl ChatWidget {
             Some(RateLimitReachedType::RateLimitReached) | None => (message, None),
         };
         self.on_error(message);
+        if usage_limit_error {
+            self.arm_quota_auto_resume();
+        }
         if let Some(credit_type) = nudge {
             self.open_workspace_owner_nudge_prompt(credit_type);
         }

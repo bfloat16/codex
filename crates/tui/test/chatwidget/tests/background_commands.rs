@@ -981,3 +981,83 @@ async fn background_task_completions_persist_lines_in_main_transcript() {
         "MCP task completion should not persist in transcript, got {mcp_lines:?}"
     );
 }
+
+#[tokio::test]
+async fn quota_auto_resume_arms_polls_every_minute_and_continues_on_recovery() {
+    use crate::chatwidget::rate_limits::RateLimitErrorKind;
+    use codex_app_server_protocol::RateLimitSnapshot;
+    use codex_app_server_protocol::RateLimitWindow;
+
+    let snapshot_with_usage = |used_percent: i32| RateLimitSnapshot {
+        limit_id: Some("codex".to_string()),
+        limit_name: Some("codex".to_string()),
+        primary: Some(RateLimitWindow {
+            used_percent,
+            window_duration_mins: Some(300),
+            resets_at: Some(chrono::Utc::now().timestamp() + 60),
+        }),
+        secondary: None,
+        credits: None,
+        plan_type: None,
+        rate_limit_reached_type: None,
+        spend_control_reached: None,
+        individual_limit: None,
+        normal_model_slug: None,
+    };
+
+    // Disabled by default.
+    let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    assert!(!chat.local_settings.tui.auto_resume_on_usage_limit);
+    chat.on_rate_limit_error(RateLimitErrorKind::UsageLimit, "Usage limit reached".into());
+    assert!(!chat.quota_auto_resume.is_armed());
+
+    // Enable auto-resume and trigger UsageLimit.
+    chat.thread_id = Some(ThreadId::new());
+    chat.local_settings.tui.auto_resume_on_usage_limit = true;
+    chat.config.tui_auto_resume_on_usage_limit = true;
+    chat.has_chatgpt_account = true;
+    chat.on_rate_limit_error(RateLimitErrorKind::UsageLimit, "Usage limit reached".into());
+    assert!(chat.quota_auto_resume.is_armed());
+    assert_eq!(
+        chat.rate_limit_refresh_interval(),
+        Some(std::time::Duration::from_secs(/*secs*/ 60))
+    );
+
+    // Exhausted snapshot keeps it armed and does not submit.
+    chat.on_rate_limit_snapshot(Some(snapshot_with_usage(/*used_percent*/ 100)));
+    assert!(chat.quota_auto_resume.is_armed());
+    assert!(op_rx.try_recv().is_err());
+
+    // Recovered snapshot disarms and submits a continuation turn.
+    chat.on_rate_limit_snapshot(Some(snapshot_with_usage(/*used_percent*/ 0)));
+    assert!(!chat.quota_auto_resume.is_armed());
+    let mut submitted_continue = false;
+    while let Ok(op) = op_rx.try_recv() {
+        if matches!(op, AppCommand::UserTurn { .. }) {
+            submitted_continue = true;
+        }
+    }
+    assert!(submitted_continue, "expected automatic continuation turn");
+
+    // Cancel and consecutive-retry cap (3) work cleanly.
+    chat.bottom_pane.set_task_running(/*running*/ false);
+    chat.on_rate_limit_error(RateLimitErrorKind::UsageLimit, "Usage limit reached".into());
+    assert!(chat.quota_auto_resume.is_armed());
+    chat.cancel_quota_auto_resume(/*notify*/ true);
+    assert!(!chat.quota_auto_resume.is_armed());
+
+    for _ in 0..2 {
+        chat.on_rate_limit_error(RateLimitErrorKind::UsageLimit, "Usage limit reached".into());
+        assert!(chat.quota_auto_resume.is_armed());
+        chat.on_rate_limit_snapshot(Some(snapshot_with_usage(/*used_percent*/ 0)));
+        chat.bottom_pane.set_task_running(/*running*/ false);
+        while op_rx.try_recv().is_ok() {}
+    }
+    // 4th hit (after 3 consecutive auto-resumes) does not arm until human prompt resets counter.
+    chat.on_rate_limit_error(RateLimitErrorKind::UsageLimit, "Usage limit reached".into());
+    assert!(!chat.quota_auto_resume.is_armed());
+
+    chat.on_human_prompt_for_quota_auto_resume();
+    chat.on_rate_limit_error(RateLimitErrorKind::UsageLimit, "Usage limit reached".into());
+    assert!(chat.quota_auto_resume.is_armed());
+}

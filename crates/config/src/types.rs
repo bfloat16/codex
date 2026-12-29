@@ -603,6 +603,11 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub auto_recap: bool,
 
+    /// Automatically resume the conversation once a Codex subscription usage limit resets.
+    /// Defaults to `false`.
+    #[serde(default)]
+    pub auto_resume_on_usage_limit: bool,
+
     /// When true, disables burst-paste detection for typed input entirely.
     /// All characters are inserted as they are received, and no buffering
     /// or placeholder replacement will occur for fast keypress bursts.

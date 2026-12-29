@@ -46,16 +46,37 @@ fn resolve_editor_prefers_visual() {
 
 #[test]
 #[serial]
-fn resolve_editor_errors_when_unset() {
+fn resolve_editor_uses_platform_fallback_when_unset() {
     let _guard = EnvGuard::new();
     unsafe {
         env::remove_var("VISUAL");
         env::remove_var("EDITOR");
     }
-    assert!(matches!(
-        resolve_editor_command(),
-        Err(EditorError::MissingEditor)
-    ));
+    #[cfg(windows)]
+    assert_eq!(
+        resolve_editor_command().unwrap(),
+        vec!["notepad.exe".to_string()]
+    );
+    #[cfg(target_os = "macos")]
+    assert!(!resolve_editor_command().unwrap().is_empty());
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(cmd) = resolve_editor_command() {
+            assert!(!cmd.is_empty());
+        }
+    }
+}
+
+#[test]
+fn normalize_editor_contents_strips_bom_and_crlf() {
+    assert_eq!(
+        normalize_editor_contents("\u{feff}line 1\r\nline 2\r\n".to_string()),
+        "line 1\nline 2\n".to_string()
+    );
+    assert_eq!(
+        normalize_editor_contents("plain\ntext".to_string()),
+        "plain\ntext".to_string()
+    );
 }
 
 #[tokio::test]

@@ -30,6 +30,7 @@ impl From<&Config> for LocalSettings {
                 whimsy: config.tui_whimsy,
                 show_tooltips: config.show_tooltips,
                 auto_recap: config.tui_auto_recap,
+                auto_resume_on_usage_limit: config.tui_auto_resume_on_usage_limit,
                 disable_paste_burst: Some(config.disable_paste_burst),
                 vim_mode_default: config.tui_vim_mode_default,
                 question_esc_back: config.tui_question_esc_back,

@@ -357,6 +357,7 @@ mod compaction;
 mod config_menu;
 mod protocol;
 mod protocol_requests;
+mod quota_auto_resume;
 mod rate_limits;
 use self::rate_limits::RateLimitErrorKind;
 use self::rate_limits::RateLimitSwitchPromptState;
@@ -565,6 +566,7 @@ pub(crate) struct ChatWidget {
     codex_rate_limit_reached_type: Option<RateLimitReachedType>,
     codex_spend_control_reached: Option<bool>,
     rate_limit_warnings: RateLimitWarningState,
+    quota_auto_resume: quota_auto_resume::QuotaAutoResumeState,
     warning_display_state: WarningDisplayState,
     rate_limit_switch_prompt: RateLimitSwitchPromptState,
     add_credits_nudge_email_in_flight: Option<rate_limits::PendingCreditsNudge>,

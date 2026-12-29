@@ -730,6 +730,7 @@ pub struct Config {
 
     /// Generate automatic TUI recaps. Manual `/recap` remains available when disabled.
     pub tui_auto_recap: bool,
+    pub tui_auto_resume_on_usage_limit: bool,
 
     /// Persisted startup availability NUX state for model tooltips.
     pub model_availability_nux: ModelAvailabilityNuxConfig,
@@ -3809,6 +3810,11 @@ impl Config {
             tui_whimsy: cfg.tui.as_ref().map(|t| t.whimsy).unwrap_or(true),
             show_tooltips: cfg.tui.as_ref().map(|t| t.show_tooltips).unwrap_or(true),
             tui_auto_recap: cfg.tui.as_ref().map(|t| t.auto_recap).unwrap_or(/*default*/ true),
+            tui_auto_resume_on_usage_limit: cfg
+                .tui
+                .as_ref()
+                .map(|t| t.auto_resume_on_usage_limit)
+                .unwrap_or(/*default*/ false),
             model_availability_nux: cfg
                 .tui
                 .as_ref()
