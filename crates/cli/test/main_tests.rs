@@ -988,6 +988,25 @@ fn resume_merges_bypass_hook_trust_flag() {
 }
 
 #[test]
+fn resume_merges_bypass_deletion_approval_and_disable_hooks_flags() {
+    let interactive = finalize_resume_from_args(
+        [
+            "codex",
+            "resume",
+            "--dangerously-bypass-deletion-approval",
+            "--disable-hooks",
+        ]
+        .as_ref(),
+    );
+
+    assert!(interactive.bypass_deletion_approval);
+    assert!(interactive.disable_hooks);
+    assert!(interactive.resume_picker);
+    assert!(!interactive.resume_last);
+    assert_eq!(interactive.resume_session_id, None);
+}
+
+#[test]
 fn fork_picker_logic_none_and_not_last() {
     let interactive = finalize_fork_from_args(["codex", "fork"].as_ref());
     assert!(interactive.fork_picker);

@@ -292,6 +292,11 @@ impl CoreShellActionProvider {
                                 .to_string(),
                         )
                     })?;
+                let deletion_match = if turn_context.config.bypass_deletion_approval {
+                    None
+                } else {
+                    deletion_match
+                };
                 let approval_ctx = ApprovalContext {
                     review_context: GuardianReviewContext::from_resolved_settings(
                         turn_context,

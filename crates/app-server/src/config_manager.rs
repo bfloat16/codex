@@ -202,11 +202,28 @@ impl ConfigManager {
         fallback_cwd: Option<PathBuf>,
     ) -> std::io::Result<Config> {
         let mut request_overrides = request_overrides.unwrap_or_default();
+        if let Some(value) = request_overrides.remove("bypass_deletion_approval") {
+            typesafe_overrides.bypass_deletion_approval =
+                Some(value.as_bool().ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "`bypass_deletion_approval` override must be a boolean",
+                    )
+                })?);
+        }
         if let Some(value) = request_overrides.remove("bypass_hook_trust") {
             typesafe_overrides.bypass_hook_trust = Some(value.as_bool().ok_or_else(|| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "`bypass_hook_trust` override must be a boolean",
+                )
+            })?);
+        }
+        if let Some(value) = request_overrides.remove("disable_hooks") {
+            typesafe_overrides.disable_hooks = Some(value.as_bool().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "`disable_hooks` override must be a boolean",
                 )
             })?);
         }

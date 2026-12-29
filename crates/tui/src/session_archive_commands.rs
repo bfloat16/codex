@@ -257,7 +257,7 @@ pub(super) async fn start_app_server_for_session_command(
         &cli_kv_overrides,
         &launch_loader_overrides,
         strict_config,
-        cli.bypass_hook_trust,
+        cli.bypass_hook_trust || cli.bypass_deletion_approval || cli.disable_hooks,
     );
     let default_daemon = if explicit_remote_endpoint.is_none() && reuse_implicit_local_daemon {
         super::maybe_probe_default_daemon_socket(codex_home.as_path()).await
@@ -332,7 +332,9 @@ pub(super) async fn start_app_server_for_session_command(
             codex_self_exe: arg0_paths.codex_self_exe.clone(),
             codex_linux_sandbox_exe: arg0_paths.codex_linux_sandbox_exe.clone(),
             main_execve_wrapper_exe: arg0_paths.main_execve_wrapper_exe.clone(),
+            bypass_deletion_approval: cli.bypass_deletion_approval.then_some(true),
             bypass_hook_trust: cli.bypass_hook_trust.then_some(true),
+            disable_hooks: cli.disable_hooks.then_some(true),
             ..Default::default()
         })
         .loader_overrides(loader_overrides.clone())

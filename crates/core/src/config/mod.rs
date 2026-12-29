@@ -902,10 +902,20 @@ pub struct Config {
     /// Optional extra configuration fields for the thread.
     pub extra_config: Option<ExtraConfig>,
 
+    /// Whether mandatory file-deletion approval prompts may be bypassed when the active approval policy permits it.
+    ///
+    /// This is a runtime-only knob populated from invocation overrides, not from config files.
+    pub bypass_deletion_approval: bool,
+
     /// Whether enabled hooks should run without requiring persisted hook trust for this session.
     ///
     /// This is a runtime-only knob populated from invocation overrides, not from config files.
     pub bypass_hook_trust: bool,
+
+    /// Whether all hooks are disabled for this session.
+    ///
+    /// This is a runtime-only knob populated from invocation overrides, not from config files.
+    pub disable_hooks: bool,
 
     /// Optional URI-based file opener. If set, citations to files in the model
     /// output will be hyperlinked using the specified URI scheme.
@@ -2267,7 +2277,9 @@ pub struct ConfigOverrides {
     pub show_raw_agent_reasoning: Option<bool>,
     pub tools_web_search_request: Option<bool>,
     pub ephemeral: Option<bool>,
+    pub bypass_deletion_approval: Option<bool>,
     pub bypass_hook_trust: Option<bool>,
+    pub disable_hooks: Option<bool>,
     /// Additional directories that should be treated as writable roots for this session.
     pub additional_writable_roots: Vec<PathBuf>,
     /// Explicit absolute runtime workspace roots for this session. When set,
@@ -2714,13 +2726,23 @@ impl Config {
             show_raw_agent_reasoning,
             tools_web_search_request: override_tools_web_search_request,
             ephemeral,
+            bypass_deletion_approval,
             bypass_hook_trust,
+            disable_hooks,
             additional_writable_roots,
             workspace_roots: workspace_roots_override,
         } = overrides;
+        let bypass_deletion_approval = bypass_deletion_approval.unwrap_or_default();
         let bypass_hook_trust = bypass_hook_trust.unwrap_or_default();
+        let disable_hooks = disable_hooks.unwrap_or_default();
 
-        if bypass_hook_trust {
+        if bypass_deletion_approval {
+            startup_warnings.push(
+                "`--dangerously-bypass-deletion-approval` is enabled. File deletion commands and patches will not force confirmation prompts."
+                    .to_string(),
+            );
+        }
+        if bypass_hook_trust && !disable_hooks {
             startup_warnings.push(
                 "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."
                     .to_string(),
@@ -2759,7 +2781,7 @@ impl Config {
             web_search_request: override_tools_web_search_request,
         };
 
-        let configured_features = Features::from_sources(
+        let mut configured_features = Features::from_sources(
             FeatureConfigSource {
                 features: cfg.features.as_ref(),
                 experimental_use_unified_exec_tool: cfg.experimental_use_unified_exec_tool,
@@ -2769,6 +2791,9 @@ impl Config {
             },
             feature_overrides,
         );
+        if disable_hooks {
+            configured_features.disable(Feature::CodexHooks);
+        }
         let features = ManagedFeatures::from_configured_with_warnings(
             configured_features,
             feature_requirements,
@@ -3718,7 +3743,9 @@ impl Config {
             history,
             ephemeral: ephemeral.unwrap_or_default(),
             extra_config: None,
+            bypass_deletion_approval,
             bypass_hook_trust,
+            disable_hooks,
             file_opener: cfg.file_opener.unwrap_or(UriBasedFileOpener::VsCode),
             codex_self_exe,
             codex_linux_sandbox_exe,

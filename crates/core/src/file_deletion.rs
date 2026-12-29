@@ -20,6 +20,23 @@ use codex_shell_command::powershell::parse_powershell_command_into_plain_command
 
 const MAX_SHELL_DEPTH: usize = 6;
 
+/// Controls whether file-deletion commands and patches force human approval.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeletionApprovalMode {
+    /// Default: require explicit human approval for file deletions in writable modes.
+    #[default]
+    Enforce,
+    /// Configured via `--dangerously-bypass-deletion-approval`: defer to the active
+    /// approval policy instead of forcing a confirmation prompt (read-only mode still blocks).
+    Bypass,
+}
+
+impl DeletionApprovalMode {
+    pub fn from_bypass(bypass: bool) -> Self {
+        if bypass { Self::Bypass } else { Self::Enforce }
+    }
+}
+
 /// Reason surfaced to the user when a command is flagged as deleting files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDeletionMatch {

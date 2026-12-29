@@ -18,12 +18,17 @@ impl ExecPolicyManager {
         configured_shell: &Shell,
         shell_mode: &UnifiedExecShellMode,
         command_platform: DangerousCommandPlatform,
+        deletion_mode: crate::file_deletion::DeletionApprovalMode,
     ) -> ExecApprovalRequirement {
         let command = request.command;
         let executable = shell_approval_command(command, configured_shell, shell_mode);
         if executable.len() == command.len() {
             return self
-                .create_exec_approval_requirement_for_command_platform(request, command_platform)
+                .create_exec_approval_requirement_for_command_platform(
+                    request,
+                    command_platform,
+                    deletion_mode,
+                )
                 .await;
         }
 
@@ -48,6 +53,7 @@ impl ExecPolicyManager {
             request,
             policy_commands,
             command_platform,
+            deletion_mode,
         )
         .await
     }

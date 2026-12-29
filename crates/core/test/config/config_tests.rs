@@ -10087,6 +10087,34 @@ async fn bypass_hook_trust_adds_startup_warning() -> std::io::Result<()> {
 }
 
 #[tokio::test]
+async fn bypass_deletion_approval_and_disable_hooks_overrides_apply_cleanly() -> std::io::Result<()>
+{
+    let codex_home = TempDir::new()?;
+
+    let config = ConfigBuilder::without_managed_config_for_tests()
+        .codex_home(codex_home.path().to_path_buf())
+        .fallback_cwd(Some(codex_home.path().to_path_buf()))
+        .harness_overrides(ConfigOverrides {
+            bypass_deletion_approval: Some(true),
+            disable_hooks: Some(true),
+            ..Default::default()
+        })
+        .build()
+        .await?;
+
+    assert!(config.bypass_deletion_approval);
+    assert!(config.disable_hooks);
+    assert!(!config.features.enabled(Feature::CodexHooks));
+    assert!(
+        config.startup_warnings.iter().any(|warning| warning
+            == "`--dangerously-bypass-deletion-approval` is enabled. File deletion commands and patches will not force confirmation prompts."),
+        "{:?}",
+        config.startup_warnings
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn permission_profile_override_preserves_split_write_roots() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     let cwd = codex_home.path().join("workspace");

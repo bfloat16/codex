@@ -116,7 +116,9 @@ pub(super) async fn run_main_inner(
                 approval_policy,
                 sandbox_mode,
                 cwd: validation_cwd.map(AbsolutePathBuf::into_path_buf),
+                bypass_deletion_approval: cli.bypass_deletion_approval.then_some(true),
                 bypass_hook_trust: cli.bypass_hook_trust.then_some(true),
+                disable_hooks: cli.disable_hooks.then_some(true),
                 additional_writable_roots: cli.add_dir.clone(),
                 ..Default::default()
             },
@@ -133,13 +135,15 @@ pub(super) async fn run_main_inner(
             &cli_kv_overrides,
             &launch_loader_overrides,
             strict_config,
-            cli.bypass_hook_trust,
+            cli.bypass_hook_trust || cli.bypass_deletion_approval || cli.disable_hooks,
         );
     let search_only_config_override = cli.web_search
         && startup_preflight::has_only_search_config_override(&cli_kv_overrides)
         && loader_overrides_are_default(&launch_loader_overrides)
         && !strict_config
-        && !cli.bypass_hook_trust;
+        && !cli.bypass_hook_trust
+        && !cli.bypass_deletion_approval
+        && !cli.disable_hooks;
     let initial_screen = if cli.resume_picker || cli.fork_picker {
         startup_draft::StartupDraftInitialScreen::SessionPicker
     } else if explicit_remote_endpoint.is_none()
@@ -263,7 +267,9 @@ pub(super) async fn run_main_inner(
         codex_linux_sandbox_exe: arg0_paths.codex_linux_sandbox_exe.clone(),
         main_execve_wrapper_exe: arg0_paths.main_execve_wrapper_exe.clone(),
         show_raw_agent_reasoning: None,
+        bypass_deletion_approval: cli.bypass_deletion_approval.then_some(true),
         bypass_hook_trust: cli.bypass_hook_trust.then_some(true),
+        disable_hooks: cli.disable_hooks.then_some(true),
         additional_writable_roots: additional_dirs,
         ..Default::default()
     };

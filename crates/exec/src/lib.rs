@@ -281,7 +281,9 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         sandbox_mode: sandbox_mode_cli_arg,
         auto_review: _,
         dangerously_bypass_approvals_and_sandbox,
+        bypass_deletion_approval,
         bypass_hook_trust,
+        disable_hooks,
         cwd,
         environments,
         mut add_dir,
@@ -529,7 +531,9 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         show_raw_agent_reasoning: None,
         tools_web_search_request: None,
         ephemeral: ephemeral.then_some(true),
+        bypass_deletion_approval: bypass_deletion_approval.then_some(true),
         bypass_hook_trust: bypass_hook_trust.then_some(true),
+        disable_hooks: disable_hooks.then_some(true),
         additional_writable_roots: add_dir,
     };
 
@@ -1443,9 +1447,17 @@ fn thread_resume_params_from_config(
 }
 
 fn thread_config_overrides_from_config(config: &Config) -> Option<HashMap<String, Value>> {
-    config
-        .bypass_hook_trust
-        .then(|| HashMap::from([("bypass_hook_trust".to_string(), Value::Bool(true))]))
+    let mut overrides = HashMap::new();
+    if config.bypass_deletion_approval {
+        overrides.insert("bypass_deletion_approval".to_string(), Value::Bool(true));
+    }
+    if config.bypass_hook_trust {
+        overrides.insert("bypass_hook_trust".to_string(), Value::Bool(true));
+    }
+    if config.disable_hooks {
+        overrides.insert("disable_hooks".to_string(), Value::Bool(true));
+    }
+    (!overrides.is_empty()).then_some(overrides)
 }
 
 fn permissions_selection_from_config(config: &Config) -> Option<String> {

@@ -457,7 +457,7 @@ impl App {
         }
         let message = format!("Working directory changed to: {}", cwd.display());
         self.chat_widget.add_info_message(message, /*hint*/ None);
-        if !self.config.bypass_hook_trust {
+        if !self.config.disable_hooks && !self.config.bypass_hook_trust {
             let load_review = crate::startup_hooks_review::load_startup_hooks_review_entry;
             let hooks = load_review(app_server.request_handle(), cwd.to_path_buf()).await;
             if hooks.hooks.iter().any(crate::hooks_rpc::hook_needs_review) {

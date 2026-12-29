@@ -244,6 +244,114 @@ async fn shell_deletion_forces_user_approval_in_bypass_mode_and_forbids_in_read_
     );
 }
 
+#[tokio::test]
+async fn bypass_deletion_approval_mode_skips_forced_prompt_except_in_read_only() {
+    use crate::file_deletion::DeletionApprovalMode;
+
+    let manager = ExecPolicyManager::new(Arc::new(codex_execpolicy::Policy::empty()));
+    let rm_cmd = cmd(&["rm", "victim.txt"]);
+
+    // With DeletionApprovalMode::Bypass under AskForApproval::Never, deletion is skipped.
+    let bypass_req = manager
+        .create_exec_approval_requirement_for_command_with_deletion_mode(
+            ExecApprovalRequest {
+                command: &rm_cmd,
+                approval_policy: AskForApproval::Never,
+                permission_profile: PermissionProfile::Disabled,
+                environment_policy: None,
+                windows_sandbox_level: WindowsSandboxLevel::Disabled,
+                sandbox_permissions: SandboxPermissions::UseDefault,
+                prefix_rule: None,
+                allow_prefix_rules: AllowPrefixRules::Honor,
+            },
+            DeletionApprovalMode::Bypass,
+        )
+        .await;
+    assert!(
+        matches!(
+            bypass_req,
+            crate::tools::sandboxing::ExecApprovalRequirement::Skip { .. }
+        ),
+        "expected Skip for rm with DeletionApprovalMode::Bypass, got {bypass_req:?}"
+    );
+
+    // Read-Only mode MUST still forbid deletions even with DeletionApprovalMode::Bypass.
+    let ro_req = manager
+        .create_exec_approval_requirement_for_command_with_deletion_mode(
+            ExecApprovalRequest {
+                command: &rm_cmd,
+                approval_policy: AskForApproval::Never,
+                permission_profile: PermissionProfile::read_only(),
+                environment_policy: None,
+                windows_sandbox_level: WindowsSandboxLevel::Disabled,
+                sandbox_permissions: SandboxPermissions::UseDefault,
+                prefix_rule: None,
+                allow_prefix_rules: AllowPrefixRules::Honor,
+            },
+            DeletionApprovalMode::Bypass,
+        )
+        .await;
+    assert!(
+        matches!(
+            ro_req,
+            crate::tools::sandboxing::ExecApprovalRequirement::Forbidden { .. }
+        ),
+        "expected Forbidden for rm in Read-Only mode even with Bypass, got {ro_req:?}"
+    );
+
+    // Patch deletion with DeletionApprovalMode::Bypass auto-approves under Never + Disabled,
+    // but still rejects in Read-Only mode.
+    let temp = tempfile::tempdir().expect("tempdir");
+    let cwd = AbsolutePathBuf::from_absolute_path(temp.path()).expect("abs cwd");
+    let cwd_uri = PathUri::from(cwd);
+    std::fs::write(temp.path().join("victim.txt"), "hello\n").expect("write victim");
+    let delete_patch = "*** Begin Patch\n*** Delete File: victim.txt\n*** End Patch".to_string();
+    let MaybeApplyPatchVerified::Body(delete_action) = maybe_parse_apply_patch_verified(
+        &["apply_patch".to_string(), delete_patch],
+        &cwd_uri,
+        codex_exec_server::LOCAL_FS.as_ref(),
+        /*sandbox*/ None,
+    )
+    .await
+    else {
+        panic!("expected verified delete patch");
+    };
+    let context = FileSystemSandboxPolicyContext {
+        cwd: &cwd_uri,
+        workspace_roots: std::slice::from_ref(&cwd_uri),
+        user_home_dir: None,
+        temporary_directories: None,
+    };
+    let bypass_profile = PermissionProfile::Disabled;
+    let bypass_fs = bypass_profile.file_system_sandbox_policy();
+    assert_eq!(
+        crate::safety::assess_patch_safety_with_deletion_mode(
+            &delete_action,
+            AskForApproval::Never,
+            &bypass_profile,
+            &bypass_fs,
+            &context,
+            PatchSandboxRoute::ExecutorManaged,
+            DeletionApprovalMode::Bypass,
+        ),
+        SafetyCheck::AutoApprove
+    );
+    let ro_profile = PermissionProfile::read_only();
+    let ro_fs = ro_profile.file_system_sandbox_policy();
+    assert!(matches!(
+        crate::safety::assess_patch_safety_with_deletion_mode(
+            &delete_action,
+            AskForApproval::Never,
+            &ro_profile,
+            &ro_fs,
+            &context,
+            PatchSandboxRoute::ExecutorManaged,
+            DeletionApprovalMode::Bypass,
+        ),
+        SafetyCheck::Reject { .. }
+    ));
+}
+
 #[test]
 fn detects_nested_wrappers_windows_paths_encoded_ps_and_substitutions() {
     use base64::Engine;

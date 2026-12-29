@@ -1788,8 +1788,14 @@ fn config_request_overrides_from_config(
         "web_search",
         Some(config.web_search_mode.value().to_string()),
     );
+    if config.bypass_deletion_approval {
+        overrides.insert("bypass_deletion_approval".to_string(), true.into());
+    }
     if config.bypass_hook_trust {
         overrides.insert("bypass_hook_trust".to_string(), true.into());
+    }
+    if config.disable_hooks {
+        overrides.insert("disable_hooks".to_string(), true.into());
     }
     Some(overrides)
 }

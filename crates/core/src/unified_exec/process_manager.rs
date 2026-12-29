@@ -1934,6 +1934,9 @@ impl UnifiedExecProcessManager {
                 configured_shell,
                 &request.shell_mode,
                 command_platform,
+                crate::file_deletion::DeletionApprovalMode::from_bypass(
+                    context.step_context.turn.config.bypass_deletion_approval,
+                ),
             )
             .await;
         let req = UnifiedExecToolRequest {

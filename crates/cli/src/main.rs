@@ -993,7 +993,9 @@ async fn run_debug_prompt_input_command(
         codex_linux_sandbox_exe: arg0_paths.codex_linux_sandbox_exe,
         main_execve_wrapper_exe: arg0_paths.main_execve_wrapper_exe,
         ephemeral: Some(true),
+        bypass_deletion_approval: shared.bypass_deletion_approval.then_some(true),
         bypass_hook_trust: shared.bypass_hook_trust.then_some(true),
+        disable_hooks: shared.disable_hooks.then_some(true),
         additional_writable_roots: shared.add_dir,
         ..Default::default()
     };

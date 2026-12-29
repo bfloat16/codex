@@ -26,6 +26,7 @@ pub(crate) enum PatchSandboxRoute {
     Platform(WindowsSandboxLevel),
 }
 
+#[cfg(test)]
 pub fn assess_patch_safety(
     action: &ApplyPatchAction,
     policy: AskForApproval,
@@ -33,6 +34,26 @@ pub fn assess_patch_safety(
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
     context: &FileSystemSandboxPolicyContext<'_>,
     sandbox_route: PatchSandboxRoute,
+) -> SafetyCheck {
+    assess_patch_safety_with_deletion_mode(
+        action,
+        policy,
+        permission_profile,
+        file_system_sandbox_policy,
+        context,
+        sandbox_route,
+        crate::file_deletion::DeletionApprovalMode::Enforce,
+    )
+}
+
+pub fn assess_patch_safety_with_deletion_mode(
+    action: &ApplyPatchAction,
+    policy: AskForApproval,
+    permission_profile: &PermissionProfile,
+    file_system_sandbox_policy: &FileSystemSandboxPolicy,
+    context: &FileSystemSandboxPolicyContext<'_>,
+    sandbox_route: PatchSandboxRoute,
+    deletion_mode: crate::file_deletion::DeletionApprovalMode,
 ) -> SafetyCheck {
     if action.is_empty() {
         return SafetyCheck::Reject {
@@ -53,8 +74,10 @@ pub fn assess_patch_safety(
     }
 
     // File deletion always requires explicit human approval across all modes
-    // (Manual, Auto Approve, Bypass Permissions).
-    if !crate::file_deletion::patch_deletes_files(action).is_empty() {
+    // unless explicitly bypassed via `--dangerously-bypass-deletion-approval`.
+    if deletion_mode == crate::file_deletion::DeletionApprovalMode::Enforce
+        && !crate::file_deletion::patch_deletes_files(action).is_empty()
+    {
         return SafetyCheck::AskUser;
     }
 

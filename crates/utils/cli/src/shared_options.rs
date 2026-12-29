@@ -58,10 +58,19 @@ pub struct SharedCliOptions {
     )]
     pub dangerously_bypass_approvals_and_sandbox: bool,
 
+    /// Allow bypassing mandatory file-deletion approval prompts when the active approval policy permits it.
+    /// DANGEROUS. Read-only mode still blocks file deletions.
+    #[arg(long = "dangerously-bypass-deletion-approval", default_value_t = false)]
+    pub bypass_deletion_approval: bool,
+
     /// Run enabled hooks without requiring persisted hook trust for this invocation.
     /// DANGEROUS. Intended only for automation that already vets hook sources.
     #[arg(long = "dangerously-bypass-hook-trust", default_value_t = false)]
     pub bypass_hook_trust: bool,
+
+    /// Disable all hooks for this invocation.
+    #[arg(long = "disable-hooks", default_value_t = false)]
+    pub disable_hooks: bool,
 
     /// Tell the agent to use the specified directory as its working root.
     #[clap(long = "cd", short = 'C', value_name = "DIR")]
@@ -110,7 +119,9 @@ impl SharedCliOptions {
             sandbox_mode,
             auto_review,
             dangerously_bypass_approvals_and_sandbox,
+            bypass_deletion_approval,
             bypass_hook_trust,
+            disable_hooks,
             cwd,
             environments,
             worktree,
@@ -124,7 +135,9 @@ impl SharedCliOptions {
             sandbox_mode: root_sandbox_mode,
             auto_review: root_auto_review,
             dangerously_bypass_approvals_and_sandbox: root_dangerously_bypass_approvals_and_sandbox,
+            bypass_deletion_approval: root_bypass_deletion_approval,
             bypass_hook_trust: root_bypass_hook_trust,
+            disable_hooks: root_disable_hooks,
             cwd: root_cwd,
             environments: root_environments,
             worktree: root_worktree,
@@ -143,8 +156,14 @@ impl SharedCliOptions {
             *dangerously_bypass_approvals_and_sandbox =
                 *root_dangerously_bypass_approvals_and_sandbox;
         }
+        if !*bypass_deletion_approval {
+            *bypass_deletion_approval = *root_bypass_deletion_approval;
+        }
         if !*bypass_hook_trust {
             *bypass_hook_trust = *root_bypass_hook_trust;
+        }
+        if !*disable_hooks {
+            *disable_hooks = *root_disable_hooks;
         }
         if cwd.is_none() {
             cwd.clone_from(root_cwd);
@@ -182,7 +201,9 @@ impl SharedCliOptions {
             sandbox_mode,
             auto_review,
             dangerously_bypass_approvals_and_sandbox,
+            bypass_deletion_approval,
             bypass_hook_trust,
+            disable_hooks,
             cwd,
             environments,
             worktree,
@@ -201,8 +222,14 @@ impl SharedCliOptions {
             self.dangerously_bypass_approvals_and_sandbox =
                 dangerously_bypass_approvals_and_sandbox;
         }
+        if bypass_deletion_approval {
+            self.bypass_deletion_approval = true;
+        }
         if bypass_hook_trust {
             self.bypass_hook_trust = true;
+        }
+        if disable_hooks {
+            self.disable_hooks = true;
         }
         if let Some(cwd) = cwd {
             self.cwd = Some(cwd);

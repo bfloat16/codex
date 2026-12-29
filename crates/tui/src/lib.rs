@@ -1538,7 +1538,7 @@ async fn run_ratatui_app(
                 resume_picker::SessionSelection::Resume(_)
             );
         let bypass_hook_trust_for_startup_review =
-            config.bypass_hook_trust && !is_persistent_resume;
+            config.disable_hooks || (config.bypass_hook_trust && !is_persistent_resume);
         let active_app_server = app_server
             .as_mut()
             .expect("app server should be initialized before bootstrap");

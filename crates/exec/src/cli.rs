@@ -142,7 +142,9 @@ fn mark_exec_global_args(cmd: clap::Command) -> clap::Command {
         .mut_arg("dangerously_bypass_approvals_and_sandbox", |arg| {
             arg.global(true)
         })
+        .mut_arg("bypass_deletion_approval", |arg| arg.global(true))
         .mut_arg("bypass_hook_trust", |arg| arg.global(true))
+        .mut_arg("disable_hooks", |arg| arg.global(true))
         .mut_arg("worktree", |arg| arg.global(true))
 }
 

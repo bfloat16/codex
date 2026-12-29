@@ -1,7 +1,7 @@
 use crate::function_tool::FunctionCallError;
 use crate::safety::PatchSandboxRoute;
 use crate::safety::SafetyCheck;
-use crate::safety::assess_patch_safety;
+use crate::safety::assess_patch_safety_with_deletion_mode;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -35,13 +35,17 @@ pub(crate) fn prepare_apply_patch(
         file_system_sandbox_policy,
         context,
     );
-    match assess_patch_safety(
+    let deletion_mode = crate::file_deletion::DeletionApprovalMode::from_bypass(
+        step_context.turn.config.bypass_deletion_approval,
+    );
+    match assess_patch_safety_with_deletion_mode(
         &action,
         step_context.settings.approval_policy(),
         turn_environment.permission_profile(),
         file_system_sandbox_policy,
         context,
         sandbox_route,
+        deletion_mode,
     ) {
         SafetyCheck::AutoApprove => Ok(ApplyPatchRuntimeInvocation {
             action,
@@ -54,7 +58,9 @@ pub(crate) fn prepare_apply_patch(
         }),
         SafetyCheck::AskUser => {
             let deleted_paths = crate::file_deletion::patch_deletes_files(&action);
-            let force_user_approval = !deleted_paths.is_empty();
+            let force_user_approval = deletion_mode
+                == crate::file_deletion::DeletionApprovalMode::Enforce
+                && !deleted_paths.is_empty();
             let reason = force_user_approval
                 .then(|| crate::file_deletion::format_patch_deletion_reason(&deleted_paths));
             // Delegate the approval prompt (including cached approvals) to the

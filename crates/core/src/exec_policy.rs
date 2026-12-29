@@ -323,6 +323,21 @@ impl ExecPolicyManager {
         self.create_exec_approval_requirement_for_command_platform(
             req,
             DangerousCommandPlatform::host(),
+            crate::file_deletion::DeletionApprovalMode::Enforce,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn create_exec_approval_requirement_for_command_with_deletion_mode(
+        &self,
+        req: ExecApprovalRequest<'_>,
+        deletion_mode: crate::file_deletion::DeletionApprovalMode,
+    ) -> ExecApprovalRequirement {
+        self.create_exec_approval_requirement_for_command_platform(
+            req,
+            DangerousCommandPlatform::host(),
+            deletion_mode,
         )
         .await
     }
@@ -331,10 +346,16 @@ impl ExecPolicyManager {
         &self,
         req: ExecApprovalRequest<'_>,
         command_platform: DangerousCommandPlatform,
+        deletion_mode: crate::file_deletion::DeletionApprovalMode,
     ) -> ExecApprovalRequirement {
         let commands = commands_for_exec_policy_for_platform(req.command, command_platform);
-        self.create_exec_approval_requirement_for_parsed_commands(req, commands, command_platform)
-            .await
+        self.create_exec_approval_requirement_for_parsed_commands(
+            req,
+            commands,
+            command_platform,
+            deletion_mode,
+        )
+        .await
     }
 
     async fn create_exec_approval_requirement_for_parsed_commands(
@@ -345,6 +366,7 @@ impl ExecPolicyManager {
             command_origin,
         }: ExecPolicyCommands,
         command_platform: DangerousCommandPlatform,
+        deletion_mode: crate::file_deletion::DeletionApprovalMode,
     ) -> ExecApprovalRequirement {
         let ExecApprovalRequest {
             command,
@@ -466,7 +488,9 @@ impl ExecPolicyManager {
             }
         }
 
-        if let Some(deletion) = deletion_match {
+        if deletion_mode == crate::file_deletion::DeletionApprovalMode::Enforce
+            && let Some(deletion) = deletion_match
+        {
             return ExecApprovalRequirement::NeedsApproval {
                 reason: Some(deletion.reason),
                 proposed_execpolicy_amendment: None,
