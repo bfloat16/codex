@@ -2264,11 +2264,16 @@ impl Session {
         self.deliver_event_raw(event).await;
     }
 
+    pub(crate) fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<Event> {
+        self.event_broadcast.subscribe()
+    }
+
     async fn deliver_event_raw(&self, event: Event) {
         // Record the last known agent status.
         if let Some(status) = agent_status_from_event(&event.msg) {
             self.agent_status.send_replace(status);
         }
+        let _ = self.event_broadcast.send(event.clone());
         if let Err(e) = self.tx_event.send(event).await {
             debug!("dropping event because channel is closed: {e}");
         }

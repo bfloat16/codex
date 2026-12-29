@@ -113,6 +113,7 @@ enum ChildTurnOutcome {
 /// and parent cancellation.
 pub(crate) async fn run_foreground(
     child_thread: Arc<CodexThread>,
+    mut event_rx: tokio::sync::broadcast::Receiver<codex_protocol::protocol::Event>,
     ctx: LifecycleContext,
     parent_cancel: CancellationToken,
 ) -> SubagentRunOutcome {
@@ -139,7 +140,7 @@ pub(crate) async fn run_foreground(
 
             _ = bg_notify.notified(), if !is_background_tasks_disabled() => {
                 // Hand off the live child thread directly into a detached background loop.
-                return handoff_to_background(child_thread, ctx, tracker).await;
+                return handoff_to_background(child_thread, event_rx, ctx, tracker).await;
             }
 
             _ = async {
@@ -152,10 +153,10 @@ pub(crate) async fn run_foreground(
                 if let Some(updated) = ctx.entry.mark_backgrounded() {
                     emit_task_updated(&ctx.parent_session, &ctx.parent_turn, updated).await;
                 }
-                return handoff_to_background(child_thread, ctx, tracker).await;
+                return handoff_to_background(child_thread, event_rx, ctx, tracker).await;
             }
 
-            event = child_thread.next_event() => {
+            event = event_rx.recv() => {
                 match event {
                     Ok(ev) => {
                         if handle_unattended_request(&child_thread, &ev.msg).await {
@@ -181,10 +182,27 @@ pub(crate) async fn run_foreground(
                             break Some(terminal);
                         }
                     }
-                    Err(err) => {
-                        break Some(ChildTurnOutcome::Failed(format!(
-                            "subagent event stream ended unexpectedly: {err}"
-                        )));
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        tracing::debug!(
+                            agent_id = %ctx.agent_id,
+                            skipped,
+                            "foreground subagent observer lagged; checking agent status"
+                        );
+                        if let Some(terminal) =
+                            terminal_outcome_from_status(child_thread.agent_status().await, &tracker)
+                        {
+                            break Some(terminal);
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        break Some(
+                            terminal_outcome_from_status(child_thread.agent_status().await, &tracker)
+                                .unwrap_or_else(|| {
+                                    ChildTurnOutcome::Failed(
+                                        "subagent event stream ended unexpectedly".to_string(),
+                                    )
+                                }),
+                        );
                     }
                 }
             }
@@ -272,14 +290,25 @@ pub(crate) async fn run_foreground(
 }
 
 /// Spawns a detached background lifecycle task for a subagent launched with `run_in_background`.
-pub(crate) fn spawn_background(child_thread: Arc<CodexThread>, ctx: LifecycleContext) {
+pub(crate) fn spawn_background(
+    child_thread: Arc<CodexThread>,
+    event_rx: tokio::sync::broadcast::Receiver<codex_protocol::protocol::Event>,
+    ctx: LifecycleContext,
+) {
     tokio::spawn(async move {
-        run_background_loop(child_thread, ctx, SubagentProgressTracker::default()).await;
+        run_background_loop(
+            child_thread,
+            event_rx,
+            ctx,
+            SubagentProgressTracker::default(),
+        )
+        .await;
     });
 }
 
 async fn handoff_to_background(
     child_thread: Arc<CodexThread>,
+    event_rx: tokio::sync::broadcast::Receiver<codex_protocol::protocol::Event>,
     ctx: LifecycleContext,
     tracker: SubagentProgressTracker,
 ) -> SubagentRunOutcome {
@@ -290,7 +319,7 @@ async fn handoff_to_background(
         emit_task_updated(&ctx.parent_session, &ctx.parent_turn, updated).await;
     }
     tokio::spawn(async move {
-        run_background_loop(child_thread, ctx, tracker).await;
+        run_background_loop(child_thread, event_rx, ctx, tracker).await;
     });
     SubagentRunOutcome::AsyncLaunched {
         agent_id,
@@ -301,6 +330,7 @@ async fn handoff_to_background(
 
 async fn run_background_loop(
     child_thread: Arc<CodexThread>,
+    mut event_rx: tokio::sync::broadcast::Receiver<codex_protocol::protocol::Event>,
     ctx: LifecycleContext,
     mut tracker: SubagentProgressTracker,
 ) {
@@ -333,7 +363,7 @@ async fn run_background_loop(
                 ));
             }
 
-            event = child_thread.next_event() => {
+            event = event_rx.recv() => {
                 match event {
                     Ok(ev) => {
                         if handle_unattended_request(&child_thread, &ev.msg).await {
@@ -351,10 +381,28 @@ async fn run_background_loop(
                             break terminal;
                         }
                     }
-                    Err(err) => {
-                        break ChildTurnOutcome::Failed(format!(
-                            "subagent event stream ended unexpectedly: {err}"
-                        ));
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        tracing::debug!(
+                            agent_id = %ctx.agent_id,
+                            skipped,
+                            "background subagent observer lagged; checking agent status"
+                        );
+                        if let Some(terminal) =
+                            terminal_outcome_from_status(child_thread.agent_status().await, &tracker)
+                        {
+                            break terminal;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        break terminal_outcome_from_status(
+                            child_thread.agent_status().await,
+                            &tracker,
+                        )
+                        .unwrap_or_else(|| {
+                            ChildTurnOutcome::Failed(
+                                "subagent event stream ended unexpectedly".to_string(),
+                            )
+                        });
                     }
                 }
             }
@@ -431,6 +479,25 @@ async fn run_background_loop(
         .enqueue_background_notification(notification, NotificationPriority::Next)
         .await;
     ctx.parent_session.maybe_start_turn_for_pending_work().await;
+}
+
+fn terminal_outcome_from_status(
+    status: crate::agent::AgentStatus,
+    tracker: &SubagentProgressTracker,
+) -> Option<ChildTurnOutcome> {
+    match status {
+        crate::agent::AgentStatus::Completed(msg) => Some(ChildTurnOutcome::Completed(
+            msg.or_else(|| tracker.last_assistant_text.clone())
+                .unwrap_or_default(),
+        )),
+        crate::agent::AgentStatus::Errored(err) => Some(ChildTurnOutcome::Failed(err)),
+        crate::agent::AgentStatus::Interrupted | crate::agent::AgentStatus::Shutdown => {
+            Some(ChildTurnOutcome::Interrupted)
+        }
+        crate::agent::AgentStatus::PendingInit
+        | crate::agent::AgentStatus::Running
+        | crate::agent::AgentStatus::NotFound => None,
+    }
 }
 
 fn terminal_outcome_from_event(

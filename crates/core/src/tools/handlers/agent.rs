@@ -143,7 +143,7 @@ impl ToolExecutor<ToolInvocation> for AgentToolHandler {
             properties.insert(
                 "run_in_background".to_string(),
                 JsonSchema::boolean(Some(
-                    "Set to true to run this agent in the background. You will be automatically notified via `<task-notification>` when it completes."
+                    "Agents run in the background by default; you will be notified via `<task-notification>` when one completes. Set to false only when your very next action depends on this agent's result and nothing else could usefully happen while it runs — otherwise leave it in the background so you can continue other work or let the user send new instructions."
                         .to_string(),
                 )),
             );
@@ -213,7 +213,9 @@ impl AgentToolHandler {
             .filter(|s| !s.is_empty())
             .unwrap_or(DEFAULT_ROLE_NAME)
             .to_string();
-        let run_in_background = args.run_in_background.unwrap_or(false);
+        let run_in_background = args
+            .run_in_background
+            .unwrap_or(self.background_tasks_enabled);
 
         let begin_item = SubagentToolCallItem {
             id: call_id.clone(),

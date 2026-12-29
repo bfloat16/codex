@@ -1169,8 +1169,17 @@ impl App {
             None
         };
         let notification_status_change = SideParentStatusChange::for_notification(&notification);
+        let is_unattached_subagent_start =
+            matches!(notification, ServerNotification::ThreadStarted(_))
+                && self.primary_thread_id.is_some()
+                && self.primary_thread_id != Some(thread_id)
+                && !self.side_threads.contains_key(&thread_id)
+                && !self.thread_event_channels.contains_key(&thread_id);
         let (sender, store) = {
             let channel = self.ensure_thread_channel(thread_id);
+            if is_unattached_subagent_start {
+                channel.mark_unattached();
+            }
             (channel.sender.clone(), Arc::clone(&channel.store))
         };
         let (mut notification, previous_pending_status, pending_status) = {

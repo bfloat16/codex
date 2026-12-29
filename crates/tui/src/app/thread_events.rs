@@ -26,6 +26,7 @@ pub(super) enum ThreadBufferedEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadEventAttachment {
     Live,
+    Unattached,
     ReplayOnly,
     ExternalWriter,
 }
@@ -451,6 +452,10 @@ impl ThreadEventChannel {
             pending_revert_notifications: 0,
             attachment: ThreadEventAttachment::Live,
         }
+    }
+
+    pub(super) fn mark_unattached(&mut self) {
+        self.attachment = ThreadEventAttachment::Unattached;
     }
 
     pub(super) fn mark_replay_only(&mut self) {

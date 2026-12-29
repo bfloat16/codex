@@ -122,7 +122,8 @@ async fn foreground_sync_agent_returns_result_usage_and_agent_id() -> Result<()>
                 "agent",
                 &json!({
                     "description": "Summarize repo",
-                    "prompt": "CHILD_SYNC_PROMPT"
+                    "prompt": "CHILD_SYNC_PROMPT",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),
@@ -197,7 +198,8 @@ async fn parallel_agent_calls_run_concurrently_in_one_turn() -> Result<()> {
                 &json!({
                     "description": "Task A",
                     "prompt": "CHILD_A_TASK",
-                    "subagent_type": "Explore"
+                    "subagent_type": "Explore",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),
@@ -207,7 +209,8 @@ async fn parallel_agent_calls_run_concurrently_in_one_turn() -> Result<()> {
                 &json!({
                     "description": "Task B",
                     "prompt": "CHILD_B_TASK",
-                    "subagent_type": "Plan"
+                    "subagent_type": "Plan",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),
@@ -391,7 +394,8 @@ async fn ctrl_b_backgrounds_foreground_agent_mid_flight_and_delivers_notificatio
                 "agent",
                 &json!({
                     "description": "Slow foreground agent",
-                    "prompt": "CHILD_CTRLB_WORK"
+                    "prompt": "CHILD_CTRLB_WORK",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),
@@ -506,7 +510,8 @@ async fn explore_subagent_enforces_read_only_tool_filter() -> Result<()> {
                 &json!({
                     "description": "Read-only scan",
                     "prompt": "CHILD_EXPLORE_PROMPT",
-                    "subagent_type": "Explore"
+                    "subagent_type": "Explore",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),
@@ -691,7 +696,8 @@ async fn send_message_resumes_completed_agent_from_rollout() -> Result<()> {
                 "agent",
                 &json!({
                     "description": "Initial analysis",
-                    "prompt": "CHILD_INIT_PROMPT"
+                    "prompt": "CHILD_INIT_PROMPT",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),
@@ -839,7 +845,8 @@ async fn worktree_isolation_cleans_up_when_unchanged() -> Result<()> {
                 &json!({
                     "description": "Isolated check",
                     "prompt": "CHILD_WT_NOOP",
-                    "isolation": "worktree"
+                    "isolation": "worktree",
+                    "run_in_background": false
                 })
                 .to_string(),
             ),

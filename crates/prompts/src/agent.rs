@@ -10,7 +10,7 @@ pub fn build_agent_tool_description(
 ) -> String {
     let available_agents = agent_lines.join("\n");
     let background_guidance = if background_tasks_enabled {
-        "\n- You can optionally run agents in the background using the `run_in_background` parameter. When an agent runs in the background, you will be automatically notified via `<task-notification>` when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.\n- **Foreground vs background**: Use foreground (default) when you need the agent's results before you can proceed — e.g., research agents whose findings inform your next steps. Use background when you have genuinely independent work to do in parallel."
+        "\n- **Background by default (non-blocking)**: Agents run in the background by default (`run_in_background` defaults to `true`) so they do not block the main conversation. When a background agent finishes, you are automatically notified via `<task-notification>` — do NOT sleep, poll, or proactively check on its progress. You may either continue with other independent work right away, or end your turn and wait for the `<task-notification>` so the user can interact with you in the meantime.\n- **When to use foreground (`run_in_background: false`)**: Set `run_in_background: false` only when your very next action strictly depends on this agent's result and nothing else could usefully happen while it runs."
     } else {
         ""
     };

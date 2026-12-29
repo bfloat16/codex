@@ -480,6 +480,10 @@ impl AgentControl {
             .insert(agent_id, Arc::clone(&entry));
         emit_task_updated(&parent_session, &parent_turn, snapshot).await;
 
+        // Subscribe BEFORE starting the child's turn so no events (including fast `TurnComplete`)
+        // are missed, and without stealing events from `app-server`'s `next_event()` consumer.
+        let event_rx = child_thread.subscribe_events();
+
         // Submit the initial user prompt to start the child's turn.
         let initial_input = vec![UserInput::Text {
             text: params.prompt,
@@ -537,14 +541,14 @@ impl AgentControl {
         };
 
         if should_run_async {
-            spawn_background(child_thread, lifecycle_ctx);
+            spawn_background(child_thread, event_rx, lifecycle_ctx);
             Ok(SubagentRunOutcome::AsyncLaunched {
                 agent_id,
                 description: params.description,
                 output_file,
             })
         } else {
-            Ok(run_foreground(child_thread, lifecycle_ctx, parent_cancel).await)
+            Ok(run_foreground(child_thread, event_rx, lifecycle_ctx, parent_cancel).await)
         }
     }
 
@@ -584,7 +588,7 @@ impl AgentControl {
         // just finished racing with `send_message`, `start_or_steer_turn` returns
         // `Started { turn_id }` rather than `Steered`, in which case we fall through
         // and attach a fresh background lifecycle loop so the new turn is never orphaned.
-        let mut pre_started_turn_id: Option<String> = None;
+        let mut pre_started_turn_id = None;
         if let Some(entry) = &existing_entry {
             let snap = entry.snapshot();
             if snap.status == SubagentTaskStatus::Running {
@@ -592,6 +596,7 @@ impl AgentControl {
                     .get_thread(agent_id)
                     .await
                     .map_err(|err| format!("subagent {agent_id} is no longer live: {err}"))?;
+                let rx = child.subscribe_events();
                 match child
                     .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
                         text: message.clone(),
@@ -607,7 +612,7 @@ impl AgentControl {
                         });
                     }
                     TurnInputSubmission::Started { turn_id } => {
-                        pre_started_turn_id = Some(turn_id);
+                        pre_started_turn_id = Some((turn_id, rx));
                     }
                     TurnInputSubmission::NotSubmitted { reason } => {
                         return Err(format!("subagent `{trimmed}` rejected message: {reason:?}"));
@@ -785,14 +790,13 @@ impl AgentControl {
         }
         emit_task_updated(&parent_session, &parent_turn, snapshot).await;
 
-        let expected_turn_id = if let Some(turn_id) = pre_started_turn_id {
-            Some(turn_id)
+        let (expected_turn_id, event_rx) = if let Some((turn_id, rx)) = pre_started_turn_id {
+            (Some(turn_id), rx)
         } else {
-            // Drain any stale terminal events (e.g. `TurnAborted` from an earlier
-            // `task_stop` or stall timeout) before starting the new turn so the new
-            // background loop does not immediately exit on the stale event.
-            child_thread.drain_pending_events();
-            match child_thread
+            // Subscribe BEFORE starting the resumed turn so no events are missed and stale
+            // events from prior turns are never replayed.
+            let rx = child_thread.subscribe_events();
+            let turn_id = match child_thread
                 .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
                     text: message,
                     text_elements: Vec::new(),
@@ -807,7 +811,8 @@ impl AgentControl {
                         "resumed subagent `{trimmed}` rejected message: {reason:?}"
                     ));
                 }
-            }
+            };
+            (turn_id, rx)
         };
 
         let lifecycle_ctx = LifecycleContext {
@@ -823,7 +828,7 @@ impl AgentControl {
             entry: new_entry,
             guard,
         };
-        spawn_background(child_thread, lifecycle_ctx);
+        spawn_background(child_thread, event_rx, lifecycle_ctx);
 
         Ok(SendMessageOutcome::ResumedInBackground {
             agent_id,

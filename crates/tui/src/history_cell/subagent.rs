@@ -179,14 +179,6 @@ impl SubagentCallEntry {
     }
 
     fn progress_line(&self) -> Vec<Span<'static>> {
-        if self.is_running()
-            && let Some(activity) = self
-                .last_activity
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-        {
-            return vec![sanitize_inline(activity).dim()];
-        }
         self.status_summary_spans(View::Group)
     }
 }
@@ -399,19 +391,18 @@ impl SubagentCell {
             details.push(Line::from("Prompt".bold()));
             details.extend(prompt.lines().map(|line| Line::from(line.to_string())));
         }
-        if show_activity
-            || (view == View::Transcript && entry.status == SubagentToolCallStatus::Completed)
+        if view == View::Transcript
+            && (show_activity || entry.status == SubagentToolCallStatus::Completed)
         {
             let activities = if entry.recent_activities.is_empty() {
                 entry.last_activity.as_slice()
             } else {
                 entry.recent_activities.as_slice()
             };
-            let limit = if view == View::Compact { 3 } else { 5 };
             details.extend(
                 activities
                     .iter()
-                    .skip(activities.len().saturating_sub(limit))
+                    .skip(activities.len().saturating_sub(5))
                     .map(|activity| Line::from(sanitize_inline(activity).dim())),
             );
         }

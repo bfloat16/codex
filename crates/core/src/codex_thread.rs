@@ -614,9 +614,9 @@ impl CodexThread {
         Ok(event)
     }
 
-    /// Drains any buffered events currently waiting in this thread's event channel.
-    pub(crate) fn drain_pending_events(&self) {
-        while self.io.rx_event.try_recv().is_ok() {}
+    /// Subscribes a non-stealing observer to all protocol events emitted by this thread.
+    pub(crate) fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<Event> {
+        self.session.subscribe_events()
     }
 
     pub async fn agent_status(&self) -> AgentStatus {

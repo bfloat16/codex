@@ -82,6 +82,7 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
                     "prompt": CHILD_PROMPT,
                     "name": "mcp_worker",
                     "fork_context": false,
+                    "run_in_background": false,
                 }))?,
             ),
             responses::ev_completed("parent-spawn"),
