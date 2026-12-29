@@ -185,3 +185,50 @@ async fn input_queue_drains_background_notifications_by_priority_and_wakes_activ
             .await
     );
 }
+
+#[tokio::test]
+async fn monitor_bursts_keep_the_latest_event_without_evicting_other_tasks_or_completion() {
+    use crate::context::BackgroundTaskNotificationStatus;
+
+    let queue = InputQueue::new();
+    let event = |id: &str, text: &str| {
+        BackgroundTaskNotification::monitor_event(id, "watch", "Build", text, /*omitted*/ 0)
+    };
+    for index in 0..12 {
+        queue
+            .enqueue_background_notification(
+                event("1", &format!("event {index}")),
+                NotificationPriority::Next,
+            )
+            .await;
+    }
+    queue
+        .enqueue_background_notification(
+            event("2", "<status>failed</status>"),
+            NotificationPriority::Next,
+        )
+        .await;
+    let completed = BackgroundTaskNotification::terminal(
+        /*process_id*/ 1,
+        "watch".into(),
+        "build",
+        /*output_file*/ None,
+        BackgroundTaskNotificationStatus::Completed,
+        Some(0),
+    );
+    queue
+        .enqueue_background_notification(completed, NotificationPriority::Next)
+        .await;
+    let rendered: Vec<_> = queue
+        .drain_background_notifications(NotificationPriority::Next)
+        .await
+        .into_iter()
+        .map(|input| serde_json::to_string(&input).unwrap())
+        .collect();
+    assert_eq!(rendered.len(), 10);
+    assert!(rendered[0].contains("<monitor-event>event 0</monitor-event>"));
+    assert!(rendered[7].contains("<monitor-event>event 11</monitor-event>"));
+    assert!(rendered[7].contains("omitted"));
+    assert!(rendered[8].contains("&lt;status&gt;failed&lt;/status&gt;"));
+    assert!(rendered[9].contains("<status>completed</status>"));
+}

@@ -2064,28 +2064,20 @@ impl ThreadRequestProcessor {
     ) -> Result<ThreadBackgroundTerminalsListResponse, JSONRPCErrorError> {
         let ThreadBackgroundTerminalsListParams {
             thread_id,
+            include_history,
             cursor,
             limit,
         } = params;
 
         let (_, thread) = self.load_thread(&thread_id).await?;
-        let terminals = thread
-            .list_background_terminals()
-            .await
+        let terminals = if include_history.unwrap_or_default() {
+            thread.list_background_terminals_with_history().await
+        } else {
+            thread.list_background_terminals().await
+        };
+        let terminals = terminals
             .into_iter()
-            .map(|terminal| ThreadBackgroundTerminal {
-                item_id: terminal.item_id,
-                process_id: terminal.process_id,
-                command: terminal.command,
-                cwd: terminal.cwd.into(),
-                output_file: terminal
-                    .output_file
-                    .map(|path| path.to_string_lossy().into_owned()),
-                started_at_ms: Some(terminal.started_at_ms),
-                os_pid: None,
-                cpu_percent: None,
-                rss_kb: None,
-            })
+            .map(background_terminal)
             .collect::<Vec<_>>();
 
         let (data, next_cursor) = paginate_background_terminals(&terminals, cursor, limit)?;
@@ -2116,20 +2108,7 @@ impl ThreadRequestProcessor {
                 invalid_request(format!("background terminal not found: {process_id}"))
             })?;
         Ok(ThreadBackgroundTerminalsReadResponse {
-            terminal: ThreadBackgroundTerminal {
-                item_id: tail.terminal.item_id,
-                process_id: tail.terminal.process_id,
-                command: tail.terminal.command,
-                cwd: tail.terminal.cwd.into(),
-                output_file: tail
-                    .terminal
-                    .output_file
-                    .map(|path| path.to_string_lossy().into_owned()),
-                started_at_ms: Some(tail.terminal.started_at_ms),
-                os_pid: None,
-                cpu_percent: None,
-                rss_kb: None,
-            },
+            terminal: background_terminal(tail.terminal),
             output: tail.output,
             total_bytes: tail.total_bytes,
             truncated: tail.truncated,
@@ -5939,6 +5918,26 @@ fn build_thread_from_snapshot(
     }
 }
 
+fn background_terminal(terminal: codex_core::BackgroundTerminalInfo) -> ThreadBackgroundTerminal {
+    ThreadBackgroundTerminal {
+        item_id: terminal.item_id,
+        process_id: terminal.process_id,
+        command: terminal.command,
+        monitor_description: terminal.monitor_description,
+        cwd: terminal.cwd.into(),
+        output_file: terminal
+            .output_file
+            .map(|path| path.to_string_lossy().into_owned()),
+        started_at_ms: Some(terminal.started_at_ms),
+        ended_at_ms: terminal.ended_at_ms,
+        exit_code: terminal.exit_code,
+        is_backgrounded: Some(terminal.is_backgrounded),
+        os_pid: None,
+        cpu_percent: None,
+        rss_kb: None,
+    }
+}
+
 fn paginate_background_terminals(
     terminals: &[ThreadBackgroundTerminal],
     cursor: Option<String>,
@@ -5946,24 +5945,45 @@ fn paginate_background_terminals(
 ) -> Result<(Vec<ThreadBackgroundTerminal>, Option<String>), JSONRPCErrorError> {
     let start = match cursor {
         Some(cursor) => {
-            let cursor = cursor
+            let history_id = cursor.strip_prefix("history:");
+            let cursor = history_id
+                .unwrap_or(&cursor)
                 .parse::<i32>()
                 .map_err(|err| invalid_request(format!("invalid cursor: {err}")))?;
-            terminals
-                .iter()
-                .position(|terminal| {
-                    terminal
-                        .process_id
-                        .parse::<i32>()
-                        .is_ok_and(|process_id| process_id > cursor)
-                })
-                .unwrap_or(terminals.len())
+            if let Some(history_id) = history_id {
+                // History is ordered by completion, so an expired anchor means
+                // every older record has also expired or been evicted.
+                terminals
+                    .iter()
+                    .position(|terminal| {
+                        terminal.ended_at_ms.is_some() && terminal.process_id == history_id
+                    })
+                    .map_or(terminals.len(), |index| index + 1)
+            } else {
+                terminals
+                    .iter()
+                    .position(|terminal| {
+                        terminal.ended_at_ms.is_some()
+                            || terminal
+                                .process_id
+                                .parse::<i32>()
+                                .is_ok_and(|process_id| process_id > cursor)
+                    })
+                    .unwrap_or(terminals.len())
+            }
         }
         None => 0,
     };
     let effective_limit = limit.unwrap_or(terminals.len() as u32).max(1) as usize;
     let end = start.saturating_add(effective_limit).min(terminals.len());
-    let next_cursor = (end < terminals.len()).then(|| terminals[end - 1].process_id.clone());
+    let next_cursor = (end < terminals.len()).then(|| {
+        let terminal = &terminals[end - 1];
+        if terminal.ended_at_ms.is_some() {
+            format!("history:{}", terminal.process_id)
+        } else {
+            terminal.process_id.clone()
+        }
+    });
     Ok((terminals[start..end].to_vec(), next_cursor))
 }
 

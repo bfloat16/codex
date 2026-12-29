@@ -62,6 +62,8 @@ pub(crate) struct BackgroundTaskNotification {
     pub(crate) status: Option<BackgroundTaskNotificationStatus>,
     pub(crate) exit_code: Option<i32>,
     pub(crate) summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) monitor_event: Option<String>,
     pub(crate) tail_preview: Option<String>,
     pub(crate) action_hint: Option<String>,
     pub(crate) result: Option<String>,
@@ -104,6 +106,38 @@ impl BackgroundTaskNotification {
             status: Some(status),
             exit_code,
             summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            monitor_event: None,
+            tail_preview: None,
+            action_hint: None,
+            result: None,
+            usage: None,
+            worktree: None,
+        }
+    }
+
+    pub(crate) fn monitor_event(
+        task_id: &str,
+        call_id: &str,
+        description: &str,
+        line: &str,
+        omitted: usize,
+    ) -> Self {
+        let command = truncate_middle_chars(description, MAX_COMMAND_CHARS);
+        let mut summary = format!("Monitor event from {command}");
+        if omitted > 0 {
+            summary = format!("{summary} ({omitted} events omitted)");
+        }
+        let mut event = truncate_middle_chars(line, MAX_TAIL_PREVIEW_CHARS);
+        event.retain(|ch| !ch.is_control() || ch == '\t');
+        Self {
+            task_id: truncate_middle_chars(task_id, 128),
+            call_id: truncate_middle_chars(call_id, 128),
+            command,
+            output_file: None,
+            status: None,
+            exit_code: None,
+            summary,
+            monitor_event: Some(event),
             tail_preview: None,
             action_hint: None,
             result: None,
@@ -137,6 +171,7 @@ impl BackgroundTaskNotification {
             status: None,
             exit_code: None,
             summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            monitor_event: None,
             tail_preview: Some(truncate_middle_chars(
                 tail.trim_end(),
                 MAX_TAIL_PREVIEW_CHARS,
@@ -188,6 +223,7 @@ impl BackgroundTaskNotification {
             status: Some(status),
             exit_code: None,
             summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            monitor_event: None,
             tail_preview: None,
             action_hint: None,
             result,
@@ -234,6 +270,7 @@ impl BackgroundTaskNotification {
             status: Some(status),
             exit_code: None,
             summary: truncate_middle_chars(&summary, MAX_SUMMARY_CHARS),
+            monitor_event: None,
             tail_preview: None,
             action_hint: None,
             result,
@@ -279,6 +316,12 @@ impl ContextualUserFragment for BackgroundTaskNotification {
             lines.push(format!("<exit-code>{exit_code}</exit-code>"));
         }
         lines.push(format!("<summary>{}</summary>", escape_xml(&self.summary)));
+        if let Some(event) = &self.monitor_event {
+            lines.push(format!(
+                "<monitor-event>{}</monitor-event>",
+                escape_xml(event)
+            ));
+        }
         if let Some(result) = &self.result
             && !result.is_empty()
         {

@@ -17,7 +17,6 @@ use uuid::Uuid;
 
 use super::oneshot::Completion;
 
-use crate::codex_thread::BackgroundTerminalInfo;
 use crate::exec_env::CODEX_PERMISSION_PROFILE_ENV_VAR;
 use crate::exec_env::CODEX_THREAD_ID_ENV_VAR;
 use crate::exec_env::CODEX_VERSION_ENV_VAR;
@@ -438,6 +437,7 @@ impl UnifiedExecProcessManager {
     pub(crate) async fn allocate_process_id(&self) -> i32 {
         loop {
             let mut store = self.process_store.lock().await;
+            store.expire_history();
 
             let process_id = if should_use_deterministic_process_ids() {
                 // test or deterministic mode
@@ -445,6 +445,7 @@ impl UnifiedExecProcessManager {
                     .reserved_process_ids
                     .iter()
                     .copied()
+                    .chain(store.history.iter().map(|record| record.process_id))
                     .max()
                     .map(|m| std::cmp::max(m, 999) + 1)
                     .unwrap_or(1000)
@@ -453,7 +454,12 @@ impl UnifiedExecProcessManager {
                 rand::rng().random_range(1_000..100_000)
             };
 
-            if store.reserved_process_ids.contains(&process_id) {
+            if store.reserved_process_ids.contains(&process_id)
+                || store
+                    .history
+                    .iter()
+                    .any(|record| record.process_id == process_id)
+            {
                 continue;
             }
 
@@ -465,7 +471,7 @@ impl UnifiedExecProcessManager {
     pub(crate) async fn release_process_id(&self, process_id: i32) {
         let removed = {
             let mut store = self.process_store.lock().await;
-            let entry = store.processes.remove(&process_id);
+            let entry = store.take_process(process_id);
             if !should_use_deterministic_process_ids() {
                 store.reserved_process_ids.remove(&process_id);
             }
@@ -623,7 +629,19 @@ impl UnifiedExecProcessManager {
         // Attach the lossless disk writer before anything else so early output
         // produced during spawn's grace window is preserved from byte 0.
         let (disk_tx, disk_rx) = mpsc::unbounded_channel();
-        let (disk_drained, disk_drained_notify) = process.disk_drained_signal();
+        let monitor = context
+            .monitor
+            .as_ref()
+            .map(|spec| super::monitor::MonitorOutput {
+                session: Arc::downgrade(&context.session),
+                stopped: Arc::clone(&notified),
+                events: super::monitor::MonitorEvents::new(
+                    request.process_id.to_string(),
+                    context.call_id.clone(),
+                    spec.description.clone(),
+                ),
+                partial: Vec::new(),
+            });
         spawn_disk_output_task(
             disk_rx,
             DiskOutputWriter::new(
@@ -634,8 +652,7 @@ impl UnifiedExecProcessManager {
             Arc::clone(&backgrounded),
             Arc::clone(&backgrounded_notify),
             Arc::clone(&process),
-            disk_drained,
-            disk_drained_notify,
+            monitor,
         );
         process.attach_disk_sink(disk_tx);
 
@@ -660,7 +677,9 @@ impl UnifiedExecProcessManager {
         let user_background_requested = Arc::new(AtomicBool::new(false));
         let user_background_notify = Arc::new(Notify::new());
         // Register before waiting so turn interruption can terminate every live process.
-        let process_started_alive = !process.has_exited() && process.exit_code().is_none();
+        // A short-lived monitor still owns its buffered events and terminal notification.
+        let process_started_alive =
+            context.monitor.is_some() || (!process.has_exited() && process.exit_code().is_none());
         let _initial_exec_command_guard = if process_started_alive {
             let initial_exec_command_active = Arc::new(AtomicBool::new(true));
             self.store_process(StoreProcessParams {
@@ -1554,6 +1573,11 @@ impl UnifiedExecProcessManager {
             process: Arc::clone(&process),
             call_id: context.call_id.clone(),
             process_id,
+            monitor_description: context
+                .monitor
+                .as_ref()
+                .map(|spec| spec.description.clone()),
+            archived: false,
             cwd: cwd.clone(),
             can_background,
             initial_exec_command_active,
@@ -1586,7 +1610,9 @@ impl UnifiedExecProcessManager {
             pruned_entry.process.terminate();
         }
 
-        if let Some(path) = output_file.clone() {
+        if let Some(spec) = &context.monitor {
+            spec.start_timer(&process);
+        } else if let Some(path) = output_file.clone() {
             spawn_stall_watchdog(
                 StallWatchdogConfig {
                     process: Arc::clone(&process),
@@ -1609,6 +1635,10 @@ impl UnifiedExecProcessManager {
         }
 
         spawn_exit_watcher(ExitWatcherParams {
+            monitor_description: context
+                .monitor
+                .as_ref()
+                .map(|spec| spec.description.clone()),
             process: Arc::clone(&process),
             session_ref: Arc::clone(&context.session),
             turn_ref: Arc::clone(&context.step_context.turn),
@@ -2208,15 +2238,14 @@ impl UnifiedExecProcessManager {
     pub(crate) async fn terminate_all_processes(&self) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;
-            let entries: Vec<ProcessEntry> = processes
-                .processes
-                .drain()
-                .map(|(_, entry)| {
+            let ids = processes.processes.keys().copied().collect::<Vec<_>>();
+            let mut entries = Vec::with_capacity(ids.len());
+            for id in ids {
+                if let Some(entry) = processes.remove(id) {
                     entry.notified.store(true, Ordering::Release);
-                    entry
-                })
-                .collect();
-            processes.reserved_process_ids.clear();
+                    entries.push(entry);
+                }
+            }
             entries
         };
 
@@ -2232,50 +2261,12 @@ impl UnifiedExecProcessManager {
         .await;
     }
 
-    pub(crate) async fn list_processes(&self) -> Vec<BackgroundTerminalInfo> {
-        let store = self.process_store.lock().await;
-        let mut entries = store
-            .processes
-            .values()
-            .filter(|entry| {
-                !entry.process.has_exited()
-                    || (entry.backgrounded.load(Ordering::Acquire)
-                        && !entry.notified.load(Ordering::Acquire))
-            })
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|entry| entry.process_id);
-        entries
-            .into_iter()
-            .map(|entry| BackgroundTerminalInfo {
-                item_id: entry.call_id.clone(),
-                process_id: entry.process_id.to_string(),
-                command: entry.hook_command.clone(),
-                cwd: entry.cwd.clone(),
-                output_file: entry.output_file.clone(),
-                started_at_ms: entry.started_at_ms,
-                is_backgrounded: entry.backgrounded.load(Ordering::Acquire),
-            })
-            .collect()
-    }
-
     pub(crate) async fn read_process_tail(
         &self,
         process_id: i32,
         max_bytes: usize,
     ) -> Option<crate::codex_thread::BackgroundTerminalOutputTail> {
-        let info = {
-            let store = self.process_store.lock().await;
-            let entry = store.processes.get(&process_id)?;
-            BackgroundTerminalInfo {
-                item_id: entry.call_id.clone(),
-                process_id: entry.process_id.to_string(),
-                command: entry.hook_command.clone(),
-                cwd: entry.cwd.clone(),
-                output_file: entry.output_file.clone(),
-                started_at_ms: entry.started_at_ms,
-                is_backgrounded: entry.backgrounded.load(Ordering::Acquire),
-            }
-        };
+        let info = self.process_store.lock().await.terminal_info(process_id)?;
 
         let (output, total_bytes, truncated) = if let Some(path) = info.output_file.as_ref() {
             crate::mcp_background_tasks::read_file_tail(path, max_bytes)

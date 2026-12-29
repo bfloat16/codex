@@ -1698,6 +1698,7 @@ async fn has_pending_background_work(
         ClientRequest::ThreadBackgroundTerminalsList {
             request_id: request_ids.next(),
             params: ThreadBackgroundTerminalsListParams {
+                include_history: None,
                 thread_id: thread_id.to_string(),
                 cursor: None,
                 limit: Some(1),

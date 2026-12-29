@@ -47,6 +47,7 @@ const UNIFIED_EXEC_OUTPUT_DELTA_MAX_BYTES: usize = 8192;
 
 /// Parameters for `spawn_exit_watcher`.
 pub(crate) struct ExitWatcherParams {
+    pub(crate) monitor_description: Option<String>,
     pub(crate) process: Arc<UnifiedExecProcess>,
     pub(crate) session_ref: Arc<Session>,
     pub(crate) turn_ref: Arc<TurnContext>,
@@ -188,6 +189,7 @@ pub(crate) fn start_streaming_output(
 /// idle session automatically.
 pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
     let ExitWatcherParams {
+        monitor_description,
         process,
         session_ref,
         turn_ref,
@@ -224,6 +226,14 @@ pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
         let failure_message = process.failure_message();
         let exit_code = process.exit_code().unwrap_or(-1);
         let timed_out = process.timed_out();
+        let was_backgrounded = backgrounded.load(Ordering::Acquire);
+        if was_backgrounded {
+            session_ref
+                .services
+                .unified_exec_manager
+                .archive_background_process(process_id, &process, exit_code)
+                .await;
+        }
 
         if let Some(message) = failure_message.clone() {
             emit_failed_exec_end_for_unified_exec(
@@ -256,7 +266,6 @@ pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
             .await;
         }
 
-        let was_backgrounded = backgrounded.load(Ordering::Acquire);
         if was_backgrounded {
             if !notified.swap(true, Ordering::AcqRel) {
                 if let Some(path) = output_file.as_deref() {
@@ -284,11 +293,23 @@ pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
                 let mut notification = BackgroundTaskNotification::terminal(
                     process_id,
                     call_id,
-                    &hook_command,
+                    monitor_description.as_deref().unwrap_or(&hook_command),
                     output_file.map(|path| path.display().to_string()),
                     status,
                     failure_message.is_none().then_some(exit_code),
                 );
+                if let Some(description) = monitor_description {
+                    let reason = match status {
+                        _ if timed_out => "timed out",
+                        BackgroundTaskNotificationStatus::Completed => "ended",
+                        BackgroundTaskNotificationStatus::Failed => "failed",
+                        BackgroundTaskNotificationStatus::Killed => "was stopped",
+                    };
+                    notification.summary = format!("Monitor {description} {reason}");
+                    if timed_out {
+                        notification.action_hint = Some("Re-arm only if you still need the watch. If it was unexpectedly quiet, check the output file for stderr diagnostics and review the filter.".into());
+                    }
+                }
                 if let Some(message) = failure_message {
                     notification.tail_preview =
                         Some(truncate_middle_chars(&message, MAX_TAIL_PREVIEW_CHARS));

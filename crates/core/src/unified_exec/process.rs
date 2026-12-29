@@ -14,6 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+use codex_exec_server::ExecOutputStream;
 use codex_exec_server::ExecProcess;
 use codex_exec_server::ExecProcessEvent;
 use codex_exec_server::ProcessSignal as ExecServerProcessSignal;
@@ -43,25 +44,38 @@ const MAX_PRE_ATTACH_DISK_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 
 /// Lossless sink mirroring every output byte to the disk output writer from byte 0.
 enum DiskSink {
-    Buffering { bytes: Vec<u8>, closed: bool },
-    Forwarding(mpsc::UnboundedSender<Vec<u8>>),
+    Buffering {
+        chunks: Vec<(ExecOutputStream, Vec<u8>)>,
+        size: usize,
+        closed: bool,
+    },
+    Forwarding(mpsc::UnboundedSender<(ExecOutputStream, Vec<u8>)>),
     Closed,
 }
 
 impl DiskSink {
-    fn push(&mut self, bytes: &[u8]) {
+    fn push(&mut self, stream: ExecOutputStream, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
         match self {
-            Self::Buffering { bytes: buf, .. } => {
-                let remaining = MAX_PRE_ATTACH_DISK_BUFFER_BYTES.saturating_sub(buf.len());
-                if remaining > 0 {
-                    buf.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+            Self::Buffering { chunks, size, .. } => {
+                let len = bytes
+                    .len()
+                    .min(MAX_PRE_ATTACH_DISK_BUFFER_BYTES.saturating_sub(*size));
+                if len > 0 {
+                    *size += len;
+                    if let Some((last, buf)) = chunks.last_mut()
+                        && *last == stream
+                    {
+                        buf.extend_from_slice(&bytes[..len]);
+                    } else {
+                        chunks.push((stream, bytes[..len].to_vec()));
+                    }
                 }
             }
             Self::Forwarding(tx) => {
-                let _ = tx.send(bytes.to_vec());
+                let _ = tx.send((stream, bytes.to_vec()));
             }
             Self::Closed => {}
         }
@@ -177,7 +191,8 @@ impl UnifiedExecProcess {
         };
         let output_drained = Arc::new(Notify::new());
         let disk_sink = Arc::new(StdMutex::new(DiskSink::Buffering {
-            bytes: Vec::new(),
+            chunks: Vec::new(),
+            size: 0,
             closed: false,
         }));
         let disk_drained = Arc::new(AtomicBool::new(true));
@@ -267,15 +282,15 @@ impl UnifiedExecProcess {
 
     /// Attaches a lossless disk writer, flushing any bytes buffered before
     /// subscription so byte 0 is never lost even for fast/background commands.
-    pub(super) fn attach_disk_sink(&self, tx: mpsc::UnboundedSender<Vec<u8>>) {
+    pub(super) fn attach_disk_sink(&self, tx: mpsc::UnboundedSender<(ExecOutputStream, Vec<u8>)>) {
         let Ok(mut sink) = self.disk_sink.lock() else {
             return;
         };
         let previous = std::mem::replace(&mut *sink, DiskSink::Closed);
         match previous {
-            DiskSink::Buffering { bytes, closed } => {
-                if !bytes.is_empty() {
-                    let _ = tx.send(bytes);
+            DiskSink::Buffering { chunks, closed, .. } => {
+                for chunk in chunks {
+                    let _ = tx.send(chunk);
                 }
                 if !closed && !self.output.output_closed.load(Ordering::Acquire) {
                     *sink = DiskSink::Forwarding(tx);
@@ -459,14 +474,14 @@ impl UnifiedExecProcess {
             stderr_rx,
             mut exit_rx,
         } = spawned;
-        let output_rx = codex_utils_pty::combine_output_receivers(stdout_rx, stderr_rx);
         let mut managed = Self::new(
             ProcessHandle::Local(Box::new(process_handle)),
             sandbox_type,
             Some(spawn_lifecycle),
         );
         managed.output_task = Some(Self::spawn_local_output_task(
-            output_rx,
+            stdout_rx,
+            stderr_rx,
             managed.output_handles().clone(),
             managed.output_tx.clone(),
             Arc::clone(&managed.disk_sink),
@@ -630,7 +645,7 @@ impl UnifiedExecProcess {
                     for chunk in chunks.into_iter().filter(|chunk| chunk.seq > last_seq) {
                         let bytes = chunk.chunk.into_inner();
                         if let Ok(mut sink) = disk_sink.lock() {
-                            sink.push(&bytes);
+                            sink.push(chunk.stream, &bytes);
                         }
                         let mut guard = output_buffer.lock().await;
                         guard.push_chunk(&bytes);
@@ -676,7 +691,7 @@ impl UnifiedExecProcess {
                         last_seq = chunk.seq;
                         let bytes = chunk.chunk.into_inner();
                         if let Ok(mut sink) = disk_sink.lock() {
-                            sink.push(&bytes);
+                            sink.push(chunk.stream, &bytes);
                         }
                         let mut guard = output_buffer.lock().await;
                         guard.push_chunk(&bytes);
@@ -720,7 +735,8 @@ impl UnifiedExecProcess {
     }
 
     fn spawn_local_output_task(
-        mut receiver: tokio::sync::broadcast::Receiver<Vec<u8>>,
+        mut stdout: mpsc::Receiver<Vec<u8>>,
+        mut stderr: mpsc::Receiver<Vec<u8>>,
         output_handles: OutputHandles,
         output_tx: broadcast::Sender<Vec<u8>>,
         disk_sink: Arc<StdMutex<DiskSink>>,
@@ -738,25 +754,20 @@ impl UnifiedExecProcess {
                 output_closed_notify: Arc::clone(&output_closed_notify),
                 disk_sink: Arc::clone(&disk_sink),
             };
+            // Keep stream identity through the disk writer. The terminal itself
+            // still displays both streams in arrival order.
             loop {
-                match receiver.recv().await {
-                    Ok(chunk) => {
-                        if let Ok(mut sink) = disk_sink.lock() {
-                            sink.push(&chunk);
-                        }
-                        let mut guard = output_buffer.lock().await;
-                        guard.push_chunk(&chunk);
-                        drop(guard);
-                        let _ = output_tx.send(chunk);
-                        output_notify.notify_waiters();
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        output_closed.store(true, Ordering::Release);
-                        output_closed_notify.notify_waiters();
-                        break;
-                    }
+                let (stream, chunk) = tokio::select! {
+                    Some(chunk) = stdout.recv() => (ExecOutputStream::Stdout,chunk),
+                    Some(chunk) = stderr.recv() => (ExecOutputStream::Stderr,chunk),
+                    else => break,
                 };
+                if let Ok(mut sink) = disk_sink.lock() {
+                    sink.push(stream, &chunk);
+                }
+                output_buffer.lock().await.push_chunk(&chunk);
+                let _ = output_tx.send(chunk);
+                output_notify.notify_waiters();
             }
         })
     }

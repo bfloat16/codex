@@ -25,6 +25,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Weak;
@@ -53,6 +54,7 @@ mod async_watcher;
 pub(crate) mod disk_output;
 mod errors;
 mod head_tail_buffer;
+pub(crate) mod monitor;
 mod oneshot;
 mod process;
 mod process_manager;
@@ -60,6 +62,7 @@ mod process_state;
 mod shell_snapshot;
 mod stall_watchdog;
 mod stdin_approval;
+mod terminal_history;
 mod timeout;
 
 pub(crate) fn set_deterministic_process_ids_for_tests(enabled: bool) {
@@ -101,6 +104,7 @@ pub(crate) struct UnifiedExecContext {
     pub step_context: Arc<StepContext>,
     pub cancellation_token: CancellationToken,
     pub call_id: String,
+    pub(crate) monitor: Option<monitor::MonitorSpec>,
 }
 
 impl UnifiedExecContext {
@@ -115,6 +119,7 @@ impl UnifiedExecContext {
             step_context,
             cancellation_token,
             call_id,
+            monitor: None,
         }
     }
 }
@@ -167,12 +172,13 @@ impl std::fmt::Debug for WriteStdinInteractionEvent<'_> {
 pub(crate) struct ProcessStore {
     processes: HashMap<i32, ProcessEntry>,
     reserved_process_ids: HashSet<i32>,
+    history: VecDeque<terminal_history::CompletedTerminal>,
 }
 
 impl ProcessStore {
     fn remove(&mut self, process_id: i32) -> Option<ProcessEntry> {
         self.reserved_process_ids.remove(&process_id);
-        self.processes.remove(&process_id)
+        self.take_process(process_id)
     }
 }
 
@@ -201,6 +207,8 @@ struct ProcessEntry {
     process: Arc<UnifiedExecProcess>,
     call_id: String,
     process_id: i32,
+    monitor_description: Option<String>,
+    archived: bool,
     cwd: PathUri,
     can_background: bool,
     initial_exec_command_active: Arc<AtomicBool>,

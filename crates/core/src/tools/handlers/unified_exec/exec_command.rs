@@ -151,14 +151,15 @@ impl ToolExecutor<ToolInvocation> for ExecCommandHandler {
     where
         ToolInvocation: 'a,
     {
-        Box::pin(self.handle_call(invocation))
+        Box::pin(self.handle_call(invocation, /*monitor*/ None))
     }
 }
 
 impl ExecCommandHandler {
-    async fn handle_call(
+    pub(super) async fn handle_call(
         &self,
         invocation: ToolInvocation,
+        monitor: Option<crate::unified_exec::monitor::MonitorSpec>,
     ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
         let ToolInvocation {
             session,
@@ -181,12 +182,13 @@ impl ExecCommandHandler {
         };
 
         let manager: &UnifiedExecProcessManager = &session.services.unified_exec_manager;
-        let context = UnifiedExecContext::new(
+        let mut context = UnifiedExecContext::new(
             session.clone(),
             step_context.clone(),
             cancellation_token,
             call_id.clone(),
         );
+        context.monitor = monitor;
         let environment_args: ExecCommandEnvironmentArgs = parse_arguments(&arguments)?;
         let Some(turn_environment) = resolve_tool_environment(
             &step_context.environments,
@@ -469,7 +471,15 @@ impl ExecCommandHandler {
             None => manager.exec_command(request, &context).await,
         };
         match result {
-            Ok(response) => Ok(boxed_tool_output(response)),
+            Ok(mut response) => {
+                if let Some(monitor) = &context.monitor
+                    && let Some(id) = response.process_id
+                {
+                    response.raw_output = monitor.started(&id.to_string()).into_bytes();
+                    response.original_token_count = None;
+                }
+                Ok(boxed_tool_output(response))
+            }
             Err(UnifiedExecError::SandboxDenied {
                 output,
                 original_token_count,

@@ -6,6 +6,7 @@ mod review_request;
 
 pub use agent::EXPLORE_AGENT_PROMPT;
 pub use agent::GENERAL_PURPOSE_AGENT_PROMPT;
+pub use agent::MONITOR_TOOL_DESCRIPTION;
 pub use agent::PLAN_AGENT_PROMPT;
 pub use agent::SEND_MESSAGE_TOOL_DESCRIPTION;
 pub use agent::TASK_STOP_TOOL_DESCRIPTION;

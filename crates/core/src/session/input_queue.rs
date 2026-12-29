@@ -133,16 +133,28 @@ impl InputQueue {
 
     pub(crate) async fn enqueue_background_notification(
         &self,
-        notification: BackgroundTaskNotification,
+        mut notification: BackgroundTaskNotification,
         priority: NotificationPriority,
     ) {
-        self.background_notifications
-            .lock()
-            .await
-            .push_back(PendingBackgroundNotification {
-                notification,
-                priority,
+        let mut queue = self.background_notifications.lock().await;
+        // A slow or suspended model must not accumulate an unbounded stream.
+        // Retain the first events and the most recent one, never evict terminal notices.
+        if notification.monitor_event.is_some() {
+            let mut pending = queue.iter().enumerate().filter(|(_, item)| {
+                item.notification.monitor_event.is_some()
+                    && item.notification.task_id == notification.task_id
             });
+            if let Some((index, _)) = pending.nth(7) {
+                queue.remove(index);
+                notification.action_hint =
+                    Some("Some intermediate monitor events were omitted.".into());
+            }
+        }
+        queue.push_back(PendingBackgroundNotification {
+            notification,
+            priority,
+        });
+        drop(queue);
         // Only wake mid-turn activity listeners (such as `clock.sleep`) for
         // `Next`-priority notifications that will actually be drained mid-turn.
         if priority == NotificationPriority::Next {

@@ -39,8 +39,10 @@ mod thread_list_cwd_filter_tests {
 mod background_terminal_pagination_tests {
     use super::super::paginate_background_terminals;
     use codex_app_server_protocol::ThreadBackgroundTerminal;
+    use codex_app_server_protocol::ThreadBackgroundTerminalsListParams;
     use codex_utils_path_uri::LegacyAppPathString;
     use pretty_assertions::assert_eq;
+    use serde_json::json;
 
     fn terminal(process_id: &str) -> ThreadBackgroundTerminal {
         let cwd = if cfg!(windows) { r"C:\tmp" } else { "/tmp" };
@@ -49,13 +51,57 @@ mod background_terminal_pagination_tests {
             item_id: format!("item-{process_id}"),
             process_id: process_id.to_string(),
             command: format!("command-{process_id}"),
+            monitor_description: None,
             cwd: LegacyAppPathString::from_string(cwd),
             output_file: None,
             started_at_ms: None,
+            ended_at_ms: None,
+            exit_code: None,
+            is_backgrounded: Some(true),
             os_pid: None,
             cpu_percent: None,
             rss_kb: None,
         }
+    }
+
+    #[test]
+    fn terminal_history_is_opt_in_on_the_wire() {
+        let params = serde_json::from_value::<ThreadBackgroundTerminalsListParams>(
+            json!({"threadId": "thread"}),
+        )
+        .expect("legacy list request");
+        assert_eq!(params.include_history, None);
+        let extended = ThreadBackgroundTerminalsListParams {
+            include_history: Some(true),
+            ..params
+        };
+        assert_eq!(
+            serde_json::to_value(extended).expect("extended list request")["includeHistory"],
+            true
+        );
+    }
+
+    #[test]
+    fn pages_from_live_terminals_into_newest_first_history() {
+        let terminals = [
+            terminal("9"),
+            ThreadBackgroundTerminal {
+                ended_at_ms: Some(20),
+                ..terminal("4")
+            },
+            ThreadBackgroundTerminal {
+                ended_at_ms: Some(10),
+                ..terminal("1")
+            },
+        ];
+        let mut cursor = None;
+        for terminal in &terminals {
+            let (page, next_cursor) =
+                paginate_background_terminals(&terminals, cursor, Some(1)).expect("valid page");
+            assert_eq!(page.as_slice(), std::slice::from_ref(terminal));
+            cursor = next_cursor;
+        }
+        assert_eq!(cursor, None);
     }
 
     #[test]

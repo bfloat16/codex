@@ -801,14 +801,6 @@ pub(crate) async fn apply_bespoke_event_handling(
             // App-server v2 receives the canonical TurnItem::McpToolCall lifecycle instead.
         }
         EventMsg::McpToolCallProgress(event) => {
-            conversation
-                .record_mcp_task_progress(
-                    &event.call_id,
-                    event.message.clone(),
-                    event.progress,
-                    event.total,
-                )
-                .await;
             let notification = item_event_to_server_notification(
                 EventMsg::McpToolCallProgress(event),
                 &conversation_id.to_string(),

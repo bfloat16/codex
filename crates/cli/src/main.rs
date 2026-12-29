@@ -41,6 +41,7 @@ mod cloud_config;
 mod doctor;
 mod exec_server_cmd;
 mod mcp_cmd;
+mod monitor_ws;
 mod queue_cmd;
 #[cfg(target_os = "windows")]
 mod sandbox_setup;
@@ -141,6 +142,9 @@ enum Subcommand {
     /// Execpolicy tooling.
     #[clap(hide = true)]
     Execpolicy(ExecpolicyCommand),
+
+    #[clap(hide = true)]
+    MonitorWs(monitor_ws::MonitorWs),
 
     /// Resume a previous interactive session (picker by default; use --last to continue the most recent).
     Resume(ResumeCommand),
@@ -612,6 +616,7 @@ async fn cli_main(arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
         Some(Subcommand::ExecServer(exec_server_cli)) => {
             exec_server_cmd::run_exec_server(exec_server_cli, arg0_paths.clone()).await?;
         }
+        Some(Subcommand::MonitorWs(cmd)) => cmd.run().await?,
         Some(Subcommand::Mcp(mut mcp_cli)) => {
             // Propagate any root-level config overrides (e.g. `-c key=value`).
             prepend_config_flags(&mut mcp_cli.config_overrides, root_config_overrides.clone());
@@ -1176,6 +1181,7 @@ fn unsupported_subcommand_name_for_strict_config(
         Some(Subcommand::Sandbox(_)) => Some("sandbox"),
         Some(Subcommand::Debug(_)) => Some("debug"),
         Some(Subcommand::Execpolicy(_)) => Some("execpolicy"),
+        Some(Subcommand::MonitorWs(_)) => Some("monitor-ws"),
         Some(Subcommand::Features(_)) => Some("features"),
     }
 }

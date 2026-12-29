@@ -565,8 +565,7 @@ fn pruning_protects_recent_processes_even_if_exited() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {
+async fn full_process_store_with_one_exited_process() -> (ProcessStore, Arc<UnifiedExecProcess>) {
     let (_, turn) = crate::session::tests::make_session_and_context().await;
     let exited_process = Arc::new(
         crate::unified_exec::process_tests::remote_process(
@@ -588,15 +587,14 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         )
         .await,
     );
-    let _interaction_guard = exited_process.interaction_lock().lock_owned().await;
     let now = Instant::now();
     let cwd = PathUri::parse("file:///tmp").expect("test cwd should be valid");
     let mut store = ProcessStore::default();
-    let max_process_id =
+    let process_count =
         i32::try_from(MAX_UNIFIED_EXEC_PROCESSES).expect("process cap should fit in i32");
 
-    for process_id in 1..=max_process_id {
-        let is_exited = process_id == 1;
+    for process_id in 1000..1000 + process_count {
+        let is_exited = process_id == 1000;
         store.processes.insert(
             process_id,
             ProcessEntry {
@@ -607,6 +605,8 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                 },
                 call_id: format!("call-{process_id}"),
                 process_id,
+                monitor_description: None,
+                archived: false,
                 cwd: cwd.clone(),
                 can_background: true,
                 initial_exec_command_active: Arc::new(AtomicBool::new(false)),
@@ -629,6 +629,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                 ),
                 network_approval: None,
                 session: std::sync::Weak::new(),
+                started_at_ms: 1,
                 last_used: if is_exited {
                     now - Duration::from_secs(1)
                 } else {
@@ -637,13 +638,86 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
             },
         );
     }
+    (store, exited_process)
+}
 
+#[cfg(unix)]
+#[tokio::test]
+async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {
+    let (mut store, exited_process) = full_process_store_with_one_exited_process().await;
+    let _interaction_guard = exited_process.interaction_lock().lock_owned().await;
     let pruned = UnifiedExecProcessManager::prune_processes_if_needed(&mut store);
 
     assert_eq!(
         (pruned.map(|entry| entry.process_id), store.processes.len()),
         (None, MAX_UNIFIED_EXEC_PROCESSES)
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cleanup_retains_recent_background_terminals_without_reusing_ids_or_removing_files() {
+    let (mut store, exited_process) = full_process_store_with_one_exited_process().await;
+    let manager = UnifiedExecProcessManager::default();
+    let log = tempfile::NamedTempFile::new().expect("create task log");
+    tokio::fs::write(log.path(), "first\nlast\n")
+        .await
+        .expect("write task log");
+    tokio::time::pause();
+    for id in 1000..=1030 {
+        let entry = store.processes.get_mut(&id).expect("process");
+        entry.backgrounded.store(true, Ordering::Release);
+        entry.monitor_description = Some(format!("watch {id}"));
+        entry.output_file = Some(log.path().to_owned());
+        if id < 1030 {
+            entry.process = Arc::clone(&exited_process);
+            store.remove(id);
+        }
+    }
+    *manager.process_store.lock().await = store;
+    manager
+        .archive_background_process(
+            /*process_id*/ 1030,
+            &exited_process,
+            /*exit_code*/ 7,
+        )
+        .await;
+    let live = manager.list_processes_with_history().await;
+    assert_eq!(live[0].process_id, "1030");
+    assert_eq!(live[0].ended_at_ms, None);
+    manager.terminate_all_processes().await;
+    assert!(manager.list_processes().await.is_empty());
+    assert_eq!(manager.allocate_process_id().await, 1031);
+    let history = manager.list_processes_with_history().await;
+    assert_eq!(
+        history
+            .iter()
+            .map(|info| info.process_id.clone())
+            .collect::<Vec<_>>(),
+        (1001..=1030)
+            .rev()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>()
+    );
+    let tail = manager
+        .read_process_tail(/*process_id*/ 1030, /*max_bytes*/ 128)
+        .await
+        .expect("read monitor after cleanup");
+    assert_eq!(tail.terminal, history[0]);
+    assert_eq!(
+        tail.terminal.monitor_description.as_deref(),
+        Some("watch 1030")
+    );
+    assert_eq!(tail.output, "first\nlast\n");
+    tokio::time::advance(Duration::from_secs(30 * 60)).await;
+    assert!(manager.list_processes_with_history().await.is_empty());
+    assert!(
+        manager
+            .read_process_tail(/*process_id*/ 1030, /*max_bytes*/ 128)
+            .await
+            .is_none()
+    );
+    assert!(log.path().exists());
 }
 
 #[tokio::test]

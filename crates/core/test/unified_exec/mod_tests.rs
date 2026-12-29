@@ -137,6 +137,8 @@ async fn exec_command_with_tty(
             process: Arc::clone(&process),
             call_id: context.call_id.clone(),
             process_id,
+            monitor_description: None,
+            archived: false,
             cwd: cwd.clone().into(),
             can_background: true,
             initial_exec_command_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -160,6 +162,7 @@ async fn exec_command_with_tty(
             network_approval: None,
             session: Arc::downgrade(session),
             last_used: started_at,
+            started_at_ms: 1,
         };
         manager
             .process_store
@@ -202,6 +205,9 @@ async fn exec_command_with_tty(
         entry
             .initial_exec_command_active
             .store(false, std::sync::atomic::Ordering::Release);
+        entry
+            .backgrounded
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 
     Ok(ExecCommandToolOutput {
@@ -368,7 +374,13 @@ async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
             item_id: "call".to_string(),
             process_id: process_id.to_string(),
             command: "bash -i".to_string(),
+            monitor_description: None,
             cwd: cwd.into(),
+            output_file: None,
+            started_at_ms: 1,
+            ended_at_ms: None,
+            exit_code: None,
+            is_backgrounded: true,
         }]
     );
 
@@ -399,6 +411,16 @@ async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
     assert!(session.terminate_background_terminal(process_id).await);
     assert!(!session.terminate_background_terminal(process_id).await);
     assert!(session.list_background_terminals().await.is_empty());
+    let manager = &session.services.unified_exec_manager;
+    let stopped = manager
+        .read_process_tail(process_id, /*max_bytes*/ 128)
+        .await
+        .expect("stopped terminal should still be readable");
+    assert!(stopped.terminal.ended_at_ms.is_some());
+    assert_eq!(
+        manager.list_processes_with_history().await,
+        vec![stopped.terminal]
+    );
 
     Ok(())
 }
@@ -619,6 +641,8 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
             process,
             call_id: "call".to_string(),
             process_id,
+            monitor_description: None,
+            archived: false,
             cwd: cwd.into(),
             can_background: true,
             initial_exec_command_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
@@ -642,6 +666,7 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
             network_approval: None,
             session: Arc::downgrade(&session),
             last_used: Instant::now(),
+            started_at_ms: 1,
         },
     );
 
@@ -708,6 +733,8 @@ async fn terminating_during_stdin_poll_returns_exited_response() -> anyhow::Resu
             process: Arc::clone(&process),
             call_id: "call".to_string(),
             process_id,
+            monitor_description: None,
+            archived: false,
             cwd: cwd.into(),
             can_background: true,
             initial_exec_command_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -731,6 +758,7 @@ async fn terminating_during_stdin_poll_returns_exited_response() -> anyhow::Resu
             network_approval: None,
             session: Arc::downgrade(&session),
             last_used,
+            started_at_ms: 1,
         },
     );
 

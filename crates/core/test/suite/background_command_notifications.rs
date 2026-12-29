@@ -217,6 +217,22 @@ async fn run_in_background_wakes_idle_session_and_persists_to_rollout() -> Resul
         "expected output file to contain command output, got: {disk_output:?}"
     );
 
+    assert!(test.codex.list_background_terminals().await.is_empty());
+    let history = test.codex.list_background_terminals_with_history().await;
+    let [terminal] = history.as_slice() else {
+        anyhow::bail!("expected one completed background terminal, got {history:?}");
+    };
+    assert_eq!(terminal.item_id, call_id);
+    assert_eq!(terminal.exit_code, Some(0));
+    assert!(terminal.is_backgrounded && terminal.ended_at_ms.is_some());
+    let tail = test
+        .codex
+        .read_background_terminal_output(terminal.process_id.parse()?, /*max_bytes*/ 16_384)
+        .await
+        .expect("completed background terminal should still be readable");
+    assert_eq!(&tail.terminal, terminal);
+    assert_eq!(tail.output, disk_output);
+
     // The on-disk rollout session file must also persist the <task-notification>.
     let rollout_path = test
         .session_configured
@@ -432,3 +448,6 @@ async fn write_stdin_observing_exit_suppresses_duplicate_background_notification
 
     Ok(())
 }
+
+#[path = "monitor_tests.rs"]
+mod monitor;

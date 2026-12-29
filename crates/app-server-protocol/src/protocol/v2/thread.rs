@@ -1115,6 +1115,9 @@ pub struct ThreadBackgroundTerminalsCleanResponse {}
 #[ts(export_to = "v2/")]
 pub struct ThreadBackgroundTerminalsListParams {
     pub thread_id: String,
+    /// Append recently completed background terminals, newest completion first.
+    #[ts(optional = nullable)]
+    pub include_history: Option<bool>,
     /// Opaque pagination cursor returned by a previous call.
     #[ts(optional = nullable)]
     pub cursor: Option<String>,
@@ -1130,9 +1133,13 @@ pub struct ThreadBackgroundTerminal {
     pub item_id: String,
     pub process_id: String,
     pub command: String,
+    pub monitor_description: Option<String>,
     pub cwd: LegacyAppPathString,
     pub output_file: Option<String>,
     pub started_at_ms: Option<i64>,
+    pub ended_at_ms: Option<i64>,
+    pub exit_code: Option<i32>,
+    pub is_backgrounded: Option<bool>,
     pub os_pid: Option<u32>,
     pub cpu_percent: Option<f64>,
     pub rss_kb: Option<u64>,

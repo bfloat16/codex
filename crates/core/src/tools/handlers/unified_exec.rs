@@ -18,6 +18,9 @@ use std::sync::Arc;
 use crate::tools::handlers::parse_arguments;
 
 mod exec_command;
+mod monitor;
+mod monitor_ws;
+pub(crate) use monitor::MonitorHandler;
 mod write_stdin;
 
 pub use exec_command::ExecCommandHandler;

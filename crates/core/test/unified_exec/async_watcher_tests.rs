@@ -235,6 +235,7 @@ async fn exit_watcher_waits_for_late_network_denial_before_classifying_end() -> 
     #[allow(deprecated)]
     let cwd = context.step_context.turn.cwd.clone().into();
     spawn_exit_watcher(ExitWatcherParams {
+        monitor_description: None,
         process: Arc::clone(&process),
         session_ref: Arc::clone(&context.session),
         turn_ref: Arc::clone(&context.step_context.turn),

@@ -16,7 +16,10 @@ use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncSeekExt;
 use tokio::sync::Mutex;
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
+
+mod monitor;
 
 const MAX_TERMINAL_MCP_TASKS: usize = 32;
 const MAX_ARGUMENTS_PREVIEW_CHARS: usize = 200;
@@ -33,6 +36,7 @@ pub struct McpTaskDetail {
 
 /// Handle returned to `handle_approved_mcp_tool_call` for coordinating
 /// cancellation, shutdown, and level-triggered `Ctrl+B` background promotion.
+#[derive(Clone, Default)]
 pub(crate) struct RegisteredMcpTask {
     pub(crate) abort_token: CancellationToken,
     pub(crate) background_token: CancellationToken,
@@ -41,8 +45,8 @@ pub(crate) struct RegisteredMcpTask {
 
 struct McpTaskEntry {
     snapshot: McpTaskSnapshot,
-    abort_token: CancellationToken,
-    background_token: CancellationToken,
+    registration: RegisteredMcpTask,
+    updates: Option<broadcast::Sender<monitor::Update>>,
     output_file: Option<PathBuf>,
 }
 
@@ -50,26 +54,18 @@ struct McpTaskEntry {
 #[derive(Default)]
 pub(crate) struct McpBackgroundTaskManager {
     tasks: Mutex<HashMap<String, McpTaskEntry>>,
-    shutdown_token: CancellationToken,
 }
 
-impl McpBackgroundTaskManager {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) async fn register_running(
-        &self,
+impl McpTaskEntry {
+    fn new(
         task_id: String,
         server: String,
         tool: String,
         arguments_preview: Option<String>,
-    ) -> RegisteredMcpTask {
+    ) -> Self {
         let now_ms = chrono::Utc::now().timestamp_millis();
-        let abort_token = CancellationToken::new();
-        let background_token = CancellationToken::new();
         let snapshot = McpTaskSnapshot {
-            task_id: task_id.clone(),
+            task_id,
             server,
             tool,
             arguments_preview: arguments_preview
@@ -85,21 +81,39 @@ impl McpBackgroundTaskManager {
             error: None,
             output_file: None,
         };
-        let mut tasks = self.tasks.lock().await;
-        tasks.insert(
-            task_id,
-            McpTaskEntry {
-                snapshot,
-                abort_token: abort_token.clone(),
-                background_token: background_token.clone(),
-                output_file: None,
-            },
-        );
-        RegisteredMcpTask {
-            abort_token,
-            background_token,
-            shutdown_token: self.shutdown_token.clone(),
+        Self {
+            snapshot,
+            registration: RegisteredMcpTask::default(),
+            updates: None,
+            output_file: None,
         }
+    }
+
+    fn finish(&mut self, status: McpTaskStatus) {
+        self.snapshot.status = status;
+        self.snapshot.ended_at_ms = Some(chrono::Utc::now().timestamp_millis());
+        if let Some(updates) = self.updates.take() {
+            let _ = updates.send(monitor::Update::Finished(status));
+        }
+    }
+}
+
+impl McpBackgroundTaskManager {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) async fn register_running(
+        &self,
+        task_id: String,
+        server: String,
+        tool: String,
+        arguments_preview: Option<String>,
+    ) -> RegisteredMcpTask {
+        let entry = McpTaskEntry::new(task_id.clone(), server, tool, arguments_preview);
+        let registration = entry.registration.clone();
+        self.tasks.lock().await.insert(task_id, entry);
+        registration
     }
 
     /// Promotes all running foreground MCP tool calls to background execution.
@@ -109,7 +123,7 @@ impl McpBackgroundTaskManager {
         for entry in tasks.values_mut() {
             if entry.snapshot.status == McpTaskStatus::Running && !entry.snapshot.is_backgrounded {
                 entry.snapshot.is_backgrounded = true;
-                entry.background_token.cancel();
+                entry.registration.background_token.cancel();
                 promoted.push(entry.snapshot.clone());
             }
         }
@@ -132,6 +146,13 @@ impl McpBackgroundTaskManager {
         entry.snapshot.total = total;
         entry.snapshot.progress_message =
             Some(truncate_chars(&message, MAX_ARGUMENTS_PREVIEW_CHARS));
+        if let Some(updates) = &entry.updates {
+            let _ = updates.send(monitor::Update::Progress {
+                message: truncate_chars(&message, MAX_RESULT_PREVIEW_CHARS),
+                progress,
+                total,
+            });
+        }
         Some(entry.snapshot.clone())
     }
 
@@ -152,8 +173,7 @@ impl McpBackgroundTaskManager {
             if entry.snapshot.status != McpTaskStatus::Running {
                 return None;
             }
-            entry.snapshot.status = status;
-            entry.snapshot.ended_at_ms = Some(chrono::Utc::now().timestamp_millis());
+            entry.finish(status);
             entry.snapshot.result_preview =
                 result_preview.map(|raw| truncate_chars(&raw, MAX_RESULT_PREVIEW_CHARS));
             entry.snapshot.error = error;
@@ -185,7 +205,9 @@ impl McpBackgroundTaskManager {
             .get(task_id)
             .is_some_and(|entry| entry.snapshot.is_backgrounded);
         if !is_backgrounded {
-            tasks.remove(task_id);
+            if let Some(mut entry) = tasks.remove(task_id) {
+                entry.finish(status);
+            }
             return None;
         }
         let snapshot = {
@@ -193,8 +215,7 @@ impl McpBackgroundTaskManager {
             if entry.snapshot.status != McpTaskStatus::Running {
                 return None;
             }
-            entry.snapshot.status = status;
-            entry.snapshot.ended_at_ms = Some(chrono::Utc::now().timestamp_millis());
+            entry.finish(status);
             entry.snapshot.result_preview =
                 result_preview.map(|raw| truncate_chars(&raw, MAX_RESULT_PREVIEW_CHARS));
             entry.snapshot.error = error;
@@ -211,9 +232,8 @@ impl McpBackgroundTaskManager {
         if entry.snapshot.status != McpTaskStatus::Running {
             return None;
         }
-        entry.snapshot.status = McpTaskStatus::Killed;
-        entry.snapshot.ended_at_ms = Some(chrono::Utc::now().timestamp_millis());
-        entry.abort_token.cancel();
+        entry.finish(McpTaskStatus::Killed);
+        entry.registration.abort_token.cancel();
         let snapshot = entry.snapshot.clone();
         prune_terminal_tasks(&mut tasks);
         Some(snapshot)
@@ -222,14 +242,13 @@ impl McpBackgroundTaskManager {
     /// Cancels all running MCP tasks on session shutdown without triggering
     /// background wake-ups or orphan disk writes.
     pub(crate) async fn stop_all_tasks(&self) {
-        self.shutdown_token.cancel();
         let mut tasks = self.tasks.lock().await;
-        let now_ms = chrono::Utc::now().timestamp_millis();
         for entry in tasks.values_mut() {
+            // Interrupts also stop all tasks. Later turns need fresh shutdown tokens.
+            entry.registration.shutdown_token.cancel();
             if entry.snapshot.status == McpTaskStatus::Running {
-                entry.snapshot.status = McpTaskStatus::Killed;
-                entry.snapshot.ended_at_ms = Some(now_ms);
-                entry.abort_token.cancel();
+                entry.finish(McpTaskStatus::Killed);
+                entry.registration.abort_token.cancel();
             }
         }
     }

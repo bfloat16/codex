@@ -4,6 +4,7 @@
 //! session-scoped output file under `<codex_home>/tmp/tasks/<session>/` so
 //! backgrounded commands retain full logs on disk without bloating model context.
 
+use codex_exec_server::ExecOutputStream;
 use std::io::SeekFrom;
 use std::path::Path;
 use std::path::PathBuf;
@@ -257,15 +258,15 @@ impl DiskOutputWriter {
 ///
 /// Signals `disk_drained` once all output has been flushed and the file handle
 /// has been closed.
-pub(crate) fn spawn_disk_output_task(
-    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+pub(super) fn spawn_disk_output_task(
+    mut rx: mpsc::UnboundedReceiver<(ExecOutputStream, Vec<u8>)>,
     mut writer: DiskOutputWriter,
     backgrounded: Arc<AtomicBool>,
     backgrounded_notify: Arc<Notify>,
     process: Arc<UnifiedExecProcess>,
-    disk_drained: Arc<AtomicBool>,
-    disk_drained_notify: Arc<Notify>,
+    mut monitor: Option<super::monitor::MonitorOutput>,
 ) {
+    let (disk_drained, disk_drained_notify) = process.disk_drained_signal();
     tokio::spawn(async move {
         let mut killed_for_size = false;
         loop {
@@ -281,11 +282,24 @@ pub(crate) fn spawn_disk_output_task(
                 ));
             }
             tokio::select! {
+                () = async { if let Some(output) = &monitor {output.events.wait().await;} }, if monitor.is_some() => {
+                    if let Some(output) = &mut monitor && !output.stopped.load(Ordering::Acquire) && let Some(session) = output.session.upgrade() {
+                        if let Err(reason) = output.events.flush(&session).await {
+                            process.fail_and_terminate(reason.to_string());
+                            monitor = None;
+                        }
+                    } else {
+                        monitor = None;
+                    }
+                }
                 maybe_chunk = rx.recv() => {
-                    let Some(chunk) = maybe_chunk else {
+                    let Some((stream,chunk)) = maybe_chunk else {
                         break;
                     };
                     let outcome = writer.append(&chunk).await;
+                    if stream == ExecOutputStream::Stdout && let Some(monitor) = &mut monitor {
+                        monitor.consume(&chunk);
+                    }
                     if outcome == DiskWriteOutcome::SizeCapExceeded
                         && backgrounded.load(Ordering::Acquire)
                         && !killed_for_size
@@ -312,6 +326,9 @@ pub(crate) fn spawn_disk_output_task(
         }
         writer.flush().await;
         drop(writer);
+        if let Some(monitor) = monitor {
+            monitor.finish().await;
+        }
         disk_drained.store(true, Ordering::Release);
         disk_drained_notify.notify_waiters();
     });

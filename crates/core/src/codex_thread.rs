@@ -37,6 +37,7 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::Event;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::SessionConfiguredEvent;
@@ -195,9 +196,12 @@ pub struct BackgroundTerminalInfo {
     pub item_id: String,
     pub process_id: String,
     pub command: String,
+    pub monitor_description: Option<String>,
     pub cwd: PathUri,
     pub output_file: Option<PathBuf>,
     pub started_at_ms: i64,
+    pub ended_at_ms: Option<i64>,
+    pub exit_code: Option<i32>,
     pub is_backgrounded: bool,
 }
 
@@ -595,7 +599,19 @@ impl CodexThread {
     }
 
     pub async fn next_event(&self) -> CodexResult<Event> {
-        self.io.next_event().await
+        let event = self.io.next_event().await?;
+        // Child threads and headless clients also consume MCP progress. Record it
+        // once here before projecting the event to any particular frontend.
+        if let EventMsg::McpToolCallProgress(progress) = &event.msg {
+            self.record_mcp_task_progress(
+                &progress.call_id,
+                progress.message.clone(),
+                progress.progress,
+                progress.total,
+            )
+            .await;
+        }
+        Ok(event)
     }
 
     /// Drains any buffered events currently waiting in this thread's event channel.
@@ -609,6 +625,14 @@ impl CodexThread {
 
     pub async fn list_background_terminals(&self) -> Vec<BackgroundTerminalInfo> {
         self.session.list_background_terminals().await
+    }
+
+    pub async fn list_background_terminals_with_history(&self) -> Vec<BackgroundTerminalInfo> {
+        self.session
+            .services
+            .unified_exec_manager
+            .list_processes_with_history()
+            .await
     }
 
     pub async fn read_background_terminal_output(
