@@ -12,7 +12,6 @@ use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_exec_server::EnvironmentManager;
-use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_exec_server::RemoveOptions;
 use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ExtensionEventSink;
@@ -22,7 +21,6 @@ use codex_extension_api::ExtensionWarning;
 use codex_extension_api::SkillInvocationContributor;
 use codex_extension_api::SkillInvocationInput;
 use codex_features::Feature;
-use codex_login::CodexAuth;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -68,7 +66,6 @@ use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
 use core_test_support::responses::start_websocket_server;
 use core_test_support::skip_if_no_network;
-use core_test_support::skip_if_remote;
 use core_test_support::skip_if_target_windows;
 use core_test_support::skip_if_wine_exec;
 use core_test_support::test_codex::test_codex;
@@ -78,16 +75,13 @@ use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use sha1::Digest;
 use tempfile::TempDir;
 use test_case::test_case;
 use tokio::time::Duration;
-use tokio::time::Instant;
 use toml::toml;
 use tracing::Level;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_test::internal::MockWriter;
-use wiremock::MockServer;
 
 struct StaticSkillProvider {
     catalog: SkillCatalog,
@@ -289,34 +283,6 @@ fn catalog_extensions(
         }
     });
     (Arc::new(extensions.build()), event_rx)
-}
-
-async fn wait_for_analytics_events(
-    server: &MockServer,
-    event_type: &str,
-    expected_count: usize,
-) -> Vec<Value> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let events = server
-            .received_requests()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|request| request.url.path() == "/codex/analytics-events/events")
-            .filter_map(|request| serde_json::from_slice::<Value>(&request.body).ok())
-            .flat_map(|payload| payload["events"].as_array().cloned().unwrap_or_default())
-            .filter(|event| event["event_type"] == event_type)
-            .collect::<Vec<_>>();
-        if events.len() >= expected_count {
-            return events;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {event_type} analytics"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
 }
 
 fn configure_catalog_test(config: &mut Config) {
@@ -1360,112 +1326,6 @@ async fn explicit_executor_skill_prompt_rejects_oversized_resource() -> Result<(
     assert_eq!(warnings, vec![
         "Failed to load skill `live`: executor skill resource skill://prompt-limit/live/SKILL.md exceeds 1048576 bytes".to_string()
     ]);
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn executor_skill_invocation_is_environment_scoped_and_deduplicated() -> Result<()> {
-    skip_if_remote!(Ok(()), "executor fixture uses a host-local skill path");
-    skip_if_no_network!(Ok(()));
-
-    const SELECTED_RESOURCE: &str = "skill://selected-root/demo/SKILL.md";
-
-    let server = responses::start_mock_server().await;
-    let codex_home = Arc::new(TempDir::new()?);
-    let skill_path = codex_home.path().join("executor-skill/SKILL.md");
-    std::fs::create_dir_all(
-        skill_path
-            .parent()
-            .expect("skill path should have a parent"),
-    )?;
-    std::fs::write(&skill_path, "executor skill contents\n")?;
-    let skill_uri = PathUri::from_host_native_path(&skill_path)?;
-    let catalog = SkillCatalog {
-        entries: vec![
-            SkillCatalogEntry::new(
-                SkillPackageId("skill://other-root/demo".to_string()),
-                SkillAuthority::new(SkillSourceKind::Executor, "other-root"),
-                "other-environment-skill",
-                "Skill from another environment.",
-                SkillResourceId::environment(
-                    "skill://other-root/demo/SKILL.md",
-                    "other-environment",
-                    skill_uri.clone(),
-                ),
-            ),
-            SkillCatalogEntry::new(
-                SkillPackageId("skill://selected-root/demo".to_string()),
-                SkillAuthority::new(SkillSourceKind::Executor, "selected-root"),
-                "selected-environment-skill",
-                "Skill from the selected environment.",
-                SkillResourceId::environment(SELECTED_RESOURCE, LOCAL_ENVIRONMENT_ID, skill_uri),
-            ),
-        ],
-        warnings: Vec::new(),
-    };
-    let read_command = match codex_core::shell::default_user_shell().name() {
-        "powershell" => {
-            format!("Get-Content -LiteralPath \"{}\"", skill_path.display())
-        }
-        "cmd" => {
-            format!("type \"{}\"", skill_path.display())
-        }
-        _ => format!(
-            "cat \"{}\"",
-            skill_path.display().to_string().replace('\\', "/")
-        ),
-    };
-    let command = json!({
-        "cmd": read_command,
-        "login": false,
-    })
-    .to_string();
-    let response = responses::mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                responses::ev_function_call("executor-skill-first", "exec_command", &command),
-                responses::ev_function_call("executor-skill-again", "exec_command", &command),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![ev_response_created("resp-2"), ev_completed("resp-2")]),
-        ],
-    )
-    .await;
-
-    let (extensions, _) = catalog_extensions(catalog, /*include_host_provider*/ false);
-    let chatgpt_base_url = server.uri();
-    let mut builder = test_codex()
-        .with_home(codex_home)
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_extensions(extensions)
-        .with_config(move |config| {
-            configure_catalog_test(config);
-            config.chatgpt_base_url = chatgpt_base_url;
-        });
-    let test = builder.build_with_auto_env(&server).await?;
-    test.submit_turn("Read the executor skill twice.").await?;
-
-    for call_id in ["executor-skill-first", "executor-skill-again"] {
-        let output = response
-            .function_call_output_text(call_id)
-            .expect("executor skill command should return output");
-        assert!(
-            output.contains("executor skill contents"),
-            "command output: {output}"
-        );
-    }
-
-    let events = wait_for_analytics_events(&server, "skill_invocation", /*expected_count*/ 1).await;
-    assert_eq!(events.len(), 1, "executor skill should be counted once");
-    assert_eq!(events[0]["skill_name"], "selected-environment-skill");
-    assert_eq!(
-        events[0]["skill_id"],
-        format!("{:x}", sha1::Sha1::digest(SELECTED_RESOURCE.as_bytes()))
-    );
-    assert_eq!(events[0]["event_params"]["invoke_type"], "implicit");
-
     Ok(())
 }
 

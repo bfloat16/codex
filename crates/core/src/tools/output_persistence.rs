@@ -295,7 +295,7 @@ pub(crate) async fn apply_tool_result_persistence_for_turn_batch(
         envelopes,
         tool_names,
         truncation_policy,
-        DEFAULT_MAX_TOOL_RESULT_CHARS.min(truncation_policy.byte_budget()),
+        DEFAULT_MAX_TOOL_RESULT_CHARS.min((truncation_policy * 1.2).byte_budget()),
         MAX_TOOL_RESULTS_PER_MESSAGE_CHARS,
     )
     .await;

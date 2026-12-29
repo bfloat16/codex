@@ -43,20 +43,42 @@ pub fn cargo_bin(name: &str) -> Result<PathBuf, CargoBinError> {
                     .join(path);
             }
             if path.exists() {
-                Ok(path)
-            } else {
-                Err(CargoBinError::ResolvedPathDoesNotExist {
-                    key: "assert_cmd::Command::cargo_bin".to_owned(),
-                    path,
-                })
+                return Ok(path);
             }
+            if let Some(found) = find_bin_in_target_ancestors(name)? {
+                return Ok(found);
+            }
+            Err(CargoBinError::ResolvedPathDoesNotExist {
+                key: "assert_cmd::Command::cargo_bin".to_owned(),
+                path,
+            })
         }
-        Err(err) => Err(CargoBinError::NotFound {
-            name: name.to_owned(),
-            env_keys,
-            fallback: format!("assert_cmd fallback failed: {err}"),
-        }),
+        Err(err) => {
+            if let Some(found) = find_bin_in_target_ancestors(name)? {
+                return Ok(found);
+            }
+            Err(CargoBinError::NotFound {
+                name: name.to_owned(),
+                env_keys,
+                fallback: format!("assert_cmd fallback failed: {err}"),
+            })
+        }
     }
+}
+
+fn find_bin_in_target_ancestors(name: &str) -> Result<Option<PathBuf>, CargoBinError> {
+    let exe = std::env::current_exe().map_err(|source| CargoBinError::CurrentExe { source })?;
+    let file_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    for ancestor in exe.ancestors().skip(1).take(6) {
+        let candidate = ancestor.join(&file_name);
+        if candidate.is_file() {
+            return Ok(Some(candidate));
+        }
+        if ancestor.join("Cargo.toml").is_file() {
+            break;
+        }
+    }
+    Ok(None)
 }
 
 fn cargo_bin_env_keys(name: &str) -> Vec<String> {

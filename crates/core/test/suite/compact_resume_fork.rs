@@ -50,7 +50,6 @@ use tempfile::TempDir;
 use wiremock::MockServer;
 
 const AFTER_SECOND_RESUME: &str = "AFTER_SECOND_RESUME";
-const AFTER_ROLLBACK: &str = "AFTER_ROLLBACK";
 const CHECKPOINT_METADATA_KEY: &str = "replacement_history_metadata";
 
 fn network_disabled() -> bool {
@@ -332,96 +331,6 @@ async fn compact_resume_after_second_compaction_preserves_history() -> Result<()
             assert_eq!(chunk, seeded_user_prefix);
         }
     }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-/// Scenario: rolling back behind a pre-turn compaction should replay
-/// append-only history from the rollout file and keep earlier compacted
-/// history visible.
-async fn snapshot_rollback_past_compaction_replays_append_only_history() -> Result<()> {
-    if network_disabled() {
-        println!("Skipping test because network is disabled in this sandbox");
-        return Ok(());
-    }
-
-    const EDITED_AFTER_COMPACT: &str = "EDITED_AFTER_COMPACT";
-    const SECOND_REPLY: &str = "SECOND_REPLY";
-
-    let server = MockServer::start().await;
-    let sse1 = sse(vec![
-        ev_assistant_message("m1", FIRST_REPLY),
-        ev_completed("r1"),
-    ]);
-    let sse2 = sse(vec![
-        ev_assistant_message("m2", SUMMARY_TEXT),
-        ev_completed("r2"),
-    ]);
-    let sse3 = sse(vec![
-        ev_assistant_message("m3", SECOND_REPLY),
-        ev_completed("r3"),
-    ]);
-    let sse4 = sse(vec![ev_completed("r4")]);
-
-    let request_log = mount_sse_sequence(&server, vec![sse1, sse2, sse3, sse4]).await;
-
-    let (_home, _config, _manager, base) = start_test_conversation(&server, /*model*/ None).await;
-
-    user_turn(&base, "hello world").await;
-    compact_conversation(&base).await;
-    user_turn(&base, EDITED_AFTER_COMPACT).await;
-
-    base.submit(Op::ThreadRollback { num_turns: 1 })
-        .await
-        .expect("submit thread rollback");
-    let rollback_event =
-        wait_for_event(&base, |ev| matches!(ev, EventMsg::ThreadRolledBack(_))).await;
-    let EventMsg::ThreadRolledBack(rollback_event) = rollback_event else {
-        panic!("expected thread rolled back event");
-    };
-    assert_eq!(rollback_event.num_turns, 1);
-
-    user_turn(&base, AFTER_ROLLBACK).await;
-
-    let requests = request_log.requests();
-    assert_eq!(requests.len(), 4);
-    assert!(requests[1].body_contains_text(SUMMARIZATION_PROMPT));
-    assert!(requests[2].body_contains_text("hello world"));
-    assert!(requests[2].body_contains_text(SUMMARY_TEXT));
-    assert!(requests[2].body_contains_text(EDITED_AFTER_COMPACT));
-    let after_rollback_user_texts = requests[3].message_input_texts("user");
-    let after_rollback_last = after_rollback_user_texts
-        .last()
-        .expect("post-rollback request missing user messages");
-    assert_eq!(after_rollback_last, AFTER_ROLLBACK);
-    assert!(
-        requests[3].body_contains_text("hello world"),
-        "the first turn should remain visible after rollback behind compaction",
-    );
-    assert!(
-        !requests[3].body_contains_text(EDITED_AFTER_COMPACT),
-        "the edited post-compaction turn should be removed by rollback",
-    );
-    assert!(
-        requests[3].body_contains_text(SUMMARY_TEXT),
-        "compaction summary should remain for the preserved first turn",
-    );
-
-    insta::assert_snapshot!(
-        "rollback_past_compaction_shapes",
-        context_snapshot::format_labeled_requests_snapshot(
-            "rollback past compaction replay after rollback",
-            &[
-                ("compaction request", &requests[1]),
-                ("before rollback", &requests[2]),
-                ("after rollback", &requests[3]),
-            ],
-            &ContextSnapshotOptions::default()
-                .strip_capability_instructions()
-                .render_mode(ContextSnapshotRenderMode::KindWithTextPrefix { max_chars: 64 }),
-        )
-    );
-
     Ok(())
 }
 

@@ -1867,6 +1867,7 @@ impl ThreadManagerState {
         {
             let mut threads = self.threads.write().await;
             if let std::collections::hash_map::Entry::Vacant(e) = threads.entry(thread_id) {
+                let is_subagent = session_source.is_non_root_agent();
                 let thread = Arc::new(CodexThread::new(
                     session,
                     io,
@@ -1875,6 +1876,9 @@ impl ThreadManagerState {
                     session_source,
                 ));
                 e.insert(thread.clone());
+                if is_subagent {
+                    let _ = self.thread_created_tx.send(thread_id);
+                }
                 return Ok(NewThread {
                     thread_id,
                     thread,

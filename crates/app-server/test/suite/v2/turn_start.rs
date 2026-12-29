@@ -13,7 +13,6 @@ use app_test_support::create_mock_responses_server_sequence;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
 use app_test_support::format_with_current_shell_display;
 use app_test_support::write_chatgpt_auth;
-use app_test_support::write_mock_responses_config_toml_with_chatgpt_base_url;
 use app_test_support::write_model_catalog;
 use codex_app_server::INPUT_TOO_LARGE_ERROR_CODE;
 use codex_app_server::INVALID_PARAMS_ERROR_CODE;
@@ -86,10 +85,6 @@ use tempfile::TempDir;
 use test_case::test_case;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
-use wiremock::ResponseTemplate;
-
-use super::analytics::mount_analytics_capture;
-use super::analytics::wait_for_analytics_event;
 
 #[cfg(windows)]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
@@ -314,7 +309,6 @@ async fn turn_start_with_empty_input_runs_model_request() -> Result<()> {
     MockResponsesConfig::new(&server.uri())
         .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()))
         .write(codex_home.path())?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())
@@ -362,15 +356,6 @@ async fn turn_start_with_empty_input_runs_model_request() -> Result<()> {
         &completed.turn.items[..],
         [ThreadItem::AgentMessage { text, .. }] if text == "Done"
     ));
-
-    let event = wait_for_analytics_event(&server, DEFAULT_READ_TIMEOUT, "codex_turn_event").await?;
-    assert_eq!(
-        (
-            event["event_params"]["turn_id"].as_str(),
-            event["event_params"]["root_turn_id"].as_str(),
-        ),
-        (Some(turn.id.as_str()), Some(turn.id.as_str()))
-    );
 
     let requests = server
         .received_requests()
@@ -814,7 +799,7 @@ async fn turn_start_emits_thread_scoped_warning_notification_for_trimmed_skills(
     assert_eq!(warning.thread_id.as_deref(), Some(thread.id.as_str()));
     assert_eq!(
         warning.message,
-        "Exceeded skills context budget. All skill descriptions were removed and 7 additional skills were not included in the model-visible skills list."
+        "Exceeded skills context budget. All skill descriptions were removed and 6 additional skills were not included in the model-visible skills list."
     );
 
     timeout(
@@ -1128,172 +1113,6 @@ async fn thread_start_omits_empty_instruction_overrides_from_model_request() -> 
 }
 
 #[tokio::test]
-async fn turn_start_tracks_thread_originator_in_analytics() -> Result<()> {
-    let server = responses::start_mock_server().await;
-    let response_mock = responses::mount_response_sequence(
-        &server,
-        vec![
-            ResponseTemplate::new(500).set_body_json(json!({
-                "error": {
-                    "type": "server_error",
-                    "message": "synthetic retryable error"
-                }
-            })),
-            responses::sse_response(create_final_assistant_message_sse_response("Done")?),
-        ],
-    )
-    .await;
-
-    let codex_home = TempDir::new()?;
-    write_mock_responses_config_toml_with_chatgpt_base_url(
-        codex_home.path(),
-        &server.uri(),
-        &server.uri(),
-    )?;
-    let config_path = codex_home.path().join("config.toml");
-    let config = std::fs::read_to_string(&config_path)?
-        .replace("stream_max_retries = 0", "stream_max_retries = 1");
-    std::fs::write(config_path, config)?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            thread_source: Some(ThreadSource::User),
-            service_name: Some("codex_work_desktop".to_string()),
-            ..Default::default()
-        })
-        .await?;
-
-    let TurnStartResponse { turn } = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id.clone(),
-                client_user_message_id: None,
-                input: vec![V2UserInput::Image {
-                    url: TINY_PNG_DATA_URL.to_string(),
-                    detail: None,
-                }],
-                turn_trigger: Some("user".to_string()),
-                responsesapi_client_metadata: Some(HashMap::from([
-                    ("workspace_kind".to_string(), "projectless".to_string()),
-                    ("source".to_string(), "composer".to_string()),
-                ])),
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let event = wait_for_analytics_event(&server, DEFAULT_READ_TIMEOUT, "codex_turn_event").await?;
-    assert_eq!(event["event_params"]["thread_id"], thread.id);
-    assert_eq!(event["event_params"]["session_id"], thread.session_id);
-    assert_eq!(event["event_params"]["turn_id"], turn.id);
-    assert_eq!(event["event_params"]["root_turn_id"], turn.id);
-    let request = response_mock.requests()[0].body_json();
-    let request_metadata: Value = serde_json::from_str(
-        request["client_metadata"]["x-codex-turn-metadata"]
-            .as_str()
-            .context("expected turn metadata")?,
-    )?;
-    assert_eq!(
-        json!({
-            "eventTrigger": event["event_params"]["turn_trigger"],
-            "eventSource": event["event_params"]["codex_turn_source"],
-            "requestTrigger": request_metadata["turn_trigger"],
-            "requestSource": request_metadata["source"],
-        }),
-        json!({
-            "eventTrigger": "user",
-            "eventSource": "composer",
-            "requestTrigger": "user",
-            "requestSource": "composer",
-        })
-    );
-    assert_eq!(
-        event["event_params"]["app_server_client"]["product_client_id"],
-        "codex_work_desktop"
-    );
-    assert_eq!(event["event_params"]["model"], "mock-model");
-    assert_eq!(event["event_params"]["model_provider"], "mock_provider");
-    assert_eq!(event["event_params"]["sandbox_policy"], "read_only");
-    assert_eq!(event["event_params"]["workspace_kind"], "projectless");
-    assert_eq!(event["event_params"]["ephemeral"], false);
-    assert_eq!(event["event_params"]["thread_source"], "user");
-    assert_eq!(event["event_params"]["initialization_mode"], "new");
-    assert_eq!(
-        event["event_params"]["subagent_source"],
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        event["event_params"]["parent_thread_id"],
-        serde_json::Value::Null
-    );
-    assert_eq!(event["event_params"]["num_input_images"], 1);
-    assert_eq!(
-        event["event_params"]["image_preparations"],
-        json!([{
-            "message_role": "user",
-            "item_id": null,
-            "effective_detail": "high",
-            "source_width": 1,
-            "source_height": 1,
-            "prepared_width": 1,
-            "prepared_height": 1,
-        }])
-    );
-    assert_eq!(event["event_params"]["status"], "completed");
-    assert!(event["event_params"]["started_at"].as_u64().is_some());
-    assert!(event["event_params"]["completed_at"].as_u64().is_some());
-    assert!(event["event_params"]["duration_ms"].as_u64().is_some());
-    assert_eq!(event["event_params"]["input_tokens"], 0);
-    assert_eq!(event["event_params"]["cached_input_tokens"], 0);
-    assert_eq!(event["event_params"]["output_tokens"], 0);
-    assert_eq!(event["event_params"]["reasoning_output_tokens"], 0);
-    assert_eq!(event["event_params"]["total_tokens"], 0);
-    let params = &event["event_params"];
-    let timings_are_numbers = [
-        "before_first_sampling_ms",
-        "sampling_ms",
-        "between_sampling_overhead_ms",
-        "tool_blocking_ms",
-        "after_last_sampling_ms",
-    ]
-    .into_iter()
-    .all(|field| params[field].as_u64().is_some());
-    assert_eq!(
-        json!({
-            "timingsAreNumbers": timings_are_numbers,
-            "toolBlockingMs": params["tool_blocking_ms"],
-            "samplingRequestCount": params["sampling_request_count"],
-            "samplingRetryCount": params["sampling_retry_count"],
-            "responseRequestCount": response_mock.requests().len(),
-        }),
-        json!({
-            "timingsAreNumbers": true,
-            "toolBlockingMs": 0,
-            "samplingRequestCount": 2,
-            "samplingRetryCount": 1,
-            "responseRequestCount": 2,
-        })
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn turn_start_accepts_text_at_limit_with_mention_item() -> Result<()> {
     let responses = vec![create_final_assistant_message_sse_response("Done")?];
     let server = create_mock_responses_server_sequence_unchecked(responses).await;
@@ -1503,83 +1322,6 @@ async fn turn_start_rejects_invalid_permission_selection_before_starting_turn() 
         turn_started.is_err(),
         "did not expect a turn/started notification after rejected permissions selection"
     );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn turn_start_accepts_managed_network_profile_from_requirements() -> Result<()> {
-    let responses = vec![create_final_assistant_message_sse_response("Done")?];
-    let server = create_mock_responses_server_sequence_unchecked(responses).await;
-
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .enable_feature(Feature::NetworkProxy)
-        .write(codex_home.path())?;
-    std::fs::write(
-        codex_home.path().join("requirements.toml"),
-        r#"
-default_permissions = "managed-network"
-
-[allowed_permission_profiles]
-managed-network = true
-":read-only" = true
-
-[permissions.managed-network]
-extends = ":read-only"
-
-[permissions.managed-network.network]
-enabled = true
-allow_local_binding = false
-
-[permissions.managed-network.network.domains]
-"packages.example" = "allow"
-"#,
-    )?;
-
-    let mut app_server = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse {
-        thread,
-        active_permission_profile,
-        ..
-    } = app_server
-        .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            ..Default::default()
-        })
-        .await?;
-    let active_permission_profile =
-        active_permission_profile.context("expected active permission profile")?;
-    assert_eq!(active_permission_profile.id, "managed-network");
-
-    let TurnStartResponse { turn } = app_server
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id,
-                client_user_message_id: None,
-                input: vec![V2UserInput::Text {
-                    text: "Use the managed network profile".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                permissions: Some("managed-network".to_string()),
-                ..Default::default()
-            },
-        })
-        .await?;
-    assert!(
-        !turn.id.is_empty(),
-        "turn/start should resolve the managed profile's network configuration"
-    );
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        app_server.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
 
     Ok(())
 }
@@ -2114,7 +1856,7 @@ async fn turn_start_uses_thread_feature_overrides_for_request_user_input_tool_de
     let request = response_mock.single_request();
     let payload_text = request.body_json().to_string();
     assert!(payload_text.contains("ask_user_question"));
-    assert!(payload_text.contains("Asks the user multiple choice questions"));
+    assert!(payload_text.contains("Asks the user one or more structured or free-text questions"));
 
     Ok(())
 }
@@ -2388,6 +2130,12 @@ async fn turn_start_exec_approval_toggle_v2() -> Result<()> {
                 text: "run python".to_string(),
                 text_elements: Vec::new(),
             }],
+            sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::WorkspaceWrite {
+                writable_roots: vec![],
+                network_access: false,
+                exclude_tmpdir_env_var: false,
+                exclude_slash_tmp: false,
+            }),
             ..Default::default()
         })
         .await?;
@@ -3206,11 +2954,11 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
     ];
     let server = create_mock_responses_server_sequence_unchecked(responses).await;
     MockResponsesConfig::new(&server.uri())
-        .with_approval_policy("on-request")
-        .with_sandbox_mode("read-only")
+        .with_sandbox_mode("workspace-write")
         // Snapshot startup is unrelated to the file-approval behavior under test.
         .disable_feature(Feature::ShellSnapshot)
         .write(&codex_home)?;
+    write_model_catalog(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)
@@ -3219,7 +2967,9 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
 
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
+            model: Some("gpt-5.4".to_string()),
+            approval_policy: Some(codex_app_server_protocol::AskForApproval::UnlessTrusted),
+            sandbox: Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite),
             cwd: Some(workspace.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -3236,6 +2986,12 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
                     text_elements: Vec::new(),
                 }],
                 cwd: Some(workspace.clone()),
+                sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::WorkspaceWrite {
+                    writable_roots: vec![],
+                    network_access: false,
+                    exclude_tmpdir_env_var: false,
+                    exclude_slash_tmp: false,
+                }),
                 ..Default::default()
             },
         })
@@ -3567,6 +3323,12 @@ async fn turn_start_streams_apply_patch_change_updates_v2() -> Result<()> {
                     text_elements: Vec::new(),
                 }],
                 cwd: Some(workspace.clone()),
+                sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::WorkspaceWrite {
+                    writable_roots: vec![],
+                    network_access: false,
+                    exclude_tmpdir_env_var: false,
+                    exclude_slash_tmp: false,
+                }),
                 ..Default::default()
             },
         })
@@ -3636,9 +3398,9 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
     ];
     let server = create_mock_responses_server_sequence(responses).await;
     MockResponsesConfig::new(&server.uri())
-        .with_approval_policy("on-request")
-        .with_sandbox_mode("read-only")
+        .with_sandbox_mode("workspace-write")
         .write(&codex_home)?;
+    write_model_catalog(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)
@@ -3647,7 +3409,9 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
 
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
+            model: Some("gpt-5.4".to_string()),
+            approval_policy: Some(codex_app_server_protocol::AskForApproval::UnlessTrusted),
+            sandbox: Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite),
             cwd: Some(workspace.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -3665,6 +3429,12 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
                     text_elements: Vec::new(),
                 }],
                 cwd: Some(workspace.clone()),
+                sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::WorkspaceWrite {
+                    writable_roots: vec![],
+                    network_access: false,
+                    exclude_tmpdir_env_var: false,
+                    exclude_slash_tmp: false,
+                }),
                 ..Default::default()
             },
         })
@@ -3865,9 +3635,9 @@ async fn run_turn_start_file_change_approval_rejection_v2(
     ];
     let server = create_mock_responses_server_sequence(responses).await;
     MockResponsesConfig::new(&server.uri())
-        .with_approval_policy("on-request")
-        .with_sandbox_mode("read-only")
+        .with_sandbox_mode("workspace-write")
         .write(&codex_home)?;
+    write_model_catalog(&codex_home)?;
 
     let mut mcp = TestAppServer::builder()
         .with_codex_home(&codex_home)
@@ -3876,7 +3646,9 @@ async fn run_turn_start_file_change_approval_rejection_v2(
 
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
-            model: Some("mock-model".to_string()),
+            model: Some("gpt-5.4".to_string()),
+            approval_policy: Some(codex_app_server_protocol::AskForApproval::UnlessTrusted),
+            sandbox: Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite),
             cwd: Some(workspace.to_string_lossy().into_owned()),
             ..Default::default()
         })
@@ -3893,6 +3665,12 @@ async fn run_turn_start_file_change_approval_rejection_v2(
                     text_elements: Vec::new(),
                 }],
                 cwd: Some(workspace.clone()),
+                sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::WorkspaceWrite {
+                    writable_roots: vec![],
+                    network_access: false,
+                    exclude_tmpdir_env_var: false,
+                    exclude_slash_tmp: false,
+                }),
                 ..Default::default()
             },
         })

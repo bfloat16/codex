@@ -999,9 +999,11 @@ async fn remote_server_request_resolution_roundtrip_works() {
                         question: "Pick one".to_string(),
                         is_other: false,
                         is_secret: false,
+                        multi_select: false,
                         options: Some(vec![]),
                     }],
                     is_blocking: true,
+                    is_plan_mode: false,
                     auto_resolution_ms: None,
                 })
                 .expect("params should serialize"),
@@ -1061,9 +1063,11 @@ async fn remote_server_request_received_during_initialize_is_delivered() {
                             question: "Pick one".to_string(),
                             is_other: false,
                             is_secret: false,
+                            multi_select: false,
                             options: Some(vec![]),
                         }],
                         is_blocking: true,
+                        is_plan_mode: false,
                         auto_resolution_ms: None,
                     })
                     .expect("params should serialize"),

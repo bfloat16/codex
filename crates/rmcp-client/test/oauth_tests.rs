@@ -322,8 +322,8 @@ fn save_oauth_tokens_with_secrets_backend_writes_encrypted_storage() -> Result<(
         .expect("tokens should be saved to encrypted storage");
     assert_eq!(serde_json::from_str::<StoredOAuthTokens>(&stored)?, tokens);
     assert_eq!(store.saved_value(&key), Some(serialized));
-    assert!(env.path().join("secrets").join("mcp_oauth.age").exists());
-    assert!(!env.path().join("secrets").join("local.age").exists());
+    assert!(env.path().join("secrets").join("mcp_oauth.enc").exists());
+    assert!(!env.path().join("secrets").join("local.enc").exists());
     assert!(!super::fallback_file_path()?.exists());
     Ok(())
 }

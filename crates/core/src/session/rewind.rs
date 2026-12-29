@@ -461,6 +461,8 @@ impl Session {
             {
                 let mut state = self.state.lock().await;
                 state.history.drop_last_n_user_turns(num_turns);
+                state.set_previous_turn_settings(/*settings*/ None);
+                state.set_reference_context_item(/*item*/ None);
                 if !state
                     .history
                     .raw_items()

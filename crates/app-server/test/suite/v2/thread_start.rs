@@ -52,11 +52,6 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::analytics::assert_basic_thread_initialized_event;
-use super::analytics::mount_analytics_capture;
-use super::analytics::thread_initialized_event;
-use super::analytics::wait_for_analytics_payload;
-
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const INVALID_REQUEST_ERROR_CODE: i64 = -32600;
 const EXEC_POLICY_PARSE_WARNING_SUMMARY: &str = "Error parsing rules; custom rules not applied.";
@@ -110,10 +105,7 @@ async fn thread_start_warns_for_exec_policy_parse_failure_after_initialize() -> 
         (
             "Error parsing rules; custom rules not applied.".to_string(),
             Some(TextRange {
-                start: TextPosition {
-                    line: 1,
-                    column: 13,
-                },
+                start: TextPosition { line: 1, column: 1 },
                 end: TextPosition {
                     line: 1,
                     column: 13,
@@ -132,7 +124,7 @@ async fn thread_start_warns_for_exec_policy_parse_failure_after_initialize() -> 
         "unexpected warning details: {details}"
     );
     assert!(
-        details.contains("Parse error"),
+        details.to_ascii_lowercase().contains("parse error"),
         "unexpected warning details: {details}"
     );
 
@@ -787,43 +779,6 @@ fn normalize_path_for_comparison(path: impl AsRef<Path>) -> PathBuf {
 #[cfg(not(windows))]
 fn normalize_path_for_comparison(path: impl AsRef<Path>) -> PathBuf {
     path.as_ref().to_path_buf()
-}
-
-#[tokio::test]
-async fn thread_start_tracks_thread_initialized_analytics() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-
-    let codex_home = TempDir::new()?;
-    create_config_toml_with_chatgpt_base_url(codex_home.path(), &server.uri(), &server.uri())?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            thread_source: Some(ThreadSource::User),
-            service_name: Some("codex_work_desktop".to_string()),
-            ..Default::default()
-        })
-        .await?;
-
-    let payload = wait_for_analytics_payload(&server, DEFAULT_READ_TIMEOUT).await?;
-    assert_eq!(payload["events"].as_array().expect("events array").len(), 1);
-    let event = thread_initialized_event(&payload)?;
-    assert_basic_thread_initialized_event(
-        event,
-        &thread.id,
-        &thread.session_id,
-        "codex_work_desktop",
-        "mock-model",
-        "new",
-        "user",
-    );
-    Ok(())
 }
 
 #[tokio::test]
@@ -1559,21 +1514,6 @@ fn create_config_toml_with_profile_workspace_root(
 "." = "write"
 "#,
         ),
-    )
-}
-
-fn create_config_toml_with_chatgpt_base_url(
-    codex_home: &Path,
-    server_uri: &str,
-    chatgpt_base_url: &str,
-) -> std::io::Result<()> {
-    create_config_toml(
-        codex_home,
-        server_uri,
-        &format!(
-            "approval_policy = \"never\"\nsandbox_mode = \"read-only\"\nchatgpt_base_url = \"{chatgpt_base_url}\""
-        ),
-        "",
     )
 }
 

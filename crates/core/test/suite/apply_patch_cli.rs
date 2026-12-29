@@ -427,7 +427,16 @@ async fn apply_patch_cli_uses_codex_self_exe_with_linux_sandbox_helper_alias() -
 async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    let harness = apply_patch_harness_with(|builder| {
+        builder.with_model("gpt-5.5").with_config(|config| {
+            config
+                .permissions
+                .approval_policy
+                .set(AskForApproval::Never)
+                .expect("test config should allow setting approval_policy");
+        })
+    })
+    .await?;
 
     // Seed workspace state
     harness.write_file("modify.txt", "line1\nline2\n").await?;
@@ -438,7 +447,26 @@ async fn apply_patch_cli_multiple_operations_integration() -> Result<()> {
     let call_id = "apply-multi-ops";
     mount_apply_patch(&harness, call_id, patch, "done").await;
 
-    harness.submit("please apply multi-ops patch").await?;
+    submit_without_wait(&harness, "please apply multi-ops patch").await?;
+    let approval_event = wait_for_event(&harness.test().codex, |ev| {
+        matches!(ev, EventMsg::ApplyPatchApprovalRequest(_))
+    })
+    .await;
+    let EventMsg::ApplyPatchApprovalRequest(request) = approval_event else {
+        unreachable!("wait_for_event matched ApplyPatchApprovalRequest");
+    };
+    harness
+        .test()
+        .codex
+        .submit(codex_protocol::protocol::Op::PatchApproval {
+            id: request.call_id,
+            decision: codex_protocol::protocol::ReviewDecision::Approved,
+        })
+        .await?;
+    wait_for_event(&harness.test().codex, |ev| {
+        matches!(ev, EventMsg::TurnComplete(_))
+    })
+    .await;
 
     let out = harness.apply_patch_output(call_id).await;
 
@@ -1004,7 +1032,7 @@ async fn escalated_patch_rejects_symlink_swapped_after_approval_request() -> Res
     fs::remove_file(&target)?;
     create_file_symlink(&outside, &target)?;
     test.codex
-        .submit(Op::PatchApproval {
+        .submit(codex_protocol::protocol::Op::PatchApproval {
             id: approval.call_id,
             decision: ReviewDecision::Approved,
         })
@@ -1212,7 +1240,10 @@ async fn apply_patch_cli_preserves_existing_hard_link_outside_workspace() -> Res
         .await?;
 
     let out = harness.apply_patch_output(call_id).await;
-    if cfg!(windows) {
+    if cfg!(windows)
+        && codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+            != Some(codex_sandboxing::SandboxType::Mxc)
+    {
         assert!(
             out.contains("patch rejected: writing outside of the project"),
             "Windows sandboxing intentionally rejects writes through existing hard links to files outside the workspace; tool output: {out}"
@@ -1335,7 +1366,16 @@ async fn apply_patch_exec_command_heredoc_with_cd_updates_relative_workdir() -> 
     skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc and cd command");
     skip_if_no_network!(Ok(()));
 
-    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    let harness = apply_patch_harness_with(|builder| {
+        builder.with_model("gpt-5.5").with_config(|config| {
+            config
+                .permissions
+                .approval_policy
+                .set(AskForApproval::Never)
+                .expect("test config should allow setting approval_policy");
+        })
+    })
+    .await?;
 
     // Prepare a file inside a subdir; update it via cd && apply_patch heredoc form.
     harness.write_file("sub/in_sub.txt", "before\n").await?;
@@ -1619,7 +1659,16 @@ async fn apply_patch_exec_command_heredoc_with_cd_emits_turn_diff() -> Result<()
     skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc and cd command");
     skip_if_no_network!(Ok(()));
 
-    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    let harness = apply_patch_harness_with(|builder| {
+        builder.with_model("gpt-5.5").with_config(|config| {
+            config
+                .permissions
+                .approval_policy
+                .set(AskForApproval::Never)
+                .expect("test config should allow setting approval_policy");
+        })
+    })
+    .await?;
     let test = harness.test();
     let codex = test.codex.clone();
 
@@ -1871,7 +1920,16 @@ async fn apply_patch_exec_command_failure_propagates_error_and_skips_diff() -> R
     skip_if_wine_exec!(Ok(()), "uses a POSIX shell heredoc");
     skip_if_no_network!(Ok(()));
 
-    let harness = apply_patch_harness_with(|builder| builder.with_model("gpt-5.5")).await?;
+    let harness = apply_patch_harness_with(|builder| {
+        builder.with_model("gpt-5.5").with_config(|config| {
+            config
+                .permissions
+                .approval_policy
+                .set(AskForApproval::Never)
+                .expect("test config should allow setting approval_policy");
+        })
+    })
+    .await?;
     let test = harness.test();
     let codex = test.codex.clone();
 

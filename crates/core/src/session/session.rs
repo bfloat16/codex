@@ -854,7 +854,9 @@ impl Session {
                 }
             }
         }
-        let agent_control = if session_configuration.session_source.is_non_root_agent() {
+        let agent_control = if session_configuration.session_source.is_non_root_agent()
+            && resumed_session_id.is_none()
+        {
             agent_control
         } else {
             agent_control.with_session_id(

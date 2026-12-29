@@ -47,7 +47,7 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
         .with_model("gpt-5.4")
         .with_provider_config("supports_websockets = false")
         .with_extra_config(&format!(
-            "[mcp_servers.{TEST_SERVER_NAME}]\nurl = \"{mcp_server_url}/mcp\"\n\n[features.multi_agent_v2]\nenabled = true"
+            "[mcp_servers.{TEST_SERVER_NAME}]\nurl = \"{mcp_server_url}/mcp\""
         ))
         .write(codex_home.path())?;
     write_model_catalog(codex_home.path())?;
@@ -74,14 +74,14 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
         &responses_server,
         responses::sse(vec![
             responses::ev_response_created("parent-spawn"),
-            responses::ev_function_call_with_namespace(
+            responses::ev_function_call(
                 SPAWN_CALL_ID,
-                "collaboration",
-                "spawn_agent",
+                "agent",
                 &serde_json::to_string(&json!({
-                    "message": CHILD_PROMPT,
-                    "task_name": "mcp_worker",
-                    "fork_turns": "none",
+                    "description": "call child MCP tool",
+                    "prompt": CHILD_PROMPT,
+                    "name": "mcp_worker",
+                    "fork_context": false,
                 }))?,
             ),
             responses::ev_completed("parent-spawn"),
@@ -137,7 +137,7 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
         })
         .await?;
 
-    let child_thread_id = loop {
+    let _child_thread_id = loop {
         let completed: ItemCompletedNotification = timeout(
             DEFAULT_READ_TIMEOUT,
             mcp.read_notification("item/completed"),
@@ -154,7 +154,7 @@ async fn fresh_context_subagent_inherits_disabled_view_image_and_mcp_tools() -> 
             mcp.read_notification("turn/completed"),
         )
         .await??;
-        if completed.thread_id == child_thread_id {
+        if completed.thread_id == thread.id {
             break;
         }
     }

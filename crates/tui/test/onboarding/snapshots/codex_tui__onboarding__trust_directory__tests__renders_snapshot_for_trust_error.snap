@@ -1,5 +1,5 @@
 ---
-source: tui/src/onboarding/trust_directory.rs
+source: crates/tui/src/onboarding/../../test/onboarding/trust_directory_tests.rs
 expression: terminal.backend()
 ---
 > You are in /workspace/project
@@ -9,7 +9,7 @@ expression: terminal.backend()
   directory allows project-local config, hooks, and exec policies to
   load.
 
-› 1. Yes, continue                                                    
+› 1. Yes, continue
   2. No, quit
 
   Failed to set trust for /workspace/project: config/batchWrite failed

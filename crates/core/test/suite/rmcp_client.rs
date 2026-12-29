@@ -906,6 +906,7 @@ async fn stdio_server_round_trip(server_name: &'static str, namespace: &str) -> 
 
     let fixture = test_codex()
         .with_config(move |config| {
+            let _ = config.features.disable(Feature::DeferredToolWorldState);
             insert_mcp_server(
                 config,
                 server_name,

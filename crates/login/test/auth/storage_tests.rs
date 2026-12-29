@@ -183,7 +183,7 @@ fn assert_keyring_saved_auth_and_removed_fallback(
 }
 
 fn encrypted_auth_file(codex_home: &Path) -> PathBuf {
-    codex_home.join("secrets").join("codex_auth.age")
+    codex_home.join("secrets").join("codex_auth.enc")
 }
 
 fn id_token_with_prefix(prefix: &str) -> IdTokenInfo {

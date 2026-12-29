@@ -172,6 +172,7 @@ async fn catalog_collaboration_messages_track_mode_changes() -> Result<()> {
             config.model_catalog = Some(ModelsResponse {
                 models: vec![model],
             });
+            config.has_custom_model_catalog = true;
         });
     let test = builder.build(&server).await?;
 

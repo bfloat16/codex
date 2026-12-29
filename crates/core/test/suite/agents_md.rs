@@ -1483,7 +1483,8 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
     )
     .await;
     let spawn_args = serde_json::to_string(&json!({
-        "message": SPAWN_CHILD_PROMPT,
+        "description": "spawn child agent",
+        "prompt": SPAWN_CHILD_PROMPT,
         "fork_context": fork_context,
     }))?;
     let spawn_mock = responses::mount_sse_once_match(
@@ -1491,12 +1492,7 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
         move |request: &wiremock::Request| request_body_contains(request, parent_prompt),
         responses::sse(vec![
             responses::ev_response_created("spawn-response"),
-            responses::ev_function_call_with_namespace(
-                SPAWN_CALL_ID,
-                "multi_agent_v1",
-                "spawn_agent",
-                &spawn_args,
-            ),
+            responses::ev_function_call(SPAWN_CALL_ID, "agent", &spawn_args),
             responses::ev_completed("spawn-response"),
         ]),
     )
@@ -1595,12 +1591,16 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()> 
         "subagent reports the parent's creation-time source"
     );
     if fork_context {
-        let seed_input = seed_request.input();
-        let child_input = child_request.input();
-        assert_eq!(
-            child_input.get(..seed_input.len()),
-            Some(seed_input.as_slice()),
-            "forked subagent should replay the parent's original structured input prefix"
+        let child_user_texts = child_request.message_input_texts("user");
+        assert!(
+            child_user_texts
+                .iter()
+                .any(|text| text == SPAWN_SEED_PROMPT),
+            "forked subagent should replay the parent's seeded user turn: {child_user_texts:?}"
+        );
+        assert!(
+            child_request.body_contains_text("seeded"),
+            "forked subagent should replay the parent's seeded assistant turn"
         );
     } else {
         let child_user_texts = child_request.message_input_texts("user");

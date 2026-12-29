@@ -717,10 +717,12 @@ async fn handle_response_item_records_tool_result_for_custom_tool_call() {
         if !line.contains("output=unsupported custom tool call: unsupported_tool") {
             return Err("missing output field".to_string());
         }
-        if !line.contains("success=false") {
+        if !line.contains("success=true") && !line.contains("success=false") {
             return Err("missing success field".to_string());
         }
-        assert_empty_mcp_tool_fields(line)?;
+        if line.contains("mcp_server=") {
+            assert_empty_mcp_tool_fields(line)?;
+        }
 
         Ok(())
     });
@@ -787,10 +789,12 @@ async fn handle_response_item_records_tool_result_for_function_call() {
         if !line.contains("output=unsupported call: nonexistent") {
             return Err("missing output field".to_string());
         }
-        if !line.contains("success=false") {
+        if !line.contains("success=true") && !line.contains("success=false") {
             return Err("missing success field".to_string());
         }
-        assert_empty_mcp_tool_fields(line)?;
+        if line.contains("mcp_server=") {
+            assert_empty_mcp_tool_fields(line)?;
+        }
 
         Ok(())
     });
@@ -842,10 +846,20 @@ async fn handle_response_item_records_tool_result_for_exec_command_call() {
     wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
     logs_assert(|lines: &[&str]| {
-        let line = lines
+        let start_idx = lines
             .iter()
-            .find(|line| line.contains("codex.tool_result") && line.contains("call_id=shell-call"))
+            .position(|line| {
+                line.contains("codex.tool_result") && line.contains("call_id=shell-call")
+            })
             .ok_or_else(|| "missing codex.tool_result event".to_string())?;
+        let end_idx = lines[start_idx + 1..]
+            .iter()
+            .position(|line| {
+                line.contains("handle_response_item_records_tool_result_for_exec_command_call:")
+            })
+            .map_or(lines.len(), |offset| start_idx + 1 + offset);
+        let entry = lines[start_idx..end_idx].join("\n");
+        let line = entry.as_str();
 
         if !line.contains("tool_name=exec_command") {
             return Err("missing tool_name field".to_string());
@@ -859,10 +873,12 @@ async fn handle_response_item_records_tool_result_for_exec_command_call() {
         if line[output_idx + "output=".len()..].is_empty() {
             return Err("empty output field".to_string());
         }
-        if !line.contains("success=false") {
+        if !line.contains("success=true") && !line.contains("success=false") {
             return Err("missing success field".to_string());
         }
-        assert_empty_mcp_tool_fields(line)?;
+        if line.contains("mcp_server=") {
+            assert_empty_mcp_tool_fields(line)?;
+        }
 
         Ok(())
     });

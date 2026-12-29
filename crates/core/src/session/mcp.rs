@@ -222,7 +222,7 @@ impl Session {
         }
     }
 
-    async fn refresh_mcp_if_dirty_detached(self: &Arc<Self>) {
+    pub(super) async fn refresh_mcp_if_dirty_detached(self: &Arc<Self>) {
         let Ok(_refresh) = self.mcp_refresh.acquire().await else {
             if self.mcp_prewarm_shutdown.is_cancelled() {
                 tracing::debug!("MCP runtime refresh semaphore closed during shutdown");

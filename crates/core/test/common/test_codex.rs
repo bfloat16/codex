@@ -850,9 +850,15 @@ impl TestCodexBuilder {
 }
 
 fn ensure_test_model_catalog(config: &mut Config) -> Result<()> {
-    if config.model.as_deref() != Some(TEST_MODEL_WITH_EXPERIMENTAL_TOOLS)
-        || config.model_catalog.is_some()
-    {
+    if config.model.as_deref() != Some(TEST_MODEL_WITH_EXPERIMENTAL_TOOLS) {
+        return Ok(());
+    }
+    if config.model_catalog.as_ref().is_some_and(|catalog| {
+        catalog
+            .models
+            .iter()
+            .any(|model| model.slug == TEST_MODEL_WITH_EXPERIMENTAL_TOOLS)
+    }) {
         return Ok(());
     }
 
@@ -866,9 +872,11 @@ fn ensure_test_model_catalog(config: &mut Config) -> Result<()> {
     model.slug = TEST_MODEL_WITH_EXPERIMENTAL_TOOLS.to_string();
     model.display_name = TEST_MODEL_WITH_EXPERIMENTAL_TOOLS.to_string();
     model.experimental_supported_tools = vec!["test_sync_tool".to_string()];
-    config.model_catalog = Some(ModelsResponse {
-        models: vec![model],
-    });
+    config
+        .model_catalog
+        .get_or_insert_with(|| ModelsResponse { models: Vec::new() })
+        .models
+        .push(model);
     Ok(())
 }
 

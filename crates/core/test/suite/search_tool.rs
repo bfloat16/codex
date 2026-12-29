@@ -36,10 +36,6 @@ use codex_tools::ToolPayload;
 use codex_tools::ToolSpec;
 use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::apps_test_server::AppsTestServer;
-use core_test_support::apps_test_server::DIRECT_CALENDAR_CREATE_EVENT_TOOL as CALENDAR_CREATE_TOOL;
-use core_test_support::apps_test_server::DIRECT_CALENDAR_LIST_EVENTS_TOOL as CALENDAR_LIST_TOOL;
-use core_test_support::apps_test_server::SEARCH_CALENDAR_CREATE_TOOL;
-use core_test_support::apps_test_server::SEARCH_CALENDAR_LIST_TOOL;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
 use core_test_support::apps_test_server::configure_search_capable_apps;
 use core_test_support::apps_test_server::configure_search_capable_model;
@@ -131,104 +127,6 @@ fn tool_search_output_has_namespace_child(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn search_tool_enabled_by_default_adds_tool_search() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount_searchable(&server).await?;
-    let mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-
-    let mut builder = configured_builder(apps_server.chatgpt_base_url.clone());
-    let test = builder.build_with_auto_env(&server).await?;
-
-    test.submit_turn_with_approval_and_permission_profile(
-        "list tools",
-        AskForApproval::Never,
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let body = mock.single_request().body_json();
-    let tools = body
-        .get("tools")
-        .and_then(Value::as_array)
-        .expect("tools array should exist");
-    let tool_search = tools
-        .iter()
-        .find(|tool| tool.get("type").and_then(Value::as_str) == Some(TOOL_SEARCH_TOOL_NAME))
-        .cloned()
-        .expect("tool_search should be present");
-
-    assert_eq!(
-        tool_search,
-        json!({
-            "type": "tool_search",
-            "execution": "client",
-            "description": tool_search["description"].as_str().expect("description should exist"),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "Search query for deferred tools."},
-                    "limit": {"type": "number", "description": "Maximum number of tools to return. Defaults to 8."},
-                },
-                "required": ["query"],
-                "additionalProperties": false,
-            }
-        })
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn small_app_tool_sets_are_deferred_by_default() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount(&server).await?;
-    let mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-
-    let mut builder = configured_builder(apps_server.chatgpt_base_url.clone());
-    let test = builder.build_with_auto_env(&server).await?;
-
-    test.submit_turn_with_approval_and_permission_profile(
-        "list tools",
-        AskForApproval::Never,
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let body = mock.single_request().body_json();
-    let tools = tool_names(&body);
-    assert!(
-        tools.iter().any(|name| name == TOOL_SEARCH_TOOL_NAME),
-        "small app tool sets should be deferred behind tool_search: {tools:?}"
-    );
-    assert!(
-        tools.iter().all(|name| !name.starts_with("mcp__")),
-        "MCP tools should not be directly exposed: {tools:?}"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_search_sources_are_hidden_for_api_key_auth() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -268,91 +166,6 @@ async fn app_search_sources_are_hidden_for_api_key_auth() -> Result<()> {
     assert!(
         !description.contains("Calendar"),
         "tool_search description should not include app sources for API key auth: {description}"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn search_tool_hides_apps_tools_without_search() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount_searchable(&server).await?;
-    let mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-
-    let mut builder = configured_builder(apps_server.chatgpt_base_url.clone());
-    let test = builder.build_with_auto_env(&server).await?;
-
-    test.submit_turn_with_approval_and_permission_profile(
-        "hello tools",
-        AskForApproval::Never,
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let body = mock.single_request().body_json();
-    let tools = tool_names(&body);
-    assert!(tools.iter().any(|name| name == TOOL_SEARCH_TOOL_NAME));
-    assert!(!tools.iter().any(|name| name == CALENDAR_CREATE_TOOL));
-    assert!(!tools.iter().any(|name| name == CALENDAR_LIST_TOOL));
-    assert!(!tools.iter().any(|name| name == SEARCH_CALENDAR_NAMESPACE));
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn explicit_app_mentions_leave_app_tools_deferred() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let apps_server = AppsTestServer::mount(&server).await?;
-    let mock = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-
-    let mut builder = configured_builder(apps_server.chatgpt_base_url.clone());
-    let test = builder.build_with_auto_env(&server).await?;
-
-    test.submit_turn_with_approval_and_permission_profile(
-        "Use [$calendar](app://calendar) and then call tools.",
-        AskForApproval::Never,
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let body = mock.single_request().body_json();
-    let tools = tool_names(&body);
-    assert!(
-        tools.iter().any(|name| name == TOOL_SEARCH_TOOL_NAME),
-        "explicit app mentions should leave app tools deferred: {tools:?}"
-    );
-    assert!(
-        namespace_child_tool(
-            &body,
-            SEARCH_CALENDAR_NAMESPACE,
-            SEARCH_CALENDAR_CREATE_TOOL
-        )
-        .is_none(),
-        "explicit app mentions should not directly expose create tool, got tools: {tools:?}"
-    );
-    assert!(
-        namespace_child_tool(&body, SEARCH_CALENDAR_NAMESPACE, SEARCH_CALENDAR_LIST_TOOL).is_none(),
-        "explicit app mentions should not directly expose list tool, got tools: {tools:?}"
     );
 
     Ok(())

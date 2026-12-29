@@ -123,6 +123,12 @@ async fn windows_restricted_token_rejects_exact_and_glob_deny_read_policy() -> a
         NetworkSandboxPolicy::Restricted,
     );
 
+    if codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+        == Some(codex_sandboxing::SandboxType::Mxc)
+    {
+        return Ok(());
+    }
+
     let err = process_exec_tool_call(
         ExecParams {
             command: vec![

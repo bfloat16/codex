@@ -366,7 +366,7 @@ fn otel_export_routing_policy_routes_tool_result_log_and_trace_events() {
             ),
             (
                 child_id.to_string(),
-                "/root/reviewer".to_string(),
+                "legacy nickname".to_string(),
                 "true".to_string()
             ),
             (

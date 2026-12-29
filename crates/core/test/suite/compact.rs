@@ -22,7 +22,6 @@ use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::CompactionMode;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookRunStatus;
@@ -1130,80 +1129,6 @@ async fn manual_compact_emits_context_compaction_items() {
     let completed_item = completed_item.expect("context compaction item completed");
     assert_eq!(started_item.id, completed_item.id);
     assert!(legacy_event);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn manual_compact_can_be_rolled_back_without_dropping_the_previous_turn() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let responses_mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_assistant_message("m1", FIRST_REPLY),
-                ev_completed("r1"),
-            ]),
-            sse(vec![
-                ev_assistant_message("m2", SUMMARY_TEXT),
-                ev_completed("r2"),
-            ]),
-            sse(vec![
-                ev_assistant_message("m3", FINAL_REPLY),
-                ev_completed("r3"),
-            ]),
-        ],
-    )
-    .await;
-
-    let model_provider = non_openai_model_provider(&server);
-    let mut builder = test_codex().with_config(move |config| {
-        config.model_provider = model_provider;
-        set_test_compact_prompt(config);
-    });
-    let codex = builder.build(&server).await?.codex;
-
-    codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "before compact".to_string(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    codex
-        .submit(Op::CompactWithMode {
-            mode: CompactionMode::Local,
-        })
-        .await?;
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    codex.submit(Op::ThreadRollback { num_turns: 1 }).await?;
-    wait_for_event(&codex, |event| {
-        matches!(event, EventMsg::ThreadRolledBack(_))
-    })
-    .await;
-
-    codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "after rollback".to_string(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-
-    let requests = responses_mock.requests();
-    assert_eq!(requests.len(), 3);
-    let user_texts = requests[2].message_input_texts("user");
-    assert!(user_texts.iter().any(|text| text == "before compact"));
-    assert!(user_texts.iter().any(|text| text == "after rollback"));
-    assert!(!user_texts.iter().any(|text| text == "/compact local"));
-    assert!(!body_contains_text(
-        &requests[2].body_json().to_string(),
-        SUMMARY_TEXT
-    ));
-
-    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

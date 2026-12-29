@@ -444,6 +444,11 @@ async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are
 #[cfg(windows)]
 #[tokio::test]
 async fn unified_exec_disabled_windows_sandbox_rejects_managed_read_only_command() -> Result<()> {
+    if codex_sandboxing::get_platform_sandbox(/*windows_sandbox_enabled*/ false)
+        == Some(codex_sandboxing::SandboxType::Mxc)
+    {
+        return Ok(());
+    }
     let server = start_mock_server().await;
     let mut builder = test_codex().with_config(|config| {
         config

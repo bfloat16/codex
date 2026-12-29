@@ -797,7 +797,7 @@ async fn mcp_server_tool_call_forwards_url_elicitation() -> Result<()> {
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
-            approval_policy: Some(codex_app_server_protocol::AskForApproval::UnlessTrusted),
+            approval_policy: Some(codex_app_server_protocol::AskForApproval::OnRequest),
             ..Default::default()
         })
         .await?;
@@ -1007,7 +1007,7 @@ async fn mcp_tool_call_hint_survives_mid_call_thread_read_and_resume() -> Result
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
-            approval_policy: Some(codex_app_server_protocol::AskForApproval::UnlessTrusted),
+            approval_policy: Some(codex_app_server_protocol::AskForApproval::OnRequest),
             ..Default::default()
         })
         .await?;

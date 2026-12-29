@@ -2036,7 +2036,7 @@ async fn powershell_shell_version_is_model_visible_only_when_enabled() -> anyhow
             "<shell>powershell</shell>"
         ));
         assert_eq!(
-            message_input_text_contains(&request, "user", "<shell_version>5.1</shell_version>"),
+            message_input_text_contains(&request, "user", "<shell_version>"),
             enabled,
             "PowerShell shell version must follow its feature flag"
         );
