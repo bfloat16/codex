@@ -4099,7 +4099,7 @@ impl ThreadRequestProcessor {
                     )
                     .await?;
             }
-            if paginated_resume && (include_turns || params.initial_turns_page.is_some()) {
+            if paginated_resume {
                 self.thread_store
                     .persist_thread(existing_thread_id, PersistContext::Standard)
                     .await
