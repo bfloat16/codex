@@ -38,7 +38,10 @@ impl ChatWidget {
                     modifiers,
                     kind: KeyEventKind::Press,
                     ..
-                } if modifiers.contains(KeyModifiers::CONTROL) && c.eq_ignore_ascii_case(&'c')
+                } if modifiers.contains(KeyModifiers::CONTROL)
+                    && (c.eq_ignore_ascii_case(&'c')
+                        || (c.eq_ignore_ascii_case(&'d')
+                            && self.has_background_exit_confirmation_open()))
             )
             && !key_hint::ctrl(KeyCode::Char('r')).is_press(key_event)
             && !key_hint::ctrl(KeyCode::Char('u')).is_press(key_event)
@@ -546,6 +549,11 @@ impl ChatWidget {
     /// 3. Idle with non-empty composer: clear draft (preserving history) and arm 800ms double-press exit.
     /// 4. Idle with empty composer: 1st press arms 800ms exit hint; 2nd press within 800ms exits.
     pub(super) fn on_ctrl_c(&mut self) {
+        if self.has_background_exit_confirmation_open() {
+            self.app_event_tx
+                .send(AppEvent::ConfirmBackgroundExit { detach: false });
+            return;
+        }
         let key = key_hint::ctrl(KeyCode::Char('c'));
         let modal_or_popup_active = !self.bottom_pane.no_modal_or_popup_active();
         let should_pause_active_goal = self
@@ -614,6 +622,11 @@ impl ChatWidget {
     /// Ctrl-D only participates in quit when the composer is empty and no modal/popup is active.
     /// Otherwise it is routed to the active view (e.g. forward-delete in composer).
     fn on_ctrl_d(&mut self) -> bool {
+        if self.has_background_exit_confirmation_open() {
+            self.app_event_tx
+                .send(AppEvent::ConfirmBackgroundExit { detach: false });
+            return true;
+        }
         if !self.bottom_pane.composer_is_empty() || !self.bottom_pane.no_modal_or_popup_active() {
             return false;
         }

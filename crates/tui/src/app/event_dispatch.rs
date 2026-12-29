@@ -595,6 +595,16 @@ impl App {
                 self.commit_animation = None;
             }
             AppEvent::Exit(mode) => {
+                if mode == ExitMode::ShutdownFirst
+                    && self.chat_widget.has_running_background_work()
+                    && !self.chat_widget.has_background_exit_confirmation_open()
+                {
+                    let allow_detach =
+                        matches!(self.app_server_target, AppServerTarget::LocalDaemon { .. });
+                    self.chat_widget
+                        .show_background_exit_confirmation(allow_detach);
+                    return Ok(AppRunControl::Continue);
+                }
                 if matches!(
                     mode,
                     ExitMode::ShutdownFirst | ExitMode::ShutdownAfterInterrupt
@@ -602,6 +612,54 @@ impl App {
                     self.show_shutdown_feedback(tui)?;
                 }
                 return Ok(self.handle_exit_mode(app_server, mode).await);
+            }
+            AppEvent::ConfirmBackgroundExit { detach } => {
+                if detach {
+                    return Ok(self.handle_exit_mode(app_server, ExitMode::Immediate).await);
+                }
+                if let Some(thread_id) = self
+                    .primary_thread_id
+                    .or_else(|| self.current_displayed_thread_id())
+                {
+                    let request_handle = app_server.request_handle();
+                    for agent_id in self.chat_widget.running_background_subagent_ids() {
+                        let req = codex_app_server_protocol::ClientRequest::ThreadSubagentStop {
+                            request_id: app_server.next_request_id(),
+                            params: codex_app_server_protocol::ThreadSubagentStopParams {
+                                thread_id: thread_id.to_string(),
+                                agent_id,
+                            },
+                        };
+                        let _ = tokio::time::timeout(
+                            std::time::Duration::from_millis(/*millis*/ 500),
+                            request_handle
+                                .request_typed::<codex_app_server_protocol::ThreadSubagentStopResponse>(
+                                    req,
+                                ),
+                        )
+                        .await;
+                    }
+                    let clean_req =
+                        codex_app_server_protocol::ClientRequest::ThreadBackgroundTerminalsClean {
+                            request_id: app_server.next_request_id(),
+                            params:
+                                codex_app_server_protocol::ThreadBackgroundTerminalsCleanParams {
+                                    thread_id: thread_id.to_string(),
+                                },
+                        };
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_millis(/*millis*/ 500),
+                        request_handle
+                            .request_typed::<codex_app_server_protocol::ThreadBackgroundTerminalsCleanResponse>(
+                                clean_req,
+                            ),
+                    )
+                    .await;
+                }
+                self.show_shutdown_feedback(tui)?;
+                return Ok(self
+                    .handle_exit_mode(app_server, ExitMode::ShutdownFirst)
+                    .await);
             }
             AppEvent::RunningTaskExit { action, thread_id } => match action {
                 RunningTaskExitAction::RunInBackground => {

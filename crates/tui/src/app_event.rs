@@ -533,6 +533,11 @@ pub(crate) enum AppEvent {
         thread_id: ThreadId,
     },
 
+    /// Confirm exiting Codex when background tasks (agents, shells, monitors, MCP) are running.
+    ConfirmBackgroundExit {
+        detach: bool,
+    },
+
     /// Request app-server account logout, then exit after it succeeds.
     Logout,
 

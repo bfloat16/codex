@@ -665,3 +665,321 @@ async fn expired_monitor_history_returns_shift_down_to_reasoning_shortcuts() {
     chat.update_tasks_view_shells(Vec::new());
     assert!(chat.cached_background_terminals().is_empty());
 }
+
+#[tokio::test]
+async fn background_exit_confirmation_lists_running_work_and_handles_actions() {
+    use codex_app_server_protocol::McpTask;
+    use codex_app_server_protocol::McpTaskStatus;
+    use codex_app_server_protocol::SubagentTask;
+    use codex_app_server_protocol::SubagentTaskStatus;
+    use codex_app_server_protocol::ThreadBackgroundTerminal;
+
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    assert!(!chat.has_running_background_work());
+    assert!(!chat.has_background_exit_confirmation_open());
+
+    let running_agent = SubagentTask {
+        agent_id: "agent-1".into(),
+        tool_call_id: "call-agent".into(),
+        agent_type: "Explore".into(),
+        name: None,
+        description: "Audit auth".into(),
+        prompt: "Audit auth".into(),
+        model: None,
+        status: SubagentTaskStatus::Running,
+        is_backgrounded: true,
+        started_at_ms: 10,
+        ended_at_ms: None,
+        tool_use_count: 2,
+        total_tokens: 500,
+        last_activity: None,
+        recent_activities: Vec::new(),
+        result_preview: None,
+        error: None,
+        worktree_path: None,
+        worktree_branch: None,
+        output_file: None,
+    };
+    let completed_agent = SubagentTask {
+        agent_id: "agent-done".into(),
+        tool_call_id: "call-done".into(),
+        status: SubagentTaskStatus::Completed,
+        ended_at_ms: Some(20),
+        ..running_agent.clone()
+    };
+    chat.update_agents_view_list(vec![running_agent, completed_agent], Vec::new());
+
+    chat.update_tasks_view_shells(vec![ThreadBackgroundTerminal {
+        item_id: "call-shell".into(),
+        process_id: "2001".into(),
+        command: "sleep 60".into(),
+        cwd: chat.config.cwd.clone().into(),
+        is_backgrounded: Some(true),
+        monitor_description: None,
+        started_at_ms: Some(15),
+        ended_at_ms: None,
+        exit_code: None,
+        os_pid: None,
+        cpu_percent: None,
+        rss_kb: None,
+        output_file: None,
+    }]);
+
+    chat.update_tasks_view_mcp_tasks(vec![McpTask {
+        task_id: "mcp-1".into(),
+        server: crate::bottom_pane::MONITOR_SERVER.into(),
+        tool: "watch_ci".into(),
+        arguments_preview: None,
+        status: McpTaskStatus::Running,
+        is_backgrounded: true,
+        started_at_ms: 20,
+        ended_at_ms: None,
+        progress: None,
+        total: None,
+        progress_message: None,
+        result_preview: None,
+        error: None,
+        output_file: None,
+    }]);
+
+    assert!(chat.has_running_background_work());
+    assert_eq!(
+        chat.running_background_subagent_ids(),
+        vec!["agent-1".to_string()]
+    );
+
+    // Without detach support: only "Exit and stop tasks" and "Stay".
+    chat.show_background_exit_confirmation(/*allow_detach*/ false);
+    assert!(chat.has_background_exit_confirmation_open());
+    let rendered = render_bottom_popup(&chat, /*width*/ 90);
+    assert!(
+        rendered.contains("Background work is running"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Agent: Audit auth"), "{rendered}");
+    assert!(rendered.contains("Shell: sleep 60"), "{rendered}");
+    assert!(rendered.contains("Monitor: watch_ci"), "{rendered}");
+    assert!(rendered.contains("Exit and stop tasks"), "{rendered}");
+    assert!(rendered.contains("Stay"), "{rendered}");
+    assert!(
+        !rendered.contains("Move to background and exit"),
+        "{rendered}"
+    );
+
+    while rx.try_recv().is_ok() {}
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!chat.has_background_exit_confirmation_open());
+    let mut confirmed = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::ConfirmBackgroundExit { detach } = event {
+            confirmed.push(detach);
+        }
+    }
+    assert_eq!(confirmed, vec![false]);
+
+    // With detach support (LocalDaemon): second option detaches.
+    chat.show_background_exit_confirmation(/*allow_detach*/ true);
+    let rendered_detach = render_bottom_popup(&chat, /*width*/ 90);
+    assert!(
+        rendered_detach.contains("Move to background and exit"),
+        "{rendered_detach}"
+    );
+    while rx.try_recv().is_ok() {}
+    chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut confirmed_detach = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::ConfirmBackgroundExit { detach } = event {
+            confirmed_detach.push(detach);
+        }
+    }
+    assert_eq!(confirmed_detach, vec![true]);
+
+    // Selecting "Stay" dismisses without emitting ConfirmBackgroundExit.
+    chat.show_background_exit_confirmation(/*allow_detach*/ false);
+    while rx.try_recv().is_ok() {}
+    chat.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!chat.has_background_exit_confirmation_open());
+    while let Ok(event) = rx.try_recv() {
+        assert!(!matches!(event, AppEvent::ConfirmBackgroundExit { .. }));
+    }
+
+    // Ctrl+C and Ctrl+D while the dialog is open exit immediately (matching exitOnCtrlCD).
+    chat.show_background_exit_confirmation(/*allow_detach*/ false);
+    while rx.try_recv().is_ok() {}
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    let mut ctrl_c = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::ConfirmBackgroundExit { detach } = event {
+            ctrl_c.push(detach);
+        }
+    }
+    assert_eq!(ctrl_c, vec![false]);
+
+    chat.handle_key_event(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    let mut ctrl_d = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let AppEvent::ConfirmBackgroundExit { detach } = event {
+            ctrl_d.push(detach);
+        }
+    }
+    assert_eq!(ctrl_d, vec![false]);
+}
+
+#[tokio::test]
+async fn background_task_completions_persist_lines_in_main_transcript() {
+    use codex_app_server_protocol::McpTask;
+    use codex_app_server_protocol::McpTaskStatus;
+    use codex_app_server_protocol::McpTaskUpdatedNotification;
+    use codex_app_server_protocol::SubagentTask;
+    use codex_app_server_protocol::SubagentTaskStatus;
+    use codex_app_server_protocol::SubagentTaskUpdatedNotification;
+
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    let drain_history_lines = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>| {
+        let mut lines = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let AppEvent::InsertHistoryCell(cell) = event {
+                lines.extend(
+                    cell.display_lines(/*width*/ 120)
+                        .into_iter()
+                        .map(|line| line.to_string()),
+                );
+            }
+        }
+        lines
+    };
+
+    // 1. Background subagent completion persists even when a popup is open.
+    let running_agent = SubagentTask {
+        agent_id: "agent-bg".into(),
+        tool_call_id: "call-agent".into(),
+        agent_type: "Explore".into(),
+        name: None,
+        description: "Audit auth".into(),
+        prompt: "Audit auth".into(),
+        model: None,
+        status: SubagentTaskStatus::Running,
+        is_backgrounded: true,
+        started_at_ms: 1_000,
+        ended_at_ms: None,
+        tool_use_count: 3,
+        total_tokens: 1_500,
+        last_activity: None,
+        recent_activities: Vec::new(),
+        result_preview: None,
+        error: None,
+        worktree_path: None,
+        worktree_branch: None,
+        output_file: None,
+    };
+    chat.update_agents_view_list(vec![running_agent.clone()], Vec::new());
+    chat.show_background_exit_confirmation(/*allow_detach*/ false);
+    let _ = drain_history_lines(&mut rx);
+
+    let completed_agent = SubagentTask {
+        status: SubagentTaskStatus::Completed,
+        ended_at_ms: Some(13_000),
+        ..running_agent
+    };
+    chat.handle_server_notification(
+        ServerNotification::SubagentTaskUpdated(SubagentTaskUpdatedNotification {
+            thread_id: test_thread_id(&chat),
+            task: completed_agent,
+        }),
+        /*replay_kind*/ None,
+    );
+    let agent_lines = drain_history_lines(&mut rx);
+    assert!(
+        agent_lines
+            .iter()
+            .any(|line| line == "✓ Agent completed · Audit auth · 3 tool uses · 1.5K tokens · 12s"),
+        "expected persistent subagent completion line, got {agent_lines:?}"
+    );
+
+    // 2. Background shell completion persists a line in history.
+    handle_turn_started(&mut chat, "turn-1");
+    let shell_item = begin_unified_exec_startup(&mut chat, "call-sh", "3001", "cargo test");
+    let mut terminal = chat.unified_exec_processes[0].terminal.clone();
+    terminal.is_backgrounded = Some(true);
+    terminal.started_at_ms = Some(10_000);
+    chat.update_tasks_view_shells(vec![terminal]);
+    let _ = drain_history_lines(&mut rx);
+    chat.handle_server_notification(
+        ServerNotification::ItemCompleted(ItemCompletedNotification {
+            thread_id: test_thread_id(&chat),
+            turn_id: "turn-1".into(),
+            completed_at_ms: 15_000,
+            item: match shell_item {
+                AppServerThreadItem::CommandExecution {
+                    id,
+                    command,
+                    cwd,
+                    process_id,
+                    source,
+                    command_actions,
+                    ..
+                } => AppServerThreadItem::CommandExecution {
+                    id,
+                    command,
+                    cwd,
+                    process_id,
+                    plugin_id: None,
+                    script_path: None,
+                    source,
+                    status: AppServerCommandExecutionStatus::Completed,
+                    command_actions,
+                    aggregated_output: None,
+                    exit_code: Some(0),
+                    duration_ms: Some(5_000),
+                },
+                other => other,
+            },
+        }),
+        /*replay_kind*/ None,
+    );
+    let shell_lines = drain_history_lines(&mut rx);
+    assert!(
+        shell_lines
+            .iter()
+            .any(|line| line == "✓ Shell completed · cargo test · 5s"),
+        "expected persistent shell completion line, got {shell_lines:?}"
+    );
+
+    // 3. Background MCP task completion persists a line in history.
+    let mut mcp_task = McpTask {
+        task_id: "mcp-1".into(),
+        server: "github".into(),
+        tool: "list_prs".into(),
+        arguments_preview: None,
+        status: McpTaskStatus::Running,
+        is_backgrounded: true,
+        started_at_ms: 2_000,
+        ended_at_ms: None,
+        progress: None,
+        total: None,
+        progress_message: None,
+        result_preview: None,
+        error: None,
+        output_file: None,
+    };
+    chat.update_tasks_view_mcp_tasks(vec![mcp_task.clone()]);
+    let _ = drain_history_lines(&mut rx);
+    mcp_task.status = McpTaskStatus::Failed;
+    mcp_task.ended_at_ms = Some(67_000);
+    chat.handle_server_notification(
+        ServerNotification::McpTaskUpdated(McpTaskUpdatedNotification {
+            thread_id: test_thread_id(&chat),
+            task: mcp_task,
+        }),
+        /*replay_kind*/ None,
+    );
+    let mcp_lines = drain_history_lines(&mut rx);
+    assert!(
+        mcp_lines
+            .iter()
+            .any(|line| line == "✗ MCP task failed · github/list_prs · 1m 5s"),
+        "expected persistent MCP completion line, got {mcp_lines:?}"
+    );
+}

@@ -15,8 +15,16 @@ use std::time::Duration;
 
 use super::ChatWidget;
 use super::UnifiedExecProcessSummary;
+use crate::app_event::AppEvent;
 use crate::bottom_pane::MAX_RECENT_COMPLETED_PER_KIND;
 use crate::bottom_pane::MONITOR_SERVER;
+use crate::bottom_pane::SelectionItem;
+use crate::bottom_pane::SelectionViewParams;
+use crate::bottom_pane::popup_consts::standard_popup_hint_line;
+use crate::render::renderable::ColumnRenderable;
+
+pub(crate) const BACKGROUND_EXIT_VIEW_ID: &str = "background_exit_confirmation";
+const MAX_BACKGROUND_EXIT_ITEMS: usize = 5;
 
 /// Only calls present when Ctrl+B was pressed are eligible for its acknowledgement.
 pub(super) struct BackgroundRequest {
@@ -224,7 +232,7 @@ impl ChatWidget {
 
     /// Notify only once on a live transition. A list refresh or session replay is silent.
     pub(super) fn notify_background_completion(&mut self, event: &ServerNotification) {
-        let (label, result) = match event {
+        let (label, result, detail) = match event {
             ServerNotification::ItemCompleted(update) => {
                 let ThreadItem::CommandExecution {
                     id,
@@ -280,7 +288,28 @@ impl ChatWidget {
                     SubagentTaskStatus::Failed => "✗ Agent failed".red(),
                     SubagentTaskStatus::Killed => "■ Agent stopped".dim(),
                 };
-                (task.description.clone(), result)
+                let mut parts = Vec::new();
+                if task.tool_use_count > 0 {
+                    let noun = if task.tool_use_count == 1 {
+                        "use"
+                    } else {
+                        "uses"
+                    };
+                    parts.push(format!("{} tool {noun}", task.tool_use_count));
+                }
+                if task.total_tokens > 0 {
+                    parts.push(format!(
+                        "{} tokens",
+                        crate::status::format_tokens_compact(task.total_tokens as i64)
+                    ));
+                }
+                if let Some(duration) =
+                    format_background_duration(Some(task.started_at_ms), task.ended_at_ms)
+                {
+                    parts.push(duration);
+                }
+                let detail = (!parts.is_empty()).then(|| parts.join(" · "));
+                (task.description.clone(), result, detail)
             }
             ServerNotification::McpTaskUpdated(update) => {
                 let task = &update.task;
@@ -303,11 +332,12 @@ impl ChatWidget {
                     McpTaskStatus::Failed => format!("✗ {kind} failed").red(),
                     McpTaskStatus::Killed => format!("■ {kind} stopped").dim(),
                 };
-                (label, result)
+                let detail = format_background_duration(Some(task.started_at_ms), task.ended_at_ms);
+                (label, result, detail)
             }
             _ => return,
         };
-        self.show_task_notice(&label, result);
+        self.show_task_notice(&label, result, detail.as_deref());
     }
 
     fn show_terminal_notice(&mut self, terminal: &ThreadBackgroundTerminal) {
@@ -320,18 +350,182 @@ impl ChatWidget {
             Some(code) => format!("✗ {kind} failed (exit {code})").red(),
             None => format!("■ {kind} stopped").dim(),
         };
-        self.show_task_notice(label, result);
+        let detail = format_background_duration(terminal.started_at_ms, terminal.ended_at_ms);
+        self.show_task_notice(label, result, detail.as_deref());
     }
 
-    fn show_task_notice(&mut self, label: &str, result: ratatui::text::Span<'static>) {
-        if self.bottom_pane.has_active_view() {
-            return;
-        }
+    fn show_task_notice(
+        &mut self,
+        label: &str,
+        result: ratatui::text::Span<'static>,
+        detail: Option<&str>,
+    ) {
         let mut line = Line::from(result);
         if !label.trim().is_empty() {
             line.push_span(format!(" · {}", crate::text_formatting::collapse_inline(label)).dim());
         }
+        let mut history_line = line.clone();
+        if let Some(detail) = detail.filter(|d| !d.trim().is_empty()) {
+            history_line.push_span(format!(" · {detail}").dim());
+        }
+        self.add_to_history(crate::history_cell::PlainHistoryCell::new(vec![
+            history_line,
+        ]));
+        if !self.bottom_pane.has_active_view() {
+            self.bottom_pane
+                .show_footer_flash(line, Duration::from_secs(/*secs*/ 3));
+        }
+    }
+
+    pub(crate) fn has_running_background_work(&self) -> bool {
+        self.subagent_tasks
+            .values()
+            .any(|task| task.status == SubagentTaskStatus::Running)
+            || self.active_background_terminals().next().is_some()
+            || self
+                .mcp_tasks
+                .values()
+                .any(|task| task.is_backgrounded && task.status == McpTaskStatus::Running)
+    }
+
+    pub(crate) fn has_background_exit_confirmation_open(&self) -> bool {
         self.bottom_pane
-            .show_footer_flash(line, Duration::from_secs(/*secs*/ 3));
+            .selected_index_for_active_view(BACKGROUND_EXIT_VIEW_ID)
+            .is_some()
+    }
+
+    pub(crate) fn running_background_subagent_ids(&self) -> Vec<String> {
+        let mut tasks: Vec<&SubagentTask> = self
+            .subagent_tasks
+            .values()
+            .filter(|task| task.status == SubagentTaskStatus::Running)
+            .collect();
+        tasks.sort_by_key(|task| (task.started_at_ms, task.agent_id.as_str()));
+        tasks
+            .into_iter()
+            .map(|task| task.agent_id.clone())
+            .collect()
+    }
+
+    pub(crate) fn show_background_exit_confirmation(&mut self, allow_detach: bool) {
+        let mut running_items = Vec::new();
+
+        let mut agents: Vec<&SubagentTask> = self
+            .subagent_tasks
+            .values()
+            .filter(|task| task.status == SubagentTaskStatus::Running)
+            .collect();
+        agents.sort_by_key(|task| (task.started_at_ms, task.agent_id.as_str()));
+        for task in agents {
+            let summary = crate::text_formatting::collapse_inline(&task.description);
+            let label = if summary.is_empty() {
+                format!("Agent: {}", task.agent_id)
+            } else {
+                format!("Agent: {summary}")
+            };
+            running_items.push(label);
+        }
+
+        for terminal in self.active_background_terminals() {
+            let label = match &terminal.monitor_description {
+                Some(description) => {
+                    format!(
+                        "Monitor: {}",
+                        crate::text_formatting::collapse_inline(description)
+                    )
+                }
+                None => format!(
+                    "Shell: {}",
+                    crate::text_formatting::collapse_inline(&terminal.command)
+                ),
+            };
+            running_items.push(label);
+        }
+
+        let mut mcp_tasks: Vec<&McpTask> = self
+            .mcp_tasks
+            .values()
+            .filter(|task| task.is_backgrounded && task.status == McpTaskStatus::Running)
+            .collect();
+        mcp_tasks.sort_by_key(|task| (task.started_at_ms, task.task_id.as_str()));
+        for task in mcp_tasks {
+            let label = if task.server == MONITOR_SERVER {
+                format!(
+                    "Monitor: {}",
+                    crate::text_formatting::collapse_inline(&task.tool)
+                )
+            } else {
+                format!(
+                    "MCP: {}/{}",
+                    task.server,
+                    crate::text_formatting::collapse_inline(&task.tool)
+                )
+            };
+            running_items.push(label);
+        }
+
+        let mut header = ColumnRenderable::new();
+        header.push(Line::from("Background work is running".bold()));
+        header.push(Line::from("The following will stop when you exit:".dim()));
+        for label in running_items.iter().take(MAX_BACKGROUND_EXIT_ITEMS) {
+            header.push(Line::from(vec!["  • ".dim(), label.clone().into()]));
+        }
+        if running_items.len() > MAX_BACKGROUND_EXIT_ITEMS {
+            let remaining = running_items.len() - MAX_BACKGROUND_EXIT_ITEMS;
+            header.push(Line::from(format!("  • … and {remaining} more").dim()));
+        }
+
+        let mut items = vec![SelectionItem {
+            name: "Exit and stop tasks".to_string(),
+            actions: vec![Box::new(|tx| {
+                tx.send(AppEvent::ConfirmBackgroundExit { detach: false });
+            })],
+            dismiss_on_select: true,
+            ..Default::default()
+        }];
+        if allow_detach {
+            items.push(SelectionItem {
+                name: "Move to background and exit".to_string(),
+                actions: vec![Box::new(|tx| {
+                    tx.send(AppEvent::ConfirmBackgroundExit { detach: true });
+                })],
+                dismiss_on_select: true,
+                ..Default::default()
+            });
+        }
+        items.push(SelectionItem {
+            name: "Stay".to_string(),
+            dismiss_on_select: true,
+            ..Default::default()
+        });
+
+        self.bottom_pane.show_selection_view(SelectionViewParams {
+            view_id: Some(BACKGROUND_EXIT_VIEW_ID),
+            header: Box::new(header),
+            footer_hint: Some(standard_popup_hint_line()),
+            items,
+            ..Default::default()
+        });
+    }
+}
+
+fn format_background_duration(
+    started_at_ms: Option<i64>,
+    ended_at_ms: Option<i64>,
+) -> Option<String> {
+    let elapsed_ms = ended_at_ms?.checked_sub(started_at_ms?)?;
+    if elapsed_ms < 1_000 {
+        return None;
+    }
+    let total_secs = elapsed_ms / 1_000;
+    if total_secs < 60 {
+        return Some(format!("{total_secs}s"));
+    }
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    if secs == 0 {
+        Some(format!("{mins}m"))
+    } else {
+        Some(format!("{mins}m {secs}s"))
     }
 }
