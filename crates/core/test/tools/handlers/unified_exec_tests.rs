@@ -156,6 +156,32 @@ fn test_get_command_respects_explicit_cmd_shell() -> anyhow::Result<()> {
 }
 
 #[test]
+fn test_get_command_falls_back_to_session_shell_for_empty_or_unknown_shell() -> anyhow::Result<()> {
+    let session_shell = Arc::new(default_user_shell());
+    for shell_value in ["", "   ", "unknown-shell"] {
+        let json = serde_json::json!({
+            "cmd": "echo hello",
+            "shell": shell_value,
+        })
+        .to_string();
+        let args: ExecCommandArgs = parse_arguments(&json)?;
+        let resolved = get_command(
+            &args,
+            Arc::clone(&session_shell),
+            &UnifiedExecShellMode::Direct,
+            /*allow_login_shell*/ true,
+        )
+        .map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            resolved.command,
+            session_shell.derive_exec_args("echo hello", /*use_login_shell*/ true)
+        );
+        assert_eq!(resolved.shell_type, session_shell.shell_type);
+    }
+    Ok(())
+}
+
+#[test]
 fn test_get_command_rejects_explicit_login_when_disallowed() -> anyhow::Result<()> {
     let json = r#"{"cmd": "echo hello", "login": true}"#;
 

@@ -118,6 +118,18 @@ fn test_detect_shell_type() {
         detect_shell_type(PathBuf::from("cmd.exe")),
         Some(ShellType::Cmd)
     );
+    assert_eq!(
+        detect_shell_type(PathBuf::from("PowerShell")),
+        Some(ShellType::PowerShell)
+    );
+    assert_eq!(
+        detect_shell_type(PathBuf::from("Bash")),
+        Some(ShellType::Bash)
+    );
+    assert_eq!(
+        detect_shell_type(PathBuf::from("git-bash")),
+        Some(ShellType::Bash)
+    );
 }
 
 #[test]

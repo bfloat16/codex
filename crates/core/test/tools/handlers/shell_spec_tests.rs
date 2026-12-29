@@ -56,8 +56,9 @@ fn exec_command_tool_matches_expected_spec() {
         (
             "shell".to_string(),
             JsonSchema::string(Some(
-                    "Shell binary to launch. Defaults to the user's default shell.".to_string(),
-                )),
+                "Shell binary to launch. Omit to use the default shell reported in <environment_context>."
+                    .to_string(),
+            )),
         ),
         (
             "tty".to_string(),

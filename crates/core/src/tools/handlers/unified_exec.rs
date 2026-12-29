@@ -1,7 +1,7 @@
 use crate::sandboxing::SandboxPermissions;
 use crate::shell::Shell;
 use crate::shell::ShellType;
-use crate::shell::get_shell_by_model_provided_path;
+use crate::shell::get_shell;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
@@ -9,9 +9,10 @@ use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::PostToolUsePayload;
 use codex_exec_server::Environment;
 use codex_protocol::models::AdditionalPermissionProfile;
+use codex_shell_command::shell_detect::detect_shell_type;
 use codex_tools::UnifiedExecShellMode;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -113,8 +114,11 @@ pub(crate) fn get_command(
         UnifiedExecShellMode::Direct => {
             let model_shell = args
                 .shell
-                .as_ref()
-                .map(|shell_str| get_shell_by_model_provided_path(&PathBuf::from(shell_str)));
+                .as_deref()
+                .map(str::trim)
+                .filter(|shell_str| !shell_str.is_empty())
+                .and_then(|shell_str| detect_shell_type(Path::new(shell_str)))
+                .and_then(get_shell);
             let shell = model_shell.as_ref().unwrap_or(session_shell.as_ref());
             Ok(ResolvedCommand {
                 command: shell.derive_exec_args(&args.cmd, use_login_shell),

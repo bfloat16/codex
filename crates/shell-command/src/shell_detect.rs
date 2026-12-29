@@ -38,24 +38,22 @@ impl DetectedShell {
 
 pub fn detect_shell_type(shell_path: impl AsRef<std::path::Path>) -> Option<ShellType> {
     let shell_path = shell_path.as_ref();
-    match shell_path.as_os_str().to_str() {
-        Some("zsh") => Some(ShellType::Zsh),
-        Some("sh") => Some(ShellType::Sh),
-        Some("cmd") => Some(ShellType::Cmd),
-        Some("bash") => Some(ShellType::Bash),
-        Some("pwsh") => Some(ShellType::PowerShell),
-        Some("powershell") => Some(ShellType::PowerShell),
-        _ => {
-            let shell_name = shell_path.file_stem();
-            if let Some(shell_name) = shell_name {
-                let shell_name_path = std::path::Path::new(shell_name);
-                if shell_name_path != shell_path {
-                    return detect_shell_type(shell_name_path);
-                }
-            }
-            None
+    if let Some(raw) = shell_path.as_os_str().to_str() {
+        match raw.to_ascii_lowercase().as_str() {
+            "zsh" => return Some(ShellType::Zsh),
+            "sh" => return Some(ShellType::Sh),
+            "cmd" => return Some(ShellType::Cmd),
+            "bash" | "git-bash" => return Some(ShellType::Bash),
+            "pwsh" | "powershell" => return Some(ShellType::PowerShell),
+            _ => {}
         }
     }
+    let shell_name = shell_path.file_stem()?;
+    let shell_name_path = std::path::Path::new(shell_name);
+    if shell_name_path != shell_path {
+        return detect_shell_type(shell_name_path);
+    }
+    None
 }
 
 #[cfg(unix)]
