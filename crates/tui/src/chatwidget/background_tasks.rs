@@ -25,7 +25,6 @@ use crate::render::renderable::ColumnRenderable;
 
 pub(crate) const BACKGROUND_EXIT_VIEW_ID: &str = "background_exit_confirmation";
 const MAX_BACKGROUND_EXIT_ITEMS: usize = 5;
-const PERSIST_TASK_NOTICE_MIN_DURATION_MS: i64 = 10_000;
 
 enum TaskNoticePersistence {
     PersistInTranscript,
@@ -343,13 +342,7 @@ impl ChatWidget {
                     McpTaskStatus::Failed => format!("✗ {kind} failed").red(),
                     McpTaskStatus::Killed => format!("■ {kind} stopped").dim(),
                 };
-                let detail = format_background_duration(Some(task.started_at_ms), task.ended_at_ms);
-                let persistence = task_notice_persistence(
-                    task.status == McpTaskStatus::Failed,
-                    Some(task.started_at_ms),
-                    task.ended_at_ms,
-                );
-                (label, result, detail, persistence)
+                (label, result, None, TaskNoticePersistence::FooterOnly)
             }
             _ => return,
         };
@@ -366,11 +359,12 @@ impl ChatWidget {
             Some(code) => format!("✗ {kind} failed (exit {code})").red(),
             None => format!("■ {kind} stopped").dim(),
         };
-        let detail = format_background_duration(terminal.started_at_ms, terminal.ended_at_ms);
-        let is_failed = terminal.exit_code.is_some_and(|code| code != 0);
-        let persistence =
-            task_notice_persistence(is_failed, terminal.started_at_ms, terminal.ended_at_ms);
-        self.show_task_notice(label, result, detail.as_deref(), persistence);
+        self.show_task_notice(
+            label,
+            result,
+            /*detail*/ None,
+            TaskNoticePersistence::FooterOnly,
+        );
     }
 
     fn show_task_notice(
@@ -528,22 +522,6 @@ impl ChatWidget {
             items,
             ..Default::default()
         });
-    }
-}
-
-fn task_notice_persistence(
-    is_failed: bool,
-    started_at_ms: Option<i64>,
-    ended_at_ms: Option<i64>,
-) -> TaskNoticePersistence {
-    let is_long_running = started_at_ms
-        .zip(ended_at_ms)
-        .and_then(|(start, end)| end.checked_sub(start))
-        .is_some_and(|elapsed_ms| elapsed_ms >= PERSIST_TASK_NOTICE_MIN_DURATION_MS);
-    if is_failed || is_long_running {
-        TaskNoticePersistence::PersistInTranscript
-    } else {
-        TaskNoticePersistence::FooterOnly
     }
 }
 
