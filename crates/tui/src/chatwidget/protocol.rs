@@ -27,9 +27,12 @@ impl ChatWidget {
                 ..
             })
         );
-        // Transfer progress also arrives during failed retries and is not evidence of recovery.
-        let is_request_progress =
-            matches!(&notification, ServerNotification::ModelRequestProgress(_));
+        // Neither stream progress nor a terminal poll implies model recovery.
+        let is_request_progress = matches!(
+            &notification,
+            ServerNotification::ModelRequestProgress(_)
+                | ServerNotification::TerminalInteraction(_)
+        );
         if !is_resume_initial_replay && !is_retry_error && !is_request_progress {
             self.restore_retry_status_header_if_present();
         }
@@ -77,10 +80,15 @@ impl ChatWidget {
                 }
             }
             ServerNotification::ModelRequestProgress(notification) => {
-                if matches!(
-                    notification.phase,
-                    codex_app_server_protocol::ModelRequestProgressPhase::Sending
-                ) {
+                // A new request means the previous tool call returned. A text
+                // delta can still belong to the stream that started the shell.
+                if self.turn_lifecycle.last_turn_id.as_deref()
+                    == Some(notification.turn_id.as_str())
+                    && matches!(
+                        notification.phase,
+                        codex_app_server_protocol::ModelRequestProgressPhase::Sending
+                    )
+                {
                     self.clear_foreground_unified_exec_calls();
                 }
                 if !from_replay {
@@ -102,7 +110,6 @@ impl ChatWidget {
                 self.handle_item_completed_notification(notification, replay_kind);
             }
             ServerNotification::AgentMessageDelta(notification) => {
-                self.clear_foreground_unified_exec_calls();
                 if !from_replay && self.bottom_pane.is_task_running() {
                     let snapshot = self
                         .status_state
@@ -112,7 +119,6 @@ impl ChatWidget {
                 self.on_agent_message_delta(notification.delta);
             }
             ServerNotification::PlanDelta(notification) => {
-                self.clear_foreground_unified_exec_calls();
                 if !from_replay && self.bottom_pane.is_task_running() {
                     let snapshot = self
                         .status_state
@@ -146,9 +152,6 @@ impl ChatWidget {
                 }
             }
             ServerNotification::ReasoningSummaryPartAdded(_) => self.on_reasoning_section_break(),
-            ServerNotification::TerminalInteraction(notification) => {
-                self.on_terminal_interaction(notification.process_id, notification.stdin)
-            }
             ServerNotification::CommandExecutionOutputDelta(notification) => {
                 self.on_exec_command_output_delta(&notification.item_id, &notification.delta);
             }
@@ -305,7 +308,10 @@ impl ChatWidget {
                     self.bottom_pane.update_banner_metrics(snapshot);
                 }
             }
-            ServerNotification::ServerRequestResolved(_)
+            // The executor emits empty stdin both at startup and during polls.
+            // Neither event changes the foreground task or its banner.
+            ServerNotification::TerminalInteraction(_)
+            | ServerNotification::ServerRequestResolved(_)
             | ServerNotification::AccountUpdated(_)
             | ServerNotification::AccountRateLimitsUpdated(_)
             | ServerNotification::ThreadStarted(_)
@@ -448,16 +454,22 @@ impl ChatWidget {
                         .on_banner_reasoning_started(Instant::now());
                     self.bottom_pane.update_banner_metrics(snapshot);
                 }
+                ThreadItem::CommandExecution {
+                    source: ExecCommandSource::UnifiedExecInteraction,
+                    ..
+                } => {}
                 ThreadItem::CommandExecution { .. }
                 | ThreadItem::FileChange { .. }
                 | ThreadItem::McpToolCall { .. }
                 | ThreadItem::DynamicToolCall { .. }
                 | ThreadItem::WebSearch(_)
+                | ThreadItem::Sleep(_)
+                | ThreadItem::ImageView { .. }
                 | ThreadItem::ImageGeneration(_)
                 | ThreadItem::SubagentToolCall { .. } => {
                     let snapshot = self
                         .status_state
-                        .on_banner_tool_activity_started(Instant::now());
+                        .on_banner_tool_activity_started(notification.item.id(), Instant::now());
                     self.bottom_pane.update_banner_metrics(snapshot);
                 }
                 _ => {}
@@ -520,36 +532,17 @@ impl ChatWidget {
         }
         let is_context_compaction =
             matches!(&notification.item, ThreadItem::ContextCompaction { .. });
-        if replay_kind.is_none()
-            && self.bottom_pane.is_task_running()
-            && matches!(&notification.item, ThreadItem::Reasoning { .. })
-        {
-            let snapshot = self
-                .status_state
-                .on_banner_reasoning_completed(Instant::now());
-            self.bottom_pane.update_banner_metrics(snapshot);
-        }
         if replay_kind.is_none() && self.bottom_pane.is_task_running() {
-            match &notification.item {
-                ThreadItem::Reasoning { .. } => {
-                    let snapshot = self
-                        .status_state
-                        .on_banner_reasoning_started(Instant::now());
-                    self.bottom_pane.update_banner_metrics(snapshot);
-                }
-                ThreadItem::CommandExecution { .. }
-                | ThreadItem::FileChange { .. }
-                | ThreadItem::McpToolCall { .. }
-                | ThreadItem::DynamicToolCall { .. }
-                | ThreadItem::WebSearch(_)
-                | ThreadItem::ImageGeneration(_)
-                | ThreadItem::SubagentToolCall { .. } => {
-                    let snapshot = self
-                        .status_state
-                        .on_banner_tool_activity_started(Instant::now());
-                    self.bottom_pane.update_banner_metrics(snapshot);
-                }
-                _ => {}
+            if matches!(&notification.item, ThreadItem::Reasoning { .. }) {
+                let snapshot = self
+                    .status_state
+                    .on_banner_reasoning_completed(Instant::now());
+                self.bottom_pane.update_banner_metrics(snapshot);
+            } else if let Some(snapshot) = self
+                .status_state
+                .on_banner_tool_completed(notification.item.id())
+            {
+                self.bottom_pane.update_banner_metrics(snapshot);
             }
         }
         match notification.item {

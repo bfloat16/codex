@@ -9,6 +9,8 @@
 //!   status (`1 background terminal · /ps · esc to stop`), plus contextual
 //!   action hints (`← for agents`, `tab to queue message`, `? for shortcuts`).
 
+use std::time::Instant;
+
 use crossterm::event::KeyCode;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -44,10 +46,8 @@ pub(crate) struct BackgroundTasksFooterState {
     pub(crate) background_agent_count: usize,
     /// Live background MCP tool call tasks running in this session.
     pub(crate) background_mcp_count: usize,
-    /// True when at least one foreground unified_exec command, foreground
-    /// subagent, or foreground MCP tool call is currently blocking and can be
-    /// moved to the background with `Ctrl+B`.
-    pub(crate) can_background_foreground: bool,
+    /// Earliest time to offer Ctrl+B for an active foreground task.
+    pub(crate) background_hint_at: Option<Instant>,
 }
 
 impl BackgroundTasksFooterState {
@@ -55,8 +55,13 @@ impl BackgroundTasksFooterState {
         self.background_terminal_count + self.background_agent_count + self.background_mcp_count
     }
 
+    fn show_background_hint(self) -> bool {
+        self.background_hint_at
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
     pub(crate) fn is_empty(self) -> bool {
-        self.total_background_count() == 0 && !self.can_background_foreground
+        self.total_background_count() == 0 && !self.show_background_hint()
     }
 }
 
@@ -251,7 +256,7 @@ fn try_fit_action_row(
     let bg = props.background_tasks;
     let primary_item_count = usize::from(badge.is_some())
         + usize::from(bg.total_background_count() > 0)
-        + usize::from(bg.can_background_foreground);
+        + usize::from(bg.show_background_hint());
 
     // Mirror Claude Code: hide the `(shift+tab to cycle)` parenthetical once
     // two or more primary items share the row so background task status stays clear.
@@ -332,7 +337,7 @@ fn render_action_row_candidate(
         segments.push(badge.styled_spans(options.show_cycle_hint));
     }
 
-    if props.background_tasks.can_background_foreground {
+    if props.background_tasks.show_background_hint() {
         segments.push(vec![
             key_hint::ctrl(KeyCode::Char('b')).into(),
             " to background".dim(),

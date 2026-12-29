@@ -1,5 +1,4 @@
 use std::time::Duration;
-use std::time::Instant;
 
 use pretty_assertions::assert_eq;
 use ratatui::style::Color;
@@ -7,13 +6,19 @@ use ratatui::style::Color;
 use super::*;
 
 #[test]
-fn spinner_glyph_ping_pongs_every_120ms() {
-    assert_eq!(spinner_frame_char(Duration::from_millis(0)), '·');
-    assert_eq!(spinner_frame_char(Duration::from_millis(120)), '✢');
-    assert_eq!(spinner_frame_char(Duration::from_millis(600)), '✽');
-    // Second half reverses back down to '·'.
-    assert_eq!(spinner_frame_char(Duration::from_millis(720)), '✽');
-    assert_eq!(spinner_frame_char(Duration::from_millis(1320)), '·');
+fn spinner_glyph_eases_over_two_seconds() {
+    let frames = |terminal| {
+        [0, 100, 300, 400, 600, 900, 1000, 1400, 1700, 2000]
+            .map(|ms| spinner_frame_char(Duration::from_millis(ms), terminal))
+    };
+    assert_eq!(
+        frames(TerminalName::Unknown),
+        ['·', '·', '✢', '*', '✶', '✽', '✽', '✶', '✢', '·']
+    );
+    assert_eq!(
+        frames(TerminalName::Ghostty),
+        ['·', '·', '✢', '✳', '✶', '✻', '✻', '✶', '✢', '·']
+    );
 }
 
 #[test]
@@ -48,20 +53,25 @@ fn glimmer_sweeps_left_to_right_fast_when_requesting_and_right_to_left_slow_when
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn tool_use_renders_single_flashing_span_and_stalled_fades_to_error_red() {
+    let palette = SpinnerPalette::for_mode(
+        BannerSpinnerMode::ToolUse,
+        StdoutColorLevel::TrueColor,
+        /*background*/ None,
+    );
     let flash_spans = render_glimmer_header(
         "Working",
         Duration::from_millis(500),
         BannerSpinnerMode::ToolUse,
         /*stalled_intensity*/ 0.0,
-        /*has_true_color*/ true,
+        palette,
     );
     assert_eq!(flash_spans.len(), 1);
     assert_eq!(
         flash_spans[0].style.fg,
         Some(Color::Rgb(
-            CLAUDE_SHIMMER_RGB.0,
-            CLAUDE_SHIMMER_RGB.1,
-            CLAUDE_SHIMMER_RGB.2
+            palette.shimmer_rgb.0,
+            palette.shimmer_rgb.1,
+            palette.shimmer_rgb.2
         ))
     );
 
@@ -70,22 +80,15 @@ fn tool_use_renders_single_flashing_span_and_stalled_fades_to_error_red() {
         Duration::from_millis(500),
         BannerSpinnerMode::Responding,
         /*stalled_intensity*/ 1.0,
-        /*has_true_color*/ true,
+        palette,
     );
     assert_eq!(stalled_spans.len(), 1);
-    assert_eq!(
-        stalled_spans[0].style.fg,
-        Some(Color::Rgb(
-            STALLED_ERROR_RGB.0,
-            STALLED_ERROR_RGB.1,
-            STALLED_ERROR_RGB.2
-        ))
-    );
+    assert_eq!(stalled_spans[0].style.fg, Some(Color::Rgb(255, 107, 128)));
 }
 
 #[test]
 fn stall_animation_waits_10s_fades_over_10s_and_resets_on_progress_or_suppression() {
-    let t0 = Instant::now();
+    let t0 = Duration::ZERO;
     let mut stall = StallAnimationState::default();
 
     assert_eq!(
@@ -145,5 +148,36 @@ fn stall_animation_waits_10s_fades_over_10s_and_resets_on_progress_or_suppressio
             /*animations_enabled*/ false
         ),
         0.0
+    );
+}
+
+#[test]
+fn shimmer_respects_graphemes_and_terminal_background() {
+    let frame = |mode, ms, background| {
+        let palette = SpinnerPalette::for_mode(mode, StdoutColorLevel::TrueColor, Some(background));
+        render_glimmer_header(
+            "检查 Rust…",
+            Duration::from_millis(ms),
+            mode,
+            /*stalled_intensity*/ 0.0,
+            palette,
+        )
+        .into_iter()
+        .map(|span| format!("{} [{}]", span.content, span.style.fg.expect("foreground")))
+        .collect::<Vec<_>>()
+        .join(" ")
+    };
+    let dark = (20, 20, 20);
+    let light = (240, 240, 240);
+    insta::assert_snapshot!(
+        [
+            frame(BannerSpinnerMode::Requesting, /*ms*/ 550, dark),
+            frame(BannerSpinnerMode::Requesting, /*ms*/ 800, light),
+            frame(BannerSpinnerMode::Responding, /*ms*/ 2200, dark),
+            frame(BannerSpinnerMode::ToolUse, /*ms*/ 0, dark),
+            frame(BannerSpinnerMode::Compacting, /*ms*/ 2800, light),
+            frame(BannerSpinnerMode::Compacting, /*ms*/ 2800, dark),
+        ]
+        .join("\n")
     );
 }

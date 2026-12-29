@@ -25,7 +25,10 @@ use crate::app_event_sender::AppEventSender;
 use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_to_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
+use crate::motion::MotionMode;
 use crate::render::renderable::Renderable;
+use crate::terminal_palette::default_bg;
+use crate::terminal_palette::effective_stdout_color_level;
 use crate::text_formatting::capitalize_first;
 use crate::tui::FrameRequester;
 use crate::width::display_width;
@@ -36,17 +39,21 @@ mod banner_metrics;
 mod spinner_animation;
 mod timer;
 pub(crate) use banner_metrics::BANNER_BYTES_PER_TOKEN;
+pub(crate) use banner_metrics::BannerLabels;
 pub(crate) use banner_metrics::BannerSpinnerMode;
 pub(crate) use banner_metrics::BannerStatusSnapshot;
 #[cfg(test)]
 pub(crate) use banner_metrics::BannerTransferDirection;
+use banner_metrics::StatusSuffix;
+use banner_metrics::ThinkingDisplay;
 pub(crate) use banner_metrics::ThinkingPhase;
 use banner_metrics::TokenCounterAnimation;
-use banner_metrics::build_status_suffix_spans;
+use banner_metrics::format_banner_duration;
+use spinner_animation::Fade;
+use spinner_animation::SpinnerPalette;
 use spinner_animation::StallAnimationState;
 use spinner_animation::render_glimmer_header;
 use spinner_animation::render_spinner_glyph;
-use spinner_animation::stdout_has_true_color;
 pub(crate) use timer::StatusTimer;
 
 pub(crate) const STATUS_DETAILS_DEFAULT_MAX_LINES: usize = 3;
@@ -67,14 +74,13 @@ pub(crate) struct StatusIndicatorWidget {
     banner_metrics: BannerStatusSnapshot,
     token_animation: Cell<TokenCounterAnimation>,
     stall_animation: Cell<StallAnimationState>,
+    thinking_fade: Cell<Fade>,
     /// Hook activity may move below the status row when it cannot fit in full.
     hook_status_message: Option<String>,
     app_event_tx: AppEventSender,
     frame_requester: FrameRequester,
     animations_enabled: bool,
-    waiting_animation_started_at: Option<Instant>,
-    waiting_animation_duration: Duration,
-    api_error: bool,
+    retry_animation: Option<(Instant, Duration)>,
 }
 
 // Format elapsed seconds into a compact human-friendly form used by the status line.
@@ -107,13 +113,12 @@ impl StatusIndicatorWidget {
             banner_metrics: BannerStatusSnapshot::default(),
             token_animation: Cell::new(TokenCounterAnimation::default()),
             stall_animation: Cell::new(StallAnimationState::default()),
+            thinking_fade: Cell::new(Fade::default()),
             hook_status_message: None,
             app_event_tx,
             frame_requester,
             animations_enabled,
-            waiting_animation_started_at: None,
-            waiting_animation_duration: Duration::from_secs(30),
-            api_error: false,
+            retry_animation: None,
         }
     }
 
@@ -123,23 +128,12 @@ impl StatusIndicatorWidget {
 
     /// Update the animated header label (left of the brackets).
     pub(crate) fn update_header(&mut self, header: String) {
-        self.api_error = false;
-        if header != "Waiting" && !header.starts_with("Waiting ") {
-            self.waiting_animation_started_at = None;
-        }
+        self.retry_animation = None;
         self.header = header;
     }
 
-    pub(crate) fn reset_waiting_animation(&mut self, duration: Duration) {
-        self.waiting_animation_duration = duration;
-        self.waiting_animation_started_at = Some(Instant::now());
-        self.frame_requester.schedule_frame();
-    }
-
     pub(crate) fn reset_api_error_animation(&mut self, duration: Duration) {
-        self.api_error = true;
-        self.waiting_animation_duration = duration;
-        self.waiting_animation_started_at = Some(Instant::now());
+        self.retry_animation = Some((Instant::now(), duration));
         self.frame_requester.schedule_frame();
     }
 
@@ -167,6 +161,12 @@ impl StatusIndicatorWidget {
             self.token_animation.set(TokenCounterAnimation::default());
             self.stall_animation.set(StallAnimationState::default());
         }
+        if self.banner_metrics.thinking != metrics.thinking
+            || metrics.has_active_tools
+            || metrics.mode != BannerSpinnerMode::Thinking
+        {
+            self.thinking_fade.set(Fade::default());
+        }
         self.banner_metrics = metrics;
         self.frame_requester.schedule_frame();
     }
@@ -189,8 +189,16 @@ impl StatusIndicatorWidget {
         self.details.as_deref()
     }
 
-    pub(crate) fn with_timer<'a>(&'a self, timer: &'a StatusTimer) -> impl Renderable + 'a {
-        StatusIndicator { row: self, timer }
+    pub(crate) fn with_timer<'a>(
+        &'a self,
+        timer: &'a StatusTimer,
+        labels: &'a BannerLabels,
+    ) -> impl Renderable + 'a {
+        StatusIndicator {
+            row: self,
+            timer,
+            labels,
+        }
     }
 
     /// Wrap the details text into a fixed width and return the lines, truncating if necessary.
@@ -240,11 +248,8 @@ impl StatusIndicatorWidget {
 struct StatusIndicator<'a> {
     row: &'a StatusIndicatorWidget,
     timer: &'a StatusTimer,
+    labels: &'a BannerLabels,
 }
-
-#[cfg(test)]
-#[path = "../test/status_indicator_wait_tests.rs"]
-mod terminal_wait_tests;
 
 impl StatusIndicator<'_> {
     // Share width decisions between height measurement and rendering, including
@@ -255,129 +260,7 @@ impl StatusIndicator<'_> {
 
     fn lines_at(&self, width: u16, now: Instant, advance_animation: bool) -> Vec<Line<'static>> {
         let row = self.row;
-        let elapsed_duration = self.timer.display_started_at.map_or_else(
-            || self.timer.elapsed_at(now),
-            |started_at| now.saturating_duration_since(started_at),
-        );
-        let pretty_elapsed = if row.header == "Waiting for terminal"
-            && let Some(started_at) = row.waiting_animation_started_at
-            && now.saturating_duration_since(started_at) < row.waiting_animation_duration
-        {
-            format!(
-                "{} / {}",
-                fmt_elapsed_compact(now.saturating_duration_since(started_at).as_secs()),
-                fmt_elapsed_compact(row.waiting_animation_duration.as_secs())
-            )
-        } else {
-            fmt_elapsed_compact(elapsed_duration.as_secs())
-        };
-        let waiting = row.header == "Waiting" || row.header.starts_with("Waiting ");
-        let attention_animation_active = (waiting || row.api_error)
-            && row.waiting_animation_started_at.is_none_or(|started_at| {
-                now.saturating_duration_since(started_at) < row.waiting_animation_duration
-            });
-        let attention_color = if row.api_error {
-            Color::LightRed
-        } else {
-            Color::Yellow
-        };
-
-        let spinner_mode = row.banner_metrics.mode;
-        let stall_suppressed = spinner_mode.suppresses_stall() || waiting || row.api_error;
-        let stalled_intensity = if advance_animation {
-            let mut stall = row.stall_animation.get();
-            let intensity = stall.advance(
-                now,
-                row.banner_metrics.progress_signal,
-                stall_suppressed,
-                row.animations_enabled,
-            );
-            row.stall_animation.set(stall);
-            intensity
-        } else {
-            row.stall_animation.get().current_intensity()
-        };
-        let has_true_color = stdout_has_true_color();
-        let animation_elapsed = now.saturating_duration_since(self.timer.last_resume_at);
-
-        let mut spans = Vec::with_capacity(12);
-        if row.animations_enabled {
-            let glyph = render_spinner_glyph(
-                animation_elapsed,
-                spinner_mode,
-                stalled_intensity,
-                has_true_color,
-            );
-            spans.push(if attention_animation_active || row.api_error {
-                attention_span(glyph, attention_color)
-            } else {
-                glyph
-            });
-            spans.push(" ".into());
-        }
-        let header_spans = if attention_animation_active {
-            attention_header_spans(
-                &row.header,
-                row.waiting_animation_started_at,
-                row.waiting_animation_duration,
-                now,
-                attention_color,
-            )
-        } else if row.api_error {
-            vec![row.header.clone().light_red()]
-        } else if row.animations_enabled {
-            render_glimmer_header(
-                &row.header,
-                animation_elapsed,
-                spinner_mode,
-                stalled_intensity,
-                has_true_color,
-            )
-        } else if row.header.is_empty() {
-            Vec::new()
-        } else {
-            vec![row.header.clone().into()]
-        };
-        spans.extend(header_spans);
-        if !spans.is_empty() {
-            spans.push(" ".into());
-        }
-
-        let prefix_width: usize = spans
-            .iter()
-            .map(|span| display_width(span.content.as_ref()))
-            .sum();
-        let displayed_tokens = if advance_animation {
-            let mut anim = row.token_animation.get();
-            let tokens = anim.advance(
-                row.banner_metrics.target_output_units,
-                now,
-                row.animations_enabled,
-            );
-            row.token_animation.set(anim);
-            tokens
-        } else {
-            row.token_animation.get().current_tokens(
-                row.banner_metrics.target_output_units,
-                row.animations_enabled,
-            )
-        };
-        let thinking = row
-            .banner_metrics
-            .thinking
-            .map_or(banner_metrics::ThinkingDisplay::None, |phase| {
-                phase.display_at(now)
-            });
-        let available_suffix_width = usize::from(width).saturating_sub(prefix_width);
-        spans.extend(build_status_suffix_spans(
-            &pretty_elapsed,
-            row.banner_metrics.direction,
-            displayed_tokens,
-            thinking,
-            available_suffix_width,
-            row.animations_enabled,
-        ));
-        let mut header = Line::from(spans);
+        let mut header = self.banner_line_at(width, now, advance_animation);
         let mut hook_overflow = None;
         if let Some(message) = &row.hook_status_message {
             if line_width(&header) + display_width(" · ") + display_width(message)
@@ -400,37 +283,169 @@ impl StatusIndicator<'_> {
         lines.extend(row.wrapped_details_lines(width));
         lines
     }
-}
 
-fn attention_span(mut span: Span<'static>, color: Color) -> Span<'static> {
-    span.style = span.style.fg(color);
-    span
-}
-
-fn attention_header_spans(
-    header: &str,
-    started_at: Option<Instant>,
-    duration: Duration,
-    now: Instant,
-    color: Color,
-) -> Vec<Span<'static>> {
-    let chars = header.chars().collect::<Vec<_>>();
-    let highlighted = started_at.map_or(0, |started_at| {
-        let elapsed = now.saturating_duration_since(started_at);
-        let progress = (elapsed.as_secs_f64() / duration.as_secs_f64().max(1.0)).min(1.0);
-        (progress * chars.len() as f64).ceil() as usize
-    });
-    chars
-        .into_iter()
-        .enumerate()
-        .map(|(index, character)| {
-            let mut span = Span::from(character.to_string()).fg(color);
-            if index >= highlighted {
-                span = span.dim();
+    fn banner_line_at(&self, width: u16, now: Instant, advance_animation: bool) -> Line<'static> {
+        let row = self.row;
+        let metrics = row.banner_metrics;
+        let motion = MotionMode::from_animations_enabled(row.animations_enabled);
+        let animation_elapsed = self.timer.elapsed_at(now);
+        let spinner_mode = if self.timer.display_started_at.is_some() {
+            BannerSpinnerMode::Compacting
+        } else {
+            metrics.mode
+        };
+        let mut palette =
+            SpinnerPalette::for_mode(spinner_mode, effective_stdout_color_level(), default_bg());
+        let waiting = row.header == "Waiting";
+        let stall_suppressed = spinner_mode.suppresses_stall()
+            || metrics.has_active_tools
+            || waiting
+            || row.retry_animation.is_some()
+            || self.timer.is_paused;
+        let mut stall = row.stall_animation.get();
+        let mut stalled_intensity = stall.advance(
+            animation_elapsed,
+            metrics.progress_signal,
+            stall_suppressed,
+            row.animations_enabled,
+        );
+        if advance_animation {
+            row.stall_animation.set(stall);
+        }
+        if spinner_mode == BannerSpinnerMode::Compacting {
+            stalled_intensity = 0.0;
+        }
+        let message_width = usize::from(width.saturating_sub(2));
+        if let Some((start, duration)) = row.retry_animation {
+            let remaining = duration.saturating_sub(now.saturating_duration_since(start));
+            let seconds = remaining.as_millis().div_ceil(1000) as u64;
+            let suffix = if seconds == 0 {
+                " · retrying…".to_owned()
+            } else {
+                let duration = format_banner_duration(Duration::from_secs(seconds));
+                let text = if seconds >= 300 {
+                    duration
+                        .split_once(' ')
+                        .map_or(duration.as_str(), |(first, _)| first)
+                } else {
+                    &duration
+                };
+                format!(" · retrying in {text}")
+            };
+            let limit = message_width
+                .saturating_sub(display_width(&suffix) + 2)
+                .max(10);
+            let message = crate::line_truncation::truncate_str_to_width(&row.header, limit);
+            let error = palette.base(/*stalled*/ 1.0);
+            return Line::from(vec![
+                Span::styled("✻ ", error),
+                Span::styled(message, error),
+                Span::styled(suffix, palette.inactive()),
+            ]);
+        }
+        let mut thinking = metrics
+            .thinking
+            .map_or(ThinkingDisplay::None, |phase| phase.display_at(now));
+        if let ThinkingDisplay::Active { elapsed } = thinking {
+            if metrics.has_active_tools || spinner_mode == BannerSpinnerMode::Compacting {
+                thinking = ThinkingDisplay::None;
+            } else if spinner_mode == BannerSpinnerMode::Thinking {
+                let mut fade = row.thinking_fade.get();
+                palette.thinking_intensity = fade.advance(animation_elapsed, elapsed, motion);
+                if advance_animation {
+                    row.thinking_fade.set(fade);
+                }
             }
-            span
-        })
-        .collect()
+        }
+        let glyph = render_spinner_glyph(animation_elapsed, palette, stalled_intensity, motion);
+        let mut spans = Vec::with_capacity(12);
+        spans.push(if waiting {
+            glyph.fg(Color::Yellow)
+        } else {
+            glyph
+        });
+        spans.push(" ".into());
+        let label = if row.header == "Working" {
+            self.labels
+                .plan_step
+                .as_deref()
+                .or(self.labels.fallback_title)
+                .unwrap_or(&row.header)
+        } else {
+            &row.header
+        };
+        // Only sweep the visible columns, even for a very long plan step.
+        let message_width = if row.header == "Working" && self.labels.plan_step.is_some() {
+            message_width.min(usize::from(width.saturating_sub(8)).max(40))
+        } else {
+            message_width
+        };
+        let mut message = crate::line_truncation::truncate_str_to_width(label, message_width);
+        if !waiting
+            && !message.is_empty()
+            && !message.ends_with(['…', '.', '!', '?', '。', '！', '？'])
+            && !message.starts_with("Reconnect failed")
+            && display_width(&message) < message_width
+        {
+            message.push('…');
+        }
+        let header_spans = if waiting {
+            vec![message.fg(Color::Yellow).dim()]
+        } else if row.animations_enabled {
+            render_glimmer_header(
+                &message,
+                animation_elapsed,
+                spinner_mode,
+                stalled_intensity,
+                palette,
+            )
+        } else {
+            vec![Span::styled(message, palette.base(stalled_intensity))]
+        };
+        spans.extend(header_spans);
+
+        let prefix_width: usize = spans
+            .iter()
+            .map(|span| display_width(span.content.as_ref()))
+            .sum();
+        // Preview the same counter step during measurement so a newly visible
+        // token count can move the hook to its own row before drawing.
+        let mut anim = row.token_animation.get();
+        let displayed_tokens = anim.advance(
+            row.banner_metrics.target_output_units,
+            now,
+            row.animations_enabled,
+        );
+        if advance_animation {
+            row.token_animation.set(anim);
+        }
+        let timer_override = if spinner_mode == BannerSpinnerMode::Compacting {
+            let elapsed = self
+                .timer
+                .display_started_at
+                .map_or(animation_elapsed, |start| {
+                    now.saturating_duration_since(start)
+                });
+            Some(format_banner_duration(elapsed))
+        } else {
+            waiting.then(|| fmt_elapsed_compact(animation_elapsed.as_secs()))
+        };
+        let suffix = StatusSuffix {
+            elapsed: animation_elapsed,
+            timer_override,
+            direction: row.banner_metrics.direction,
+            tokens: displayed_tokens,
+            thinking,
+            effort: self.labels.effort.as_deref(),
+            animations_enabled: row.animations_enabled,
+        }
+        .spans(usize::from(width).saturating_sub(prefix_width + 1), palette);
+        if !suffix.is_empty() {
+            spans.push(" ".into());
+            spans.extend(suffix);
+        }
+        Line::from(spans)
+    }
 }
 
 impl Renderable for StatusIndicator<'_> {
@@ -442,14 +457,16 @@ impl Renderable for StatusIndicator<'_> {
         if area.is_empty() {
             return;
         }
-        if self.row.animations_enabled
-            || self.timer.display_started_at.is_some()
-            || self.row.banner_metrics.thinking.is_some()
-        {
-            let interval_ms = if self.row.animations_enabled {
-                32
-            } else {
+        if !self.timer.is_paused || self.timer.display_started_at.is_some() {
+            let interval_ms = if !self.row.animations_enabled || self.row.retry_animation.is_some()
+            {
                 1_000
+            } else if self.row.banner_metrics.mode == BannerSpinnerMode::Requesting
+                && self.timer.display_started_at.is_none()
+            {
+                50
+            } else {
+                100
             };
             self.row
                 .frame_requester

@@ -1,5 +1,5 @@
 ---
-source: tui/src/status_indicator_widget.rs
+source: crates/tui/src/../test/status_indicator_widget_tests.rs
 expression: terminal.backend()
 ---
-"Waiting (0s)                                                                    "
+"● Waiting (0s)                                                                  "

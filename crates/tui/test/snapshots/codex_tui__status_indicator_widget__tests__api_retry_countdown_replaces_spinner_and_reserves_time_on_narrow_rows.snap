@@ -1,0 +1,7 @@
+---
+source: crates/tui/src/../test/status_indicator_widget_tests.rs
+expression: "frames.join(\"\\n\")"
+---
+✻ Reconnecting... 1/5 · retrying in 10s
+✻ Reconnectin… · retrying in 5s
+✻ Reconnecting... 1/5 · retrying…

@@ -8,6 +8,65 @@ fn test_thread_id(chat: &ChatWidget) -> String {
 }
 
 #[tokio::test]
+async fn terminal_wait_keeps_the_live_banner_and_only_returned_shells_appear_in_background() {
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    handle_turn_started(&mut chat, "turn-1");
+    chat.bottom_pane.set_animations_enabled(/*enabled*/ false);
+    chat.set_status_header("Checking dependencies".into());
+    begin_unified_exec_startup(&mut chat, "call-1", "1001", "cargo check");
+    let timed_out = begin_unified_exec_startup(&mut chat, "call-2", "1002", "sleep 300");
+    let render = |chat: &ChatWidget| {
+        render_bottom_popup(chat, /*width*/ 90)
+            .lines()
+            .filter(|line| line.contains("Checking dependencies") || line.contains("background"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut frames = vec![render(&chat)];
+    terminal_interaction(&mut chat, "call-1", "1001", "");
+    assert_eq!(render(&chat), frames[0]);
+    // A second process terminated at its deadline must not become a background task.
+    terminal_interaction(&mut chat, "call-2", "1002", "");
+    end_exec(
+        &mut chat,
+        timed_out,
+        "",
+        "Command timed out",
+        /*exit_code*/ 124,
+    );
+    // Pass the hint threshold without sleeping or changing the command deadline.
+    chat.foreground_unified_exec_calls
+        .insert("call-1".into(), Instant::now());
+    chat.sync_background_tasks_footer_state();
+    terminal_interaction(&mut chat, "call-1", "1001", "");
+    frames.push(render(&chat));
+    assert!(chat.cached_background_terminals().is_empty());
+    chat.handle_server_notification(
+        ServerNotification::ModelRequestProgress(
+            codex_app_server_protocol::ModelRequestProgressNotification {
+                thread_id: test_thread_id(&chat),
+                turn_id: "turn-1".into(),
+                phase: codex_app_server_protocol::ModelRequestProgressPhase::Sending,
+                sent_bytes: 0,
+                received_bytes: 0,
+            },
+        ),
+        /*replay_kind*/ None,
+    );
+    terminal_interaction(&mut chat, "call-1", "1001", "");
+    frames.push(render(&chat));
+    let shells = chat.cached_background_terminals();
+    assert_eq!(
+        shells
+            .iter()
+            .map(|shell| shell.item_id.as_str())
+            .collect::<Vec<_>>(),
+        ["call-1"]
+    );
+    insta::assert_snapshot!(frames.join("\n---\n"));
+}
+
+#[tokio::test]
 async fn ctrl_b_backgrounds_foreground_unified_exec_and_passes_through_when_idle() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 
@@ -243,6 +302,7 @@ async fn status_banner_renders_live_tokens_thinking_and_request_direction() {
     let (mut chat, _rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     let thread_id = test_thread_id(&chat);
 
+    chat.set_reasoning_effort(Some(ReasoningEffortConfig::High));
     handle_turn_started(&mut chat, "turn-1");
 
     // Simulate Anthropic-style reasoning item with dual summary + raw deltas (40 bytes = 10 tokens).
@@ -287,7 +347,8 @@ async fn status_banner_renders_live_tokens_thinking_and_request_direction() {
 
     let thinking_frame = render_bottom_popup(&chat, /*width*/ 90);
     assert!(
-        thinking_frame.contains("↓ ") && thinking_frame.contains("tokens · thinking"),
+        thinking_frame.contains("↓ ")
+            && thinking_frame.contains("tokens · thinking with high effort"),
         "expected live receiving tokens and thinking label, got:\n{thinking_frame}"
     );
 

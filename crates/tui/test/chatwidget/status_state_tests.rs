@@ -157,6 +157,23 @@ fn banner_metrics_supports_openai_raw_only_reasoning_and_tool_patch_deltas() {
     assert_eq!(snap.target_output_units, 164);
 
     // Tool execution keeps arrow pointing down (↓).
-    let snap = state.on_banner_tool_activity_started(t0 + std::time::Duration::from_secs(3));
+    let snap =
+        state.on_banner_tool_activity_started("tool-a", t0 + std::time::Duration::from_secs(3));
     assert_eq!(snap.direction, BannerTransferDirection::Receiving);
+    state.on_banner_tool_activity_started("tool-b", t0 + std::time::Duration::from_secs(3));
+    let partial = state
+        .on_banner_tool_completed("tool-a")
+        .expect("first completion");
+    assert_eq!(partial, snap);
+    let done = state
+        .on_banner_tool_completed("tool-b")
+        .expect("last completion");
+    assert_eq!(
+        done,
+        BannerStatusSnapshot {
+            mode: BannerSpinnerMode::Responding,
+            has_active_tools: false,
+            ..snap
+        }
+    );
 }

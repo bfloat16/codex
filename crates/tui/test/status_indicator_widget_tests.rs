@@ -25,19 +25,29 @@ fn fmt_elapsed_compact_formats_seconds_minutes_hours() {
 fn renders_with_working_header() {
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
     let tx = AppEventSender::new(tx_raw);
-    let timer = StatusTimer::default();
+    let mut timer = StatusTimer::default();
+    timer.pause_at(timer.last_resume_at);
     let w = StatusIndicatorWidget::new(
         tx,
         crate::tui::FrameRequester::test_dummy(),
         /*animations_enabled*/ true,
     );
 
-    // Render into a fixed-size test terminal and snapshot the backend.
-    let mut terminal = Terminal::new(TestBackend::new(80, 2)).expect("terminal");
-    terminal
-        .draw(|f| w.with_timer(&timer).render(f.area(), f.buffer_mut()))
-        .expect("draw");
-    insta::assert_snapshot!(terminal.backend());
+    let frames = BannerLabels::TURN_TITLES.map(|title| {
+        let labels = BannerLabels {
+            fallback_title: Some(title),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(40, 1)).expect("terminal");
+        terminal
+            .draw(|f| {
+                w.with_timer(&timer, &labels)
+                    .render(f.area(), f.buffer_mut())
+            })
+            .expect("draw");
+        terminal.backend().to_string()
+    });
+    insta::assert_snapshot!(frames.join(""));
 }
 
 #[test]
@@ -58,7 +68,7 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
         terminal
             .draw(|frame| {
                 widget
-                    .with_timer(&timer)
+                    .with_timer(&timer, &BannerLabels::default())
                     .render(frame.area(), frame.buffer_mut())
             })
             .expect("draw");
@@ -66,17 +76,17 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
     };
 
     widget.update_banner_metrics(BannerStatusSnapshot {
+        has_active_tools: false,
         mode: BannerSpinnerMode::Thinking,
         direction: BannerTransferDirection::Receiving,
         target_output_units: 1_240 * BANNER_BYTES_PER_TOKEN,
         progress_signal: 1_240 * BANNER_BYTES_PER_TOKEN,
         thinking: Some(ThinkingPhase::Active { started_at: now }),
     });
-    insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
-"Working (0s · ↓ 1.2k tokens · thinking)                                         "
-"###);
+    insta::assert_snapshot!(render(&widget, /*width*/ 80), @r#""● Working… (0s · ↓ 1.2k tokens · thinking)                                      ""#);
 
     widget.update_banner_metrics(BannerStatusSnapshot {
+        has_active_tools: false,
         mode: BannerSpinnerMode::Responding,
         direction: BannerTransferDirection::Receiving,
         target_output_units: 1_520 * BANNER_BYTES_PER_TOKEN,
@@ -87,10 +97,11 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
         }),
     });
     insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
-"Working (0s · ↓ 1.5k tokens · thought for 5s)                                   "
+"● Working… (0s · ↓ 1.5k tokens · thought for 5s)                                "
 "###);
 
     widget.update_banner_metrics(BannerStatusSnapshot {
+        has_active_tools: false,
         mode: BannerSpinnerMode::Requesting,
         direction: BannerTransferDirection::Sending,
         target_output_units: 1_520 * BANNER_BYTES_PER_TOKEN,
@@ -98,11 +109,11 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
         thinking: None,
     });
     insta::assert_snapshot!(render(&widget, /*width*/ 80), @r###"
-"Working (0s · ↑ 1.5k tokens)                                                    "
+"● Working… (0s · ↑ 1.5k tokens)                                                 "
 "###);
 
-    // Narrow width drops tokens first while preserving thinking status.
     widget.update_banner_metrics(BannerStatusSnapshot {
+        has_active_tools: false,
         mode: BannerSpinnerMode::Thinking,
         direction: BannerTransferDirection::Receiving,
         target_output_units: 1_240 * BANNER_BYTES_PER_TOKEN,
@@ -111,9 +122,7 @@ fn renders_receiving_and_sending_token_and_thinking_status() {
             started_at: now - Duration::from_secs(32),
         }),
     });
-    insta::assert_snapshot!(render(&widget, /*width*/ 34), @r###"
-"Working (0s · thinking more)      "
-"###);
+    insta::assert_snapshot!(render(&widget, /*width*/ 34), @r#""● Working… (thinking some more)   ""#);
 }
 
 #[test]
@@ -121,16 +130,19 @@ fn renders_truncated() {
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
     let tx = AppEventSender::new(tx_raw);
     let timer = StatusTimer::default();
-    let w = StatusIndicatorWidget::new(
+    let mut w = StatusIndicatorWidget::new(
         tx,
         crate::tui::FrameRequester::test_dummy(),
         /*animations_enabled*/ true,
     );
 
-    // Render into a fixed-size test terminal and snapshot the backend.
+    w.update_header("检查 Rust workspace configuration".into());
     let mut terminal = Terminal::new(TestBackend::new(20, 2)).expect("terminal");
     terminal
-        .draw(|f| w.with_timer(&timer).render(f.area(), f.buffer_mut()))
+        .draw(|f| {
+            w.with_timer(&timer, &BannerLabels::default())
+                .render(f.area(), f.buffer_mut())
+        })
         .expect("draw");
     insta::assert_snapshot!(terminal.backend());
 }
@@ -157,13 +169,16 @@ fn renders_wrapped_details_panama_two_lines() {
     // short of fitting the whole phrase (27 cols), forcing exactly one wrap without ellipsis.
     let mut terminal = Terminal::new(TestBackend::new(30, 3)).expect("terminal");
     terminal
-        .draw(|f| w.with_timer(&timer).render(f.area(), f.buffer_mut()))
+        .draw(|f| {
+            w.with_timer(&timer, &BannerLabels::default())
+                .render(f.area(), f.buffer_mut())
+        })
         .expect("draw");
     insta::assert_snapshot!(terminal.backend());
 }
 
 #[test]
-fn renders_without_spinner_when_animations_disabled() {
+fn renders_static_dot_when_animations_disabled() {
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
     let tx = AppEventSender::new(tx_raw);
     let w = StatusIndicatorWidget::new(
@@ -176,14 +191,17 @@ fn renders_without_spinner_when_animations_disabled() {
 
     let mut terminal = Terminal::new(TestBackend::new(80, 1)).expect("terminal");
     terminal
-        .draw(|f| w.with_timer(&timer).render(f.area(), f.buffer_mut()))
+        .draw(|f| {
+            w.with_timer(&timer, &BannerLabels::default())
+                .render(f.area(), f.buffer_mut())
+        })
         .expect("draw");
     let line = terminal.backend().buffer().content()[..80]
         .iter()
         .map(ratatui::buffer::Cell::symbol)
         .collect::<String>();
 
-    assert!(line.starts_with("Working (0s)"));
+    assert!(line.starts_with("● Working…"));
 }
 
 #[test]
@@ -203,98 +221,45 @@ fn renders_waiting_header_in_yellow() {
     terminal
         .draw(|frame| {
             widget
-                .with_timer(&timer)
+                .with_timer(&timer, &BannerLabels::default())
                 .render(frame.area(), frame.buffer_mut())
         })
         .expect("draw");
 
     insta::assert_snapshot!(terminal.backend());
-    let cell = &terminal.backend().buffer()[(0, 0)];
+    let cell = &terminal.backend().buffer()[(2, 0)];
     assert_eq!(cell.symbol(), "W");
     assert_eq!(cell.fg, ratatui::style::Color::Yellow);
 }
 
 #[test]
-fn renders_api_error_with_waiting_animation_in_light_red() {
-    let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-    let tx = AppEventSender::new(tx_raw);
+fn api_retry_countdown_replaces_spinner_and_reserves_time_on_narrow_rows() {
+    let (tx, _rx) = unbounded_channel();
     let mut widget = StatusIndicatorWidget::new(
-        tx,
-        crate::tui::FrameRequester::test_dummy(),
-        /*animations_enabled*/ false,
+        AppEventSender::new(tx),
+        FrameRequester::test_dummy(),
+        /*animations_enabled*/ true,
     );
-    let header = "Reconnecting... 1/5";
-    widget.update_header(header.to_string());
+    widget.update_header("Reconnecting... 1/5".to_string());
     widget.reset_api_error_animation(Duration::from_secs(10));
-    widget.waiting_animation_started_at = Some(Instant::now() - Duration::from_secs(5));
-    let mut timer = StatusTimer::default();
-    timer.pause_at(timer.last_resume_at);
-
-    let mut terminal = Terminal::new(TestBackend::new(80, 1)).expect("terminal");
-    terminal
-        .draw(|frame| {
-            widget
-                .with_timer(&timer)
-                .render(frame.area(), frame.buffer_mut())
-        })
-        .expect("draw");
-
-    let styles = (0..header.chars().count())
-        .map(|x| {
-            let cell = &terminal.backend().buffer()[(x as u16, 0)];
-            (cell.symbol().to_string(), cell.fg, cell.modifier)
-        })
-        .collect::<Vec<_>>();
-    assert!(styles.iter().all(|(_, color, _)| *color == Color::LightRed));
-    assert!(
-        styles
-            .iter()
-            .all(|(_, _, modifier)| !modifier.contains(ratatui::style::Modifier::BOLD))
-    );
-    assert!(
-        styles
-            .last()
-            .expect("header style")
-            .2
-            .contains(ratatui::style::Modifier::DIM)
-    );
-    insta::assert_debug_snapshot!("api_error_waiting_animation_light_red", styles);
-
+    let start = widget.retry_animation.expect("retry").0;
+    let indicator = StatusIndicator {
+        row: &widget,
+        timer: &StatusTimer::default(),
+        labels: &BannerLabels::default(),
+    };
+    let frames = [(0, 80), (5100, 33), (10000, 80)].map(|(ms, width)| {
+        let lines = indicator.lines_at(
+            width,
+            start + Duration::from_millis(ms),
+            /*advance_animation*/ true,
+        );
+        assert_eq!(lines[0].spans[0].style, lines[0].spans[1].style);
+        lines[0].to_string()
+    });
+    insta::assert_snapshot!(frames.join("\n"));
     widget.update_header("Working".to_string());
-    assert!(!widget.api_error);
-    assert_eq!(widget.waiting_animation_started_at, None);
-}
-
-#[test]
-fn waiting_animation_expiry_restores_regular_status_rendering() {
-    let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
-    let tx = AppEventSender::new(tx_raw);
-    let mut widget = StatusIndicatorWidget::new(
-        tx,
-        crate::tui::FrameRequester::test_dummy(),
-        /*animations_enabled*/ false,
-    );
-    widget.update_header("Waiting for terminal".to_string());
-    widget.waiting_animation_duration = Duration::from_secs(1);
-    widget.waiting_animation_started_at = Some(Instant::now() - Duration::from_secs(2));
-    let mut timer = StatusTimer::default();
-    timer.pause_at(timer.last_resume_at);
-
-    let mut terminal = Terminal::new(TestBackend::new(80, 1)).expect("terminal");
-    terminal
-        .draw(|frame| {
-            widget
-                .with_timer(&timer)
-                .render(frame.area(), frame.buffer_mut())
-        })
-        .expect("draw");
-
-    insta::assert_snapshot!(terminal.backend(), @r###"
-"Waiting for terminal (0s)                                                       "
-"###);
-    let cell = &terminal.backend().buffer()[(0, 0)];
-    assert_eq!(cell.symbol(), "W");
-    assert_eq!(cell.fg, ratatui::style::Color::Reset);
+    assert_eq!(widget.retry_animation, None);
 }
 
 #[test]
@@ -314,15 +279,20 @@ fn hook_status_reflows_without_displacing_status_or_details() {
         STATUS_DETAILS_DEFAULT_MAX_LINES,
     );
 
-    let expected = "Working (0s) · checking 日本語 ｶﾞﾊﾟ policy";
+    let expected = "● Working… · checking 日本語 ｶﾞﾊﾟ policy";
     let fit_width = display_width(expected) as u16;
     let mut frames = Vec::new();
     for width in [fit_width, fit_width - 1, 24, fit_width] {
-        let height = w.with_timer(&timer).desired_height(width);
+        let height = w
+            .with_timer(&timer, &BannerLabels::default())
+            .desired_height(width);
         assert_eq!(height, if width >= fit_width { 2 } else { 3 });
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
         terminal
-            .draw(|f| w.with_timer(&timer).render(f.area(), f.buffer_mut()))
+            .draw(|f| {
+                w.with_timer(&timer, &BannerLabels::default())
+                    .render(f.area(), f.buffer_mut())
+            })
             .expect("draw");
         frames.push(format!("{width} columns:\n{}", terminal.backend()));
     }
@@ -406,4 +376,48 @@ fn wrapped_details_cjk_truncation_stays_within_width() {
     assert_eq!(lines.len(), 1);
     assert!(crate::line_truncation::line_width(&lines[0]) <= 20);
     assert!(lines[0].to_string().ends_with('…'));
+}
+
+#[test]
+fn banner_delays_timer_and_prioritizes_plan_and_thinking() {
+    let (tx, _rx) = unbounded_channel();
+    let mut row = StatusIndicatorWidget::new(
+        AppEventSender::new(tx),
+        FrameRequester::test_dummy(),
+        /*animations_enabled*/ false,
+    );
+    let timer = StatusTimer::default();
+    let labels = BannerLabels {
+        fallback_title: Some(BannerLabels::TURN_TITLES[0]),
+        plan_step: Some("检查依赖".into()),
+        effort: Some("high".into()),
+    };
+    let render = |row: &StatusIndicatorWidget, seconds, width| {
+        let indicator = StatusIndicator {
+            row,
+            timer: &timer,
+            labels: &labels,
+        };
+        indicator.lines_at(
+            width,
+            timer.last_resume_at + Duration::from_secs(seconds),
+            /*advance_animation*/ true,
+        )[0]
+        .to_string()
+    };
+    let mut frames = vec![
+        render(&row, /*seconds*/ 16, /*width*/ 80),
+        render(&row, /*seconds*/ 17, /*width*/ 80),
+    ];
+    row.update_header("Reading Cargo.toml".into());
+    row.update_banner_metrics(BannerStatusSnapshot {
+        mode: BannerSpinnerMode::Thinking,
+        direction: BannerTransferDirection::Receiving,
+        thinking: Some(ThinkingPhase::Active {
+            started_at: timer.last_resume_at + Duration::from_secs(60),
+        }),
+        ..Default::default()
+    });
+    frames.extend([80, 46, 34].map(|width| render(&row, /*seconds*/ 61, width)));
+    insta::assert_snapshot!(frames.join("\n"));
 }

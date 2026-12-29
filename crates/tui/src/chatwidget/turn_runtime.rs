@@ -94,6 +94,14 @@ impl ChatWidget {
         self.update_task_running_state();
         self.bottom_pane.ensure_status_indicator();
         self.bottom_pane.reset_status_timer(Duration::ZERO);
+        if self.turn_lifecycle.last_turn_id.is_some() {
+            let effort = self
+                .effective_reasoning_effort()
+                .filter(|effort| *effort != ReasoningEffortConfig::None)
+                .map(|effort| Self::reasoning_effort_sentence_label(&effort));
+            self.bottom_pane.banner_labels =
+                crate::status_indicator_widget::BannerLabels::for_turn(effort);
+        }
         self.status_state.retry_status_header = None;
         self.clear_active_hook_cell();
         self.status_state.pending_status_indicator_restore = false;
@@ -153,7 +161,6 @@ impl ChatWidget {
             }
             self.request_pending_usage_output_insertion_after_stream_shutdown();
         }
-        self.flush_unified_exec_wait_streak();
         if !from_replay {
             self.collect_runtime_metrics_delta();
             let runtime_metrics =
@@ -202,7 +209,6 @@ impl ChatWidget {
         self.update_task_running_state();
         self.running_commands.clear();
         self.suppressed_exec_calls.clear();
-        self.unified_exec_wait_streak = None;
         self.clear_foreground_unified_exec_calls();
         self.sync_background_tasks_footer_state();
         if !from_replay {
@@ -354,7 +360,6 @@ impl ChatWidget {
         self.update_task_running_state();
         self.running_commands.clear();
         self.suppressed_exec_calls.clear();
-        self.unified_exec_wait_streak = None;
         self.clear_foreground_unified_exec_calls();
         self.sync_background_tasks_footer_state();
         self.adaptive_chunking.reset();
@@ -521,6 +526,14 @@ impl ChatWidget {
     pub(super) fn on_plan_update(&mut self, update: UpdatePlanArgs) {
         self.transcript.saw_effective_model_output_this_turn = true;
         self.transcript.saw_plan_update_this_turn = true;
+        if self.bottom_pane.is_task_running() {
+            self.bottom_pane.banner_labels.plan_step = update
+                .plan
+                .iter()
+                .find(|item| matches!(item.status, StepStatus::InProgress))
+                .map(|item| item.step.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|step| !step.is_empty());
+        }
         let total = update.plan.len();
         let completed = update
             .plan

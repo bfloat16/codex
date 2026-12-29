@@ -1,24 +1,14 @@
 //! Command execution lifecycle handlers for `ChatWidget`.
 //!
 //! This module owns command start/output/completion rendering, including active
-//! exec-cell grouping and unified exec wait state.
+//! exec-cell grouping and foreground/background terminal state.
 
 use super::*;
 
-impl ChatWidget {
-    pub(super) fn flush_unified_exec_wait_streak(&mut self) {
-        let Some(wait) = self.unified_exec_wait_streak.take() else {
-            return;
-        };
-        self.status_state.terminal_title_status_kind = wait.previous_terminal_title_status_kind;
-        self.set_status(
-            wait.previous_status.header,
-            wait.previous_status.details,
-            StatusDetailsCapitalization::Preserve,
-            wait.previous_status.details_max_lines,
-        );
-    }
+// Avoid flashing a shortcut for short commands. The key remains available immediately.
+const BACKGROUND_HINT_DELAY: Duration = Duration::from_secs(2);
 
+impl ChatWidget {
     pub(super) fn on_command_execution_started(&mut self, item: ThreadItem) {
         let ThreadItem::CommandExecution {
             id,
@@ -30,18 +20,21 @@ impl ChatWidget {
         else {
             return;
         };
+        if *source == ExecCommandSource::UnifiedExecInteraction {
+            return;
+        }
         self.flush_answer_stream_with_separator();
         if *source == ExecCommandSource::Agent && self.bottom_pane.is_task_running() {
             self.restore_status_indicator_after_modal();
         }
-        if is_unified_exec_source(*source) {
+        if *source == ExecCommandSource::UnifiedExecStartup {
             if !self.bottom_pane.is_task_running() {
                 return;
             }
-            if *source == ExecCommandSource::UnifiedExecStartup {
-                self.foreground_unified_exec_calls.insert(id.clone());
-                self.track_unified_exec_process_begin(id, process_id.as_deref(), command);
-            }
+            self.foreground_unified_exec_calls
+                .entry(id.clone())
+                .or_insert_with(|| Instant::now() + BACKGROUND_HINT_DELAY);
+            self.track_unified_exec_process_begin(id, process_id.as_deref(), command);
             self.bottom_pane.ensure_status_indicator();
         }
         self.defer_or_handle(
@@ -75,64 +68,6 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn on_terminal_interaction(&mut self, process_id: String, stdin: String) {
-        if !self.bottom_pane.is_task_running() {
-            return;
-        }
-        let process_is_running = self
-            .unified_exec_processes
-            .iter()
-            .any(|process| process.key == process_id);
-        if stdin.is_empty() && !process_is_running {
-            return;
-        }
-
-        self.flush_answer_stream_with_separator();
-        if stdin.is_empty() {
-            match &self.unified_exec_wait_streak {
-                Some(wait) if wait.process_id == process_id => {}
-                Some(_) => {
-                    self.flush_unified_exec_wait_streak();
-                    self.unified_exec_wait_streak = Some(UnifiedExecWaitStreak::new(
-                        process_id,
-                        self.status_state.current_status.clone(),
-                        self.status_state.terminal_title_status_kind,
-                    ));
-                }
-                None => {
-                    self.unified_exec_wait_streak = Some(UnifiedExecWaitStreak::new(
-                        process_id,
-                        self.status_state.current_status.clone(),
-                        self.status_state.terminal_title_status_kind,
-                    ));
-                }
-            }
-            // Empty stdin means we are polling for terminal output.
-            // Surface this in the status indicator (single "waiting" surface) instead of
-            // the transcript. Keep the header short so the elapsed time remains visible.
-            self.bottom_pane.ensure_status_indicator();
-            self.bottom_pane
-                .reset_waiting_animation(Duration::from_secs(/*secs*/ 120));
-            self.status_state.terminal_title_status_kind =
-                TerminalTitleStatusKind::WaitingForTerminal;
-            self.set_status(
-                "Waiting for terminal".to_string(),
-                /*details*/ None,
-                StatusDetailsCapitalization::Preserve,
-                /*details_max_lines*/ 1,
-            );
-            self.request_redraw();
-        } else {
-            if self
-                .unified_exec_wait_streak
-                .as_ref()
-                .is_some_and(|wait| wait.process_id == process_id)
-            {
-                self.flush_unified_exec_wait_streak();
-            }
-        }
-    }
-
     pub(super) fn on_command_execution_completed(&mut self, item: ThreadItem) {
         let ThreadItem::CommandExecution {
             id,
@@ -147,18 +82,10 @@ impl ChatWidget {
             self.suppressed_exec_calls.remove(id);
             return;
         }
-        if is_unified_exec_source(*source) {
+        if *source == ExecCommandSource::UnifiedExecStartup {
             let render_after_interrupt = self.interrupted_unified_exec_calls.remove(id);
             let was_tracked_unified_exec =
                 self.is_tracked_unified_exec_process(id, process_id.as_deref());
-            if let Some(process_id) = process_id.as_deref()
-                && self
-                    .unified_exec_wait_streak
-                    .as_ref()
-                    .is_some_and(|wait| wait.process_id == process_id)
-            {
-                self.flush_unified_exec_wait_streak();
-            }
             self.track_unified_exec_process_end(id, process_id.as_deref());
             if !self.bottom_pane.is_task_running()
                 && !render_after_interrupt
@@ -257,10 +184,19 @@ impl ChatWidget {
         {
             return;
         }
-        self.foreground_unified_exec_calls.clear();
+        // A returned shell call may keep its process alive. It no longer
+        // suppresses stall detection for the model's next request.
+        for (id, _) in self.foreground_unified_exec_calls.drain() {
+            if let Some(snapshot) = self.status_state.on_banner_tool_completed(&id) {
+                self.bottom_pane.update_banner_metrics(snapshot);
+            }
+        }
         self.foreground_subagent_calls.clear();
         self.foreground_mcp_calls.clear();
         self.sync_background_tasks_footer_state();
+        if self.has_active_tasks_view() {
+            self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
+        }
     }
 
     pub(super) fn sync_background_tasks_footer_state(&mut self) {
@@ -270,7 +206,7 @@ impl ChatWidget {
             .filter(|process| {
                 !self
                     .foreground_unified_exec_calls
-                    .contains(&process.call_id)
+                    .contains_key(&process.call_id)
             })
             .count();
         let background_agent_count = self
@@ -289,13 +225,21 @@ impl ChatWidget {
                     && task.is_backgrounded
             })
             .count();
-        let can_background_foreground = self.can_background_foreground_command();
+        let background_hint_at = if !self.can_background_foreground_command() {
+            None
+        } else if !self.foreground_subagent_calls.is_empty()
+            || !self.foreground_mcp_calls.is_empty()
+        {
+            Some(Instant::now())
+        } else {
+            self.foreground_unified_exec_calls.values().copied().min()
+        };
         self.bottom_pane.set_background_tasks_footer_state(
             crate::bottom_pane::BackgroundTasksFooterState {
                 background_terminal_count,
                 background_agent_count,
                 background_mcp_count,
-                can_background_foreground,
+                background_hint_at,
             },
         );
     }
@@ -310,10 +254,7 @@ impl ChatWidget {
             !self.foreground_subagent_calls.is_empty(),
             !self.foreground_mcp_calls.is_empty(),
         ));
-        self.foreground_unified_exec_calls.clear();
-        self.foreground_subagent_calls.clear();
-        self.foreground_mcp_calls.clear();
-        self.sync_background_tasks_footer_state();
+        self.clear_foreground_unified_exec_calls();
         let kinds = usize::from(had_shells) + usize::from(had_agents) + usize::from(had_mcp);
         let label = if kinds > 1 {
             format!("Moved {backgrounded} tasks to background (/tasks or ↓ to manage)")
@@ -336,9 +277,6 @@ impl ChatWidget {
         };
         self.bottom_pane
             .show_footer_flash(Line::from(label).cyan(), Duration::from_secs(3));
-        if self.has_active_tasks_view() {
-            self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
-        }
     }
 
     /// Record recent stdout/stderr lines for `/ps` output.
@@ -387,10 +325,6 @@ impl ChatWidget {
             command_execution_command_and_parsed(&command, &command_actions);
         // Ensure the status indicator is visible while the command runs.
         self.bottom_pane.ensure_status_indicator();
-        if source == ExecCommandSource::UnifiedExecInteraction {
-            self.suppressed_exec_calls.insert(id);
-            return;
-        }
         let parsed_cmd = self.annotate_skill_reads_in_parsed_cmd(parsed_cmd);
         self.running_commands.insert(
             id.clone(),

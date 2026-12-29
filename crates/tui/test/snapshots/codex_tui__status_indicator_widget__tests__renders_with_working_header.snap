@@ -1,6 +1,7 @@
 ---
 source: crates/tui/src/../test/status_indicator_widget_tests.rs
-expression: terminal.backend()
+expression: "frames.join(\"\")"
 ---
-"· Working (0s)                                                                  "
-"                                                                                "
+"· Codex · Working…                      "
+"· Codex · Processing…                   "
+"· Codex · Computing…                    "

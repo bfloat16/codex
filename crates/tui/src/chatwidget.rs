@@ -310,9 +310,7 @@ mod constructor;
 mod exec_state;
 use self::exec_state::RunningCommand;
 use self::exec_state::UnifiedExecProcessSummary;
-use self::exec_state::UnifiedExecWaitStreak;
 use self::exec_state::command_execution_command_and_parsed;
-use self::exec_state::is_unified_exec_source;
 mod goal_status;
 use self::goal_status::GoalStatusState;
 mod goal_menu;
@@ -588,13 +586,12 @@ pub(crate) struct ChatWidget {
     interrupted_unified_exec_calls: HashSet<String>,
     skills_all: Vec<SkillMetadata>,
     skills_initial_state: Option<HashMap<AbsolutePathBuf, bool>>,
-    unified_exec_wait_streak: Option<UnifiedExecWaitStreak>,
     turn_lifecycle: TurnLifecycleState,
     task_complete_pending: bool,
     unified_exec_processes: Vec<UnifiedExecProcessSummary>,
     /// Unified exec `call_id`s still blocking their initial foreground tool call
-    /// (eligible to be moved to the background via `Ctrl+B`).
-    foreground_unified_exec_calls: HashSet<String>,
+    /// mapped to the time their Ctrl+B hint becomes visible.
+    foreground_unified_exec_calls: HashMap<String, Instant>,
     /// Tracks per-server MCP startup state while startup is in progress.
     ///
     /// The map is `Some(_)` from the first startup status update until the
@@ -986,7 +983,7 @@ impl ChatWidget {
             .filter(|process| {
                 !self
                     .foreground_unified_exec_calls
-                    .contains(&process.call_id)
+                    .contains_key(&process.call_id)
             })
             .map(
                 |process| codex_app_server_protocol::ThreadBackgroundTerminal {
@@ -1023,8 +1020,14 @@ impl ChatWidget {
 
     pub(crate) fn update_tasks_view_shells(
         &mut self,
-        shells: Vec<codex_app_server_protocol::ThreadBackgroundTerminal>,
+        mut shells: Vec<codex_app_server_protocol::ThreadBackgroundTerminal>,
     ) {
+        // App servers can list live foreground processes alongside background ones.
+        shells.retain(|shell| {
+            !self
+                .foreground_unified_exec_calls
+                .contains_key(&shell.item_id)
+        });
         self.bottom_pane.update_tasks_view_shells(shells);
         self.request_redraw();
     }

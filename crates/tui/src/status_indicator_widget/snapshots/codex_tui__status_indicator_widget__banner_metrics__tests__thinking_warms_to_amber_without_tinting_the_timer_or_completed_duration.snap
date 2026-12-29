@@ -1,0 +1,25 @@
+---
+source: crates/tui/src/status_indicator_widget/banner_metrics_tests.rs
+expression: "frames.join(\"\\n\\n\")"
+---
+0ns #D77757 NONE | 0s [#999999] · thinking [#999999]
+3.5s #D77757 NONE | 3s [#999999] · thinking [#C1C1C1]
+10s #D77757 NONE | 10s [#999999] · still thinking [#ADADAD]
+12.5s #E18A43 NONE | 12s [#999999] · still thinking [#B3A375]
+15s #EB9C2F BOLD | 15s [#999999] · still thinking [#D6B75A]
+16s #F0A525 BOLD | 16s [#999999] · still thinking [#E0BA45]
+20s #FFC107 BOLD | 20s [#999999] · thinking more [#FFC107]
+30s #FFC107 BOLD | 30s [#999999] · thinking some more [#FFC107]
+45s #FFC107 BOLD | 45s [#999999] · deep in thought [#FFC107]
+46s #D77757 NONE | 46s [#999999] · thought for 45s [#999999]
+
+0ns #D77757 NONE | 0s [#666666] · thinking [#666666]
+3.5s #D77757 NONE | 3s [#666666] · thinking [#8E8E8E]
+10s #D77757 NONE | 10s [#666666] · still thinking [#7A7A7A]
+12.5s #C77449 NONE | 12s [#666666] · still thinking [#726854]
+15s #B7723B BOLD | 15s [#666666] · still thinking [#88734C]
+16s #AE7033 BOLD | 16s [#666666] · still thinking [#8C7141]
+20s #966C1E BOLD | 20s [#666666] · thinking more [#966C1E]
+30s #966C1E BOLD | 30s [#666666] · thinking some more [#966C1E]
+45s #966C1E BOLD | 45s [#666666] · deep in thought [#966C1E]
+46s #D77757 NONE | 46s [#666666] · thought for 45s [#666666]

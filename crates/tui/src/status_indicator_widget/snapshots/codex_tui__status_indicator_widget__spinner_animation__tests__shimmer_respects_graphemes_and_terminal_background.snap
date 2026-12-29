@@ -1,0 +1,10 @@
+---
+source: crates/tui/src/status_indicator_widget/spinner_animation_tests.rs
+expression: "[frame(BannerSpinnerMode::Requesting, 550, dark),\nframe(BannerSpinnerMode::Requesting, 800, light),\nframe(BannerSpinnerMode::Responding, 2200, dark),\nframe(BannerSpinnerMode::ToolUse, 0, dark),\nframe(BannerSpinnerMode::Compacting, 2800, light),\nframe(BannerSpinnerMode::Compacting, 2800, dark),].join(\"\n\")"
+---
+检查 [#EB9F7F]  Rust… [#D77757]
+检查  [#D77757] Rus [#F59575] t… [#D77757]
+检查 Rus [#D77757] t… [#EB9F7F]
+检查 Rust… [#E18B6B]
+检查  [#5769F7] Rus [#7587FF] t… [#5769F7]
+检查  [#93A5FF] Rus [#B1C3FF] t… [#93A5FF]

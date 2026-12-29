@@ -30,7 +30,6 @@ impl ChatWidget {
         self.transcript.bump_active_cell_revision();
         self.stream_controller = None;
         self.plan_stream_controller = None;
-        self.unified_exec_wait_streak = None;
         self.unified_exec_processes.clear();
         self.foreground_unified_exec_calls.clear();
         self.interrupted_unified_exec_calls.clear();

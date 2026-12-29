@@ -10,7 +10,6 @@ impl ChatWidget {
     /// Flush prior activity and preserve its separator before live or replayed assistant text.
     pub(super) fn prepare_assistant_message(&mut self) {
         // Before starting an agent stream, flush any active exec cell group.
-        self.flush_unified_exec_wait_streak();
         self.flush_active_cell();
         // If the previous turn inserted non-stream history (exec output, patch status, MCP
         // calls), render a separator before starting the next streamed assistant message.
@@ -147,7 +146,6 @@ impl ChatWidget {
                 delivery,
                 ..
             } => {
-                self.clear_foreground_unified_exec_calls();
                 self.on_agent_message_item_completed(
                     AgentMessageItem {
                         id,

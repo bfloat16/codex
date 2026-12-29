@@ -102,7 +102,7 @@ fn two_line_footer_idle_full_access_with_agents() {
 fn two_line_footer_running_foreground_shows_ctrl_b_hint() {
     let mut props = base_props();
     props.is_task_running = true;
-    props.background_tasks.can_background_foreground = true;
+    props.background_tasks.background_hint_at = Some(Instant::now());
     let rendered =
         render_two_line_snapshot(&props, /*collaboration_mode*/ None, /*width*/ 90);
     insta::assert_snapshot!(rendered);
@@ -184,7 +184,7 @@ fn two_line_footer_compacts_gracefully_on_narrow_width() {
 fn narrow_action_row_drops_right_indicator_before_truncating_background_status() {
     let mut props = base_props();
     props.is_task_running = true;
-    props.background_tasks.can_background_foreground = true;
+    props.background_tasks.background_hint_at = Some(Instant::now());
     let layout = layout_action_row_with_right(
         &props,
         ActionRowLayoutParams {

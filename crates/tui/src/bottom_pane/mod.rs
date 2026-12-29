@@ -214,6 +214,7 @@ pub(crate) use chat_composer::InputResult;
 pub(crate) use chat_composer::QueuedInputAction;
 pub(crate) use chat_composer_history::HistoryEntry;
 
+use crate::status_indicator_widget::BannerLabels;
 use crate::status_indicator_widget::BannerStatusSnapshot;
 use crate::status_indicator_widget::StatusDetailsCapitalization;
 use crate::status_indicator_widget::StatusIndicatorWidget;
@@ -258,6 +259,7 @@ pub(crate) struct BottomPane {
     /// Running-hook summary supplied by the lifecycle owner after its reveal delay.
     hook_status_message: Option<String>,
     banner_metrics: BannerStatusSnapshot,
+    pub(crate) banner_labels: BannerLabels,
     /// Streaming may drop the row without losing its elapsed time or modal pause.
     status_timer: crate::status_indicator_widget::StatusTimer,
     /// Preview of pending steers and queued drafts shown above the composer.
@@ -328,6 +330,7 @@ impl BottomPane {
             status: None,
             hook_status_message: None,
             banner_metrics: BannerStatusSnapshot::default(),
+            banner_labels: BannerLabels::default(),
             status_timer: crate::status_indicator_widget::StatusTimer::default(),
             pending_input_preview: PendingInputPreview::new(),
             pending_thread_approvals: PendingThreadApprovals::new(),
@@ -1132,6 +1135,7 @@ impl BottomPane {
                 self.request_redraw();
             }
         } else {
+            self.banner_labels = BannerLabels::default();
             // Hide the status indicator when a task completes, but keep other modal views.
             self.hide_status_indicator();
         }
@@ -1158,13 +1162,6 @@ impl BottomPane {
             status.update_banner_metrics(self.banner_metrics);
             self.status = Some(status);
             self.sync_status_hook_message();
-            self.request_redraw();
-        }
-    }
-
-    pub(crate) fn reset_waiting_animation(&mut self, duration: Duration) {
-        if let Some(status) = self.status.as_mut() {
-            status.reset_waiting_animation(duration);
             self.request_redraw();
         }
     }
@@ -2055,7 +2052,9 @@ impl BottomPane {
             if let Some(status) = self.status_widget() {
                 flex.push(
                     /*flex*/ 0,
-                    RenderableItem::Owned(Box::new(status.with_timer(&self.status_timer))),
+                    RenderableItem::Owned(Box::new(
+                        status.with_timer(&self.status_timer, &self.banner_labels),
+                    )),
                 );
             }
             if self.status.is_none()

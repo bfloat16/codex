@@ -1,6 +1,7 @@
 //! Status indicator and terminal-title state for `ChatWidget`.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::time::Instant;
 
 use codex_app_server_protocol::ModelRequestProgressPhase;
@@ -34,6 +35,7 @@ impl CompactionStatusKind {
 struct BannerMetricsTracker {
     mode: BannerSpinnerMode,
     compacting: bool,
+    active_tools: HashSet<String>,
     request_has_content: bool,
     last_seen_total_output_tokens: Option<i64>,
     turn_confirmed_output_tokens: u64,
@@ -220,7 +222,8 @@ impl BannerMetricsTracker {
         self.snapshot()
     }
 
-    fn on_tool_activity_started(&mut self, now: Instant) -> BannerStatusSnapshot {
+    fn on_tool_activity_started(&mut self, id: &str, now: Instant) -> BannerStatusSnapshot {
+        self.active_tools.insert(id.to_owned());
         self.finish_active_thinking(now);
         self.mode = BannerSpinnerMode::ToolUse;
         self.snapshot()
@@ -264,6 +267,7 @@ impl BannerMetricsTracker {
             .saturating_add(self.request_received_bytes);
         BannerStatusSnapshot {
             mode: effective_mode,
+            has_active_tools: !self.active_tools.is_empty(),
             direction: effective_mode.direction(),
             target_output_units: self.high_water_units,
             progress_signal: self.high_water_units.saturating_add(total_received),
@@ -301,7 +305,6 @@ impl StatusIndicatorState {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum TerminalTitleStatusKind {
     Working,
-    WaitingForTerminal,
     #[default]
     Thinking,
 }
@@ -527,8 +530,28 @@ impl StatusState {
             .on_file_change_patch_updated(item_id, total_diff_bytes, now)
     }
 
-    pub(super) fn on_banner_tool_activity_started(&mut self, now: Instant) -> BannerStatusSnapshot {
-        self.banner_metrics.on_tool_activity_started(now)
+    pub(super) fn on_banner_tool_activity_started(
+        &mut self,
+        id: &str,
+        now: Instant,
+    ) -> BannerStatusSnapshot {
+        self.banner_metrics.on_tool_activity_started(id, now)
+    }
+
+    pub(super) fn on_banner_tool_completed(&mut self, id: &str) -> Option<BannerStatusSnapshot> {
+        let tracker = &mut self.banner_metrics;
+        if !tracker.active_tools.remove(id) {
+            return None;
+        }
+        if tracker.active_tools.is_empty()
+            && matches!(
+                tracker.mode,
+                BannerSpinnerMode::ToolUse | BannerSpinnerMode::ToolInput
+            )
+        {
+            tracker.mode = BannerSpinnerMode::Responding;
+        }
+        Some(tracker.snapshot())
     }
 
     pub(super) fn on_banner_token_usage_updated(

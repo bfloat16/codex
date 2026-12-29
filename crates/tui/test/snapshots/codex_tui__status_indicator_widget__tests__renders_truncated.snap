@@ -2,5 +2,5 @@
 source: crates/tui/src/../test/status_indicator_widget_tests.rs
 expression: terminal.backend()
 ---
-"· Working (0s)      "
+"· 检查 Rust workspa…" Hidden by multi-width symbols: [(3, " "), (5, " ")]
 "                    "
