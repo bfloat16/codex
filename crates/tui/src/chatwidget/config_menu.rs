@@ -370,7 +370,8 @@ impl ChatWidget {
         ];
 
         #[cfg(target_os = "windows")]
-        {
+        let items = {
+            let mut items = items;
             items.push(ConfigSettingItem {
                 id: ConfigSettingId::SandboxAddReadDir,
                 label: "Add sandbox read directory",
@@ -390,7 +391,8 @@ impl ChatWidget {
                     },
                 });
             }
-        }
+            items
+        };
 
         items
     }

@@ -80,9 +80,6 @@ use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
 use windows_sys::Win32::System::Threading::INFINITE;
 
 const DENY_ACCESS: i32 = 3;
-#[cfg(test)]
-const WRITE_ROOT_ALLOW_MASK: u32 =
-    FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
 
 mod sandbox_users;
 mod setup_runtime_bin;

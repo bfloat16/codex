@@ -171,12 +171,3 @@ pub async fn spawn_windows_sandbox_session_elevated_for_permission_profile(
     )
     .await
 }
-
-#[cfg(test)]
-pub(crate) use backends::windows_common::finish_driver_spawn;
-#[cfg(test)]
-pub(crate) use backends::windows_common::make_runner_resizer;
-#[cfg(test)]
-pub(crate) use backends::windows_common::start_runner_pipe_writer;
-#[cfg(test)]
-pub(crate) use backends::windows_common::start_runner_stdin_writer;

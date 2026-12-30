@@ -6,10 +6,13 @@ use codex_exec_server_protocol::JSONRPCErrorError;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::NetworkPolicyAuditObserver;
 use codex_network_proxy::NetworkPolicyDecider;
+#[cfg(not(target_os = "windows"))]
 use codex_network_proxy::NetworkProxyConfig;
+#[cfg(not(target_os = "windows"))]
 use codex_network_proxy::RemoteNetworkProxyConfig;
+#[cfg(not(target_os = "windows"))]
 use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 use codex_protocol::models::PermissionProfile;
 #[cfg(target_os = "linux")]
 use codex_sandboxing::landlock::CODEX_LINUX_SANDBOX_ARG0;
@@ -23,7 +26,7 @@ use super::prepare_exec_request_with_telemetry;
 use crate::CODEX_ARG0_EXEC_HELPER_ARG1;
 use crate::ExecParams;
 use crate::ExecServerRuntimePaths;
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 use crate::FileSystemSandboxContext;
 use crate::ProcessId;
 use crate::process_telemetry::ProcessTelemetry;

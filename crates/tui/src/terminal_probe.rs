@@ -727,7 +727,7 @@ fn parse_osc_color(buffer: &[u8], slot: u8) -> Option<(u8, u8, u8)> {
     parse_osc_rgb(payload)
 }
 
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 fn parse_default_colors(buffer: &[u8]) -> Option<DefaultColors> {
     let fg = parse_osc_color(buffer, /*slot*/ 10)?;
     let bg = parse_osc_color(buffer, /*slot*/ 11)?;
