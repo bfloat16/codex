@@ -55,6 +55,37 @@ struct CellRangeRenderState<'a> {
 }
 
 impl ConversationViewport {
+    pub(super) fn last_visible(cells: &[Arc<dyn HistoryCell>]) -> Option<usize> {
+        cells.iter().rposition(|cell| !cell.is_transcript_only())
+    }
+
+    /// Start at the first actual tool, not a hidden reasoning cell before it.
+    pub(super) fn tool_run_start(&self, end: usize) -> usize {
+        let mut start = end;
+        if self.render_mode == HistoryRenderMode::Rich {
+            for (index, cell) in self.cells[..end].iter().enumerate().rev() {
+                if cell.is_transcript_only() {
+                    continue;
+                }
+                if cell.tool_activity().is_none() {
+                    break;
+                }
+                start = index;
+            }
+        }
+        start
+    }
+
+    pub(super) fn tool_run_end(&self, start: usize) -> usize {
+        let mut end = start;
+        while let Some(cell) = self.cells.get(end)
+            && (cell.is_transcript_only() || cell.tool_activity().is_some())
+        {
+            end += 1;
+        }
+        end
+    }
+
     pub(super) fn refresh_running_tool_groups(&mut self, width: u16) {
         let now = Instant::now();
         let mut groups = BTreeSet::new();
@@ -91,7 +122,7 @@ impl ConversationViewport {
                         vec![Self::cell_renderable(
                             cell.clone(),
                             self.render_mode,
-                            /*has_prior_cells*/ index > 0,
+                            Self::last_visible(&self.cells[..index]).is_some(),
                             /*hovered_file_change*/ false,
                             /*expanded_file_change*/ false,
                         )],
@@ -113,8 +144,10 @@ impl ConversationViewport {
             self.live_preview_expiry = live_expiry;
             if let Some(index) = self.synthetic_live_tool_group_index() {
                 groups.insert(index);
-            } else if self.trailing_cells_form_tool_group() {
-                groups.insert(self.cells.len() - 1);
+            } else if let Some(last) = Self::last_visible(&self.cells)
+                && self.cells[last].tool_activity().is_some()
+            {
+                groups.insert(last);
             }
         }
         self.refresh_tool_groups(groups, width);
@@ -199,10 +232,12 @@ impl ConversationViewport {
                 let start = index;
                 let mut merged = activity;
                 index += 1;
-                while index < range.end
-                    && let Some(activity) = cells[index].tool_activity()
-                {
-                    merged.merge(activity);
+                while index < range.end {
+                    if let Some(activity) = cells[index].tool_activity() {
+                        merged.merge(activity);
+                    } else if !cells[index].is_transcript_only() {
+                        break;
+                    }
                     index += 1;
                 }
                 let live_tool = (index == cells.len()).then_some(state.tail.tool).flatten();
@@ -217,7 +252,13 @@ impl ConversationViewport {
                             tool.previews.iter().any(|preview| preview.running)
                         });
                     renderables.push(Box::new(ToolActivityGroupRenderable {
-                        cells: cells[start..index].to_vec(),
+                        // Preserve source indices via the zero-height placeholders below,
+                        // but never expose transcript-only text when expanding a group.
+                        cells: cells[start..index]
+                            .iter()
+                            .filter(|cell| !cell.is_transcript_only())
+                            .cloned()
+                            .collect(),
                         live_tool: live_tool.cloned(),
                         activity: merged,
                         running,
@@ -240,7 +281,7 @@ impl ConversationViewport {
                     renderables.push(Self::cell_renderable(
                         cell.clone(),
                         render_mode,
-                        /*has_prior_cells*/ cell_index > 0,
+                        Self::last_visible(&cells[..cell_index]).is_some(),
                         /*hovered_file_change*/
                         state.hovered_file_change == Some(cell_index),
                         /*expanded_file_change*/
@@ -253,7 +294,7 @@ impl ConversationViewport {
             renderables.push(Self::cell_renderable(
                 cells[index].clone(),
                 render_mode,
-                /*has_prior_cells*/ index > 0,
+                Self::last_visible(&cells[..index]).is_some(),
                 /*hovered_file_change*/ state.hovered_file_change == Some(index),
                 /*expanded_file_change*/ state.expanded_file_changes.contains(&index),
             ));
@@ -269,27 +310,21 @@ impl ConversationViewport {
         {
             return None;
         }
-        let mut start = index;
-        while start > 0 && self.cells[start - 1].tool_activity().is_some() {
-            start -= 1;
-        }
-        let mut end = index.saturating_add(1);
+        let start = self.tool_run_start(index);
+        let end = self.tool_run_end(index + 1);
         let mut activity = ToolActivity::default();
-        while end < self.cells.len() && self.cells[end].tool_activity().is_some() {
-            end += 1;
-        }
         for cell in &self.cells[start..end] {
-            activity.merge(cell.tool_activity()?);
+            if let Some(tool) = cell.tool_activity() {
+                activity.merge(tool);
+            }
         }
         (activity.call_count >= MIN_GROUPED_TOOL_CALLS).then_some(start..end)
     }
 
     pub(super) fn trailing_cells_form_tool_group(&self) -> bool {
         self.render_mode == HistoryRenderMode::Rich
-            && self
-                .cells
-                .last()
-                .is_some_and(|cell| cell.tool_activity().is_some())
+            && Self::last_visible(&self.cells)
+                .is_some_and(|index| self.cells[index].tool_activity().is_some())
     }
 
     pub(super) fn synthetic_live_tool_group_index(&self) -> Option<usize> {
@@ -305,7 +340,7 @@ impl ConversationViewport {
 
     pub(super) fn synthetic_live_tool_group_top_padding(&self) -> u16 {
         u16::from(
-            !self.cells.is_empty()
+            Self::last_visible(&self.cells).is_some()
                 && self
                     .live_display
                     .as_ref()
@@ -352,7 +387,9 @@ impl ConversationViewport {
     }
 
     pub(super) fn tool_group_top_padding(cells: &[Arc<dyn HistoryCell>], start: usize) -> u16 {
-        u16::from(start > 0 && !cells[start].is_stream_continuation())
+        u16::from(
+            Self::last_visible(&cells[..start]).is_some() && !cells[start].is_stream_continuation(),
+        )
     }
 
     pub(super) fn set_hovered_tool_group(&mut self, next: Option<usize>, width: u16) -> bool {

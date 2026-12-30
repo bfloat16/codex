@@ -208,6 +208,7 @@ impl App {
             &cwd,
             items,
             visibility,
+            crate::thread_transcript::TranscriptSurface::Chat,
             Some(&self.config),
         );
         if self.backtrack.overlay_preview_active {

@@ -377,8 +377,12 @@ impl ReasoningSummaryCell {
 }
 
 impl HistoryCell for ReasoningSummaryCell {
+    fn is_transcript_only(&self) -> bool {
+        self.transcript_only || self.content.trim().is_empty()
+    }
+
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        if self.transcript_only {
+        if self.is_transcript_only() {
             Vec::new()
         } else {
             self.lines(width)
@@ -390,7 +394,7 @@ impl HistoryCell for ReasoningSummaryCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        if self.transcript_only {
+        if self.is_transcript_only() {
             Vec::new()
         } else {
             raw_lines_from_source(self.content.trim())

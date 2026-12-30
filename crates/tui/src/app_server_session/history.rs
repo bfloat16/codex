@@ -394,6 +394,7 @@ fn rendered_history_rows(
             &thread.cwd,
             items,
             visibility,
+            crate::thread_transcript::TranscriptSurface::Chat,
             Some(config),
         )
         .into_iter()

@@ -23,6 +23,7 @@ use crate::history_cell::new_active_mcp_tool_call;
 use crate::history_cell::new_image_generation_call;
 use crate::history_cell::new_patch_apply_failure;
 use crate::history_cell::new_patch_events;
+use crate::history_cell::new_reasoning_summary_block;
 use crate::history_cell::new_view_image_tool_call;
 use crate::history_cell::new_web_search_call;
 use crate::history_cell::split_reasoning_summary_parts;
@@ -41,6 +42,39 @@ pub(crate) type TranscriptCells = Vec<Arc<dyn HistoryCell>>;
 pub(crate) enum RawReasoningVisibility {
     Hidden,
     Visible,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum TranscriptSurface {
+    Chat,
+    FullTranscript,
+}
+
+/// Use the same reasoning projection for streamed completions, replay and older pages.
+/// Some providers mirror the same text in both fields; never concatenate them.
+pub(crate) fn reasoning_cell(
+    summary: Vec<String>,
+    content: Vec<String>,
+    visibility: RawReasoningVisibility,
+    surface: TranscriptSurface,
+    cwd: &std::path::Path,
+) -> Option<Box<dyn HistoryCell>> {
+    if surface == TranscriptSurface::Chat && visibility == RawReasoningVisibility::Hidden {
+        return (!summary.is_empty()).then(|| new_reasoning_summary_block(summary, cwd));
+    }
+    let (header, text) = if visibility == RawReasoningVisibility::Visible
+        && content.iter().any(|part| !part.trim().is_empty())
+    {
+        ("Reasoning".to_string(), content.join("\n\n"))
+    } else {
+        split_reasoning_summary_parts(&summary)
+    };
+    if text.trim().is_empty() {
+        return None;
+    }
+    Some(Box::new(ReasoningSummaryCell::new(
+        header, text, cwd, /*transcript_only*/ false,
+    )))
 }
 
 pub(crate) async fn load_session_transcript(
@@ -88,6 +122,7 @@ pub(crate) fn thread_to_transcript_cells(
                 .map(move |item| (Some(turn_id.clone()), item))
         }),
         raw_reasoning_visibility,
+        TranscriptSurface::FullTranscript,
         config,
     );
     if cells.is_empty() {
@@ -110,6 +145,7 @@ pub(crate) fn thread_items_to_transcript_cells(
         cwd,
         items.into_iter().map(|item| (None, item)),
         raw_reasoning_visibility,
+        TranscriptSurface::FullTranscript,
         config,
     )
 }
@@ -119,6 +155,7 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
     cwd: &AbsolutePathBuf,
     items: impl IntoIterator<Item = (Option<String>, ThreadItem)>,
     raw_reasoning_visibility: RawReasoningVisibility,
+    surface: TranscriptSurface,
     config: Option<&Config>,
 ) -> TranscriptCells {
     let inline_visualization_context = config.and_then(|config| {
@@ -199,21 +236,14 @@ pub(crate) fn thread_turn_items_to_transcript_cells(
             ThreadItem::Reasoning {
                 summary, content, ..
             } => {
-                let (header, text) =
-                    if matches!(raw_reasoning_visibility, RawReasoningVisibility::Visible)
-                        && !content.is_empty()
-                    {
-                        ("Reasoning".to_string(), content.join("\n\n"))
-                    } else {
-                        split_reasoning_summary_parts(&summary)
-                    };
-                if !text.trim().is_empty() {
-                    cells.push(Arc::new(ReasoningSummaryCell::new(
-                        header,
-                        text,
-                        cwd.as_path(),
-                        /*transcript_only*/ false,
-                    )));
+                if let Some(cell) = reasoning_cell(
+                    summary,
+                    content,
+                    raw_reasoning_visibility,
+                    surface,
+                    cwd.as_path(),
+                ) {
+                    cells.push(cell.into());
                 }
             }
             ThreadItem::CommandExecution {

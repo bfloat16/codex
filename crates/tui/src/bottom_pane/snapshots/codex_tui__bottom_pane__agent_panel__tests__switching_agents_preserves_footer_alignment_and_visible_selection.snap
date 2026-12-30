@@ -1,0 +1,43 @@
+---
+source: crates/tui/src/bottom_pane/agent_panel_tests.rs
+expression: "format!(\"Keyboard focus\\n{focused}\\nAfter Enter\\n{viewed}\\nNarrow after click\\n{narrow}\")"
+---
+Keyboard focus
+
+› Ask
+
+  model · 1M
+  ↑↓ select · Enter view · x stop · Esc collapse
+  ● main                                  ↑ 1 more
+  ○ run-2  Inspect                              3s
+  ○ run-3  Inspect                              3s
+  ○ run-4  Inspect                              3s
+  ○ run-5  Inspect                              3s
+❯ ○ run-6  Inspect                              3s
+
+After Enter
+
+› Ask
+
+  model · 1M · Input to main · Esc to return
+  ↓ to manage
+  ○ main                                  ↑ 1 more
+  ○ run-2  Inspect                              3s
+  ○ run-3  Inspect                              3s
+  ○ run-4  Inspect                              3s
+  ○ run-5  Inspect                              3s
+  ● run-6  Inspect                              3s
+
+Narrow after click
+
+› Ask
+
+  ↑↓ select · Enter view · Esc
+
+❯ ○ main
+  ○ run-1  Inspect          3s
+  ○ run-2  Inspect          3s
+  ○ run-3  Inspect          3s
+  ○ run-4  Inspect          3s
+  ● run-5  Inspect          3s
+  ↓ 1 more

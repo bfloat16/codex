@@ -301,8 +301,7 @@ impl StatusLineSetupView {
                 let Ok(item) = id.parse::<StatusLineItem>() else {
                     continue;
                 };
-                let item_id = item.to_string();
-                if !used_ids.insert(item_id.clone()) {
+                if !used_ids.insert(item.to_string()) {
                     continue;
                 }
                 items.push(Self::status_line_select_item(
@@ -364,7 +363,8 @@ impl StatusLineSetupView {
             .on_cancel(|app_event| {
                 app_event.send(AppEvent::StatusLineSetupCancelled);
             })
-            .build(),
+            .build()
+            .into_page(),
         }
     }
 
@@ -423,3 +423,7 @@ impl Renderable for StatusLineSetupView {
         self.picker.desired_height(width)
     }
 }
+
+#[cfg(test)]
+#[path = "status_line_setup_tests.rs"]
+mod tests;

@@ -16,7 +16,6 @@ use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use super::BottomPane;
@@ -27,6 +26,7 @@ use crate::render::renderable::Renderable;
 use crate::status_indicator_widget::format_banner_duration;
 use crate::status_indicator_widget::format_banner_tokens;
 use crate::text_formatting::collapse_inline;
+use crate::ui_consts::LIVE_PREFIX_COLS;
 use crate::width::display_width;
 
 const MAX_ROWS: usize = 5;
@@ -75,16 +75,6 @@ impl AgentPanel {
             .iter()
             .find(|(rect, _)| rect.contains(position))
             .cloned()
-    }
-
-    fn prefix(&self, hit: &(Rect, Option<String>), selected: bool) -> Span<'static> {
-        if selected {
-            "❯ ".cyan().bold()
-        } else if self.hovered_row.as_ref() == Some(hit) {
-            "❯ ".dim()
-        } else {
-            "  ".into()
-        }
     }
 
     pub(super) fn set_other_tasks(&mut self, tasks: super::BackgroundTasksFooterState) {
@@ -207,8 +197,19 @@ impl AgentPanel {
                 }
             }
         }
-        keys.push("Esc collapse");
-        Some(Line::from(keys.join(" · ").dim()))
+        let available = usize::from(width.saturating_sub(LIVE_PREFIX_COLS));
+        let mut hints = keys.join(" · ");
+        while keys.len() > 1 && display_width(&hints) > available {
+            keys.pop();
+            hints = keys.join(" · ");
+        }
+        for suffix in [" · Esc collapse", " · Esc"] {
+            if display_width(&hints) + display_width(suffix) <= available {
+                hints.push_str(suffix);
+                break;
+            }
+        }
+        Some(Line::from(truncate_str_to_width(&hints, available).dim()))
     }
 
     fn selected(&self) -> Option<usize> {
@@ -237,6 +238,7 @@ impl BottomPane {
                 panel.retained_until.remove(next);
             }
             panel.viewed_agent_id = agent_id;
+            panel.hovered_row = None;
             self.request_redraw();
         }
     }
@@ -412,31 +414,45 @@ impl BottomPane {
     }
 }
 
-impl Renderable for AgentPanel {
+pub(super) struct AgentPanelView<'a> {
+    pub(super) panel: &'a AgentPanel,
+    pub(super) separator: bool,
+}
+
+impl Renderable for AgentPanelView<'_> {
     fn desired_height(&self, _width: u16) -> u16 {
-        if self.is_empty() {
+        if self.panel.is_empty() {
             return 0;
         }
-        // One separator, main, up to five children, and an overflow line.
-        (2 + self.rows.len().min(MAX_ROWS) + usize::from(self.rows.len() > MAX_ROWS)) as u16
+        let rows = self.panel.rows.len();
+        (usize::from(self.separator) + 1 + rows.min(MAX_ROWS) + usize::from(rows > MAX_ROWS)) as u16
     }
 
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        let mut hits = self.hit_rows.borrow_mut();
+    fn render(&self, mut area: Rect, buf: &mut Buffer) {
+        let gap = usize::from(self.separator && area.height >= 3);
+        let panel = self.panel;
+        let mut hits = panel.hit_rows.borrow_mut();
         hits.clear();
-        if self.is_empty() || area.is_empty() {
+        // The pointer occupies the footer's left gutter. Only the right gutter is padding.
+        area.width = area.width.saturating_sub(LIVE_PREFIX_COLS);
+        if panel.is_empty() || area.is_empty() {
             return;
         }
-        let selected = self.selected();
-        let width = usize::from(area.width.saturating_sub(4));
+        let selected = panel.selected();
+        let viewed = panel
+            .viewed_agent_id
+            .as_ref()
+            .and_then(|id| panel.rows.iter().position(|row| &row.agent_id == id));
+        let width = usize::from(area.width);
         let mut lines = Vec::<Line>::new();
         let height = usize::from(area.height);
-        let header = usize::from(height >= 2);
-        let gap = usize::from(height >= 3);
-        let overflow = height > 4 && self.rows.len() > height - header - gap;
+        let header = usize::from(height >= 2 || panel.focus == Focus::Main);
+        let overflow = height - gap > 3 && panel.rows.len() > (height - header - gap).min(MAX_ROWS);
         let count = (height - header - gap - usize::from(overflow)).min(MAX_ROWS);
-        let start = (selected.unwrap_or_default() + 1).saturating_sub(count);
-        let end = (start + count).min(self.rows.len());
+        // Enter returns focus to the composer. Keep the viewed run on screen even then.
+        let start = (selected.or(viewed).unwrap_or_default() + 1).saturating_sub(count.max(1));
+        let end = (start + count).min(panel.rows.len());
+        let prefix = |selected| if selected { "❯ ".cyan() } else { "  ".into() };
         if gap > 0 {
             lines.push(Line::default());
         }
@@ -448,10 +464,10 @@ impl Renderable for AgentPanel {
                 /*height*/ 1,
             );
             let hit = (main_rect, None);
-            let main_viewed = self.viewed_agent_id.is_none();
-            let main_selected = self.focus == Focus::Main;
+            let main_viewed = panel.viewed_agent_id.is_none();
+            let main_selected = panel.focus == Focus::Main;
             let bullet = if main_viewed { "●" } else { "○" };
-            let mut main = Line::from(self.prefix(&hit, main_selected));
+            let mut main = Line::from(prefix(main_selected));
             hits.push(hit);
             let label = format!("{bullet} main");
             main.push_span(if main_selected && main_viewed {
@@ -472,7 +488,7 @@ impl Renderable for AgentPanel {
             }
             lines.push(main);
         }
-        let label_width = self
+        let label_width = panel
             .rows
             .iter()
             .map(|r| display_width(&r.name))
@@ -480,7 +496,7 @@ impl Renderable for AgentPanel {
             .unwrap_or_default()
             .clamp(4, 28)
             .min((width / 3).max(4));
-        for (i, row) in self.rows.iter().enumerate().take(end).skip(start) {
+        for (i, row) in panel.rows.iter().enumerate().take(end).skip(start) {
             let rect = Rect::new(
                 area.x,
                 area.y + lines.len() as u16,
@@ -489,8 +505,8 @@ impl Renderable for AgentPanel {
             );
             let hit = (rect, Some(row.call_id.clone()));
             let active = selected == Some(i);
-            let viewed = self.viewed_agent_id.as_deref() == Some(row.agent_id.as_str());
-            let mut line = Line::from(self.prefix(&hit, active));
+            let viewed = viewed == Some(i);
+            let mut line = Line::from(prefix(active));
             hits.push(hit);
             let bullet = if viewed { "● " } else { "○ " };
             let marker = match row.status {
@@ -522,7 +538,7 @@ impl Renderable for AgentPanel {
             line.push_span(" ".repeat(padding + 2));
             let elapsed = row
                 .end
-                .unwrap_or(self.now_ms)
+                .unwrap_or(panel.now_ms)
                 .saturating_sub(row.start)
                 .max(0) as u64;
             let time = format_banner_duration(Duration::from_millis(elapsed));
@@ -563,16 +579,12 @@ impl Renderable for AgentPanel {
             });
             lines.push(line);
         }
-        if overflow && end < self.rows.len() {
-            lines.push(format!("  ↓ {} more", self.rows.len() - end).dim().into());
+        if overflow && end < panel.rows.len() {
+            lines.push(format!("  ↓ {} more", panel.rows.len() - end).dim().into());
         }
-        let hovered = self.hovered_row.as_ref().filter(|hit| hits.contains(hit));
-        for (mut rect, line) in area.rows().zip(lines) {
+        let hovered = panel.hovered_row.as_ref().filter(|hit| hits.contains(hit));
+        for (rect, line) in area.rows().zip(lines) {
             let highlight = hovered.is_some_and(|(hit, _)| *hit == rect);
-            if rect.width > 4 {
-                rect.x += 2;
-                rect.width -= 4;
-            }
             if highlight {
                 let mut style = crate::style::user_message_style();
                 if matches!(style.bg, None | Some(Color::Reset)) {
@@ -584,3 +596,7 @@ impl Renderable for AgentPanel {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "agent_panel_tests.rs"]
+mod tests;

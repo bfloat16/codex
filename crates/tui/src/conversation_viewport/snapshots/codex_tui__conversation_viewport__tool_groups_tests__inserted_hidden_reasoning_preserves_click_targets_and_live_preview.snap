@@ -1,0 +1,10 @@
+---
+source: crates/tui/src/conversation_viewport/tool_groups_tests.rs
+expression: draw(&mut view)
+---
+
+● Ran echo one
+  └ (no output)
+
+● Ran echo two
+  └ (no output)

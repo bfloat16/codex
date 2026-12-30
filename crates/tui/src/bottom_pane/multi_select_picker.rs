@@ -39,6 +39,8 @@
 //! .build();
 //! ```
 
+use std::cell::Cell;
+
 use codex_utils_fuzzy_match::fuzzy_match;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -159,6 +161,9 @@ pub(crate) struct MultiSelectPicker {
     /// Scroll and selection state for the visible list.
     state: ScrollState,
 
+    /// A settings page uses the measured viewport for navigation, not the popup cap.
+    page_rows: Option<Cell<usize>>,
+
     /// Whether the picker has been closed (confirmed or cancelled).
     pub(crate) complete: bool,
 
@@ -215,6 +220,12 @@ impl MultiSelectPicker {
         MultiSelectPickerBuilder::new(title, subtitle, app_event_tx)
     }
 
+    /// Let a standalone settings page use all the rows left below its search box.
+    pub(super) fn into_page(mut self) -> Self {
+        self.page_rows = Some(Cell::new(self.items.len()));
+        self
+    }
+
     /// Applies the current search query to filter and sort items.
     ///
     /// Updates `filtered_indices` to contain only matching items, sorted by
@@ -259,7 +270,7 @@ impl MultiSelectPicker {
             })
             .or_else(|| (len > 0).then_some(0));
 
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.clamp_selection(len);
         self.state.ensure_visible(len, visible);
     }
@@ -270,8 +281,12 @@ impl MultiSelectPicker {
     }
 
     /// Returns the maximum number of rows that can be displayed at once.
-    fn max_visible_rows(len: usize) -> usize {
-        MAX_POPUP_ROWS.min(len.max(1))
+    fn max_visible_rows(&self, len: usize) -> usize {
+        self.page_rows
+            .as_ref()
+            .map_or(MAX_POPUP_ROWS, Cell::get)
+            .min(len)
+            .max(1)
     }
 
     /// Calculates the width available for row content (accounts for borders).
@@ -281,11 +296,13 @@ impl MultiSelectPicker {
 
     /// Calculates the height needed for the row list area.
     fn rows_height(&self, rows: &BuiltRows) -> u16 {
-        rows.rows
-            .len()
-            .clamp(1, MAX_POPUP_ROWS)
-            .try_into()
-            .unwrap_or(1)
+        let len = rows.rows.len().max(1);
+        let height = if self.page_rows.is_some() {
+            len
+        } else {
+            len.min(MAX_POPUP_ROWS)
+        };
+        u16::try_from(height).unwrap_or(u16::MAX)
     }
 
     /// Builds the display rows for all currently visible (filtered) items.
@@ -340,7 +357,7 @@ impl MultiSelectPicker {
     fn move_up(&mut self) {
         let len = self.visible_len();
         self.state.move_up_wrap(len);
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.ensure_visible(len, visible);
     }
 
@@ -348,31 +365,31 @@ impl MultiSelectPicker {
     fn move_down(&mut self) {
         let len = self.visible_len();
         self.state.move_down_wrap(len);
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.ensure_visible(len, visible);
     }
 
     fn page_up(&mut self) {
         let len = self.visible_len();
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.page_up_clamped(len, visible);
     }
 
     fn page_down(&mut self) {
         let len = self.visible_len();
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.page_down_clamped(len, visible);
     }
 
     fn jump_top(&mut self) {
         let len = self.visible_len();
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.jump_top(len, visible);
     }
 
     fn jump_bottom(&mut self) {
         let len = self.visible_len();
-        let visible = Self::max_visible_rows(len);
+        let visible = self.max_visible_rows(len);
         self.state.jump_bottom(len, visible);
     }
 
@@ -592,7 +609,7 @@ impl Renderable for MultiSelectPicker {
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
 
         let mut height = self.header.desired_height(width.saturating_sub(4));
-        height = height.saturating_add(rows_height + 3);
+        height = height.saturating_add(rows_height).saturating_add(3);
         height = height.saturating_add(2);
         height.saturating_add(1 + preview_height)
     }
@@ -611,14 +628,18 @@ impl Renderable for MultiSelectPicker {
         let inner_area = render_menu_surface(content_area, buf);
 
         let header_height = self.header.desired_height(inner_area.width);
-        let rows = self.build_rows();
+        let mut rows = self.build_rows();
         let rows_width = Self::rows_width(content_area.width);
-        let rows_height = self.rows_height(&rows);
+        let list_constraint = if self.page_rows.is_some() {
+            Constraint::Fill(1)
+        } else {
+            Constraint::Length(self.rows_height(&rows))
+        };
         let [header_area, _, search_area, list_area] = Layout::vertical([
             Constraint::Max(header_height),
             Constraint::Max(1),
             Constraint::Length(2),
-            Constraint::Length(rows_height),
+            list_constraint,
         ])
         .areas(inner_area);
 
@@ -647,6 +668,15 @@ impl Renderable for MultiSelectPicker {
             Line::from(query_span).render(search_area, buf);
         }
 
+        if let Some(page_rows) = &self.page_rows {
+            let height = usize::from(list_area.height);
+            page_rows.set(height);
+            // A larger viewport or a narrower search can expose rows above the old offset.
+            rows.state.scroll_top = rows
+                .state
+                .scroll_top
+                .min(rows.rows.len().saturating_sub(height));
+        }
         if list_area.height > 0 {
             let render_area = Rect {
                 x: list_area.x.saturating_sub(2),
@@ -847,6 +877,7 @@ impl MultiSelectPickerBuilder {
         let mut view = MultiSelectPicker {
             items: self.items,
             state: ScrollState::new(),
+            page_rows: None,
             complete: false,
             app_event_tx: self.app_event_tx,
             header: Box::new(header),

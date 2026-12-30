@@ -725,7 +725,6 @@ impl AskUserQuestionOverlay {
                     "─".repeat(left_fill),
                     "─".repeat(right_fill)
                 )
-                .yellow()
                 .dim(),
             ));
         }
@@ -963,3 +962,7 @@ fn render_lines(area: Rect, buf: &mut Buffer, lines: &[Line<'static>]) {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "render_tests.rs"]
+mod tests;

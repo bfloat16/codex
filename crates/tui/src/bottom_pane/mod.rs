@@ -2133,9 +2133,15 @@ impl BottomPane {
             };
             flex2.push(/*flex*/ 0, composer);
             if !self.composer.popup_active() && !self.composer.agent_panel.is_empty() {
+                // The second footer row already separates telemetry from the agent list.
+                let separator =
+                    !footer_two_line::uses_two_line_footer(&self.composer.footer_props());
                 flex2.push(
                     /*flex*/ 1,
-                    RenderableItem::Borrowed(&self.composer.agent_panel),
+                    RenderableItem::Owned(Box::new(agent_panel::AgentPanelView {
+                        panel: &self.composer.agent_panel,
+                        separator,
+                    })),
                 );
             }
             RenderableItem::Owned(Box::new(flex2))

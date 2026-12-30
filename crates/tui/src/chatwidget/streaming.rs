@@ -263,15 +263,34 @@ impl ChatWidget {
         }
     }
 
-    pub(super) fn on_agent_reasoning_final(&mut self) {
-        // At the end of a reasoning block, record transcript-only content.
-        if !self.reasoning_buffer.is_empty() {
-            self.reasoning_summary_parts
-                .push(std::mem::take(&mut self.reasoning_buffer));
+    pub(super) fn on_agent_reasoning_final(
+        &mut self,
+        mut summary: Vec<String>,
+        content: Vec<String>,
+    ) {
+        use crate::thread_transcript::RawReasoningVisibility;
+        use crate::thread_transcript::TranscriptSurface;
+
+        // A provider may send only the completed item or only deltas. Prefer
+        // the completed fields rather than appending them to their own deltas.
+        if summary.is_empty() && (!self.config.show_raw_agent_reasoning || content.is_empty()) {
+            summary = std::mem::take(&mut self.reasoning_summary_parts);
+            if !self.reasoning_buffer.is_empty() {
+                summary.push(std::mem::take(&mut self.reasoning_buffer));
+            }
         }
-        if !self.reasoning_summary_parts.is_empty() {
-            let reasoning_parts = std::mem::take(&mut self.reasoning_summary_parts);
-            let cell = history_cell::new_reasoning_summary_block(reasoning_parts, &self.config.cwd);
+        let visibility = if self.config.show_raw_agent_reasoning {
+            RawReasoningVisibility::Visible
+        } else {
+            RawReasoningVisibility::Hidden
+        };
+        if let Some(cell) = crate::thread_transcript::reasoning_cell(
+            summary,
+            content,
+            visibility,
+            TranscriptSurface::Chat,
+            &self.config.cwd,
+        ) {
             self.add_boxed_history(cell);
         }
         self.reasoning_buffer.clear();

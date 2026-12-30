@@ -32,6 +32,9 @@ use crate::tui::MouseScrollDirection;
 
 mod file_changes;
 mod tool_groups;
+#[cfg(test)]
+#[path = "conversation_viewport/tool_groups_tests.rs"]
+mod tool_groups_tests;
 
 pub(crate) use tool_groups::summary_text_style;
 
@@ -169,12 +172,8 @@ impl ConversationViewport {
 
     pub(crate) fn push_cell(&mut self, cell: Arc<dyn HistoryCell>) {
         let follow_bottom = self.content.is_following_bottom();
-        let closes_trailing_tool_group = self.render_mode == HistoryRenderMode::Rich
-            && cell.tool_activity().is_none()
-            && self
-                .cells
-                .last()
-                .is_some_and(|cell| cell.tool_activity().is_some());
+        // A new tool extends the trailing group, and a visible message closes its previews.
+        let rebuild_start = self.tool_run_start(self.cells.len());
         let inserted_before_synthetic = self.synthetic_live_tool_group_index()
             == Some(self.cells.len())
             && cell.tool_activity().is_none();
@@ -185,19 +184,6 @@ impl ConversationViewport {
         self.tool_render_states
             .push(cell.tool_render_state(std::time::Instant::now()));
         self.cells.push(cell);
-        let mut rebuild_start = self.cells.len().saturating_sub(1);
-        if self.render_mode == HistoryRenderMode::Rich
-            && self.cells[rebuild_start].tool_activity().is_some()
-        {
-            while rebuild_start > 0 && self.cells[rebuild_start - 1].tool_activity().is_some() {
-                rebuild_start -= 1;
-            }
-        } else if closes_trailing_tool_group {
-            rebuild_start = rebuild_start.saturating_sub(1);
-            while rebuild_start > 0 && self.cells[rebuild_start - 1].tool_activity().is_some() {
-                rebuild_start -= 1;
-            }
-        }
         let renderables = self.render_cell_range(rebuild_start..self.cells.len());
         self.content.replace_tail(rebuild_start, renderables);
         self.append_live_renderables();
@@ -274,18 +260,12 @@ impl ConversationViewport {
         let index = index.min(self.cells.len());
         self.remove_live_renderables();
         let inserted_count = cells.len();
-        let mut rebuild_start = index;
-        while rebuild_start > 0 && self.cells[rebuild_start - 1].tool_activity().is_some() {
-            rebuild_start -= 1;
-        }
-        let mut old_rebuild_end = index;
-        while old_rebuild_end < self.cells.len()
-            && self.cells[old_rebuild_end].tool_activity().is_some()
+        let rebuild_start = self.tool_run_start(index);
+        let mut old_rebuild_end = self.tool_run_end(index);
+        if Self::last_visible(&self.cells[..index]).is_none() && old_rebuild_end < self.cells.len()
         {
+            // The first visible cell can acquire leading spacing after a prepend.
             old_rebuild_end += 1;
-        }
-        if index == 0 && old_rebuild_end == 0 && !self.cells.is_empty() {
-            old_rebuild_end = 1;
         }
         self.shift_tool_group_state(index, inserted_count);
         self.shift_file_change_state(index, inserted_count);
@@ -414,6 +394,9 @@ impl ConversationViewport {
         hovered_file_change: bool,
         expanded_file_change: bool,
     ) -> Box<dyn Renderable> {
+        if cell.is_transcript_only() {
+            return Box::new(());
+        }
         let is_stream_continuation = cell.is_stream_continuation();
         let renderable: Box<dyn Renderable> = Box::new(ConversationCellRenderable {
             cell,
@@ -469,7 +452,7 @@ impl ConversationViewport {
                     .is_some_and(|key| key.is_stream_continuation);
                 self.content.push(Self::live_tail_renderable(
                     display.lines.clone(),
-                    !self.cells.is_empty(),
+                    Self::last_visible(&self.cells).is_some(),
                     is_stream_continuation,
                 ));
                 self.live_renderable_count = 1;
@@ -493,7 +476,7 @@ impl ConversationViewport {
         if !lines.is_empty() {
             self.content.push(Self::live_tail_renderable(
                 lines.clone(),
-                !self.cells.is_empty() || self.live_renderable_count > 0,
+                Self::last_visible(&self.cells).is_some() || self.live_renderable_count > 0,
                 display.tool.is_none()
                     && self
                         .live_tail_key
