@@ -54,13 +54,6 @@ struct BannerMetricsTracker {
 }
 
 impl BannerMetricsTracker {
-    fn reset_for_turn(&mut self, baseline_total_output_tokens: Option<i64>) {
-        *self = Self {
-            last_seen_total_output_tokens: baseline_total_output_tokens,
-            ..Self::default()
-        };
-    }
-
     fn current_request_live_units(&self) -> u64 {
         let reasoning_bytes: u64 = self
             .request_reasoning_item_bytes
@@ -469,9 +462,18 @@ impl StatusState {
         }
     }
 
-    pub(super) fn reset_banner_metrics(&mut self, baseline_total_output_tokens: Option<i64>) {
-        self.banner_metrics
-            .reset_for_turn(baseline_total_output_tokens);
+    pub(super) fn reset_banner_metrics(
+        &mut self,
+        baseline_total_output_tokens: Option<i64>,
+    ) -> BannerStatusSnapshot {
+        // Manual /compact starts before turn/started. Reset counters without
+        // reverting to the request spinner while waiting for item/started.
+        self.banner_metrics = BannerMetricsTracker {
+            compacting: self.active_compaction.is_some(),
+            last_seen_total_output_tokens: baseline_total_output_tokens,
+            ..BannerMetricsTracker::default()
+        };
+        self.banner_metrics.snapshot()
     }
 
     pub(super) fn on_model_request_progress(
@@ -563,3 +565,7 @@ impl StatusState {
             .on_token_usage_updated(total_output_tokens, last_output_tokens)
     }
 }
+
+#[cfg(test)]
+#[path = "status_state_tests.rs"]
+mod tests;

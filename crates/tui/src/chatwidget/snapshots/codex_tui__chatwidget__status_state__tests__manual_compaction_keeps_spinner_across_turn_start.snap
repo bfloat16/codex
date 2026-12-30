@@ -1,0 +1,9 @@
+---
+source: crates/tui/src/chatwidget/status_state_tests.rs
+expression: "[(\"/compact\", submitted), (\"turn/started\", started), (\"sending\", sending),\n(\"finished\", finished),\n(\"next turn\",\nnext_turn),].map(|(event, banner)|\n{\n    format!(\"{event}: {:?} {}\", banner.mode, banner.direction.arrow())\n}).join(\"\\n\")"
+---
+/compact: Compacting ↓
+turn/started: Compacting ↓
+sending: Compacting ↓
+finished: Requesting ↑
+next turn: Requesting ↑

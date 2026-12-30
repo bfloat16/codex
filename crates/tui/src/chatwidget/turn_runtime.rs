@@ -76,10 +76,10 @@ impl ChatWidget {
             .token_info
             .as_ref()
             .map(|info| info.total_token_usage.output_tokens);
-        self.status_state
+        let snapshot = self
+            .status_state
             .reset_banner_metrics(baseline_output_tokens);
-        self.bottom_pane
-            .update_banner_metrics(crate::status_indicator_widget::BannerStatusSnapshot::default());
+        self.bottom_pane.update_banner_metrics(snapshot);
         self.turn_lifecycle.start(Instant::now());
         self.transcript.reset_turn_flags();
         self.adaptive_chunking.reset();
@@ -197,10 +197,10 @@ impl ChatWidget {
         self.finish_compaction_status();
         self.clear_context_compaction();
         self.clear_waiting();
-        self.status_state
+        let snapshot = self
+            .status_state
             .reset_banner_metrics(/*baseline_total_output_tokens*/ None);
-        self.bottom_pane
-            .update_banner_metrics(crate::status_indicator_widget::BannerStatusSnapshot::default());
+        self.bottom_pane.update_banner_metrics(snapshot);
         self.status_state.pending_status_indicator_restore = false;
         self.input_queue.user_turn_pending_start = false;
         self.clear_active_hook_cell();
@@ -339,10 +339,10 @@ impl ChatWidget {
         self.finish_compaction_status();
         self.clear_context_compaction();
         self.clear_waiting();
-        self.status_state
+        let snapshot = self
+            .status_state
             .reset_banner_metrics(/*baseline_total_output_tokens*/ None);
-        self.bottom_pane
-            .update_banner_metrics(crate::status_indicator_widget::BannerStatusSnapshot::default());
+        self.bottom_pane.update_banner_metrics(snapshot);
         // Drop preview-only stream tail content on any termination path before
         // failed-cell finalization, so transient tail cells are never persisted.
         self.clear_active_stream_tail();
