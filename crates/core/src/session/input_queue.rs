@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::sync::watch;
+use tokio_util::task::TaskTracker;
 
 /// Input consumed by a regular turn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -64,6 +65,7 @@ mod turn_input_response_item {
 pub(crate) enum InputQueueActivity {
     Steer,
     BackgroundTask,
+    BackgroundStopped,
 }
 
 /// Priority for background task notifications in `InputQueue`.
@@ -91,6 +93,9 @@ pub(crate) struct TurnInputQueue {
 /// Session-scoped pending input storage for steers and background task notifications.
 pub(crate) struct InputQueue {
     activity_tx: watch::Sender<InputQueueActivity>,
+    /// Cover the handoff between a task leaving its running registry and its
+    /// report reaching the queue. Each producer holds a token across that gap.
+    pub(crate) background_deliveries: TaskTracker,
     background_notifications: Mutex<VecDeque<PendingBackgroundNotification>>,
     background_followup_output_schema: Mutex<Option<serde_json::Value>>,
 }
@@ -98,8 +103,12 @@ pub(crate) struct InputQueue {
 impl InputQueue {
     pub(crate) fn new() -> Self {
         let (activity_tx, _) = watch::channel(InputQueueActivity::Steer);
+        // A closed tracker still accepts tokens, but wait() resolves when empty.
+        let background_deliveries = TaskTracker::new();
+        background_deliveries.close();
         Self {
             activity_tx,
+            background_deliveries,
             background_notifications: Mutex::new(VecDeque::new()),
             background_followup_output_schema: Mutex::new(None),
         }
@@ -129,6 +138,13 @@ impl InputQueue {
             None
         };
         (activity_rx, pending_activity)
+    }
+
+    // Explicit stops can suppress the normal completion notification. Release
+    // an active waiter without manufacturing a report or starting another turn.
+    pub(crate) fn notify_background_stop(&self) {
+        self.activity_tx
+            .send_replace(InputQueueActivity::BackgroundStopped);
     }
 
     pub(crate) async fn enqueue_background_notification(

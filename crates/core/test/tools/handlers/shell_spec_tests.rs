@@ -33,11 +33,11 @@ fn exec_command_tool_matches_expected_spec() {
     let max_timeout_ms = crate::unified_exec::max_exec_timeout_ms();
     let yield_time_ms_description = if cfg!(windows) {
         format!(
-            "Wait before auto-backgrounding a still-running command and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms); commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms. Backgrounded commands automatically send a <task-notification> when they complete—do not poll in a sleep loop."
+            "Wait up to this long before moving a running command to the background and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms). Commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. The minimum on Windows is 10000 ms. Background commands send a <task-notification> on completion. Until then, treat output as partial. Do not rerun the command, poll, or sleep."
         )
     } else {
         format!(
-            "Wait before auto-backgrounding a still-running command and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms); commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms. Backgrounded commands automatically send a <task-notification> when they complete—do not poll in a sleep loop."
+            "Wait up to this long before moving a running command to the background and returning its session ID and output file. Ordinary commands default to {default_timeout_ms} ms (max {max_timeout_ms} ms). Commands that finish sooner return immediately. Interactive sessions (tty: true) default to 10000 ms and cap at 30000 ms. Minimum 250 ms. Background commands send a <task-notification> on completion. Until then, treat output as partial. Do not rerun the command, poll, or sleep."
         )
     };
 
@@ -74,7 +74,7 @@ fn exec_command_tool_matches_expected_spec() {
         (
             "run_in_background".to_string(),
             JsonSchema::boolean(Some(
-                "Set to true to start the command in the background immediately and receive its session ID and output file path. You will receive a <task-notification> automatically when it completes."
+                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Continue independent work or end your turn. If you need the result this turn and have no other work, use `yield` if available."
                     .to_string(),
             )),
         ),
@@ -194,7 +194,7 @@ fn write_stdin_tool_matches_expected_spec() {
         ToolSpec::Function(ResponsesApiTool {
             name: "write_stdin".to_string(),
             description:
-                "Writes characters to an existing unified exec session and returns recent output."
+                "Send input to a `tty: true` session and read recent output. Do not poll for background completion."
                     .to_string(),
             strict: false,
             defer_loading: None,

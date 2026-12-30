@@ -267,6 +267,7 @@ pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
         }
 
         if was_backgrounded {
+            let delivery = session_ref.input_queue.background_deliveries.token();
             if !notified.swap(true, Ordering::AcqRel) {
                 if let Some(path) = output_file.as_deref() {
                     ensure_task_output_file(path).await;
@@ -318,6 +319,7 @@ pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
                     .input_queue
                     .enqueue_background_notification(notification, NotificationPriority::Next)
                     .await;
+                drop(delivery);
                 if !session_ref.is_interrupted() {
                     session_ref.maybe_start_turn_for_pending_work().await;
                 }

@@ -143,7 +143,7 @@ impl ToolExecutor<ToolInvocation> for AgentToolHandler {
             properties.insert(
                 "run_in_background".to_string(),
                 JsonSchema::boolean(Some(
-                    "Agents run in the background by default; you will be notified via `<task-notification>` when one completes. Set to false only when your very next action depends on this agent's result and nothing else could usefully happen while it runs — otherwise leave it in the background so you can continue other work or let the user send new instructions."
+                    "Defaults to true. A `<task-notification>` arrives on completion. Set to false only when your next step requires the result and you have no independent work."
                         .to_string(),
                 )),
             );
@@ -288,12 +288,16 @@ impl AgentToolHandler {
                     .as_deref()
                     .map(|path| {
                         format!(
-                            "\noutput_file: {path}\nDo NOT read or tail this file via shell or file tools — it is the full subagent transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification."
+                            "\noutput_file: {path}\nDo not read or tail this file. It contains the full agent transcript."
                         )
                     })
                     .unwrap_or_default();
                 let text = format!(
-                    "Async agent launched successfully.\nagentId: {agent_id} (internal ID - do not mention to user. Use `send_message` with `to: '{agent_id}'` to continue this agent.)\ndescription: {description}\nThe agent is working in the background. You will be notified automatically via `<task-notification>` when it completes.\nDo not duplicate this agent's work — work on non-overlapping tasks, or briefly tell the user what you launched and end your response.{output_line}"
+                    "Background agent started. Keep these launch details internal.\n\
+                     agentId: {agent_id} (use `send_message` with `to: '{agent_id}'` to follow up)\n\
+                     description: {description}{output_line}\n\
+                     A `<task-notification>` will arrive on completion. If asked before then, say the agent is still running. \
+                     Avoid duplicating its work or editing the same files. If you need the result this turn and have no independent work, use `yield` if available."
                 );
                 Ok(boxed_tool_output(FunctionToolOutput::from_text(
                     text,
@@ -551,7 +555,7 @@ impl SendMessageToolHandler {
 
                 let out_hint = output_file
                     .as_deref()
-                    .map(|p| format!(" Output: {p}"))
+                    .map(|p| format!(" Do not read or tail the agent transcript at {p}."))
                     .unwrap_or_default();
                 let payload = json!({
                     "success": true,

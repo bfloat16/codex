@@ -64,6 +64,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use tokio::sync::RwLock;
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 const MAX_TRANSCRIPT_ENTRIES: usize = 40;
@@ -124,7 +125,7 @@ pub(crate) struct AgentControl {
     rollout_budget: Arc<RolloutBudget>,
     tasks: Arc<RwLock<IndexMap<ThreadId, Arc<SubagentTaskEntry>>>>,
     name_registry: Arc<RwLock<HashMap<String, ThreadId>>>,
-    agent_locks: Arc<RwLock<HashMap<ThreadId, Arc<tokio::sync::Mutex<()>>>>>,
+    agent_locks: Arc<RwLock<HashMap<ThreadId, Arc<Semaphore>>>>,
     root_service_tier: Arc<StdRwLock<Option<String>>>,
     active_count: Arc<AtomicUsize>,
     max_threads_override: Arc<StdRwLock<Option<usize>>>,
@@ -193,7 +194,7 @@ impl AgentControl {
             .or(crate::config::DEFAULT_AGENT_MAX_THREADS)
     }
 
-    async fn agent_lock(&self, agent_id: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
+    async fn agent_lock(&self, agent_id: ThreadId) -> Arc<Semaphore> {
         if let Some(lock) = self.agent_locks.read().await.get(&agent_id) {
             return Arc::clone(lock);
         }
@@ -201,7 +202,7 @@ impl AgentControl {
         Arc::clone(
             locks
                 .entry(agent_id)
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+                .or_insert_with(|| Arc::new(Semaphore::new(/*permits*/ 1))),
         )
     }
 
@@ -581,7 +582,7 @@ impl AgentControl {
         // Serialize concurrent `send_message` calls targeting the same subagent so
         // two callers never spawn competing background loops on the same `rx_event`.
         let agent_lock = self.agent_lock(agent_id).await;
-        let _agent_guard = agent_lock.lock().await;
+        let _agent_guard = agent_lock.acquire().await.map_err(|err| err.to_string())?;
 
         let state = self.upgrade().map_err(|err| err.to_string())?;
         let existing_entry = self.tasks.read().await.get(&agent_id).cloned();
@@ -890,6 +891,21 @@ impl AgentControl {
             .await
             .values()
             .any(|e| e.snapshot().status == SubagentTaskStatus::Running)
+    }
+
+    pub(crate) async fn running_background_count(&self) -> usize {
+        self.tasks
+            .read()
+            .await
+            .values()
+            .filter(|entry| {
+                let task = entry
+                    .snapshot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                task.is_backgrounded && task.status == SubagentTaskStatus::Running
+            })
+            .count()
     }
 
     /// Returns bounded root conversation authorization state for Guardian when a subagent

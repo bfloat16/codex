@@ -101,6 +101,19 @@ impl ProcessStore {
 }
 
 impl UnifiedExecProcessManager {
+    pub(crate) async fn running_background_count(&self) -> usize {
+        self.process_store
+            .lock()
+            .await
+            .processes
+            .values()
+            .filter(|entry| {
+                entry.backgrounded.load(Ordering::Acquire)
+                    && !entry.notified.load(Ordering::Acquire)
+            })
+            .count()
+    }
+
     pub(crate) async fn archive_background_process(
         &self,
         process_id: i32,

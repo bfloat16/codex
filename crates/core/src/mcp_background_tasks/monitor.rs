@@ -178,6 +178,7 @@ async fn run_monitor(
         return;
     };
     events.finish(&session).await;
+    let delivery = session.input_queue.background_deliveries.token();
     let Some(snapshot) = session
         .services
         .mcp_background_tasks
@@ -213,6 +214,7 @@ async fn run_monitor(
         .input_queue
         .enqueue_background_notification(notification, NotificationPriority::Next)
         .await;
+    drop(delivery);
     emit_update(&session, snapshot);
     session.maybe_start_turn_for_pending_work().await;
 }

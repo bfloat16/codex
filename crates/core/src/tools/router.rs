@@ -134,7 +134,7 @@ impl ToolRouter {
     }
 
     // Answers if the tool plan lets the model invoke the tool directly or through deferred tool search.
-    fn exposes_tool(&self, name: &ToolName) -> bool {
+    pub(crate) fn exposes_tool(&self, name: &ToolName) -> bool {
         let name = name.clone().with_default_namespace();
         if self.model_visible_specs.iter().any(|spec| match spec {
             ToolSpec::Function(_) | ToolSpec::Freeform(_) => {

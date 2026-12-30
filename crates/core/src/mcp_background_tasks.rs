@@ -103,6 +103,17 @@ impl McpBackgroundTaskManager {
         Self::default()
     }
 
+    pub(crate) async fn running_background_count(&self) -> usize {
+        self.tasks
+            .lock()
+            .await
+            .values()
+            .filter(|entry| {
+                entry.snapshot.is_backgrounded && entry.snapshot.status == McpTaskStatus::Running
+            })
+            .count()
+    }
+
     pub(crate) async fn register_running(
         &self,
         task_id: String,

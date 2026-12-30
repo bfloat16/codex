@@ -569,22 +569,21 @@ async fn handle_approved_mcp_tool_call(
         (result, spawn_tool_input)
     });
 
-    enum McpCallRaceOutcome {
-        Completed(Result<(Result<CallToolResult, String>, JsonValue), tokio::task::JoinError>),
+    enum McpInterruption {
         Stopped,
         Backgrounded,
     }
 
     let race_outcome = tokio::select! {
         biased;
-        _ = cancellation_token.cancelled() => McpCallRaceOutcome::Stopped,
-        _ = registered.abort_token.cancelled() => McpCallRaceOutcome::Stopped,
-        _ = registered.background_token.cancelled() => McpCallRaceOutcome::Backgrounded,
-        joined = &mut call_handle => McpCallRaceOutcome::Completed(joined),
+        _ = cancellation_token.cancelled() => Err(McpInterruption::Stopped),
+        _ = registered.abort_token.cancelled() => Err(McpInterruption::Stopped),
+        _ = registered.background_token.cancelled() => Err(McpInterruption::Backgrounded),
+        joined = &mut call_handle => Ok(joined),
     };
 
     match race_outcome {
-        McpCallRaceOutcome::Backgrounded => {
+        Err(McpInterruption::Backgrounded) => {
             let bg_sess = Arc::clone(sess);
             let bg_turn = Arc::clone(&turn_context);
             let bg_call_id = call_id.clone();
@@ -671,6 +670,7 @@ async fn handle_approved_mcp_tool_call(
                     None
                 };
 
+                let delivery = bg_sess.input_queue.background_deliveries.token();
                 if let Some(snapshot) = bg_sess
                     .services
                     .mcp_background_tasks
@@ -732,13 +732,15 @@ async fn handle_approved_mcp_tool_call(
                         crate::session::NotificationPriority::Next,
                     )
                     .await;
+                drop(delivery);
                 bg_sess.maybe_start_turn_for_pending_work().await;
             });
 
             let bg_message = format!(
-                "MCP tool `{server}/{tool_name}` moved to background (task_id: {call_id}). \
-You will receive a <task-notification> when it completes. \
-Use task_stop with task_id \"{call_id}\" to stop it."
+                "MCP tool `{server}/{tool_name}` is still running in the background (task_id: {call_id}). \
+                 Completion arrives automatically as a <task-notification>. Do not repeat the call, poll, or sleep. \
+                 If you need the result this turn and have no independent work, use `yield` if available. \
+                 Use `task_stop` to cancel the call."
             );
             HandledMcpToolCall {
                 result: CallToolResult {
@@ -753,7 +755,7 @@ Use task_stop with task_id \"{call_id}\" to stop it."
                 tool_input: initial_tool_input,
             }
         }
-        McpCallRaceOutcome::Stopped => {
+        Err(McpInterruption::Stopped) => {
             call_handle.abort();
             let err_msg = "MCP tool call was stopped by user".to_string();
             if let Some(snapshot) = sess
@@ -804,7 +806,7 @@ Use task_stop with task_id \"{call_id}\" to stop it."
                 tool_input: initial_tool_input,
             }
         }
-        McpCallRaceOutcome::Completed(joined) => {
+        Ok(joined) => {
             let (result, tool_input) = match joined {
                 Ok(pair) => pair,
                 Err(err) => (

@@ -32,6 +32,7 @@ use crate::tools::handlers::ViewAudioHandler;
 use crate::tools::handlers::ViewImageHandler;
 use crate::tools::handlers::WaitForEnvironmentHandler;
 use crate::tools::handlers::WriteStdinHandler;
+use crate::tools::handlers::YieldHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
 use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::view_audio_spec::ViewAudioToolOptions;
@@ -930,6 +931,9 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
     let turn_context = context.turn_context;
     // `task_stop` stops background subagents AND background shell commands.
     registry.add_with_exposure(TaskStopToolHandler, ToolExposure::Direct);
+    if !is_background_tasks_disabled() {
+        registry.add(YieldHandler::default());
+    }
 
     if collab_tools_enabled(turn_context) {
         let available_agents = list_available_agents(&turn_context.config);

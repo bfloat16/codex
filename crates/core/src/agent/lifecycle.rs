@@ -433,6 +433,7 @@ async fn run_background_loop(
         ),
     };
 
+    let delivery = ctx.parent_session.input_queue.background_deliveries.token();
     let updated = ctx.entry.mark_terminal(
         task_status,
         final_message.as_deref(),
@@ -475,6 +476,7 @@ async fn run_background_loop(
         .input_queue
         .enqueue_background_notification(notification, NotificationPriority::Next)
         .await;
+    drop(delivery);
     ctx.parent_session.maybe_start_turn_for_pending_work().await;
 }
 

@@ -1698,7 +1698,7 @@ fn should_process_notification(
     }
 }
 
-/// Returns `true` when the thread still has running background terminals or an
+/// Returns `true` when the thread still has running background work or an
 /// automatically started follow-up turn already active.
 async fn has_pending_background_work(
     client: &InProcessAppServerClient,
@@ -1742,6 +1742,25 @@ async fn has_pending_background_work(
             .tasks
             .iter()
             .any(|task| task.status == codex_app_server_protocol::SubagentTaskStatus::Running)
+    {
+        return true;
+    }
+
+    let mcp = send_request_with_response::<codex_app_server_protocol::ThreadMcpTaskListResponse>(
+        client,
+        ClientRequest::ThreadMcpTaskList {
+            request_id: request_ids.next(),
+            params: codex_app_server_protocol::ThreadMcpTaskListParams {
+                thread_id: thread_id.to_string(),
+            },
+        },
+        "thread/mcpTask/list",
+    )
+    .await;
+    if let Ok(response) = mcp
+        && response.tasks.iter().any(|task| {
+            task.is_backgrounded && task.status == codex_app_server_protocol::McpTaskStatus::Running
+        })
     {
         return true;
     }
@@ -2296,14 +2315,12 @@ fn decode_utf16(
     encoding: &'static str,
     decode_unit: fn([u8; 2]) -> u16,
 ) -> Result<String, PromptDecodeError> {
-    if !input.len().is_multiple_of(2) {
+    let (pairs, remainder) = input.as_chunks::<2>();
+    if !remainder.is_empty() {
         return Err(PromptDecodeError::InvalidUtf16 { encoding });
     }
 
-    let units: Vec<u16> = input
-        .chunks_exact(2)
-        .map(|chunk| decode_unit([chunk[0], chunk[1]]))
-        .collect();
+    let units: Vec<u16> = pairs.iter().copied().map(decode_unit).collect();
 
     String::from_utf16(&units).map_err(|_| PromptDecodeError::InvalidUtf16 { encoding })
 }

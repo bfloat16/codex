@@ -199,6 +199,7 @@ use codex_protocol::error::Result as CodexResult;
 #[cfg(test)]
 use codex_protocol::exec_output::StreamOutput;
 
+mod background_wait;
 pub(crate) mod context_window;
 mod environment;
 pub(crate) mod extension_metrics;
@@ -1490,6 +1491,10 @@ impl Session {
             .zip(metadata)
             .map(|(item, metadata)| ResponseItemEnvelope { item, metadata })
             .collect();
+        let surviving_checkpoint_ids: HashSet<String> = checkpoints
+            .iter()
+            .map(|checkpoint| checkpoint.turn_id.clone())
+            .collect();
         {
             let mut state = self.state.lock().await;
             state.replace_annotated_history(
@@ -1522,21 +1527,18 @@ impl Session {
                     .initial_model
                     .get_or_insert_with(|| prev.model.clone());
             }
-            let surviving_checkpoint_ids: HashSet<String> = checkpoints
-                .iter()
-                .map(|checkpoint| checkpoint.turn_id.clone())
-                .collect();
             state.replace_context_checkpoints(checkpoints);
-            drop(state);
-            if window_number > 0
-                && let Some(store) = &self.services.file_checkpoints
-                && let Err(err) = store.retain_in_memory_snapshots(&surviving_checkpoint_ids)
-            {
-                warn!(
-                    error = %err,
-                    "failed to prune pre-compaction file history snapshots on resume"
-                );
-            }
+        }
+        if window_number > 0
+            && let Some(store) = &self.services.file_checkpoints
+            && let Err(err) = store.retain_in_memory_snapshots(&surviving_checkpoint_ids)
+        {
+            warn!(
+                error = %err,
+                "failed to prune pre-compaction file history snapshots on resume"
+            );
+        }
+        {
             let mut state = self.state.lock().await;
             if let Some(token_info) = token_info {
                 state.set_token_info(Some(token_info));

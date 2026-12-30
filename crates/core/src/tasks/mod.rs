@@ -846,6 +846,12 @@ impl Session {
             && (!self.list_background_terminals().await.is_empty()
                 || self.services.agent_control.has_running_agents().await
                 || self
+                    .services
+                    .mcp_background_tasks
+                    .running_background_count()
+                    .await
+                    > 0
+                || self
                     .input_queue
                     .has_trigger_turn_background_notifications()
                     .await);
@@ -924,10 +930,15 @@ impl Session {
     }
 
     pub(crate) async fn terminate_background_terminal(&self, process_id: i32) -> bool {
-        self.services
+        let stopped = self
+            .services
             .unified_exec_manager
             .terminate_process(process_id)
-            .await
+            .await;
+        if stopped {
+            self.input_queue.notify_background_stop();
+        }
+        stopped
     }
 
     pub(crate) async fn background_foreground_terminals(&self) -> usize {
@@ -980,6 +991,7 @@ impl Session {
         let Some(task) = self.services.mcp_background_tasks.stop_task(task_id).await else {
             return false;
         };
+        self.input_queue.notify_background_stop();
         let _ = self
             .get_tx_event()
             .send(codex_protocol::protocol::Event {

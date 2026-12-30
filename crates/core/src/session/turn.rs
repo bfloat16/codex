@@ -303,6 +303,7 @@ pub(crate) async fn run_turn(
     // 2. After auto-compact, when model/tool continuation needs to resume before any steer.
 
     let mut next_step_context = Some(first_step_context);
+    let mut background_reminder = super::background_wait::WaitReminder::default();
     let mut sampling_rounds = 0usize;
     if turn_context.config.agent_max_turns == Some(0) {
         return Ok(None);
@@ -385,6 +386,9 @@ pub(crate) async fn run_turn(
 
             // Keep the override after accepted input so ordinary turn rollback removes it too.
             sess.record_reasoning_effort_override(step_context.as_ref())
+                .await;
+            background_reminder
+                .maybe_record(&sess, &step_context, &window_id)
                 .await;
 
             let responses_metadata = sess
