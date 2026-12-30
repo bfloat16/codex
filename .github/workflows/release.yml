@@ -1,0 +1,309 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version override (e.g. 1.0.0 or v1.0.0). Leave empty to use exact git tag on HEAD, or VERSION file."
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease."
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      version_source: ${{ steps.resolve.outputs.version_source }}
+      codex_version: ${{ steps.resolve.outputs.codex_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release and upstream Codex versions
+        id: resolve
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          SEMVER_RE='^v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$'
+
+          version=""
+          source=""
+          if [[ -n "$INPUT_VERSION" ]]; then
+            trimmed="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
+            if [[ ! "$trimmed" =~ $SEMVER_RE ]]; then
+              echo "::error::Invalid semver version input: '$INPUT_VERSION'"
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+            source="workflow_dispatch input"
+          else
+            while IFS= read -r tag_name; do
+              if [[ "$tag_name" =~ $SEMVER_RE ]]; then
+                version="${BASH_REMATCH[1]}"
+                source="git tag $tag_name"
+                break
+              fi
+            done < <(git tag --points-at HEAD --sort=-v:refname)
+          fi
+
+          if [[ -z "$version" ]]; then
+            if [[ ! -f VERSION ]]; then
+              echo "::error::Could not determine release version (no input, no semver tag on HEAD, and VERSION file missing)"
+              exit 1
+            fi
+            raw="$(tr -d '[:space:]' < VERSION)"
+            if [[ ! "$raw" =~ $SEMVER_RE ]]; then
+              echo "::error::Invalid semver version in VERSION file: '$raw'"
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+            source="VERSION file"
+          fi
+
+          codex_version="$(awk '
+            /^\[workspace\.package\]/ { in_section = 1; next }
+            /^\[/ { in_section = 0 }
+            in_section && /^version[[:space:]]*=/ {
+              gsub(/.*=[[:space:]]*"/, "")
+              gsub(/".*/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)"
+          if [[ -z "$codex_version" ]]; then
+            echo "::error::Could not read [workspace.package] version from Cargo.toml"
+            exit 1
+          fi
+
+          tag="v${version}"
+          echo "Resolved release version=${version} (${source}), tag=${tag}, codex_version=${codex_version}"
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "version_source=${source}"
+            echo "codex_version=${codex_version}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive_ext: zip
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive_ext: tar.gz
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        shell: bash
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcap-dev pkg-config ripgrep
+
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v rg >/dev/null 2>&1; then
+            brew install ripgrep
+          fi
+
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Get-Command lld-link.exe -ErrorAction SilentlyContinue)) {
+            choco install llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $llvmBin = "C:\Program Files\LLVM\bin"
+            if (Test-Path -LiteralPath $llvmBin) {
+              $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          if (-not (Get-Command rg.exe -ErrorAction SilentlyContinue)) {
+            choco install ripgrep -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\scripts\package-release.ps1 `
+            -Target $env:TARGET_TRIPLE `
+            -Version $env:RELEASE_VERSION `
+            -OutputDir dist
+
+      - name: Package Linux release
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          ./scripts/package-release.sh \
+            --target "$TARGET_TRIPLE" \
+            --version "$RELEASE_VERSION" \
+            --output-dir dist \
+            --build-bwrap
+
+      - name: Package macOS release
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_TRIPLE: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          ./scripts/package-release.sh \
+            --target "$TARGET_TRIPLE" \
+            --version "$RELEASE_VERSION" \
+            --output-dir dist
+
+      - name: Upload release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            dist/codex-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.${{ matrix.archive_ext }}
+            dist/codex-${{ needs.prepare.outputs.version }}-${{ matrix.target }}.${{ matrix.archive_ext }}.sha256
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ needs.prepare.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create or overwrite GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION_SOURCE: ${{ needs.prepare.outputs.version_source }}
+          CODEX_VERSION: ${{ needs.prepare.outputs.codex_version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+
+          # Move/create the release tag to point at the built commit.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa "$TAG" "$TARGET_SHA" -m "Release $TAG"
+          git push --force origin "refs/tags/$TAG"
+
+          NOTES="$(printf 'Release %s\n\n- Version: `%s` (from %s)\n- Upstream Codex compatibility version: `%s`\n- Commit: `%s`\n' \
+            "$TAG" "$VERSION" "$VERSION_SOURCE" "$CODEX_VERSION" "$TARGET_SHA")"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; overwriting metadata and assets."
+            PRERELEASE_ARGS=(--prerelease=false)
+            if [[ "$PRERELEASE" == "true" ]]; then
+              PRERELEASE_ARGS=(--prerelease)
+            fi
+
+            gh release edit "$TAG" \
+              --title "Codex $TAG" \
+              --target "$TARGET_SHA" \
+              --notes "$NOTES" \
+              "${PRERELEASE_ARGS[@]}"
+
+            # Remove any stale assets not produced by this run.
+            mapfile -t new_assets < <(find dist -maxdepth 1 -type f -printf '%f\n')
+            mapfile -t old_assets < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+            for old in "${old_assets[@]}"; do
+              keep=0
+              for new in "${new_assets[@]}"; do
+                if [[ "$old" == "$new" ]]; then
+                  keep=1
+                  break
+                fi
+              done
+              if [[ "$keep" -eq 0 ]]; then
+                echo "Deleting stale asset: $old"
+                gh release delete-asset "$TAG" "$old" --yes
+              fi
+            done
+
+            gh release upload "$TAG" dist/* --clobber
+          else
+            echo "Creating new release $TAG."
+            CREATE_ARGS=()
+            if [[ "$PRERELEASE" == "true" ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+
+            gh release create "$TAG" dist/* \
+              --title "Codex $TAG" \
+              --target "$TARGET_SHA" \
+              --notes "$NOTES" \
+              "${CREATE_ARGS[@]}"
+          fi
