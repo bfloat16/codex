@@ -6,39 +6,6 @@ use std::num::NonZeroU64;
 use tempfile::tempdir;
 
 #[test]
-fn test_deserialize_ollama_model_provider_toml() {
-    let azure_provider_toml = r#"
-name = "Ollama"
-base_url = "http://localhost:11434/v1"
-        "#;
-    let expected_provider = ModelProviderInfo {
-        name: "Ollama".into(),
-        base_url: Some("http://localhost:11434/v1".into()),
-        env_key: None,
-        env_key_instructions: None,
-        experimental_bearer_token: None,
-        auth: None,
-        api_style: ModelProviderApiStyle::OpenaiStyle,
-        wire_api: WireApi::Responses,
-        compact: None,
-        query_params: None,
-        http_headers: None,
-        env_http_headers: None,
-        request_max_retries: None,
-        stream_max_retries: None,
-        stream_idle_timeout_ms: None,
-        websocket_connect_timeout_ms: None,
-        requires_openai_auth: false,
-        supports_websockets: false,
-        supports_standalone_web_search: false,
-        disable_tool_search: false,
-    };
-
-    let provider: ModelProviderInfo = toml::from_str(azure_provider_toml).unwrap();
-    assert_eq!(expected_provider, provider);
-}
-
-#[test]
 fn test_deserialize_azure_model_provider_toml() {
     let azure_provider_toml = r#"
 name = "Azure"

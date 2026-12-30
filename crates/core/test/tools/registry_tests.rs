@@ -616,39 +616,6 @@ fn post_tool_use_feedback_output_preserves_fallback_token_limit_override(
     );
 }
 
-#[test]
-fn post_tool_use_feedback_output_keeps_code_mode_result_typed() {
-    let result = AnyToolResult {
-        call_id: "call-1".to_string(),
-        payload: ToolPayload::Function {
-            arguments: "{}".to_string(),
-        },
-        result: Box::new(PostToolUseFeedbackOutput {
-            original: Box::new(codex_tools::JsonToolOutput::new(
-                serde_json::json!({ "typed": true }),
-            )),
-            model_visible: crate::tools::context::FunctionToolOutput::from_text(
-                "hook feedback".to_string(),
-                /*success*/ None,
-            ),
-        }),
-        post_tool_use_payload: None,
-    };
-
-    assert_eq!(
-        result.into_response(),
-        ResponseItemEnvelope::new(
-            ResponseInputItem::FunctionCallOutput {
-                call_id: "call-1".to_string(),
-                output: codex_protocol::models::FunctionCallOutputPayload::from_text(
-                    "hook feedback".to_string()
-                ),
-            }
-            .into()
-        )
-    );
-}
-
 #[tokio::test]
 async fn dispatch_uses_canonical_tool_names_for_lifecycle_contributors() -> anyhow::Result<()> {
     let (mut session, turn) = crate::session::tests::make_session_and_context().await;

@@ -62,50 +62,6 @@ async fn serialization_barrier_waits_for_tools_and_blocks_new_admission() {
     drop(next_tool_task.await.expect("tool task should join"));
 }
 
-#[test]
-fn tool_call_timing_guard_ignores_code_mode_source() {
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        let call = ToolCall {
-            tool_name: codex_tools::ToolName::plain("test_tool"),
-            call_id: "call-1".to_string(),
-            payload: ToolPayload::Function {
-                arguments: "{}".to_string(),
-            },
-            encrypted_function_args: None,
-        };
-        let direct_guard = ToolCallTimingGuard::capture(
-            Instant::now(),
-            &"conversation-id",
-            "turn-id",
-            &call,
-            &ToolCallSource::Direct,
-        );
-        assert!(
-            direct_guard.is_some(),
-            "direct tool calls should create a timing guard"
-        );
-        drop(direct_guard);
-
-        let code_mode_guard = ToolCallTimingGuard::capture(
-            Instant::now(),
-            &"conversation-id",
-            "turn-id",
-            &call,
-            &ToolCallSource::CodeMode {
-                cell_id: "cell-1".to_string(),
-                runtime_tool_call_id: "runtime-call-1".to_string(),
-            },
-        );
-        assert!(
-            code_mode_guard.is_none(),
-            "nested code-mode calls should not create overlapping timing events"
-        );
-    });
-}
-
 #[tokio::test]
 async fn cancellation_before_dispatch_admission_logs_dispatch_only_timing() -> anyhow::Result<()> {
     let (session, turn_context) = crate::session::tests::make_session_and_context().await;

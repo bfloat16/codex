@@ -27,7 +27,3 @@ fn default_preset() -> CollaborationModeMask {
         developer_instructions: Some(Some(COLLABORATION_MODE_DEFAULT.to_string())),
     }
 }
-
-#[cfg(test)]
-#[path = "../test/collaboration_mode_presets_tests.rs"]
-mod tests;

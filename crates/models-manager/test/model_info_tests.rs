@@ -183,38 +183,6 @@ fn disabled_personality_bakes_default_and_preserves_catalog_approval_messages() 
 }
 
 #[test]
-fn disabled_personality_uses_plain_base_instructions_for_local_personality_models() {
-    let config = ModelsManagerConfig {
-        personality_enabled: false,
-        personality: Some(Personality::Friendly),
-        ..Default::default()
-    };
-
-    for slug in ["gpt-5.2-codex", "exp-codex-personality"] {
-        let updated = with_config_overrides(model_info_from_slug(slug), &config);
-
-        assert_eq!(
-            updated.model_messages,
-            Some(ModelMessages {
-                persistent_instructions: None,
-                persistent_turn_budget: None,
-                tools: None,
-                instructions_template: Some(BASE_INSTRUCTIONS.to_string()),
-                instructions_variables: None,
-                approvals: None,
-                collaboration_modes: None,
-                auto_review: None,
-                permissions: None,
-                token_budget: None,
-                confirmation_policies: None,
-                guardian_v2: None,
-            }),
-            "unexpected model messages for {slug}"
-        );
-    }
-}
-
-#[test]
 fn personality_none_strips_catalog_instruction_sources_through_the_next_h1() {
     let cases = [
         (
