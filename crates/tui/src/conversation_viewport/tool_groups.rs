@@ -473,6 +473,7 @@ impl ToolActivityGroupRenderable {
                 spans.extend([" for ".into(), duration.bold()]);
             }
         }
+        let thought_end = spans.len();
         for (count, initial_verb, verb, singular, plural) in [
             (
                 self.activity.searches,
@@ -552,6 +553,14 @@ impl ToolActivityGroupRenderable {
             " ".into()
         };
         let mut line_spans = vec![marker, " ".into()];
+        if thought_end > 0 && !self.hovered {
+            let thought_style = crate::style::reasoning_style();
+            line_spans.extend(
+                spans
+                    .drain(..thought_end)
+                    .map(|span| span.patch_style(thought_style)),
+            );
+        }
         line_spans.extend(spans.into_iter().map(|span| span.patch_style(style)));
         if self.activity.failed > 0 {
             line_spans.push(ratatui::text::Span::styled(", ", style));

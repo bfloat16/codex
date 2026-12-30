@@ -123,11 +123,7 @@ impl SpinnerPalette {
     }
 
     pub(super) fn inactive(self) -> Style {
-        if self.light {
-            self.style((102, 102, 102), Color::DarkGray)
-        } else {
-            self.style((153, 153, 153), Color::Gray)
-        }
+        crate::style::inactive_style_for(self.light, self.level)
     }
 
     pub(super) fn thinking(self, elapsed: Duration, motion: MotionMode) -> Style {

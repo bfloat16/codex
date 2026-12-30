@@ -10,6 +10,30 @@ use crate::terminal_palette::stdout_color_level;
 use ratatui::style::Color;
 use ratatui::style::Style;
 
+/// The secondary foreground used by the thinking indicator and reasoning text.
+/// An explicit color also works on terminals that ignore the faint attribute.
+pub(crate) fn inactive_style_for(light: bool, level: StdoutColorLevel) -> Style {
+    let (gray, ansi) = if light {
+        (102, Color::DarkGray)
+    } else {
+        (153, Color::Gray)
+    };
+    let color = match level {
+        StdoutColorLevel::TrueColor | StdoutColorLevel::Ansi256 => {
+            crate::terminal_palette::best_color_for_level((gray, gray, gray), level)
+        }
+        StdoutColorLevel::Ansi16 | StdoutColorLevel::Unknown => ansi,
+    };
+    Style::default().fg(color)
+}
+
+pub(crate) fn reasoning_style() -> Style {
+    inactive_style_for(
+        default_bg().is_some_and(is_light),
+        effective_stdout_color_level(),
+    )
+}
+
 /// RGB and ANSI warning colors shared by the status row and deletion prompts.
 pub(crate) fn warning_colors(light: bool) -> ((u8, u8, u8), Color) {
     if light {

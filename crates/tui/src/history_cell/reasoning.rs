@@ -70,9 +70,13 @@ impl HistoryCell for ReasoningCell {
             Some(&self.cwd),
             /*inline_visualization_context*/ None,
         );
+        let style = crate::style::reasoning_style().not_dim();
         for line in &mut lines {
-            line.line = std::mem::take(&mut line.line).dim();
+            // Markdown and wrapping can supply per-span colors that override the line.
+            for span in &mut line.line.spans {
+                span.style = span.style.patch(style);
+            }
         }
-        prefix_hyperlink_lines(lines, "∴ ".dim(), "  ".into())
+        prefix_hyperlink_lines(lines, "∴ ".set_style(style), "  ".into())
     }
 }

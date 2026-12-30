@@ -1,0 +1,24 @@
+---
+source: crates/tui/src/terminal_palette_tests.rs
+expression: snapshot
+---
+dark collapsed
+  [Rgb(153, 153, 153)]Thought for 2s[Rgb(170, 170, 170)], ran 1 shell command
+dark expanded
+[Rgb(153, 153, 153)]∴ Inspect the path
+[Green]● [Reset]Ran [Rgb(137, 180, 250)]echo [Rgb(205, 214, 244)]ok
+  [Reset]└ (no output)
+dark transcript
+[Rgb(153, 153, 153)]∴ Inspect the path
+[Magenta]$ [Reset]echo ok
+[Green]✓ [Reset]• 0ms
+light collapsed
+  [Rgb(102, 102, 102)]Thought for 2s[Rgb(93, 93, 93)], ran 1 shell command
+light expanded
+[Rgb(102, 102, 102)]∴ Inspect the path
+[Green]● [Reset]Ran [Rgb(137, 180, 250)]echo [Rgb(205, 214, 244)]ok
+  [Reset]└ (no output)
+light transcript
+[Rgb(102, 102, 102)]∴ Inspect the path
+[Magenta]$ [Reset]echo ok
+[Green]✓ [Reset]• 0ms
