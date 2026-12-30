@@ -403,9 +403,6 @@ enum Expectation {
     NetworkSuccessNoExitCode {
         body_contains: &'static str,
     },
-    NetworkFailure {
-        expect_tag: &'static str,
-    },
     CommandSuccess {
         stdout_contains: &'static str,
     },
@@ -546,24 +543,6 @@ impl Expectation {
                 assert!(
                     result.stdout.contains(body_contains),
                     "stdout missing body text {body_contains:?}: {}",
-                    result.stdout
-                );
-            }
-            Expectation::NetworkFailure { expect_tag } => {
-                assert_ne!(
-                    result.exit_code,
-                    Some(0),
-                    "expected non-zero exit for network failure: {}",
-                    result.stdout
-                );
-                assert!(
-                    result.stdout.contains("ERR:"),
-                    "stdout missing ERR prefix: {}",
-                    result.stdout
-                );
-                assert!(
-                    result.stdout.contains(expect_tag),
-                    "stdout missing expected tag {expect_tag:?}: {}",
                     result.stdout
                 );
             }

@@ -82,7 +82,6 @@ enum PushedExecScenario {
 enum ManagedNetworkScenario {
     None,
     Enabled { policy_callbacks: bool },
-    Disabled,
 }
 
 #[derive(Debug)]
@@ -660,14 +659,6 @@ managed_allowed_domains_only = true
 "allowed.example.com" = "allow"
 "#,
             ),
-            ManagedNetworkScenario::Disabled => {
-                CloudConfigBundleFixture::loader_with_enterprise_requirement(
-                    r#"
-[experimental_network]
-enabled = false
-"#,
-                )
-            }
             ManagedNetworkScenario::None => unreachable!("managed network is not configured"),
         };
         builder = builder
@@ -1015,13 +1006,6 @@ timeout = 900
         .await
         .context("model should receive the remote exec output")?;
         return Ok(());
-    }
-    if matches!(managed_network, ManagedNetworkScenario::Disabled) {
-        let params = &exec_server_result.process_start["params"];
-        assert_eq!(params["enforceManagedNetwork"], false);
-        assert_eq!(params["managedNetwork"], Value::Null);
-        assert_eq!(params["networkProxy"], Value::Null);
-        assert_eq!(params["env"]["HTTP_PROXY"], Value::Null);
     }
     let request = response_mock
         .last_request()

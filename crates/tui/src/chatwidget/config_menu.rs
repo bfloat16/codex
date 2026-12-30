@@ -237,7 +237,7 @@ impl ChatWidget {
             .filter(|spec| !spec.default_enabled && self.config.features.enabled(spec.id))
             .count();
 
-        let mut items = vec![
+        let items = vec![
             ConfigSettingItem {
                 id: ConfigSettingId::AutoCompactContext,
                 label: "Auto-compact context",

@@ -1,6 +1,8 @@
 //! Windows sandbox prompts and warning surfaces for `ChatWidget`.
 
 use super::*;
+#[cfg(any(target_os = "windows", test))]
+use ratatui::widgets::Wrap;
 
 impl ChatWidget {
     #[cfg(any(target_os = "windows", test))]
@@ -488,6 +490,7 @@ impl ChatWidget {
     pub(crate) fn maybe_prompt_windows_sandbox_enable(&mut self, _show_now: bool) {}
 
     #[cfg(any(target_os = "windows", test))]
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(crate) fn show_windows_sandbox_setup_status(&mut self) {
         // While elevated sandbox setup runs, prevent typing so the user doesn't
         // accidentally queue messages that will run under an unexpected mode.

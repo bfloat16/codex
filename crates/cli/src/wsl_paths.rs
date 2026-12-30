@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::ffi::OsStr;
 
 /// Returns true if the current process is running under WSL.
@@ -5,6 +6,7 @@ pub use codex_utils_path::is_wsl;
 
 /// Convert a Windows absolute path (`C:\foo\bar` or `C:/foo/bar`) to a WSL mount path (`/mnt/c/foo/bar`).
 /// Returns `None` if the input does not look like a Windows drive path.
+#[cfg(test)]
 pub fn win_path_to_wsl(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
     if bytes.len() < 3
@@ -24,6 +26,7 @@ pub fn win_path_to_wsl(path: &str) -> Option<String> {
 
 /// If under WSL and given a Windows-style path, return the equivalent `/mnt/<drive>/…` path.
 /// Otherwise returns the input unchanged.
+#[cfg(test)]
 pub fn normalize_for_wsl<P: AsRef<OsStr>>(path: P) -> String {
     let value = path.as_ref().to_string_lossy().to_string();
     if !is_wsl() {

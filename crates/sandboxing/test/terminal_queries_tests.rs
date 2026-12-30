@@ -77,6 +77,7 @@ async fn direct_terminal_queries_are_answered() -> anyhow::Result<()> {
         arg0: &None,
         sandbox: SandboxType::None,
         windows_sandbox: None,
+        mxc_sandbox: None,
         tty: true,
         stdin_open: true,
         inherited_fds: &[],

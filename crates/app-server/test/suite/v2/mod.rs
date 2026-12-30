@@ -47,8 +47,6 @@ mod request_user_input;
 mod request_validation;
 mod review;
 mod rollout_migration;
-#[cfg(not(target_os = "windows"))]
-mod selected_capability_stack;
 mod selected_environment;
 mod server_diagnostics;
 #[cfg(not(target_os = "windows"))]

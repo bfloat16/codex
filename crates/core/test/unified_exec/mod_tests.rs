@@ -402,9 +402,7 @@ async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
     )
     .await?;
     assert!(
-        out_2
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains("codex"),
+        String::from_utf8_lossy(&out_2.raw_output).contains("codex"),
         "expected environment variable output"
     );
 
@@ -460,9 +458,7 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
         "short command should not report a process id if it exits quickly"
     );
     assert!(
-        !out_2
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains("codex"),
+        !String::from_utf8_lossy(&out_2.raw_output).contains("codex"),
         "short command should run in a fresh shell"
     );
 
@@ -475,9 +471,7 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
     )
     .await?;
     assert!(
-        out_3
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains("codex"),
+        String::from_utf8_lossy(&out_3.raw_output).contains("codex"),
         "session should preserve state"
     );
 
@@ -516,9 +510,7 @@ async fn unified_exec_timeouts() -> anyhow::Result<()> {
     )
     .await?;
     assert!(
-        !out_2
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains(TEST_VAR_VALUE),
+        !String::from_utf8_lossy(&out_2.raw_output).contains(TEST_VAR_VALUE),
         "timeout too short should yield incomplete output"
     );
 
@@ -527,9 +519,7 @@ async fn unified_exec_timeouts() -> anyhow::Result<()> {
     let out_3 = write_stdin(&session, &turn, process_id, "", /*yield_time_ms*/ 100).await?;
 
     assert!(
-        out_3
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains(TEST_VAR_VALUE),
+        String::from_utf8_lossy(&out_3.raw_output).contains(TEST_VAR_VALUE),
         "subsequent poll should retrieve output"
     );
 
@@ -563,9 +553,7 @@ async fn unified_exec_pause_blocks_yield_timeout() -> anyhow::Result<()> {
         "pause should block the unified exec yield timeout"
     );
     assert!(
-        response
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains("unified-exec-done"),
+        String::from_utf8_lossy(&response.raw_output).contains("unified-exec-done"),
         "exec_command should wait for output after the pause lifts"
     );
     assert!(
@@ -1080,7 +1068,8 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
         match input {
             "rejected\n" => assert!(matches!(result, Err(UnifiedExecError::StdinApproval(_)))),
             "accepted\n" => {
-                let output = result?.truncated_output(DEFAULT_MAX_OUTPUT_TOKENS);
+                let result = result?;
+                let output = String::from_utf8_lossy(&result.raw_output);
                 assert!(output.contains("received:accepted"), "{output}");
                 assert!(!output.contains("received:rejected"), "{output}");
             }

@@ -96,7 +96,6 @@ async fn root_turn_suspension_preserves_unfinished_turn_history() {
             session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                 parent_thread_id: test.session_configured.thread_id,
                 depth: 1,
-                agent_path: None,
                 agent_nickname: None,
                 agent_role: None,
             })),

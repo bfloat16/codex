@@ -2,19 +2,14 @@
 #![allow(clippy::unwrap_used)]
 
 use anyhow::Result;
-use codex_config::test_support::CloudConfigBundleFixture;
 use codex_config::types::AppToolApproval;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_features::Feature;
-use codex_history::RolloutItem;
-use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
-use codex_protocol::items::McpToolCallStatus;
-use codex_protocol::items::TurnItem;
 use codex_protocol::models::NetworkPermissions;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
@@ -31,12 +26,9 @@ use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use core_test_support::PathExt;
 use core_test_support::apps_test_server::AppsTestServer;
-use core_test_support::apps_test_server::LINK_ID;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_CREATE_TOOL;
-use core_test_support::apps_test_server::SEARCH_CALENDAR_LIST_TOOL;
 use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
 use core_test_support::apps_test_server::recorded_apps_tool_call_by_call_id;
-use core_test_support::apps_test_server::recorded_apps_tool_calls;
 use core_test_support::apps_test_server::search_capable_apps_builder;
 use core_test_support::responses::assert_root_turn;
 use core_test_support::responses::ev_assistant_message;
@@ -323,25 +315,6 @@ async fn submit_user_turn(
         )
         .await?;
     Ok(())
-}
-
-async fn wait_for_mcp_tool_call_item(
-    test: &TestCodex,
-    call_id: &str,
-    status: McpToolCallStatus,
-) -> Option<bool> {
-    wait_for_event_match(&test.codex, |event| {
-        let item = match event {
-            EventMsg::ItemStarted(event) => &event.item,
-            EventMsg::ItemCompleted(event) => &event.item,
-            _ => return None,
-        };
-        let TurnItem::McpToolCall(item) = item else {
-            return None;
-        };
-        (item.id == call_id && item.status == status).then_some(item.read_only_hint)
-    })
-    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -64,7 +64,6 @@ async fn host_loading_reuses_walk_inventory_for_symlinked_skill_pack() {
         )],
         &root_scan_slots,
         /*restriction_product*/ None,
-        /*plugin_skill_snapshots*/ None,
     );
     fn assert_send<T: Send>(_: &T) {}
     assert_send(&future);

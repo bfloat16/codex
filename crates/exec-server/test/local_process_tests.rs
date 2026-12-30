@@ -20,15 +20,6 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-#[cfg(not(target_os = "windows"))]
-use crate::protocol::ExecServerNetworkPolicyDecision;
-#[cfg(not(target_os = "windows"))]
-use crate::protocol::NETWORK_POLICY_REQUEST_METHOD;
-#[cfg(not(target_os = "windows"))]
-use crate::protocol::NetworkPolicyRequestParams;
-#[cfg(not(target_os = "windows"))]
-use crate::protocol::NetworkPolicyRequestResponse;
-
 fn test_exec_params(env: HashMap<String, String>) -> ExecParams {
     ExecParams {
         metadata: None,

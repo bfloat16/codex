@@ -396,17 +396,19 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
 async fn user_shell_command_history_is_persisted_and_shared_with_model() -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
     // Disable it to ease command matching.
-    let builder = core_test_support::test_codex::test_codex().with_config(move |config| {
+    let mut builder = core_test_support::test_codex::test_codex().with_config(move |config| {
         config
             .features
             .disable(Feature::ShellSnapshot)
             .expect("test config should allow feature update");
     });
     #[cfg(windows)]
-    let mut builder = builder.with_user_shell(
-        codex_core::shell::get_shell(codex_core::shell::ShellType::PowerShell)
-            .expect("PowerShell required for this Windows environment test"),
-    );
+    {
+        builder = builder.with_user_shell(
+            codex_core::shell::get_shell(codex_core::shell::ShellType::PowerShell)
+                .expect("PowerShell required for this Windows environment test"),
+        );
+    }
     let test = builder.build(&server).await?;
 
     #[cfg(windows)]
@@ -484,7 +486,7 @@ async fn user_shell_command_history_is_persisted_and_shared_with_model() -> anyh
 #[tokio::test]
 async fn user_shell_command_does_not_set_network_sandbox_env_var() -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
-    let builder = core_test_support::test_codex::test_codex().with_config(|config| {
+    let mut builder = core_test_support::test_codex::test_codex().with_config(|config| {
         let file_system_sandbox_policy = config.permissions.file_system_sandbox_policy();
         config
             .permissions
@@ -495,10 +497,12 @@ async fn user_shell_command_does_not_set_network_sandbox_env_var() -> anyhow::Re
             .expect("set permission profile");
     });
     #[cfg(windows)]
-    let mut builder = builder.with_user_shell(
-        codex_core::shell::get_shell(codex_core::shell::ShellType::PowerShell)
-            .expect("PowerShell required for this Windows environment test"),
-    );
+    {
+        builder = builder.with_user_shell(
+            codex_core::shell::get_shell(codex_core::shell::ShellType::PowerShell)
+                .expect("PowerShell required for this Windows environment test"),
+        );
+    }
     let test = builder.build(&server).await?;
 
     #[cfg(windows)]

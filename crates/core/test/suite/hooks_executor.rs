@@ -462,7 +462,6 @@ async fn executor_browser_and_computer_use_stop_hooks_use_separate_mcp_routes(
                 session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                     parent_thread_id: fixture.test.session_configured.thread_id,
                     depth: 1,
-                    agent_path: None,
                     agent_nickname: None,
                     agent_role: None,
                 })),

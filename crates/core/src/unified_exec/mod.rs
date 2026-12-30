@@ -79,14 +79,10 @@ pub(crate) use stdin_approval::TerminalPermissions;
 pub(crate) use stdin_approval::TerminalSandboxSource;
 pub(crate) use timeout::DEFAULT_EXEC_TIMEOUT_MS as BACKGROUND_TERMINAL_WAIT_TIME_MS;
 pub(crate) use timeout::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
-#[cfg(test)]
-pub(crate) use timeout::MAX_YIELD_TIME_MS;
 pub(crate) use timeout::MIN_EMPTY_YIELD_TIME_MS;
 #[cfg(all(test, not(windows)))]
 pub(crate) use timeout::MIN_YIELD_TIME_MS;
 pub(crate) use timeout::TimeoutAction;
-#[cfg(test)]
-pub(crate) use timeout::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS;
 pub(crate) use timeout::default_exec_timeout_ms;
 pub(crate) use timeout::format_timeout_duration;
 pub(crate) use timeout::is_background_tasks_disabled;
