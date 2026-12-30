@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.3 (2026-12-31)
+
+### 更新
+
+- **思考展示与详情切换**
+  - `app-server-protocol` 的 `ThreadItem::Reasoning` 新增可选 `durationMs` 字段，用于统一实时流与历史回放中的思考耗时（已同步 JSON/TS schema）。
+  - TUI 将思考合并进活动分组（`Thought for ...`），将 `Ctrl+T` 改为就地切换会话详情视图（含内联终端临时 alt-screen 模式），切换时保持当前可见消息锚定。
+- **发布流程**
+  - 发行版号升级至 `1.0.3`。
+  - GitHub Release 工作流升级 `actions/checkout`、`actions/upload-artifact`、`actions/download-artifact` 至原生 Node.js 24 版本。
+
+### Bug 修复
+
+- 统一思考横幅与 reasoning 文本/摘要前景色（明暗主题与 ANSI 回退），显式覆盖 markdown 与换行子 span 样式。
+- 修复手动 `/compact` 在 `turn/started` 重置横幅指标时丢失 `Compacting` 状态的问题。
+
 ## 1.0.1 (2026-12-30)
 
 ### 更新
