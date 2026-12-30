@@ -1,4 +1,6 @@
 //! Server-side Messages search. Preserve opaque search results and citations on replay.
+use std::collections::HashSet;
+
 use codex_protocol::ResponseItemId;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::InternalChatMessageMetadataPassthrough;
@@ -42,15 +44,18 @@ pub(super) fn finish_text(
     id: String,
     mut text: String,
     citations: Vec<Value>,
+    displayed_citations: &mut HashSet<Url>,
 ) -> Vec<ResponseEvent> {
     let mut events = Vec::new();
     let original = (!citations.is_empty())
         .then(|| metadata(json!({"type":"text","text":text,"citations":citations})));
-    // Render safe HTTP(S) links in Codex, then replay the provider's exact text and citations.
+    // Multiple spans can cite the same page. Display its URL once per message,
+    // but replay every original citation, including distinct encrypted indices.
     for citation in citations {
         if let Some(raw) = citation["url"].as_str()
             && let Ok(url) = Url::parse(raw)
             && matches!(url.scheme(), "http" | "https")
+            && displayed_citations.insert(url.clone())
         {
             let link = format!(" <{url}>");
             text.push_str(&link);

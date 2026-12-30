@@ -334,7 +334,7 @@ class AnthropicSseWriter(ResponseWriter):
         delay_s: float = 0.0,
         finish_item: bool = True,
         on_chunk_sent: Any = None,
-        citation: dict | None = None,
+        citations: list[dict] | None = None,
     ) -> str:
         idx = len(self.output)
         if sequences := self.body.get("stop_sequences"):
@@ -357,12 +357,13 @@ class AnthropicSseWriter(ResponseWriter):
                 time.sleep(delay_s)
         if finish_item:
             block = {"type": "text", "text": "".join(chunks)}
-            if citation and block["text"]:
-                self._event(
-                    "content_block_delta",
-                    delta={"type": "citations_delta", "citation": citation},
-                )
-                block["citations"] = [citation]
+            if citations and block["text"]:
+                for citation in citations:
+                    self._event(
+                        "content_block_delta",
+                        delta={"type": "citations_delta", "citation": citation},
+                    )
+                block["citations"] = citations
             self._stop_block(**block)
         return f"{self.message['id']}-text-{idx}"
 
@@ -390,12 +391,19 @@ class AnthropicSseWriter(ResponseWriter):
         if self.body["messages"][-1]["role"] == "assistant":
             self.stream_assistant_chunks(
                 ["web-search-ok"],
-                citation={
-                    "type": "web_search_result_location",
-                    **WEB_SOURCE,
-                    "encrypted_index": "fake-search-index",
-                    "cited_text": "Example Domain",
-                },
+                # Distinct cited passages can point to the same URL.
+                citations=[
+                    {
+                        "type": "web_search_result_location",
+                        **WEB_SOURCE,
+                        "encrypted_index": index,
+                        "cited_text": passage,
+                    }
+                    for index, passage in (
+                        ("fake-search-index", "Example Domain"),
+                        ("fake-search-index-2", "More information"),
+                    )
+                ],
             )
             self.send_completed()
             return

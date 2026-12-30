@@ -2,6 +2,7 @@
 
 use crate::requests::anthropic_tools::AnthropicTools;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use tokio::time::Instant;
 use tokio::time::timeout;
 use tracing::debug;
 use tracing::trace;
+use url::Url;
 
 use crate::common::ResponseEvent;
 use crate::common::ResponseStream;
@@ -101,6 +103,7 @@ pub(crate) struct AnthropicSseState {
     tools: AnthropicTools,
     message_id: String,
     active_blocks: HashMap<usize, ActiveBlock>,
+    displayed_citations: HashSet<Url>,
     next_summary_index: i64,
     input_tokens: i64,
     cached_input_tokens: i64,
@@ -398,7 +401,12 @@ impl AnthropicSseState {
                 id,
                 text,
                 citations,
-            } => Ok(anthropic_web::finish_text(id, text, citations)),
+            } => Ok(anthropic_web::finish_text(
+                id,
+                text,
+                citations,
+                &mut self.displayed_citations,
+            )),
             ActiveBlock::ServerSearch { block, input } => {
                 self.saw_search = true;
                 Ok(vec![ResponseEvent::OutputItemDone(

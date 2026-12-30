@@ -124,11 +124,20 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(
             self.server.auditor.snapshot_records()[-1]["audit"]["rewind_detected"]
         )
+        text = {"type": "text", "text": "echo after"}
+        for history in (
+            [{"role": "user", "content": [block, text]}],
+            [{"role": "assistant", "content": [block, text]}, prompt],
+            [summary, {"role": "assistant", "content": "kept reply"}, prompt],
+        ):
+            reply = self.post("messages", {**body, "messages": history}, beta=beta)
+            self.assertIn("echo after", reply["content"][-1]["text"])
         self.post("messages?beta=true", body, 400)
         for history in (
             [prompt, summary, prompt],
             [summary, summary, prompt],
-            [{**summary, "role": "user"}, prompt],
+            [{"role": "user", "content": [text, block]}],
+            [{"role": "user", "content": [block, block, text]}],
             [prompt, {"role": "assistant", "content": "prefill"}],
         ):
             self.post("messages", {**body, "messages": history}, 400, beta=beta)
@@ -165,13 +174,15 @@ class ProtocolTests(unittest.TestCase):
         messages.append({"role": "assistant", "content": [call, result]})
         events = self.post("messages", {**body, "stream": True})
         self.assertEqual(events[-2]["delta"]["stop_reason"], "end_turn")
-        text, citation = [
+        text, *citations = [
             e["delta"] for e in events if e["type"] == "content_block_delta"
         ]
         self.assertEqual(text, {"type": "text_delta", "text": "web-search-ok"})
-        self.assertEqual(citation["type"], "citations_delta")
-        self.assertEqual(citation["citation"]["type"], "web_search_result_location")
-        self.assertEqual(citation["citation"]["url"], result["content"][0]["url"])
+        self.assertEqual(len(citations), 2)
+        for citation in citations:
+            self.assertEqual(citation["type"], "citations_delta")
+            self.assertEqual(citation["citation"]["type"], "web_search_result_location")
+            self.assertEqual(citation["citation"]["url"], result["content"][0]["url"])
         reply = self.post("messages", body)
         self.assertEqual(
             reply["content"],
@@ -179,7 +190,7 @@ class ProtocolTests(unittest.TestCase):
                 {
                     "type": "text",
                     "text": text["text"],
-                    "citations": [citation["citation"]],
+                    "citations": [delta["citation"] for delta in citations],
                 }
             ],
         )

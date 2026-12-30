@@ -108,7 +108,7 @@ class MessagesIntegrationTests(unittest.TestCase):
             model = "claude-sonnet-4-6"
             reply = self.run_prompt(server, model, "web-test", config=config)
             self.assertIn("web-search-ok", reply)
-            self.assertIn("https://example.com/", reply)
+            self.assertEqual(reply.count("https://example.com/"), 1)
             self.assertEqual(self.requests.call_count, 2)
             self.run_prompt(
                 server, model, "echo after search", config=config, resume=True
@@ -126,7 +126,8 @@ class MessagesIntegrationTests(unittest.TestCase):
             )
             self.assertEqual(blocks[-1]["text"], "web-search-ok")
             self.assertEqual(
-                blocks[-1]["citations"][0]["encrypted_index"], "fake-search-index"
+                [citation["encrypted_index"] for citation in blocks[-1]["citations"]],
+                ["fake-search-index", "fake-search-index-2"],
             )
 
     def test_remote_compaction_sends_the_signed_summary_first(self):

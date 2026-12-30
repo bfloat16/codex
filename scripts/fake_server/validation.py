@@ -156,8 +156,8 @@ def validate_messages(body: dict, betas: frozenset[str] = frozenset()) -> None:
                     f"compaction requires anthropic-beta: {COMPACT_BETA}",
                 )
                 require(
-                    message_idx == block_idx == 0 and role == "assistant",
-                    "compaction must be the first assistant block in messages",
+                    message_idx == block_idx == 0,
+                    "compaction must be the first content block in messages",
                 )
                 summary, signature = block.get("content"), block.get("signature")
                 require(

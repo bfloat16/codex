@@ -18,6 +18,9 @@ use crate::requests::anthropic::AnthropicThinkingReplay;
 use crate::requests::anthropic::build_anthropic_messages_request;
 use crate::sse::anthropic::AnthropicSseState;
 
+#[path = "anthropic_replay_tests.rs"]
+mod replay;
+
 fn base_request(input: Vec<ResponseItem>) -> ResponsesApiRequest {
     ResponsesApiRequest {
         model: "claude-sonnet-4-5".to_string(),

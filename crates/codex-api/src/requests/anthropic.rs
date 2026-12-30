@@ -296,15 +296,22 @@ pub(crate) fn build_anthropic_messages_request(
                 .sort_by_key(|block| block["type"] != "tool_result");
         }
     }
-    // A signed summary is the first assistant block, even before the regenerated user context.
+    // Messages allows a standalone summary before either role. Keep adjacent
+    // assistant blocks together for providers that require alternating roles.
     if let Some(block) = compaction {
-        messages.insert(
-            0,
-            AnthropicMessage {
-                role: "assistant",
-                content: vec![block],
-            },
-        );
+        if let Some(first) = messages.first_mut()
+            && first.role == "assistant"
+        {
+            first.content.insert(0, block);
+        } else {
+            messages.insert(
+                0,
+                AnthropicMessage {
+                    role: "assistant",
+                    content: vec![block],
+                },
+            );
+        }
     } else if messages
         .first()
         .is_none_or(|message| message.role != "user")
