@@ -12,6 +12,12 @@ use sha2::Sha256;
 
 static BUILD_INFO: OnceLock<BuildInfo> = OnceLock::new();
 
+/// Release version for this fork (from `CODEX_APP_VERSION` or the root `VERSION` file).
+pub const APP_VERSION: &str = env!("CODEX_APP_VERSION");
+
+/// Upstream Codex compatibility version tracked via `[workspace.package].version`.
+pub const CODEX_UPSTREAM_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Initialize build information from the commit stamped into the calling executable.
 ///
 /// The environment lookup intentionally expands at the macro call site so Git

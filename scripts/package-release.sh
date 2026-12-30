@@ -17,6 +17,7 @@ set -euo pipefail
 PROFILE="release"
 TARGET=""
 OUTPUT_DIR="dist"
+VERSION_OVERRIDE=""
 SKIP_BUILD=0
 RG_PATH=""
 NO_RG=0
@@ -34,6 +35,7 @@ Options:
   --profile <name>      Cargo profile to build (default: release)
   --target <triple>     Cargo target triple (default: host target from rustc -vV)
   --output-dir <dir>    Output directory for staged bundle & archive (default: dist)
+  --version <semver>    Override release version (default: exact git tag on HEAD, else VERSION file)
   --skip-build          Reuse already-built binaries in target/
   --rg-path <path>      Explicit path to ripgrep (rg) binary to bundle in codex-path/
   --no-rg               Do not bundle rg into codex-path/
@@ -57,6 +59,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --output-dir)
             OUTPUT_DIR="${2:?--output-dir requires a value}"
+            shift 2
+            ;;
+        --version)
+            VERSION_OVERRIDE="${2:?--version requires a value}"
             shift 2
             ;;
         --skip-build)
@@ -107,6 +113,47 @@ sha256_file() {
     fi
 }
 
+SEMVER_RE='^v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$'
+
+resolve_release_version() {
+    local repo_root="$1"
+    local explicit="$2"
+    if [[ -n "$explicit" ]]; then
+        if [[ "$explicit" =~ $SEMVER_RE ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            VERSION_SOURCE="--version"
+            return 0
+        fi
+        echo "[package-release] invalid semver version '$explicit' from --version" >&2
+        exit 1
+    fi
+
+    local tag=""
+    while IFS= read -r tag; do
+        if [[ "$tag" =~ $SEMVER_RE ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            VERSION_SOURCE="git tag $tag"
+            return 0
+        fi
+    done < <(git -C "$repo_root" tag --points-at HEAD --sort=-v:refname 2>/dev/null || true)
+
+    local version_file="$repo_root/VERSION"
+    if [[ -f "$version_file" ]]; then
+        local raw=""
+        raw="$(tr -d '[:space:]' <"$version_file")"
+        if [[ "$raw" =~ $SEMVER_RE ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            VERSION_SOURCE="VERSION"
+            return 0
+        fi
+        echo "[package-release] invalid semver version '$raw' in $version_file" >&2
+        exit 1
+    fi
+
+    echo "[package-release] could not determine release version (pass --version, tag HEAD with vX.Y.Z, or create $version_file)" >&2
+    exit 1
+}
+
 get_workspace_version() {
     local cargo_toml="$1"
     awk '
@@ -125,8 +172,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CARGO_TOML="$REPO_ROOT/Cargo.toml"
 
-VERSION="$(get_workspace_version "$CARGO_TOML")"
-if [[ -z "$VERSION" ]]; then
+VERSION=""
+VERSION_SOURCE=""
+resolve_release_version "$REPO_ROOT" "$VERSION_OVERRIDE"
+export CODEX_APP_VERSION="$VERSION"
+
+CODEX_VERSION="$(get_workspace_version "$CARGO_TOML")"
+if [[ -z "$CODEX_VERSION" ]]; then
     echo "[package-release] could not read [workspace.package] version from $CARGO_TOML" >&2
     exit 1
 fi
@@ -150,7 +202,7 @@ if [[ "$EFFECTIVE_TARGET" == *"-linux-"* ]]; then
     IS_LINUX=1
 fi
 
-echo "[package-release] version=$VERSION target=$EFFECTIVE_TARGET profile=$PROFILE"
+echo "[package-release] version=$VERSION ($VERSION_SOURCE) codexVersion=$CODEX_VERSION target=$EFFECTIVE_TARGET profile=$PROFILE"
 
 CARGO_BUILD_ARGS=(build --profile "$PROFILE")
 if [[ -n "$TARGET" ]]; then
@@ -262,6 +314,7 @@ MANIFEST_PATH="$STAGE_DIR/codex-package.json"
     printf '{\n'
     printf '  "layoutVersion": 1,\n'
     printf '  "version": "%s",\n' "$VERSION"
+    printf '  "codexVersion": "%s",\n' "$CODEX_VERSION"
     printf '  "target": "%s",\n' "$EFFECTIVE_TARGET"
     printf '  "variant": "codex",\n'
     printf '  "entrypoint": "bin/codex"'
@@ -277,6 +330,9 @@ MANIFEST_PATH="$STAGE_DIR/codex-package.json"
 if [[ "$EFFECTIVE_TARGET" == "$HOST_TRIPLE" ]]; then
     SMOKE_VER="$("$BIN_DIR/codex" --version)"
     echo "[package-release] smoke check passed: $SMOKE_VER"
+    if [[ "$SMOKE_VER" != *"$VERSION"* ]]; then
+        echo "[package-release] warning: staged binary version '$SMOKE_VER' does not contain package version '$VERSION'." >&2
+    fi
 fi
 
 echo ""

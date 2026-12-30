@@ -282,12 +282,12 @@ impl App {
     }
 
     pub(super) fn clear_ui_header_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.clear_ui_header_lines_with_version(width, CODEX_CLI_VERSION)
+        self.clear_ui_header_lines_with_version(width, APP_VERSION)
     }
 
     pub(super) fn queue_clear_ui_header(&mut self, tui: &mut tui::Tui) {
         if self.has_owned_screen() {
-            let cell: Arc<dyn HistoryCell> = Arc::new(self.clear_ui_header_cell(CODEX_CLI_VERSION));
+            let cell: Arc<dyn HistoryCell> = Arc::new(self.clear_ui_header_cell(APP_VERSION));
             self.transcript_cells.push(cell.clone());
             self.owned_screen_push_cell(cell);
             tui.frame_requester().schedule_frame();

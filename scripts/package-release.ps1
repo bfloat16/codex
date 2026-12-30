@@ -25,6 +25,7 @@ param(
     [string]$Profile = "release",
     [string]$Target = "",
     [string]$OutputDir = "dist",
+    [string]$Version = "",
     [switch]$SkipBuild,
     [string]$RgPath = "",
     [switch]$NoRg,
@@ -57,6 +58,74 @@ function Write-Utf8NoBom {
     )
     $normalized = $Content.Replace("`r`n", "`n")
     [System.IO.File]::WriteAllText($Path, $normalized, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Normalize-SemverVersion {
+    param(
+        [Parameter(Mandatory = $true)][string]$Raw,
+        [Parameter(Mandatory = $true)][string]$Source
+    )
+    $trimmed = $Raw.Trim()
+    if ($trimmed -match '^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$') {
+        return $Matches[1]
+    }
+    throw "Invalid semver version '$trimmed' from $Source"
+}
+
+function Get-ExactSemverGitTag {
+    param([Parameter(Mandatory = $true)][string]$RepoRoot)
+    $prevPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $tags = & git -C $RepoRoot tag --points-at HEAD --sort=-v:refname 2>$null
+        if ($LASTEXITCODE -ne 0 -or -not $tags) {
+            return $null
+        }
+        foreach ($tag in $tags) {
+            $trimmed = ([string]$tag).Trim()
+            if ($trimmed -match '^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$') {
+                return @{
+                    Tag     = $trimmed
+                    Version = $Matches[1]
+                }
+            }
+        }
+        return $null
+    } finally {
+        $ErrorActionPreference = $prevPreference
+    }
+}
+
+function Resolve-ReleaseVersion {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [string]$ExplicitVersion = ""
+    )
+    if ($ExplicitVersion) {
+        return @{
+            Version = (Normalize-SemverVersion -Raw $ExplicitVersion -Source "-Version")
+            Source  = "-Version"
+        }
+    }
+
+    $tagInfo = Get-ExactSemverGitTag -RepoRoot $RepoRoot
+    if ($tagInfo) {
+        return @{
+            Version = $tagInfo.Version
+            Source  = "git tag $($tagInfo.Tag)"
+        }
+    }
+
+    $versionFile = Join-Path $RepoRoot "VERSION"
+    if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
+        $raw = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+        return @{
+            Version = (Normalize-SemverVersion -Raw $raw -Source $versionFile)
+            Source  = "VERSION"
+        }
+    }
+
+    throw "Could not determine release version (pass -Version, tag HEAD with vX.Y.Z, or create $versionFile)"
 }
 
 function Get-WorkspaceVersion {
@@ -136,11 +205,14 @@ function Resolve-RipgrepPath {
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $cargoToml = Join-Path $repoRoot "Cargo.toml"
-$version = Get-WorkspaceVersion -CargoTomlPath $cargoToml
+$resolvedVersion = Resolve-ReleaseVersion -RepoRoot $repoRoot -ExplicitVersion $Version
+$version = $resolvedVersion.Version
+$versionSource = $resolvedVersion.Source
+$codexVersion = Get-WorkspaceVersion -CargoTomlPath $cargoToml
 $hostTriple = Get-HostTargetTriple
 $effectiveTarget = if ($Target) { $Target } else { $hostTriple }
 
-Write-Host "[package-release] version=$version target=$effectiveTarget profile=$Profile"
+Write-Host "[package-release] version=$version ($versionSource) codexVersion=$codexVersion target=$effectiveTarget profile=$Profile"
 
 if (-not $SkipBuild) {
     $cargoArgs = @(
@@ -156,6 +228,8 @@ if (-not $SkipBuild) {
     }
 
     Write-Host ("[package-release] running: cargo " + ($cargoArgs -join " "))
+    $prevAppVersion = $env:CODEX_APP_VERSION
+    $env:CODEX_APP_VERSION = $version
     Push-Location -LiteralPath $repoRoot
     try {
         & cargo @cargoArgs
@@ -164,6 +238,11 @@ if (-not $SkipBuild) {
         }
     } finally {
         Pop-Location
+        if ($null -eq $prevAppVersion) {
+            Remove-Item Env:CODEX_APP_VERSION -ErrorAction SilentlyContinue
+        } else {
+            $env:CODEX_APP_VERSION = $prevAppVersion
+        }
     }
 }
 
@@ -226,6 +305,7 @@ if (Test-Path -LiteralPath $modelsJsonSrc -PathType Leaf) {
 $manifestObj = [ordered]@{
     layoutVersion = 1
     version       = $version
+    codexVersion  = $codexVersion
     target        = $effectiveTarget
     variant       = "codex"
     entrypoint    = "bin/codex.exe"
@@ -244,6 +324,9 @@ if ($effectiveTarget -eq $hostTriple) {
         throw "Staged binary failed smoke check: $stagedCodex --version"
     }
     Write-Host "[package-release] smoke check passed: $verOut"
+    if ($verOut -notmatch [regex]::Escape($version)) {
+        Write-Warning "Staged binary version '$verOut' does not contain package version '$version'."
+    }
 }
 
 Write-Host ""

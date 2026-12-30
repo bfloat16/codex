@@ -29,7 +29,7 @@ impl ChatWidget {
             ConfigTab::Status => {
                 lines.push(Line::from(vec![
                     "Codex ".magenta().bold(),
-                    crate::version::CODEX_CLI_VERSION.dim(),
+                    crate::version::APP_VERSION.dim(),
                 ]));
                 lines.push(Line::default());
                 let mut field = |label: &str, value: String| {

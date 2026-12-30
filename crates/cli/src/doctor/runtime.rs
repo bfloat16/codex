@@ -28,7 +28,11 @@ pub(super) fn runtime_check() -> DoctorCheck {
     let platform = format!("{os}-{arch}");
     let install_method = install_method_name(&install_context);
     let mut details = vec![
-        format!("version: {}", env!("CARGO_PKG_VERSION")),
+        format!("version: {}", codex_build_info::APP_VERSION),
+        format!(
+            "codex compat version: {}",
+            codex_build_info::CODEX_UPSTREAM_VERSION
+        ),
         format!("platform: {platform}"),
         format!(
             "install method: {}",
