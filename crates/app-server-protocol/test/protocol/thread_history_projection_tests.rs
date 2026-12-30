@@ -1,6 +1,7 @@
 use codex_protocol::ThreadId;
 use codex_protocol::items::AgentMessageContent;
 use codex_protocol::items::AgentMessageItem;
+use codex_protocol::items::ReasoningItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::protocol::ErrorEvent;
@@ -147,6 +148,43 @@ fn projects_completed_canonical_turn_items() {
             completed_at_ms: Some(123),
         }]
     );
+}
+
+#[test]
+fn reasoning_time_matches_live_and_persisted_projections() {
+    for (start, end, duration_ms) in [
+        (Some(100), 1_650, Some(1_550)),
+        (None, 123, None),
+        (Some(200), 100, None),
+    ] {
+        let event = EventMsg::ItemCompleted(ItemCompletedEvent {
+            thread_id: ThreadId::new(),
+            turn_id: "turn".into(),
+            item: TurnItem::Reasoning(ReasoningItem {
+                id: "r".into(),
+                summary_text: vec!["summary".into()],
+                raw_content: vec![],
+            }),
+            started_at_ms: start,
+            completed_at_ms: end,
+        });
+        let changes = project(RolloutItem::EventMsg(event.clone()));
+        let crate::ServerNotification::ItemCompleted(live) =
+            crate::item_event_to_server_notification(event, "thread", "turn")
+        else {
+            panic!("expected completed item");
+        };
+        assert_eq!(
+            live.item,
+            ThreadItem::Reasoning {
+                id: "r".into(),
+                summary: vec!["summary".into()],
+                content: vec![],
+                duration_ms,
+            }
+        );
+        assert_eq!(changes.changed_items[0].item, live.item);
+    }
 }
 
 #[test]

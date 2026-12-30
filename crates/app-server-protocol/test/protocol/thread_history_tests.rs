@@ -165,6 +165,7 @@ fn builds_multiple_turns_with_reasoning_items() {
     assert_eq!(
         first.items[2],
         ThreadItem::Reasoning {
+            duration_ms: None,
             id: "item-3".into(),
             summary: vec!["thinking".into()],
             content: vec!["full reasoning".into()],
@@ -976,6 +977,7 @@ fn splits_reasoning_when_interleaved() {
     assert_eq!(
         turn.items[1],
         ThreadItem::Reasoning {
+            duration_ms: None,
             id: "item-2".into(),
             summary: vec!["first summary".into()],
             content: vec!["first content".into()],
@@ -984,6 +986,7 @@ fn splits_reasoning_when_interleaved() {
     assert_eq!(
         turn.items[3],
         ThreadItem::Reasoning {
+            duration_ms: None,
             id: "item-4".into(),
             summary: vec!["second summary".into()],
             content: Vec::new(),
@@ -3018,6 +3021,7 @@ fn changed_rollout_item_reports_streaming_item_mutation() {
             changed_items: vec![ThreadHistoryItemChange {
                 turn_id: "rollout-0".into(),
                 item: ThreadItem::Reasoning {
+                    duration_ms: None,
                     id: "item-1".into(),
                     summary: vec!["summary".into()],
                     content: vec!["raw content".into()],

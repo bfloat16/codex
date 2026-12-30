@@ -70,7 +70,11 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
         RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => ThreadHistoryChangeSet {
             changed_items: vec![ThreadHistoryItemChange {
                 turn_id: event.turn_id.clone(),
-                item: ThreadItem::from(event.item.clone()),
+                item: ThreadItem::from_completed(
+                    event.item.clone(),
+                    event.started_at_ms,
+                    event.completed_at_ms,
+                ),
                 started_at_ms: event.started_at_ms,
                 completed_at_ms: (event.completed_at_ms != 0).then_some(event.completed_at_ms),
             }],

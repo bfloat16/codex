@@ -4309,6 +4309,15 @@
               },
               "type": "array"
             },
+            "durationMs": {
+              "default": null,
+              "description": "Elapsed time of this reasoning item, when both lifecycle timestamps are available.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },

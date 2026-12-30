@@ -161,7 +161,11 @@ pub fn item_event_to_server_notification(
             ServerNotification::ItemCompleted(ItemCompletedNotification {
                 thread_id,
                 turn_id,
-                item: item_completed_event.item.into(),
+                item: ThreadItem::from_completed(
+                    item_completed_event.item,
+                    item_completed_event.started_at_ms,
+                    item_completed_event.completed_at_ms,
+                ),
                 completed_at_ms: item_completed_event.completed_at_ms,
             })
         }

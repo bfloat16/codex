@@ -238,6 +238,10 @@ pub enum ThreadItem {
         summary: Vec<String>,
         #[serde(default)]
         content: Vec<String>,
+        /// Elapsed time of this reasoning item, when both lifecycle timestamps are available.
+        #[serde(default)]
+        #[ts(type = "number | null")]
+        duration_ms: Option<i64>,
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
@@ -408,6 +412,22 @@ pub struct HookPromptFragment {
 }
 
 impl ThreadItem {
+    pub(crate) fn from_completed(
+        item: CoreTurnItem,
+        started_at_ms: Option<i64>,
+        completed_at_ms: i64,
+    ) -> Self {
+        let mut projected = Self::from(item);
+        if let Self::Reasoning { duration_ms, .. } = &mut projected
+            && let Some(start) = started_at_ms
+            && start > 0
+            && completed_at_ms >= start
+        {
+            *duration_ms = Some(completed_at_ms - start);
+        }
+        projected
+    }
+
     pub fn id(&self) -> &str {
         match self {
             ThreadItem::UserMessage { id, .. }
@@ -870,6 +890,7 @@ impl From<CoreTurnItem> for ThreadItem {
                 id: reasoning.id,
                 summary: reasoning.summary_text,
                 content: reasoning.raw_content,
+                duration_ms: None,
             },
             CoreTurnItem::CommandExecution(command) => {
                 let presentation = CommandExecutionPresentation::from_raw(

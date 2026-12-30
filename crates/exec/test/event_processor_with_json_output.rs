@@ -251,6 +251,7 @@ fn empty_reasoning_items_are_ignored() {
     let collected = processor.collect_thread_events(ServerNotification::ItemCompleted(
         ItemCompletedNotification {
             item: ThreadItem::Reasoning {
+                duration_ms: None,
                 id: "reasoning-1".to_string(),
                 summary: Vec::new(),
                 content: vec!["raw reasoning".to_string()],
@@ -331,6 +332,7 @@ fn reasoning_items_emit_summary_not_raw_content() {
     let collected = processor.collect_thread_events(ServerNotification::ItemCompleted(
         ItemCompletedNotification {
             item: ThreadItem::Reasoning {
+                duration_ms: None,
                 id: "reasoning-1".to_string(),
                 summary: vec!["safe summary".to_string()],
                 content: vec!["raw reasoning".to_string()],
@@ -999,6 +1001,7 @@ fn reasoning_item_completed_uses_synthetic_id() {
     let collected = processor.collect_thread_events(ServerNotification::ItemCompleted(
         ItemCompletedNotification {
             item: ThreadItem::Reasoning {
+                duration_ms: None,
                 id: "rs-1".to_string(),
                 summary: vec!["thinking...".to_string()],
                 content: vec!["raw".to_string()],

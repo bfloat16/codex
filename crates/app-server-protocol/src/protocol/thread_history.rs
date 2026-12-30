@@ -515,6 +515,7 @@ impl ThreadHistoryBuilder {
         // Otherwise, create a new reasoning item.
         let id = self.next_item_id();
         self.push_item_in_current_turn(ThreadItem::Reasoning {
+            duration_ms: None,
             id,
             summary: vec![payload.text.clone()],
             content: Vec::new(),
@@ -555,6 +556,7 @@ impl ThreadHistoryBuilder {
         // Otherwise, create a new reasoning item.
         let id = self.next_item_id();
         self.push_item_in_current_turn(ThreadItem::Reasoning {
+            duration_ms: None,
             id,
             summary: Vec::new(),
             content: vec![payload.text.clone()],
