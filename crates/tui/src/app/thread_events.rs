@@ -49,17 +49,22 @@ pub(super) struct ThreadEventStore {
 }
 
 impl ThreadEventStore {
-    pub(super) fn event_survives_session_refresh(event: &mut ThreadBufferedEvent) -> bool {
-        match event {
+    pub(super) fn session_refresh_filter(
+        turns: &[Turn],
+    ) -> impl Fn(&ThreadBufferedEvent) -> bool + '_ {
+        let missing_tool = replay_filter::missing_tool_events(turns);
+        move |event| match event {
             ThreadBufferedEvent::Request(_) => true,
-            ThreadBufferedEvent::Notification(notification) => matches!(
-                notification.as_ref(),
-                ServerNotification::HookStarted(_)
-                    | ServerNotification::HookCompleted(_)
-                    | ServerNotification::McpServerStatusUpdated(_)
-                    | ServerNotification::SubagentTaskUpdated(_)
-                    | ServerNotification::McpTaskUpdated(_)
-            ),
+            ThreadBufferedEvent::Notification(notification) => {
+                matches!(
+                    notification.as_ref(),
+                    ServerNotification::HookStarted(_)
+                        | ServerNotification::HookCompleted(_)
+                        | ServerNotification::McpServerStatusUpdated(_)
+                        | ServerNotification::SubagentTaskUpdated(_)
+                        | ServerNotification::McpTaskUpdated(_)
+                ) || missing_tool(event)
+            }
             ThreadBufferedEvent::HistoryEntryResponse(_) => false,
         }
     }
@@ -99,7 +104,8 @@ impl ThreadEventStore {
     }
 
     pub(super) fn rebase_buffer_after_session_refresh(&mut self) {
-        self.buffer.retain_mut(Self::event_survives_session_refresh);
+        self.buffer
+            .retain(Self::session_refresh_filter(&self.turns));
         self.buffered_agent_message_delta_bytes = 0;
     }
 

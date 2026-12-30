@@ -148,12 +148,8 @@ impl App {
         }
     }
 
-    /// Returns the thread whose transcript is currently on screen.
-    ///
-    /// `active_thread_id` is the source of truth during steady state, but the widget can briefly
-    /// lag behind thread bookkeeping during transitions. The footer label and adjacent-thread
-    /// navigation both follow what the user is actually looking at, not whichever thread most
-    /// recently began switching.
+    /// Returns the conversation that owns the composer and receives operations.
+    /// A child transcript selected in the agent panel leaves this routing unchanged.
     pub(super) fn current_displayed_thread_id(&self) -> Option<ThreadId> {
         self.active_thread_id.or(self.chat_widget.thread_id())
     }
@@ -1560,7 +1556,7 @@ impl App {
         snapshot.turns = turns;
         snapshot
             .events
-            .retain_mut(ThreadEventStore::event_survives_session_refresh);
+            .retain(ThreadEventStore::session_refresh_filter(&snapshot.turns));
     }
 
     pub(super) async fn drain_active_thread_events(&mut self, tui: &mut tui::Tui) -> Result<()> {

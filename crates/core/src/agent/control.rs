@@ -48,6 +48,7 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::SubagentTaskSnapshot;
 use codex_protocol::protocol::SubagentTaskStatus;
+use codex_protocol::protocol::ThreadSource;
 use codex_protocol::turn_input::TurnInputRequest;
 use codex_protocol::turn_input::TurnInputSubmission;
 use codex_protocol::user_input::UserInput;
@@ -364,7 +365,8 @@ impl AgentControl {
         let inherited_exec_policy = Some(Arc::clone(&parent_session.services.exec_policy));
         let child_agent_control = self.for_child_session();
 
-        // Spawn fresh or forked child thread.
+        // Reattaching a child replaces live events with its stored items. Keep the
+        // parent's history mode so paginated sessions retain tool completions.
         let new_thread = if params.fork_context {
             let forked_history = build_forked_history(&parent_session).await;
             let mut extension_data = ExtensionDataInit::default();
@@ -375,10 +377,10 @@ impl AgentControl {
                 .fork_thread_with_source(
                     child_config,
                     forked_history,
-                    /*history_mode*/ None,
+                    Some(parent_turn.history_mode),
                     child_agent_control,
                     child_source,
-                    /*thread_source*/ None,
+                    Some(ThreadSource::Subagent),
                     Some(parent_session.thread_id),
                     Some(parent_session.thread_id),
                     inherited_environments,
@@ -393,10 +395,10 @@ impl AgentControl {
                     child_config,
                     child_agent_control,
                     child_source,
-                    /*history_mode*/ None,
+                    Some(parent_turn.history_mode),
                     Some(parent_session.thread_id),
                     /*forked_from_thread_id*/ None,
-                    /*thread_source*/ None,
+                    Some(ThreadSource::Subagent),
                     /*metrics_service_name*/ None,
                     inherited_environments,
                     inherited_exec_policy,

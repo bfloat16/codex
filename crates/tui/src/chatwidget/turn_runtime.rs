@@ -40,7 +40,9 @@ impl ChatWidget {
     }
 
     pub(super) fn collect_runtime_metrics_delta(&mut self) {
-        if let Some(delta) = self.session_telemetry.runtime_metrics_summary() {
+        if !matches!(self.codex_op_target, CodexOpTarget::Observer)
+            && let Some(delta) = self.session_telemetry.runtime_metrics_summary()
+        {
             self.apply_runtime_metrics_delta(delta);
         }
     }
@@ -87,7 +89,9 @@ impl ChatWidget {
             self.request_pending_usage_output_insertion_after_stream_shutdown();
         }
         self.turn_runtime_metrics = RuntimeMetricsSummary::default();
-        self.session_telemetry.reset_runtime_metrics();
+        if !matches!(self.codex_op_target, CodexOpTarget::Observer) {
+            self.session_telemetry.reset_runtime_metrics();
+        }
         self.bottom_pane.clear_quit_shortcut_hint();
         self.quit_shortcut_expires_at = None;
         self.quit_shortcut_key = None;

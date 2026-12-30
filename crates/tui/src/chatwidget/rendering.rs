@@ -120,6 +120,13 @@ impl ExternalWriterNotice {
 
 impl ChatWidget {
     pub(crate) fn bottom_pane_renderable(&self) -> RenderableItem<'_> {
+        self.bottom_pane_with_activity(self)
+    }
+
+    pub(crate) fn bottom_pane_with_activity<'a>(
+        &'a self,
+        activity: &'a ChatWidget,
+    ) -> RenderableItem<'a> {
         if self.bottom_pane.has_full_screen_view() {
             return RenderableItem::Borrowed(&self.bottom_pane);
         }
@@ -129,7 +136,7 @@ impl ChatWidget {
             }))
         } else {
             self.bottom_pane
-                .as_renderable_with_composer_right_reserve(/*composer_right_reserve*/ 0)
+                .with_status_from(&activity.bottom_pane, /*composer_right_reserve*/ 0)
         };
         bottom.inset(Insets::tlbr(
             /*top*/ 1, /*left*/ 0, /*bottom*/ 0, /*right*/ 0,

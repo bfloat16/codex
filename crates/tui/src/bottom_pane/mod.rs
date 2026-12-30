@@ -58,6 +58,8 @@ use std::time::Instant;
 mod action_required_title;
 mod actionable_banner;
 mod agent_panel;
+pub(crate) const AGENT_RETENTION: Duration =
+    Duration::from_millis(agent_panel::KEEP_FINISHED_MS as u64);
 mod agents_view;
 mod app_link_view;
 mod apply_patch_header;
@@ -2067,20 +2069,28 @@ impl BottomPane {
         &'_ self,
         composer_right_reserve: u16,
     ) -> RenderableItem<'_> {
+        self.with_status_from(self, composer_right_reserve)
+    }
+
+    pub(crate) fn with_status_from<'a>(
+        &'a self,
+        activity: &'a BottomPane,
+        composer_right_reserve: u16,
+    ) -> RenderableItem<'a> {
         if let Some(view) = self.active_view() {
             RenderableItem::Borrowed(view)
         } else {
             let mut flex = FlexRenderable::new();
-            if let Some(status) = self.status_widget() {
+            if let Some(status) = activity.status_widget() {
                 flex.push(
                     /*flex*/ 0,
                     RenderableItem::Owned(Box::new(
-                        status.with_timer(&self.status_timer, &self.banner_labels),
+                        status.with_timer(&activity.status_timer, &activity.banner_labels),
                     )),
                 );
             }
-            if self.status.is_none()
-                && let Some(message) = &self.hook_status_message
+            if activity.status.is_none()
+                && let Some(message) = &activity.hook_status_message
             {
                 flex.push(
                     /*flex*/ 0,
@@ -2095,7 +2105,7 @@ impl BottomPane {
                 || !self.pending_input_preview.pending_steers.is_empty()
                 || !self.pending_input_preview.rejected_steers.is_empty();
             let has_status_surface =
-                self.status_widget().is_some() || self.hook_status_message.is_some();
+                activity.status_widget().is_some() || activity.hook_status_message.is_some();
             let has_inline_previews = has_pending_thread_approvals || has_pending_input;
             if has_inline_previews && has_status_surface {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));

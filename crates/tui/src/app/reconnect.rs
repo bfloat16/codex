@@ -173,6 +173,7 @@ impl App {
         if matches!(self.app_server_target, AppServerTarget::Embedded) {
             return false;
         }
+        self.agent_views = Default::default();
         if !self.reconnect.offline {
             self.reconnect.offline = true;
             self.reconnect.failed = false;
@@ -326,7 +327,6 @@ impl App {
             self.primary_thread_id = None;
             self.primary_session_configured = None;
             let init = self.chatwidget_init_for_forked_or_resumed_thread(
-                tui,
                 self.config.clone(),
                 /*initial_user_message*/ None,
             );

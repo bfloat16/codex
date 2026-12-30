@@ -64,7 +64,11 @@ impl App {
             );
             self.transcript_cells
                 .splice(start..end, std::iter::once(consolidated.clone()));
-            self.sync_owned_screen_cells();
+            if let Some(screen) = &mut self.owned_screen {
+                screen
+                    .viewport
+                    .consolidate_tail(start, consolidated.clone());
+            }
 
             if let Some(Overlay::Transcript(t)) = &mut self.overlay {
                 t.consolidate_cells(start..end, consolidated.clone());

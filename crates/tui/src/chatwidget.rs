@@ -640,7 +640,7 @@ pub(crate) struct ChatWidget {
     side_placeholder_text: String,
     forked_from: Option<ThreadId>,
     interrupted_turn_notice_mode: InterruptedTurnNoticeMode,
-    frame_requester: FrameRequester,
+    pub(crate) frame_requester: FrameRequester,
     // Whether to include the initial welcome banner on session configured
     show_welcome_banner: bool,
     // One-shot tooltip override for the primary startup session.
@@ -746,6 +746,8 @@ pub(crate) struct ChatWidget {
 enum CodexOpTarget {
     Direct(UnboundedSender<AppCommand>),
     AppEvent,
+    /// A retained child transcript has no authority to submit commands.
+    Observer,
 }
 
 /// Snapshot of active-cell state that affects retained viewport rendering.
@@ -1832,6 +1834,7 @@ impl ChatWidget {
             CodexOpTarget::AppEvent => {
                 self.app_event_tx.send(AppEvent::CodexOp(op));
             }
+            CodexOpTarget::Observer => return false,
         }
         true
     }

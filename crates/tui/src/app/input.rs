@@ -232,6 +232,14 @@ impl App {
         if self.handle_owned_screen_selection_key(tui, key_event) {
             return;
         }
+        if self.agent_views.viewing()
+            && self.chat_widget.no_modal_or_popup_active()
+            && (crate::key_hint::plain(KeyCode::Esc).is_press(key_event)
+                || crate::key_hint::ctrl(KeyCode::Char('c')).is_press(key_event))
+        {
+            self.leave_agent_view(tui);
+            return;
+        }
         if self.chat_widget.is_external_writer_view()
             && self.overlay.is_none()
             && self.chat_widget.no_modal_or_popup_active()
@@ -365,6 +373,31 @@ impl App {
         }
 
         if app_keymap_shortcuts_available && self.keymap.app.open_transcript.is_pressed(key_event) {
+            if let Some(view) = self.agent_views.selected_mut() {
+                let width = tui.terminal.last_known_screen_size.width;
+                let lines = view
+                    .screen
+                    .viewport
+                    .cells()
+                    .iter()
+                    .flat_map(|cell| cell.transcript_lines(width))
+                    .chain(
+                        view.widget
+                            .active_cell_transcript_hyperlink_lines(width)
+                            .map(crate::terminal_hyperlinks::visible_lines)
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .collect();
+                let _ = tui.enter_alt_screen();
+                self.overlay = Some(Overlay::new_static_with_lines(
+                    lines,
+                    "Agent transcript".into(),
+                    self.keymap.pager.clone(),
+                ));
+                tui.frame_requester().schedule_frame();
+                return;
+            }
             self.scrollback_has_older_history = self
                 .chat_widget
                 .thread_id()

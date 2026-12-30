@@ -1,0 +1,21 @@
+---
+source: crates/tui/src/../test/app/tests/subagent_replay_tests.rs
+expression: "format!(\"{folded}\\n{}\", terminal.backend())"
+---
+"  Ran 2 shell commands                          "
+"                                                "
+"                                                "
+"                                                "
+"                                                "
+"                                                "
+"                                                "
+"                                                "
+
+"                                                "
+"● Ran echo saved                                "
+"  └ saved                                       "
+"                                                "
+"● Ran echo live                                 "
+"  └ live                                        "
+"                                                "
+"                                                "

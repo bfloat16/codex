@@ -1,0 +1,23 @@
+---
+source: crates/tui/src/bottom_pane/../../test/bottom_pane/agent_panel_tests.rs
+expression: "format!(\"{}\\n{}\", terminal.backend(), render(&pane, width))"
+---
+"                                                                             "
+"› Ask Codex                                                                  "
+"                                                                             "
+"  gpt-5.4 · high · 83% left                                                  "
+"  ↑↓ select · Enter view · x stop · Esc collapse                             "
+"                                                                             "
+"    ● main                                                                   "
+"  ❯ ○ scout    Shell: rg -n 配置 crates/tui          1m 10s · ↓ 1.3k tokens  " Hidden by multi-width symbols: [(29, " "), (31, " ")]
+"  ❯ ○ Explore  Inspect module 2                       1m 5s · ↑ 2.5k tokens  "
+
+"                                                                             "
+"› Ask Codex                                                                  "
+"                                                                             "
+"  gpt-5.4 · high · 83% left                                                  "
+"  ↑↓ select · Enter view · x stop · Esc collapse                             "
+"                                                                             "
+"  ❯ ● main                                                                   "
+"  ❯ ○ scout    Shell: rg -n 配置 crates/tui          1m 10s · ↓ 1.3k tokens  " Hidden by multi-width symbols: [(29, " "), (31, " ")]
+"    ○ Explore  Inspect module 2                       1m 5s · ↑ 2.5k tokens  "

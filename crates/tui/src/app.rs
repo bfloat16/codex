@@ -176,6 +176,7 @@ use tokio::task::JoinHandle;
 use toml::Value as TomlValue;
 use uuid::Uuid;
 mod agent_message_consolidation;
+mod agent_views;
 mod app_server_event_targets;
 mod app_server_events;
 pub(crate) mod app_server_requests;
@@ -479,6 +480,7 @@ pub(crate) struct App {
     last_thread_usage_status_cell: Option<history_ui::ThreadUsageStatusHistory>,
     pub(crate) pending_thread_usage_history_refresh: bool,
     owned_screen: Option<OwnedScreen>,
+    agent_views: agent_views::AgentViews,
 
     // Pager overlay state (Transcript or Static like Diff)
     pub(crate) overlay: Option<Overlay>,
@@ -695,14 +697,13 @@ fn active_turn_interrupt_race(error: &TypedRequestError) -> Option<String> {
 impl App {
     pub fn chatwidget_init_for_forked_or_resumed_thread(
         &self,
-        tui: &mut tui::Tui,
         cfg: crate::legacy_core::config::Config,
         initial_user_message: Option<crate::chatwidget::UserMessage>,
     ) -> crate::chatwidget::ChatWidgetInit {
         crate::chatwidget::ChatWidgetInit {
             local_settings: self.local_settings.clone(),
             config: cfg,
-            frame_requester: tui.frame_requester(),
+            frame_requester: self.chat_widget.frame_requester.clone(),
             app_event_tx: self.app_event_tx.clone(),
             workspace_command_runner: self.workspace_command_runner.clone(),
             initial_user_message,

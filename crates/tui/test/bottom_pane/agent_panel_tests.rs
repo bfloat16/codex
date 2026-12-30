@@ -231,6 +231,49 @@ async fn agent_panel_routes_live_progress_and_keys_without_interrupting_the_main
 }
 
 #[test]
+fn agent_panel_hover_tints_the_row_without_redirecting_keyboard_actions() {
+    let (mut pane, mut rx) = pane();
+    let tasks = tasks(2);
+    pane.composer.agent_panel.sync(&tasks, NOW);
+    for _ in 0..2 {
+        assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    }
+    let width = 77;
+    let original = render(&pane, width);
+    let row = original
+        .lines()
+        .position(|line| line.contains("Inspect module 2"))
+        .unwrap() as u16;
+    let main = original
+        .lines()
+        .position(|line| line.contains("● main"))
+        .unwrap() as u16;
+    assert!(pane.update_agent_panel_hover(Some(Position::new(/*x*/ 8, row))));
+    assert!(!pane.update_agent_panel_hover(Some(Position::new(/*x*/ 24, row))));
+    let mut terminal = Terminal::new(TestBackend::new(width, pane.desired_height(width))).unwrap();
+    terminal
+        .draw(|frame| pane.render(frame.area(), frame.buffer_mut()))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    for x in 2..width - 2 {
+        let cell = &buf[(x, row)];
+        assert!(
+            cell.bg != ratatui::style::Color::Reset
+                || cell.modifier.contains(ratatui::style::Modifier::REVERSED)
+        );
+    }
+    assert!(pane.update_agent_panel_hover(Some(Position::new(/*x*/ 8, main))));
+    insta::assert_snapshot!(format!("{}\n{}", terminal.backend(), render(&pane, width)));
+    assert!(pane.update_agent_panel_hover(Some(Position::default())));
+    assert_eq!(render(&pane, width), original);
+    assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SelectAgentPanelTarget { agent_id: Some(id) }) if id == "agent-1"
+    ));
+}
+
+#[test]
 fn agent_panel_click_opens_the_rendered_run_after_an_insertion() {
     let (mut pane, mut rx) = pane();
     let mut tasks = tasks(3);

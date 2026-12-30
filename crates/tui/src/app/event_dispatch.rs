@@ -554,7 +554,11 @@ impl App {
                 if start < end {
                     self.transcript_cells
                         .splice(start..end, std::iter::once(consolidated.clone()));
-                    self.sync_owned_screen_cells();
+                    if let Some(screen) = &mut self.owned_screen {
+                        screen
+                            .viewport
+                            .consolidate_tail(start, consolidated.clone());
+                    }
 
                     if let Some(Overlay::Transcript(t)) = &mut self.overlay {
                         t.consolidate_cells(start..end, consolidated.clone());
@@ -2845,9 +2849,13 @@ impl App {
                         }
                     },
                 };
-                if let Some(target_thread_id) = target_thread_id {
-                    self.select_agent_thread(tui, app_server, target_thread_id)
-                        .await?;
+                if let Some(target_thread_id) = target_thread_id
+                    && let Err(err) = self
+                        .show_agent_view(tui, app_server, target_thread_id)
+                        .await
+                {
+                    self.chat_widget
+                        .add_error_message(format!("Failed to view agent: {err}"));
                 }
             }
             AppEvent::SuggestThreadName {

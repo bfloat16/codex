@@ -39,6 +39,13 @@ pub(super) struct BackgroundRequest {
 }
 
 impl ChatWidget {
+    pub(crate) fn update_agent_panel_hover(
+        &mut self,
+        position: Option<ratatui::layout::Position>,
+    ) -> bool {
+        self.bottom_pane.update_agent_panel_hover(position)
+    }
+
     pub(crate) fn handle_agent_panel_click(&mut self, position: ratatui::layout::Position) {
         self.bottom_pane
             .handle_agent_panel_click(position, &self.subagent_tasks);
@@ -305,7 +312,7 @@ impl ChatWidget {
                 if task.total_tokens > 0 {
                     parts.push(format!(
                         "{} tokens",
-                        crate::status::format_tokens_compact(task.total_tokens as i64)
+                        crate::status::format_tokens_compact(task.total_tokens)
                     ));
                 }
                 if let Some(duration) =

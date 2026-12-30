@@ -429,14 +429,12 @@ async fn sync_tui_theme_selection_updates_chat_widget_config_copy() {
 #[tokio::test]
 async fn replacement_preserves_live_local_settings_and_server_auth_requirement() -> Result<()> {
     let mut app = make_test_app().await;
-    let mut tui = crate::tui::test_support::make_test_tui()?;
     app.sync_tui_theme_selection("dracula".to_string());
     app.chat_widget.requires_openai_auth = false;
     let mut legacy_config = app.config.clone();
     legacy_config.tui_theme = Some("nord".to_string());
     legacy_config.model_provider.requires_openai_auth = true;
     let init = app.chatwidget_init_for_forked_or_resumed_thread(
-        &mut tui,
         legacy_config,
         /*initial_user_message*/ None,
     );

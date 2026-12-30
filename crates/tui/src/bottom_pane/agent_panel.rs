@@ -13,8 +13,10 @@ use crossterm::event::KeyEventKind;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
+use ratatui::text::Span;
 use ratatui::widgets::Widget;
 
 use super::BottomPane;
@@ -63,9 +65,28 @@ pub(super) struct AgentPanel {
     dismissed: HashSet<String>,
     now_ms: i64,
     hit_rows: RefCell<Vec<(Rect, Option<String>)>>,
+    hovered_row: Option<(Rect, Option<String>)>,
 }
 
 impl AgentPanel {
+    fn hit_at(&self, position: Position) -> Option<(Rect, Option<String>)> {
+        self.hit_rows
+            .borrow()
+            .iter()
+            .find(|(rect, _)| rect.contains(position))
+            .cloned()
+    }
+
+    fn prefix(&self, hit: &(Rect, Option<String>), selected: bool) -> Span<'static> {
+        if selected {
+            "❯ ".cyan().bold()
+        } else if self.hovered_row.as_ref() == Some(hit) {
+            "❯ ".dim()
+        } else {
+            "  ".into()
+        }
+    }
+
     pub(super) fn set_other_tasks(&mut self, tasks: super::BackgroundTasksFooterState) {
         self.tasks = tasks;
         if !self.has_other_tasks() && self.focus == Focus::Tasks {
@@ -143,6 +164,7 @@ impl AgentPanel {
         });
         self.retained_until.retain(|_, &mut until| until > now_ms);
         if self.rows.is_empty() {
+            self.hovered_row = None;
             self.blur();
         } else if let Focus::Agent(call) = &self.focus
             && !self.rows.iter().any(|r| &r.call_id == call)
@@ -232,6 +254,16 @@ impl BottomPane {
         self.request_redraw();
     }
 
+    pub(crate) fn update_agent_panel_hover(&mut self, position: Option<Position>) -> bool {
+        let panel = &mut self.composer.agent_panel;
+        let next = position.and_then(|pos| panel.hit_at(pos));
+        if next == panel.hovered_row {
+            return false;
+        }
+        panel.hovered_row = next;
+        true
+    }
+
     pub(crate) fn handle_agent_panel_click(
         &mut self,
         position: Position,
@@ -241,21 +273,16 @@ impl BottomPane {
             return;
         }
         let panel = &mut self.composer.agent_panel;
-        let hit = panel
-            .hit_rows
-            .borrow()
-            .iter()
-            .find(|(rect, _)| rect.contains(position))
-            .map(|(_, id)| id.clone());
+        let hit = panel.hit_at(position);
         panel.blur();
         match hit {
-            Some(None) => {
+            Some((_, None)) => {
                 if panel.viewed_agent_id.is_some() {
                     self.app_event_tx
                         .send(AppEvent::SelectAgentPanelTarget { agent_id: None });
                 }
             }
-            Some(Some(call_id)) => {
+            Some((_, Some(call_id))) => {
                 if let Some(row) = panel.rows.iter().find(|row| row.call_id == call_id)
                     && let Some(task) = tasks.get(&row.agent_id)
                     && task.tool_call_id == call_id
@@ -420,13 +447,14 @@ impl Renderable for AgentPanel {
                 area.width,
                 /*height*/ 1,
             );
-            hits.push((main_rect, None));
+            let hit = (main_rect, None);
             let main_viewed = self.viewed_agent_id.is_none();
             let main_selected = self.focus == Focus::Main;
             let bullet = if main_viewed { "●" } else { "○" };
-            let prefix = if main_selected { "❯ " } else { "  " };
-            let label = format!("{prefix}{bullet} main");
-            let mut main = Line::from(if main_selected && main_viewed {
+            let mut main = Line::from(self.prefix(&hit, main_selected));
+            hits.push(hit);
+            let label = format!("{bullet} main");
+            main.push_span(if main_selected && main_viewed {
                 label.cyan().bold()
             } else if main_selected {
                 label.cyan()
@@ -459,14 +487,11 @@ impl Renderable for AgentPanel {
                 area.width,
                 /*height*/ 1,
             );
-            hits.push((rect, Some(row.call_id.clone())));
+            let hit = (rect, Some(row.call_id.clone()));
             let active = selected == Some(i);
             let viewed = self.viewed_agent_id.as_deref() == Some(row.agent_id.as_str());
-            let mut line = Line::from(if active {
-                "❯ ".cyan().bold()
-            } else {
-                "  ".into()
-            });
+            let mut line = Line::from(self.prefix(&hit, active));
+            hits.push(hit);
             let bullet = if viewed { "● " } else { "○ " };
             let marker = match row.status {
                 SubagentTaskStatus::Running if active && viewed => bullet.cyan().bold(),
@@ -541,10 +566,19 @@ impl Renderable for AgentPanel {
         if overflow && end < self.rows.len() {
             lines.push(format!("  ↓ {} more", self.rows.len() - end).dim().into());
         }
+        let hovered = self.hovered_row.as_ref().filter(|hit| hits.contains(hit));
         for (mut rect, line) in area.rows().zip(lines) {
+            let highlight = hovered.is_some_and(|(hit, _)| *hit == rect);
             if rect.width > 4 {
                 rect.x += 2;
                 rect.width -= 4;
+            }
+            if highlight {
+                let mut style = crate::style::user_message_style();
+                if matches!(style.bg, None | Some(Color::Reset)) {
+                    style = style.reversed();
+                }
+                buf.set_style(rect, style);
             }
             Widget::render(line, rect, buf);
         }

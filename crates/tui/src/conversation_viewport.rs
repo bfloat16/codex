@@ -206,6 +206,32 @@ impl ConversationViewport {
         }
     }
 
+    pub(crate) fn cells(&self) -> &[Arc<dyn HistoryCell>] {
+        &self.cells
+    }
+
+    /// Finalizing a stream changes only its provisional tail. Leave previously
+    /// expanded tools, file changes and the scroll position intact.
+    pub(crate) fn consolidate_tail(&mut self, start: usize, cell: Arc<dyn HistoryCell>) {
+        if start == self.cells.len() {
+            self.push_cell(cell);
+            return;
+        }
+        let follow = self.content.is_following_bottom();
+        self.remove_live_renderables();
+        self.cells.truncate(start);
+        self.tool_render_states.truncate(start);
+        self.tool_render_states
+            .push(cell.tool_render_state(std::time::Instant::now()));
+        self.cells.push(cell);
+        self.content
+            .replace_tail(start, self.render_cell_range(start..self.cells.len()));
+        self.append_live_renderables();
+        if follow {
+            self.content.scroll_to_bottom();
+        }
+    }
+
     pub(crate) fn replace_cells(&mut self, cells: Vec<Arc<dyn HistoryCell>>) {
         let follow_bottom = self.content.is_following_bottom();
         self.remove_live_renderables();

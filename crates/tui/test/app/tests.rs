@@ -16,6 +16,8 @@ mod session_lifecycle_requests;
 mod startup;
 #[path = "tests/startup_warnings_tests.rs"]
 mod startup_warnings_tests;
+#[path = "tests/subagent_replay_tests.rs"]
+mod subagent_replay_tests;
 #[path = "tests/thread_usage.rs"]
 mod thread_usage;
 #[path = "tests/turn_submission.rs"]
@@ -4559,6 +4561,7 @@ async fn make_test_app() -> App {
         last_thread_usage_status_cell: None,
         pending_thread_usage_history_refresh: false,
         owned_screen: None,
+        agent_views: Default::default(),
         overlay: None,
         deferred_history_lines: Vec::new(),
         has_emitted_history_lines: false,
@@ -4647,6 +4650,7 @@ pub(super) async fn make_test_app_with_channels() -> (
             last_thread_usage_status_cell: None,
             pending_thread_usage_history_refresh: false,
             owned_screen: None,
+            agent_views: Default::default(),
             overlay: None,
             deferred_history_lines: Vec::new(),
             has_emitted_history_lines: false,

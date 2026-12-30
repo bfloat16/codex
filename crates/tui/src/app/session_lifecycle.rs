@@ -104,10 +104,12 @@ impl App {
                 (session, turns, false)
             }
         };
-        let recap_progress =
+        let (recap_progress, pending_tools) =
             if live_attached && let Some(channel) = self.thread_event_channels.remove(&thread_id) {
-                let store = channel.store.lock().await;
-                store.recap_progress()
+                let mut store = channel.store.lock().await;
+                let mut pending = std::mem::take(&mut store.buffer);
+                pending.retain(replay_filter::missing_tool_events(&turns));
+                (store.recap_progress(), pending)
             } else {
                 Default::default()
             };
@@ -123,11 +125,13 @@ impl App {
         store.set_session(session, turns);
         store.merge_recap_progress(recap_progress);
         store.rebase_buffer_after_session_refresh();
+        store.buffer.extend(pending_tools);
         Ok(live_attached)
     }
 
     /// Replaces the chat widget while carrying forward cross-thread UI state.
     pub(super) fn replace_chat_widget(&mut self, mut chat_widget: ChatWidget) {
+        self.agent_views.select(/*next*/ None);
         self.commit_animation = None;
         let previous_terminal_title = self.chat_widget.last_terminal_title.take();
         if chat_widget.last_terminal_title.is_none() {
@@ -293,7 +297,6 @@ impl App {
         resume_restored_queue: bool,
     ) -> Result<()> {
         let init = self.chatwidget_init_for_forked_or_resumed_thread(
-            tui,
             self.config.clone(),
             /*initial_user_message*/ None,
         );
@@ -360,6 +363,7 @@ impl App {
     }
 
     pub(super) fn reset_thread_event_state(&mut self) {
+        self.agent_views = Default::default();
         self.abort_all_thread_event_listeners();
         self.thread_event_channels.clear();
         self.pending_server_profiles.clear();
@@ -600,7 +604,6 @@ impl App {
         // user turn by accident.
         self.reset_thread_event_state();
         let init = self.chatwidget_init_for_forked_or_resumed_thread(
-            tui,
             self.config.clone(),
             initial_user_message,
         );

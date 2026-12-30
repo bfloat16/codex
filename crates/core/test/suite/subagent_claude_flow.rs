@@ -1,6 +1,9 @@
 use anyhow::Result;
+use codex_app_server_protocol::CommandExecutionStatus;
+use codex_app_server_protocol::ThreadItem;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
+use codex_protocol::ThreadId;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
@@ -8,14 +11,20 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SubagentTaskStatus;
+use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
+use codex_thread_store::ItemSortKey;
+use codex_thread_store::ListItemsParams;
+use codex_thread_store::SortDirection;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
+use core_test_support::responses::ev_exec_command_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once_match;
+use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_response;
 use core_test_support::responses::start_mock_server;
@@ -175,6 +184,96 @@ async fn foreground_sync_agent_returns_result_usage_and_agent_id() -> Result<()>
     assert!(output.contains("CHILD_SYNC_ANSWER"), "{output}");
     assert!(output.contains("agentId: "), "{output}");
     assert!(output.contains("<usage>"), "{output}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paginated_subagent_replays_shell_output_after_attach() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    for fork_context in [false, true] {
+        let server = start_mock_server().await;
+        let mock = mount_sse_sequence(
+            &server,
+            vec![
+                sse(vec![
+                    ev_response_created("parent"),
+                    ev_function_call(
+                        "spawn",
+                        "agent",
+                        &json!({
+                            "description": "Check shell",
+                            "prompt": "Run echo",
+                            "fork_context": fork_context,
+                            "run_in_background": false
+                        })
+                        .to_string(),
+                    ),
+                    ev_completed("parent"),
+                ]),
+                sse(vec![
+                    ev_response_created("child"),
+                    ev_exec_command_call("shell", "echo replay-marker"),
+                    ev_completed("child"),
+                ]),
+                sse(vec![
+                    ev_response_created("child-done"),
+                    ev_assistant_message("child-answer", "Shell finished"),
+                    ev_completed("child-done"),
+                ]),
+                sse(vec![
+                    ev_response_created("parent-done"),
+                    ev_assistant_message("parent-answer", "Done"),
+                    ev_completed("parent-done"),
+                ]),
+            ],
+        )
+        .await;
+        let test = test_codex()
+            .with_history_mode(ThreadHistoryMode::Paginated)
+            .with_config(|cfg| {
+                let _ = cfg.features.enable(Feature::Collab);
+            })
+            .build_with_auto_env(&server)
+            .await?;
+        submit_turn(&test, "Delegate the shell check").await?;
+        wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+        let output = mock
+            .requests()
+            .last()
+            .expect("parent follow-up")
+            .function_call_output_text("spawn")
+            .expect("agent output");
+        let thread_id = ThreadId::from_string(&extract_agent_id(&output))?;
+        let child = test.thread_manager.get_thread(thread_id).await?;
+        child.flush_rollout().await?;
+        // Read the same projected items as thread/items/list, after live events are gone.
+        let page = test
+            .thread_store
+            .list_items(ListItemsParams {
+                thread_id,
+                turn_id: None,
+                include_archived: true,
+                cursor: None,
+                page_size: 100,
+                sort_direction: SortDirection::Desc,
+                sort_key: ItemSortKey::CreatedAtOrdinal,
+                after_updated_at_ordinal: None,
+            })
+            .await?;
+        let items = page
+            .items
+            .iter()
+            .map(|entry| serde_json::from_slice::<ThreadItem>(&entry.item_json))
+            .collect::<Result<Vec<_>, _>>()?;
+        assert!(
+            items
+                .iter()
+                .any(|item| matches!(item, ThreadItem::CommandExecution {
+            id, status: CommandExecutionStatus::Completed, aggregated_output: Some(text), ..
+        } if id == "shell" && text.contains("replay-marker"))),
+            "{items:?}"
+        );
+    }
     Ok(())
 }
 

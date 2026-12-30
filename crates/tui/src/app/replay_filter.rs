@@ -4,10 +4,50 @@ use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadItem;
+use codex_app_server_protocol::Turn;
+use codex_app_server_protocol::TurnStatus;
 use std::collections::HashSet;
 
 use super::ThreadBufferedEvent;
 use super::ThreadEventSnapshot;
+
+/// Paginated history contains completed items. Keep live tool events that the
+/// latest active turn does not cover yet, including output received before attach.
+pub(super) fn missing_tool_events(turns: &[Turn]) -> impl Fn(&ThreadBufferedEvent) -> bool + '_ {
+    let active = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.status == TurnStatus::InProgress);
+    let stored = active
+        .into_iter()
+        .flat_map(|turn| &turn.items)
+        .map(ThreadItem::id)
+        .collect::<HashSet<_>>();
+    move |event| {
+        let (Some(turn), ThreadBufferedEvent::Notification(notification)) = (active, event) else {
+            return false;
+        };
+        let (turn_id, item) = match notification.as_ref() {
+            ServerNotification::ItemStarted(n) => (&n.turn_id, &n.item),
+            ServerNotification::ItemCompleted(n) => (&n.turn_id, &n.item),
+            ServerNotification::CommandExecutionOutputDelta(n) => {
+                return n.turn_id == turn.id && !stored.contains(n.item_id.as_str());
+            }
+            _ => return false,
+        };
+        *turn_id == turn.id
+            && !stored.contains(item.id())
+            && matches!(
+                item,
+                ThreadItem::CommandExecution { .. }
+                    | ThreadItem::FileChange { .. }
+                    | ThreadItem::McpToolCall { .. }
+                    | ThreadItem::SubagentToolCall { .. }
+                    | ThreadItem::WebSearch(_)
+                    | ThreadItem::ImageGeneration(_)
+            )
+    }
+}
 
 pub(super) fn snapshot_has_pending_interactive_request(snapshot: &ThreadEventSnapshot) -> bool {
     snapshot.events.iter().any(|event| {

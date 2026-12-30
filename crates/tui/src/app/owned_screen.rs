@@ -79,7 +79,7 @@ struct RenderedOwnedScreen {
 }
 
 impl OwnedScreen {
-    fn new(chat_widget: &ChatWidget, keymap: crate::keymap::PagerKeymap) -> Self {
+    pub(super) fn new(chat_widget: &ChatWidget, keymap: crate::keymap::PagerKeymap) -> Self {
         Self {
             viewport: ConversationViewport::new(
                 Vec::new(),
@@ -102,6 +102,7 @@ impl OwnedScreen {
     fn render(
         &mut self,
         chat_widget: &ChatWidget,
+        composer: &ChatWidget,
         area: Rect,
         buffer: &mut Buffer,
     ) -> RenderedOwnedScreen {
@@ -111,7 +112,7 @@ impl OwnedScreen {
             self.close_diff_panel();
         }
 
-        let bottom_pane = chat_widget.bottom_pane_renderable();
+        let bottom_pane = composer.bottom_pane_with_activity(chat_widget);
         let bottom_height = bottom_pane.desired_height(area.width).min(area.height);
         let conversation_height = area.height.saturating_sub(bottom_height);
         let panel_width = self
@@ -456,7 +457,7 @@ impl App {
     }
 
     pub(super) fn has_owned_screen(&self) -> bool {
-        self.owned_screen.is_some()
+        self.owned_screen.is_some() || self.agent_views.viewing()
     }
 
     pub(super) fn owned_screen_push_cell(&mut self, cell: Arc<dyn HistoryCell>) {
@@ -495,7 +496,10 @@ impl App {
     }
 
     pub(super) fn handle_owned_screen_focus_lost(&mut self, tui: &mut tui::Tui) {
-        let Some(screen) = &mut self.owned_screen else {
+        if self.chat_widget.update_agent_panel_hover(/*position*/ None) {
+            tui.frame_requester().schedule_frame();
+        }
+        let Some(screen) = self.visible_screen_mut() else {
             return;
         };
         if !screen.selection.is_dragging() {
@@ -506,7 +510,7 @@ impl App {
                 let char_count = text.chars().count();
                 match self.chat_widget.copy_owned_screen_selection(&text) {
                     Ok(()) => {
-                        if let Some(screen) = &mut self.owned_screen {
+                        if let Some(screen) = self.visible_screen_mut() {
                             screen.show_copy_notice(char_count);
                         }
                     }
@@ -535,8 +539,7 @@ impl App {
             return false;
         }
         let has_selection = self
-            .owned_screen
-            .as_ref()
+            .visible_screen_mut()
             .is_some_and(|screen| screen.selection.has_selection());
         if !has_selection {
             return false;
@@ -549,14 +552,13 @@ impl App {
 
         if is_copy_shortcut {
             let copied = self
-                .owned_screen
-                .as_mut()
+                .visible_screen_mut()
                 .and_then(|screen| screen.selection.copy_and_clear());
             if let Some(text) = copied {
                 let char_count = text.chars().count();
                 match self.chat_widget.copy_owned_screen_selection(&text) {
                     Ok(()) => {
-                        if let Some(screen) = &mut self.owned_screen {
+                        if let Some(screen) = self.visible_screen_mut() {
                             screen.show_copy_notice(char_count);
                         }
                     }
@@ -570,7 +572,7 @@ impl App {
         }
 
         if key_event.code == KeyCode::Esc && key_event.modifiers == KeyModifiers::NONE {
-            if let Some(screen) = &mut self.owned_screen {
+            if let Some(screen) = self.visible_screen_mut() {
                 screen.selection.clear();
             }
             tui.frame_requester().schedule_frame();
@@ -584,7 +586,7 @@ impl App {
             KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End
         );
         if !is_nav_key {
-            if let Some(screen) = &mut self.owned_screen {
+            if let Some(screen) = self.visible_screen_mut() {
                 screen.selection.clear();
             }
             tui.frame_requester().schedule_frame();
@@ -604,8 +606,7 @@ impl App {
             return false;
         }
         let handled = self
-            .owned_screen
-            .as_mut()
+            .visible_screen_mut()
             .is_some_and(|screen| screen.handle_navigation_key(key_event));
         if handled {
             tui.frame_requester().schedule_frame();
@@ -622,8 +623,7 @@ impl App {
             return false;
         }
         let handled = self
-            .owned_screen
-            .as_mut()
+            .visible_screen_mut()
             .is_some_and(|screen| screen.handle_mouse_scroll(event));
         if handled {
             tui.frame_requester().schedule_frame();
@@ -636,28 +636,31 @@ impl App {
         tui: &mut tui::Tui,
         event: MouseInteractionEvent,
     ) -> bool {
-        if !self.chat_widget.no_modal_or_popup_active() {
+        let interactive = self.chat_widget.no_modal_or_popup_active();
+        let hover = (interactive && event.kind == MouseInteractionKind::Move)
+            .then_some(Position::new(event.column, event.row));
+        let hover_changed = self.chat_widget.update_agent_panel_hover(hover);
+        if !interactive {
             return false;
         }
         let action = self
-            .owned_screen
-            .as_mut()
+            .visible_screen_mut()
             .map_or(OwnedScreenMouseAction::Ignored, |screen| {
                 screen.handle_mouse_interaction(event)
             });
         match action {
-            OwnedScreenMouseAction::Ignored => false,
+            OwnedScreenMouseAction::Ignored if !hover_changed => false,
             OwnedScreenMouseAction::FooterClick(position) => {
                 self.chat_widget.handle_agent_panel_click(position);
                 tui.frame_requester().schedule_frame();
                 true
             }
-            OwnedScreenMouseAction::Redraw => {
+            OwnedScreenMouseAction::Ignored | OwnedScreenMouseAction::Redraw => {
                 tui.frame_requester().schedule_frame();
                 true
             }
             OwnedScreenMouseAction::CloseDiffPanel => {
-                if let Some(screen) = self.owned_screen.as_mut() {
+                if let Some(screen) = self.visible_screen_mut() {
                     screen.close_diff_panel();
                 }
                 tui.frame_requester().schedule_frame();
@@ -667,7 +670,7 @@ impl App {
                 let char_count = text.chars().count();
                 match self.chat_widget.copy_owned_screen_selection(&text) {
                     Ok(()) => {
-                        if let Some(screen) = &mut self.owned_screen {
+                        if let Some(screen) = self.visible_screen_mut() {
                             screen.show_copy_notice(char_count);
                         }
                         tui.frame_requester().schedule_frame();
@@ -696,7 +699,7 @@ impl App {
     }
 
     pub(super) fn handle_owned_draw_pre_render(&mut self, tui: &mut tui::Tui) -> Result<bool> {
-        if self.owned_screen.is_none() {
+        if !self.has_owned_screen() {
             return Ok(false);
         }
         let size = tui.terminal.size()?;
@@ -712,16 +715,29 @@ impl App {
     }
 
     pub(super) fn render_owned_screen_frame(&mut self, tui: &mut tui::Tui) -> Result<Option<Rect>> {
-        let Some(screen) = &mut self.owned_screen else {
+        self.agent_views.tick();
+        if !self.has_owned_screen() {
+            return Ok(None);
+        }
+        let width = tui.terminal.size()?.width;
+        self.chat_widget.update_owned_screen_width(width);
+        let (screen, chat_widget) = if let Some(view) = self.agent_views.selected_mut() {
+            if view.widget.raw_output_mode() != self.chat_widget.raw_output_mode() {
+                view.widget
+                    .set_raw_output_mode(self.chat_widget.raw_output_mode());
+            }
+            view.widget.update_owned_screen_width(width);
+            (&mut view.screen, &view.widget)
+        } else if let Some(screen) = self.owned_screen.as_mut() {
+            (screen, &self.chat_widget)
+        } else {
             return Ok(None);
         };
-        self.chat_widget
-            .update_owned_screen_width(tui.terminal.size()?.width);
-        let chat_widget = &self.chat_widget;
         let mut rendered_area = Rect::default();
         tui.draw(/*height*/ u16::MAX, |frame| {
             rendered_area = frame.area();
-            let rendered = screen.render(chat_widget, rendered_area, frame.buffer);
+            let rendered =
+                screen.render(chat_widget, &self.chat_widget, rendered_area, frame.buffer);
             if let Some((x, y)) = rendered.cursor {
                 frame.set_cursor_style(rendered.cursor_style);
                 frame.set_cursor_position((x, y));

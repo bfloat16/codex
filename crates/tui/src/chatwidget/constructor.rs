@@ -3,6 +3,23 @@
 use super::*;
 
 impl ChatWidget {
+    pub(crate) fn new_agent_view(
+        mut init: ChatWidgetInit,
+        session: ThreadSessionState,
+    ) -> (Self, tokio::sync::mpsc::UnboundedReceiver<AppEvent>) {
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        init.app_event_tx = AppEventSender::new(tx);
+        init.workspace_command_runner = None;
+        init.local_settings.tui.terminal_title = Some(Vec::new());
+        init.local_settings.tui.status_line = Some(Vec::new());
+        init.model = Some(session.model.clone());
+        let mut widget = Self::new_with_op_target(init, CodexOpTarget::Observer);
+        widget.set_parent_owned_thread();
+        widget.set_queue_autosend_suppressed(/*suppressed*/ true);
+        widget.handle_thread_session_quiet(session);
+        (widget, events)
+    }
+
     pub(crate) fn new_with_app_event(common: ChatWidgetInit) -> Self {
         Self::new_with_op_target(common, CodexOpTarget::AppEvent)
     }
@@ -244,7 +261,9 @@ impl ChatWidget {
             output_free_interrupt_turn_id: None,
         };
 
-        widget.prefetch_rate_limits();
+        if !matches!(widget.codex_op_target, CodexOpTarget::Observer) {
+            widget.prefetch_rate_limits();
+        }
         if let Some(keymap) = runtime_keymap {
             widget.bottom_pane.set_keymap_bindings(&keymap);
         }
