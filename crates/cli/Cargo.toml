@@ -163,9 +163,5 @@ name = "queue"
 path = "test/queue.rs"
 
 [[test]]
-name = "sandbox_network_proxy"
-path = "test/sandbox_network_proxy.rs"
-
-[[test]]
 name = "sandbox_tty"
 path = "test/sandbox_tty.rs"

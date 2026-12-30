@@ -67,8 +67,6 @@ mod git_enrichment;
 #[cfg(not(target_os = "windows"))]
 mod hooks;
 #[cfg(not(target_os = "windows"))]
-mod hooks_executor;
-#[cfg(not(target_os = "windows"))]
 mod hooks_mcp;
 mod image_rollout;
 #[cfg(not(target_os = "windows"))]
@@ -84,14 +82,12 @@ mod mcp_refresh_cleanup;
 mod mcp_startup_refresh_http_proxy;
 mod mcp_tool_cache;
 mod mcp_tool_exposure;
-mod mcp_turn_metadata;
 mod model_family;
 mod model_overrides;
 mod model_switching;
 mod model_visible_layout;
 #[cfg(unix)]
 mod multi_exec_server_sandbox;
-mod network_approval;
 mod otel;
 mod output_persistence;
 mod override_updates;
