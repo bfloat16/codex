@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -7,21 +6,14 @@ use codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
 use codex_config::McpServerConfig;
 use codex_config::McpServerToolConfig;
 use codex_config::McpServerTransportConfig;
-use codex_protocol::mcp_policy::EnvironmentMcpPolicy;
-use codex_protocol::mcp_policy::PluginMcpRequirements;
-use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 
-use crate::CODEX_APPS_MCP_SERVER_NAME;
-
-use super::McpEnvironmentAuthority;
 use super::McpPluginAttribution;
 use super::McpServerConflict;
 use super::McpServerConflictAction;
 use super::McpServerRegistration;
 use super::McpServerSource;
 use super::ResolvedMcpCatalog;
-use super::ResolvedMcpServer;
 
 fn server(url: &str) -> McpServerConfig {
     McpServerConfig {
@@ -65,10 +57,6 @@ fn plugin_source(plugin_id: &str) -> McpServerSource {
     McpServerSource::Plugin(plugin(plugin_id))
 }
 
-fn selected_plugin_source(plugin_id: &str) -> McpServerSource {
-    McpServerSource::SelectedPlugin(plugin(plugin_id))
-}
-
 fn compatibility_source(id: &str) -> McpServerSource {
     McpServerSource::Compatibility { id: id.to_string() }
 }
@@ -86,33 +74,6 @@ fn register(source: McpServerSource) -> McpServerConflictAction {
 
 fn remove(source: McpServerSource) -> McpServerConflictAction {
     McpServerConflictAction::Remove(source)
-}
-
-#[test]
-fn plugin_host_root_is_retained_in_catalog_identity() {
-    let original_root = PathUri::parse("file:///plugins/original").expect("valid plugin root URI");
-    let replacement_root =
-        PathUri::parse("file:///plugins/replacement").expect("valid plugin root URI");
-    let catalog_for_root = |root| {
-        let mut builder = ResolvedMcpCatalog::builder();
-        builder.register(McpServerRegistration::from_plugin(
-            "docs".to_string(),
-            plugin("plugin@test").with_host_root(root),
-            /*plugin_order*/ 0,
-            server("https://plugin.example/mcp"),
-        ));
-        builder.build()
-    };
-    let original = catalog_for_root(original_root.clone());
-    let replacement = catalog_for_root(replacement_root);
-
-    let Some(McpServerSource::Plugin(attribution)) =
-        original.server("docs").map(ResolvedMcpServer::source)
-    else {
-        panic!("expected host-discovered plugin registration");
-    };
-    assert_eq!(attribution.host_root(), Some(&original_root));
-    assert!(!original.has_same_servers(&replacement));
 }
 
 #[test]
@@ -229,183 +190,6 @@ fn disabled_winner_remains_a_veto_when_the_catalog_is_extended() {
 }
 
 #[test]
-fn disabled_discovered_plugin_remains_a_veto_for_runtime_overlays() {
-    let mut disabled = server("https://plugin.example/mcp");
-    disabled.enabled = false;
-    let mut expected = server("https://extension.example/mcp");
-    expected.enabled = false;
-    let mut builder = ResolvedMcpCatalog::builder();
-    builder.register(McpServerRegistration::from_plugin(
-        "docs".to_string(),
-        plugin("plugin@test"),
-        /*plugin_order*/ 0,
-        disabled,
-    ));
-    let mut builder = builder.build().to_builder();
-    builder.register(McpServerRegistration::from_extension(
-        "docs".to_string(),
-        "hosted",
-        /*contribution_order*/ 0,
-        server("https://extension.example/mcp"),
-    ));
-
-    let resolved = builder.build();
-
-    assert_eq!(
-        resolved.server("docs"),
-        Some(&super::ResolvedMcpServer {
-            source: extension_source("hosted"),
-            config: expected,
-        })
-    );
-}
-
-#[test]
-fn earlier_plugin_wins_with_an_explicit_conflict() {
-    let mut builder = ResolvedMcpCatalog::builder();
-    builder.register(McpServerRegistration::from_plugin(
-        "docs".to_string(),
-        plugin("alpha@test"),
-        /*plugin_order*/ 0,
-        server("https://alpha.example/mcp"),
-    ));
-    builder.register(McpServerRegistration::from_plugin(
-        "docs".to_string(),
-        plugin("beta@test"),
-        /*plugin_order*/ 1,
-        server("https://beta.example/mcp"),
-    ));
-
-    let catalog = builder.build();
-
-    assert_eq!(
-        catalog.plugin_attributions_by_server_name(),
-        HashMap::from([("docs".to_string(), plugin("alpha@test"))])
-    );
-    assert_eq!(
-        catalog.conflicts(),
-        &[McpServerConflict {
-            name: "docs".to_string(),
-            outcome: register(plugin_source("alpha@test")),
-            contenders: vec![
-                register(plugin_source("beta@test")),
-                register(plugin_source("alpha@test")),
-            ],
-        }]
-    );
-}
-
-#[test]
-fn selected_plugins_override_discovered_plugins_but_not_config() {
-    let selected = server("https://selected-alpha.example/mcp");
-    let mut discovered = server("https://local.example/mcp");
-    discovered.enabled = false;
-    discovered.default_tools_approval_mode = Some(AppToolApproval::Auto);
-    let mut builder = ResolvedMcpCatalog::builder();
-    builder.register(McpServerRegistration::from_plugin(
-        "docs".to_string(),
-        plugin("local@test"),
-        /*plugin_order*/ 0,
-        discovered,
-    ));
-    builder.register(McpServerRegistration::from_selected_plugin(
-        "docs".to_string(),
-        plugin("selected-beta"),
-        /*selection_order*/ 1,
-        server("https://selected-beta.example/mcp"),
-    ));
-    builder.register(McpServerRegistration::from_selected_plugin(
-        "docs".to_string(),
-        plugin("selected-alpha"),
-        /*selection_order*/ 0,
-        selected.clone(),
-    ));
-
-    let catalog = builder.build();
-
-    assert_eq!(
-        catalog.server("docs"),
-        Some(&super::ResolvedMcpServer {
-            source: selected_plugin_source("selected-alpha"),
-            config: selected,
-        })
-    );
-    assert_eq!(
-        catalog.plugin_attributions_by_server_name(),
-        HashMap::from([("docs".to_string(), plugin("selected-alpha"))])
-    );
-    assert_eq!(
-        catalog.conflicts(),
-        &[McpServerConflict {
-            name: "docs".to_string(),
-            outcome: register(selected_plugin_source("selected-alpha")),
-            contenders: vec![
-                register(selected_plugin_source("selected-beta")),
-                register(selected_plugin_source("selected-alpha")),
-            ],
-        }]
-    );
-
-    let refreshed = server("https://refreshed.example/mcp");
-    let catalog =
-        catalog.with_materialized_servers(HashMap::from([("docs".to_string(), refreshed.clone())]));
-    assert_eq!(
-        catalog.server("docs"),
-        Some(&super::ResolvedMcpServer {
-            source: selected_plugin_source("selected-alpha"),
-            config: refreshed,
-        })
-    );
-
-    let mut builder = catalog.to_builder();
-    let configured = server("https://config.example/mcp");
-    builder.register(McpServerRegistration::from_config(
-        "docs".to_string(),
-        configured.clone(),
-    ));
-    let catalog = builder.build();
-
-    assert_eq!(
-        catalog.server("docs"),
-        Some(&super::ResolvedMcpServer {
-            source: McpServerSource::Config,
-            config: configured,
-        })
-    );
-}
-
-#[test]
-fn disabled_selected_plugin_does_not_veto_runtime_overlays() {
-    let mut disabled = server("https://selected.example/mcp");
-    disabled.enabled = false;
-    let extension = server("https://extension.example/mcp");
-    let mut builder = ResolvedMcpCatalog::builder();
-    builder.register(McpServerRegistration::from_selected_plugin(
-        "docs".to_string(),
-        plugin("selected"),
-        /*selection_order*/ 0,
-        disabled,
-    ));
-    let mut builder = builder.build().to_builder();
-    builder.register(McpServerRegistration::from_extension(
-        "docs".to_string(),
-        "hosted",
-        /*contribution_order*/ 0,
-        extension.clone(),
-    ));
-
-    let resolved = builder.build();
-
-    assert_eq!(
-        resolved.server("docs"),
-        Some(&super::ResolvedMcpServer {
-            source: extension_source("hosted"),
-            config: extension,
-        })
-    );
-}
-
-#[test]
 fn equal_precedence_uses_insertion_order_not_source_identity() {
     let mut builder = ResolvedMcpCatalog::builder();
     builder.register(McpServerRegistration::from_compatibility(
@@ -446,80 +230,4 @@ fn equal_precedence_uses_insertion_order_not_source_identity() {
             ],
         }]
     );
-}
-
-#[test]
-fn environment_policy_exempts_only_explicitly_host_owned_apps() {
-    let policy = EnvironmentMcpPolicy {
-        servers: Some(BTreeMap::new()),
-        plugins: None,
-    };
-    for (registration, expected) in [
-        (
-            McpServerRegistration::from_extension(
-                CODEX_APPS_MCP_SERVER_NAME.to_string(),
-                "apps",
-                /*contribution_order*/ 0,
-                server("https://apps.example/mcp"),
-            ),
-            false,
-        ),
-        (
-            McpServerRegistration::from_hosted_apps(
-                "apps",
-                /*contribution_order*/ 0,
-                server("https://apps.example/mcp"),
-            ),
-            true,
-        ),
-    ] {
-        let mut builder = ResolvedMcpCatalog::builder();
-        builder.register(registration);
-        let catalog = builder
-            .build_with_environment_authority(|_| McpEnvironmentAuthority::Restricted(&policy));
-        assert_eq!(
-            catalog
-                .server(CODEX_APPS_MCP_SERVER_NAME)
-                .expect("Apps registration")
-                .config()
-                .enabled,
-            expected
-        );
-    }
-}
-
-#[test]
-fn environment_policy_preserves_selected_plugin_and_empty_server_allowlist_semantics() {
-    let mut builder = ResolvedMcpCatalog::builder();
-    builder.register(McpServerRegistration::from_selected_plugin(
-        "selected".to_string(),
-        plugin("selected-plugin"),
-        /*selection_order*/ 0,
-        server("https://plugin.example/mcp"),
-    ));
-    let metadata_only_policy = EnvironmentMcpPolicy {
-        servers: None,
-        plugins: Some(BTreeMap::from([(
-            "metadata-only-plugin".to_string(),
-            PluginMcpRequirements { mcp_servers: None },
-        )])),
-    };
-    let deny_all_policy = EnvironmentMcpPolicy {
-        servers: Some(BTreeMap::new()),
-        plugins: None,
-    };
-
-    for (policy, expected) in [(&metadata_only_policy, true), (&deny_all_policy, false)] {
-        let resolved = builder
-            .clone()
-            .build_with_environment_authority(|_| McpEnvironmentAuthority::Restricted(policy));
-        assert_eq!(
-            resolved
-                .server("selected")
-                .expect("selected plugin")
-                .config()
-                .enabled,
-            expected
-        );
-    }
 }

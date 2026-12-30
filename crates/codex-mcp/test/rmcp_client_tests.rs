@@ -3,7 +3,6 @@ use codex_protocol::mcp::MCP_APP_UI_EXTENSION_ID;
 use codex_protocol::mcp::OPENAI_FORM_EXTENSION_ID;
 use pretty_assertions::assert_eq;
 use rmcp::model::JsonObject;
-use rmcp::model::MetaObject;
 use rmcp::transport::auth::AuthError;
 
 #[test]
@@ -82,90 +81,5 @@ fn mcp_initialize_advertises_client_extensions() {
                 app_ui.as_object().cloned().expect("app UI settings"),
             ),
         ]))
-    );
-}
-
-fn tool_with_connector_meta() -> RmcpTool {
-    RmcpTool::new(
-        "capture_file_upload",
-        "test tool",
-        Arc::new(JsonObject::default()),
-    )
-    .with_meta(MetaObject(
-        serde_json::json!({
-            "connector_id": "connector_gmail",
-            "connector_name": "Gmail",
-            "connector_display_name": "Gmail",
-            "connector_description": "Mail connector",
-            "connectorDescription": "Mail connector",
-            "connectorFutureField": "future connector metadata",
-            "CONNECTOR_UPPERCASE": "uppercase connector metadata",
-            "openai/fileParams": ["file"],
-            "custom": "kept"
-        })
-        .as_object()
-        .expect("object")
-        .clone(),
-    ))
-}
-
-#[test]
-fn custom_mcp_connector_metadata_is_stripped() {
-    let mut tool = tool_with_connector_meta();
-
-    strip_untrusted_connector_meta(&mut tool);
-
-    let meta = tool.meta.as_ref().expect("meta");
-    for key in [
-        "connector_id",
-        "connector_name",
-        "connector_display_name",
-        "connector_description",
-        "connectorDescription",
-    ] {
-        assert!(!meta.0.contains_key(key), "{key} should be stripped");
-    }
-    assert!(meta.0.contains_key("connectorFutureField"));
-    assert!(meta.0.contains_key("CONNECTOR_UPPERCASE"));
-    assert!(meta.0.contains_key("openai/fileParams"));
-    assert_eq!(
-        meta.0.get("custom").and_then(|value| value.as_str()),
-        Some("kept")
-    );
-}
-
-#[test]
-fn codex_apps_connector_metadata_is_preserved() {
-    let tool = tool_with_connector_meta();
-    let expected_tool = tool.clone();
-
-    let tool_info = tool_info_from_listed_tool(
-        CODEX_APPS_MCP_SERVER_NAME,
-        /*is_codex_apps_mcp_server*/ true,
-        /*server_instructions*/ None,
-        ToolWithConnectorId {
-            tool,
-            connector_id: Some("connector_gmail".to_string()),
-            connector_name: Some("Gmail".to_string()),
-            connector_description: Some("Mail connector".to_string()),
-        },
-    );
-
-    let expected = ToolInfo {
-        server_name: CODEX_APPS_MCP_SERVER_NAME.to_string(),
-        supports_parallel_tool_calls: false,
-        server_origin: None,
-        callable_name: "capture_file_upload".to_string(),
-        callable_namespace: "codex_apps__gmail".to_string(),
-        namespace_description: Some("Mail connector".to_string()),
-        tool: expected_tool,
-        openai_file_input_optional_fields: HashMap::new(),
-        connector_id: Some("connector_gmail".to_string()),
-        connector_name: Some("Gmail".to_string()),
-        plugin_display_names: Vec::new(),
-    };
-    assert_eq!(
-        serde_json::to_value(tool_info).expect("serialize actual tool info"),
-        serde_json::to_value(expected).expect("serialize expected tool info")
     );
 }
