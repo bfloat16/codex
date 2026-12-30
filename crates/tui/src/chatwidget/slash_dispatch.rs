@@ -567,33 +567,19 @@ impl ChatWidget {
         }
     }
 
-    fn prepared_inline_user_message(
-        &mut self,
-        args: String,
-        text_elements: Vec<TextElement>,
-        mut local_images: Vec<LocalImageAttachment>,
-        mut local_audio: Vec<LocalAudioAttachment>,
-        mut remote_image_urls: Vec<String>,
-        mut mention_bindings: Vec<MentionBinding>,
-        source: SlashCommandDispatchSource,
-    ) -> UserMessage {
-        if source == SlashCommandDispatchSource::Live {
-            local_images = self
-                .bottom_pane
-                .take_recent_submission_images_with_placeholders();
-            local_audio = self
-                .bottom_pane
-                .take_recent_submission_audio_with_placeholders();
-            remote_image_urls = self.take_remote_image_urls();
-            mention_bindings = self.bottom_pane.take_recent_submission_mention_bindings();
-        }
-        UserMessage {
-            text: args,
-            local_images,
-            local_audio,
-            remote_image_urls,
-            text_elements,
-            mention_bindings,
+    fn prepared_inline_user_message(&mut self, prepared: PreparedSlashCommandArgs) -> UserMessage {
+        match prepared.source {
+            SlashCommandDispatchSource::Live => {
+                self.user_message_from_submission(prepared.args, prepared.text_elements)
+            }
+            SlashCommandDispatchSource::Queued => UserMessage {
+                text: prepared.args,
+                local_images: prepared.local_images,
+                local_audio: prepared.local_audio,
+                remote_image_urls: prepared.remote_image_urls,
+                text_elements: prepared.text_elements,
+                mention_bindings: prepared.mention_bindings,
+            },
         }
     }
 
@@ -605,17 +591,8 @@ impl ChatWidget {
         if cmd != SlashCommand::Copy {
             self.transcript.last_status_copy_targets = None;
         }
-        let PreparedSlashCommandArgs {
-            args,
-            text_elements,
-            pending_pastes,
-            local_images,
-            local_audio,
-            remote_image_urls,
-            mention_bindings,
-            source,
-        } = prepared;
-        let trimmed = args.trim();
+        let source = prepared.source;
+        let trimmed = prepared.args.trim();
         match cmd {
             SlashCommand::Export if trimmed.is_empty() => self.show_transcript_export_popup(),
             SlashCommand::Export => {
@@ -686,7 +663,7 @@ impl ChatWidget {
                 }
                 self.session_telemetry
                     .counter("codex.thread.rename", /*inc*/ 1, &[]);
-                let Some(name) = normalize_thread_name(&args) else {
+                let Some(name) = normalize_thread_name(&prepared.args) else {
                     self.add_error_message("Thread name cannot be empty.".to_string());
                     return;
                 };
@@ -711,15 +688,7 @@ impl ChatWidget {
             }
             SlashCommand::Plan if !trimmed.is_empty() => {
                 let plan_available = self.apply_plan_slash_command(/*notify*/ false);
-                let mut user_message = self.prepared_inline_user_message(
-                    args,
-                    text_elements,
-                    local_images,
-                    local_audio,
-                    remote_image_urls,
-                    mention_bindings,
-                    source,
-                );
+                let mut user_message = self.prepared_inline_user_message(prepared);
                 if !plan_available
                     || !self.is_session_configured()
                     || self.current_model().trim().is_empty()
@@ -825,11 +794,11 @@ impl ChatWidget {
                     return;
                 }
                 let draft = GoalDraft {
-                    objective: args,
-                    text_elements,
-                    pending_pastes,
-                    local_images,
-                    remote_image_urls,
+                    objective: prepared.args,
+                    text_elements: prepared.text_elements,
+                    pending_pastes: prepared.pending_pastes,
+                    local_images: prepared.local_images,
+                    remote_image_urls: prepared.remote_image_urls,
                 };
                 let Some(thread_id) = self.thread_id else {
                     if source == SlashCommandDispatchSource::Live {
@@ -884,25 +853,17 @@ impl ChatWidget {
                     ));
                     return;
                 };
-                let user_message = self.prepared_inline_user_message(
-                    args,
-                    text_elements,
-                    local_images,
-                    local_audio,
-                    remote_image_urls,
-                    mention_bindings,
-                    source,
-                );
+                let user_message = self.prepared_inline_user_message(prepared);
                 self.request_side_conversation(parent_thread_id, Some(user_message));
             }
             SlashCommand::Review if !trimmed.is_empty() => {
                 self.submit_op(AppCommand::review(ReviewTarget::Custom {
-                    instructions: args,
+                    instructions: prepared.args,
                 }));
             }
             SlashCommand::Resume if !trimmed.is_empty() => {
                 self.app_event_tx
-                    .send(AppEvent::ResumeSessionByIdOrName(args));
+                    .send(AppEvent::ResumeSessionByIdOrName(prepared.args));
             }
             _ => self.dispatch_command(cmd),
         }

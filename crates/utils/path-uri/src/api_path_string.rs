@@ -2,6 +2,7 @@ use crate::PathConvention;
 use crate::PathUri;
 use crate::PathUriParseError;
 use crate::is_windows_separator_byte;
+use crate::windows_path_units;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -255,13 +256,7 @@ fn render_opaque_fallback(
 }
 
 fn render_windows_opaque_fallback(path_bytes: &[u8]) -> Option<String> {
-    if !path_bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let path_wide = path_bytes
-        .chunks_exact(2)
-        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-        .collect::<Vec<_>>();
+    let path_wide = windows_path_units(path_bytes)?.collect::<Vec<_>>();
 
     // Windows absolute paths either have a rooted drive prefix (`C:\\`) or a
     // rooted namespace/UNC prefix (`\\server`, `\\.\\`, or `\\?\\`).

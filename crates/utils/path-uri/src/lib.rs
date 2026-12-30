@@ -582,11 +582,8 @@ impl PathUri {
             #[cfg(windows)]
             let decoded_path = {
                 use std::os::windows::ffi::OsStringExt;
-                path_bytes.len().is_multiple_of(2).then(|| {
-                    let path_wide = path_bytes
-                        .chunks_exact(2)
-                        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-                        .collect::<Vec<_>>();
+                windows_path_units(&path_bytes).map(|units| {
+                    let path_wide = units.collect::<Vec<_>>();
                     std::path::PathBuf::from(std::ffi::OsString::from_wide(&path_wide))
                 })
             };
@@ -806,17 +803,19 @@ fn native_path_segments_start_with(
     }
 }
 
+fn windows_path_units(path_bytes: &[u8]) -> Option<impl Iterator<Item = u16> + '_> {
+    let (pairs, remainder) = path_bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    Some(pairs.iter().copied().map(u16::from_le_bytes))
+}
+
 fn infer_opaque_path_convention(path_bytes: &[u8]) -> Option<PathConvention> {
     if path_bytes.starts_with(b"/") {
         return Some(PathConvention::Posix);
     }
-    if !path_bytes.len().is_multiple_of(2) {
-        return None;
-    }
-
-    let mut path_wide = path_bytes
-        .chunks_exact(2)
-        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
+    let mut path_wide = windows_path_units(path_bytes)?;
     let first = path_wide.next()?;
     let second = path_wide.next()?;
     let has_drive = u8::try_from(first).is_ok_and(|drive| drive.is_ascii_alphabetic())

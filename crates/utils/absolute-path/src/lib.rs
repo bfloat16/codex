@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::path::Display;
 use std::path::Path;
 use std::path::PathBuf;
+use std::str::FromStr;
 use ts_rs::TS;
 
 mod absolutize;
@@ -315,6 +316,14 @@ impl TryFrom<&str> for AbsolutePathBuf {
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         Self::from_absolute_path(value)
+    }
+}
+
+impl FromStr for AbsolutePathBuf {
+    type Err = std::io::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
     }
 }
 

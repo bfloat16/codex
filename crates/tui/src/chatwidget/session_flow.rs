@@ -102,7 +102,7 @@ impl ChatWidget {
             previous_thread_id.is_none() && self.pending_user_collaboration_mask;
         self.pending_user_collaboration_mask = false;
         if preserve_pending_user_mask && let Some(mask) = self.active_collaboration_mask.as_mut() {
-            mask.model = Some(default_model.clone());
+            mask.model = Some(default_model);
             mask.reasoning_effort = Some(session.reasoning_effort.clone());
             self.update_collaboration_mode_indicator();
             self.sync_active_collaboration_mode_to_thread();

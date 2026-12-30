@@ -7694,7 +7694,7 @@ async fn cancelled_mcp_refresh_remains_pending() {
     {
         let _state = session.state.lock().await;
         {
-            let mut refresh = Box::pin(session.refresh_mcp_if_dirty_detached());
+            let mut refresh = std::pin::pin!(session.refresh_mcp_if_dirty_detached());
             let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
             assert!(std::future::Future::poll(refresh.as_mut(), &mut context).is_pending());
             assert!(
@@ -7726,7 +7726,7 @@ async fn cancelled_mcp_authority_update_remains_pending() {
     {
         let _state = session.state.lock().await;
         {
-            let mut refresh = Box::pin(session.refresh_mcp_if_dirty_detached());
+            let mut refresh = std::pin::pin!(session.refresh_mcp_if_dirty_detached());
             let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
             assert!(std::future::Future::poll(refresh.as_mut(), &mut context).is_pending());
             assert!(!session.mcp_refresh.is_authority_pending());
@@ -7892,7 +7892,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
                 environment_id: environment_id.clone(),
                 cwd: local_environment.cwd().clone(),
                 workspace_roots: local_environment.workspace_roots().to_vec(),
-                config: EnvironmentConfigState::Ready(environment_config.clone()),
+                config: EnvironmentConfigState::Ready(environment_config),
             },
             EnvironmentConfigOrigin::Owner,
             Arc::new(

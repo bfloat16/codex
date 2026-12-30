@@ -1014,6 +1014,7 @@ async fn run_ratatui_app(
     session_log::maybe_init(&initial_config);
 
     struct StartupReady {
+        app_server: AppServerSession,
         alt_screen_behavior: AltScreenBehavior,
         config: Config,
         current_cwd: PathBuf,
@@ -1065,6 +1066,11 @@ async fn run_ratatui_app(
         })
     };
 
+    let take_startup_server = |server: &mut Option<AppServerSession>, phase: &str| {
+        server
+            .take()
+            .ok_or_else(|| color_eyre::eyre::eyre!("app server is not initialized for {phase}"))
+    };
     let mut app_server: Option<AppServerSession> = None;
     let startup_outcome: color_eyre::Result<StartupOutcome> = async {
         let initial_app_server = startup_draft
@@ -1103,7 +1109,7 @@ async fn run_ratatui_app(
         } else {
             None
         };
-        app_server = Some(
+        let startup_app_server = app_server.insert(
             AppServerSession::new(initial_app_server, app_server_target.thread_params_mode())
                 .with_local_codex_home(&initial_config.codex_home)
                 .with_remote_cwd_override(remote_cwd_override.clone())
@@ -1111,10 +1117,7 @@ async fn run_ratatui_app(
         );
         let remote_project_trust =
             if uses_remote_workspace && let Some(remote_cwd) = remote_cwd_override.as_deref() {
-                let request_handle = app_server
-                    .as_ref()
-                    .expect("app server should be initialized")
-                    .request_handle();
+                let request_handle = startup_app_server.request_handle();
                 startup_draft
                     .run_until(
                         &mut tui,
@@ -1132,11 +1135,8 @@ async fn run_ratatui_app(
         let mut trust_decision_was_made = false;
         let startup_model_provider = initial_config.model_provider_id.clone();
         let (login_status, mut startup_account) = {
-            let active_app_server = app_server
-                .as_mut()
-                .expect("app server should exist when auth is required");
             let (login_status, account) = startup_draft
-                .run_until(&mut tui, get_login_status(active_app_server))
+                .run_until(&mut tui, get_login_status(startup_app_server))
                 .await??;
             (login_status, Some(account))
         };
@@ -1160,16 +1160,10 @@ async fn run_ratatui_app(
                     show_trust_screen: should_show_trust_screen_flag,
                     remote_project_trust,
                     login_status,
-                    app_server_request_handle: app_server
-                        .as_ref()
-                        .map(AppServerSession::request_handle),
+                    app_server_request_handle: Some(startup_app_server.request_handle()),
                     config: initial_config.clone(),
                 },
-                if show_login_screen {
-                    app_server.as_mut()
-                } else {
-                    None
-                },
+                show_login_screen.then_some(&mut *startup_app_server),
                 &mut tui,
             )
             .await?;
@@ -1215,9 +1209,6 @@ async fn run_ratatui_app(
         let use_fork = cli.fork_picker || cli.fork_last || cli.fork_session_id.is_some();
         let session_selection = if use_fork {
             if let Some(id_str) = cli.fork_session_id.as_deref() {
-                let startup_app_server = app_server
-                    .as_mut()
-                    .expect("app server should be initialized for --fork <id>");
                 let target_session = startup_draft
                     .run_until(
                         &mut tui,
@@ -1240,9 +1231,6 @@ async fn run_ratatui_app(
                     &config,
                     cli.fork_show_all,
                 );
-                let startup_app_server = app_server
-                    .as_mut()
-                    .expect("app server should be initialized for --fork --last");
                 let target_session = startup_draft
                     .run_until(
                         &mut tui,
@@ -1265,9 +1253,7 @@ async fn run_ratatui_app(
                 }
             } else if cli.fork_picker {
                 startup_draft.flush_pending_events(&mut tui).await?;
-                let picker_app_server = app_server
-                    .take()
-                    .expect("app server should be initialized for --fork picker");
+                let picker_app_server = take_startup_server(&mut app_server, "--fork picker")?;
                 match resume_picker::run_fork_picker_with_app_server(
                     uses_remote_workspace_or_environment(&app_server_target, &environment_manager),
                     &mut tui,
@@ -1287,9 +1273,6 @@ async fn run_ratatui_app(
                 resume_picker::SessionSelection::StartFresh
             }
         } else if let Some(id_str) = cli.resume_session_id.as_deref() {
-            let startup_app_server = app_server
-                .as_mut()
-                .expect("app server should be initialized for --resume <id>");
             let target_session = startup_draft
                 .run_until(
                     &mut tui,
@@ -1312,9 +1295,6 @@ async fn run_ratatui_app(
                 &config,
                 cli.resume_show_all,
             );
-            let startup_app_server = app_server
-                .as_mut()
-                .expect("app server should be initialized for --resume --last");
             let target_session = startup_draft
                 .run_until(
                     &mut tui,
@@ -1337,9 +1317,7 @@ async fn run_ratatui_app(
             }
         } else if cli.resume_picker {
             startup_draft.flush_pending_events(&mut tui).await?;
-            let picker_app_server = app_server
-                .take()
-                .expect("app server should be initialized for --resume picker");
+            let picker_app_server = take_startup_server(&mut app_server, "--resume picker")?;
             match resume_picker::run_resume_picker_with_app_server(
                 uses_remote_workspace_or_environment(&app_server_target, &environment_manager),
                 &mut tui,
@@ -1493,7 +1471,9 @@ async fn run_ratatui_app(
                 shutdown_app_server_if_present(app_server.take()).await;
             }
         }
-        if app_server.is_none() {
+        let active_app_server = if let Some(server) = app_server.as_mut() {
+            server
+        } else {
             let started = startup_draft
                 .run_until(
                     &mut tui,
@@ -1513,13 +1493,13 @@ async fn run_ratatui_app(
                 .await??;
             // A picker can replace the server; account reads belong to their original session.
             startup_account = None;
-            app_server = Some(
+            app_server.insert(
                 AppServerSession::new(started, app_server_target.thread_params_mode())
                     .with_local_codex_home(&config.codex_home)
                     .with_remote_cwd_override(remote_cwd_override.clone())
                     .with_default_environments(default_environments.clone()),
-            );
-        }
+            )
+        };
 
         // Persistent app-server resumes may attach to an already-running thread,
         // where resume config overrides are ignored.
@@ -1530,9 +1510,6 @@ async fn run_ratatui_app(
             );
         let bypass_hook_trust_for_startup_review =
             config.disable_hooks || (config.bypass_hook_trust && !is_persistent_resume);
-        let active_app_server = app_server
-            .as_mut()
-            .expect("app server should be initialized before bootstrap");
         let hooks_request_handle = active_app_server.request_handle();
         let hooks_cwd = config.cwd.to_path_buf();
         let startup_prefetch_started_at = Instant::now();
@@ -1582,6 +1559,7 @@ async fn run_ratatui_app(
         }
 
         Ok(StartupOutcome::Ready(Box::new(StartupReady {
+            app_server: take_startup_server(&mut app_server, "App::run")?,
             alt_screen_behavior,
             config,
             current_cwd: current_cwd.to_path_buf(),
@@ -1617,11 +1595,10 @@ async fn run_ratatui_app(
             return Err(err);
         }
     };
-    let app_server = app_server.expect("app server should be initialized before App::run");
     let app_result = App::run(
         &mut tui,
         ready.alt_screen_behavior,
-        app_server,
+        ready.app_server,
         ready.config,
         ready.current_cwd,
         cli_kv_overrides.clone(),

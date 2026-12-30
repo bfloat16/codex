@@ -1,5 +1,6 @@
 use std::fmt;
 use std::ops::Deref;
+use std::str::FromStr;
 
 use gix_url::Scheme;
 use gix_url::Url;
@@ -106,6 +107,14 @@ impl TryFrom<&str> for SanitizedGitUrl {
             .rfind('@')
             .ok_or("invalid git remote URL")?;
         Ok(Self(format!("{helper_prefix}{}", &value[user_end + 1..])))
+    }
+}
+
+impl FromStr for SanitizedGitUrl {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
     }
 }
 

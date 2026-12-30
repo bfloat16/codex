@@ -452,10 +452,12 @@ impl GoalRuntimeHandle {
 
         match thread
             .start_turn_if_idle(
-                TurnInputRequest::new(TurnInput::ResponseItem(item)).on_start(TurnStartOptions {
-                    turn_trigger: Some("goal".to_string()),
-                    ..start_options
-                }),
+                TurnInputRequest::new(TurnInput::ResponseItem(Box::new(item))).on_start(
+                    TurnStartOptions {
+                        turn_trigger: Some("goal".to_string()),
+                        ..start_options
+                    },
+                ),
             )
             .await
         {

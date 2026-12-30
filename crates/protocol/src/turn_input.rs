@@ -33,7 +33,7 @@ pub enum TurnInput {
         content: Vec<UserInput>,
         client_id: Option<String>,
     },
-    ResponseItem(ResponseItem),
+    ResponseItem(Box<ResponseItem>),
 }
 
 /// One turn input and the context that follows it through submission.

@@ -228,22 +228,15 @@ fn encode_wrapper_payload(
     scrub_wrapper_payload_env(env);
     let json = serde_json::to_vec(payload).context("serialize MXC sandbox wrapper payload")?;
     let encoded = BASE64.encode(json);
-    let chunks: Vec<&str> = encoded
-        .as_bytes()
-        .chunks(WRAPPER_PAYLOAD_CHUNK_BYTES)
-        .map(|chunk| {
-            // Base64 output is strictly ASCII, so chunk boundaries are always valid UTF-8.
-            std::str::from_utf8(chunk).expect("base64 chunk is ASCII")
-        })
-        .collect();
+    let chunks = encoded.as_bytes().chunks(WRAPPER_PAYLOAD_CHUNK_BYTES);
     env.insert(
         WRAPPER_PAYLOAD_COUNT_ENV.to_string(),
         chunks.len().to_string(),
     );
-    for (index, chunk) in chunks.into_iter().enumerate() {
+    for (index, chunk) in chunks.enumerate() {
         env.insert(
             format!("{WRAPPER_PAYLOAD_CHUNK_PREFIX}{index}"),
-            chunk.to_string(),
+            std::str::from_utf8(chunk)?.to_owned(),
         );
     }
     Ok(())

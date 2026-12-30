@@ -527,7 +527,7 @@ impl TurnRequestProcessor {
                 internal_chat_message_metadata_passthrough: None,
             };
             validate_response_item_image_urls(std::slice::from_ref(&item))?;
-            TurnInput::ResponseItem(item)
+            TurnInput::ResponseItem(Box::new(item))
         } else {
             TurnInput::UserInput {
                 content: params

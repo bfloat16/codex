@@ -6,6 +6,7 @@ use codex_protocol::ThreadId;
 use serde::Serialize;
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
+use std::str::FromStr;
 
 use super::epoch_millis_to_datetime;
 
@@ -54,6 +55,14 @@ impl TryFrom<&str> for ThreadGoalStatus {
             "complete" => Ok(Self::Complete),
             other => Err(anyhow!("unknown thread goal status `{other}`")),
         }
+    }
+}
+
+impl FromStr for ThreadGoalStatus {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::try_from(value)
     }
 }
 

@@ -452,12 +452,10 @@ impl Drop for ToolCallTimingGuard {
             .filter(|execution_started_at| *execution_started_at <= completed_at);
         let duration_ms = |duration: std::time::Duration| u64::try_from(duration.as_millis()).ok();
         let total_duration_ms = duration_ms(completed_at.duration_since(self.started_at));
-        let dispatch_duration_ms = execution_started_at.map_or_else(
-            || total_duration_ms,
-            |execution_started_at| {
+        let dispatch_duration_ms =
+            execution_started_at.map_or(total_duration_ms, |execution_started_at| {
                 duration_ms(execution_started_at.duration_since(self.started_at))
-            },
-        );
+            });
         let handler_duration_ms = execution_started_at.map_or(Some(0), |execution_started_at| {
             duration_ms(completed_at.duration_since(execution_started_at))
         });

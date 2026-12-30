@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::str::FromStr;
 
 use schemars::JsonSchema;
 use schemars::r#gen::SchemaGenerator;
@@ -35,6 +36,14 @@ impl TryFrom<&str> for SessionId {
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         Self::from_string(value)
+    }
+}
+
+impl FromStr for SessionId {
+    type Err = uuid::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
     }
 }
 

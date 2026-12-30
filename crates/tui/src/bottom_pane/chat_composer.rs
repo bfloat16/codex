@@ -1187,7 +1187,7 @@ impl ChatComposer {
     ///
     /// - If the paste is larger than `LARGE_PASTE_CHAR_THRESHOLD` chars, inserts a placeholder
     ///   element (expanded on submit) and stores the full text in `pending_pastes`.
-    /// - Otherwise, if the paste looks like an image path, attaches the image and inserts a
+    /// - Otherwise, if the paste is a supported image or audio path, attaches it and inserts a
     ///   trailing space so the user can keep typing naturally.
     /// - Otherwise, inserts the pasted text directly into the textarea.
     ///
@@ -1209,14 +1209,8 @@ impl ChatComposer {
                 .pending_pastes
                 .push((placeholder, pasted.into_owned()));
         } else if char_count > 1
-            && self.image_paste_enabled()
-            && self.handle_paste_image_path(&pasted)
-        {
-            let cursor = self.draft.textarea.cursor();
-            self.draft.textarea.insert_str_at(cursor, " ");
-        } else if char_count > 1
-            && self.audio_paste_enabled()
-            && self.handle_paste_audio_path(&pasted)
+            && ((self.image_paste_enabled() && self.handle_paste_image_path(&pasted))
+                || (self.audio_paste_enabled() && self.handle_paste_audio_path(&pasted)))
         {
             let cursor = self.draft.textarea.cursor();
             self.draft.textarea.insert_str_at(cursor, " ");
@@ -1279,7 +1273,7 @@ impl ChatComposer {
     /// - First, flush any held/buffered text immediately via
     ///   [`PasteBurst::flush_before_modified_input`], and feed it through `handle_paste(String)`.
     ///   This preserves user input and routes it through the same integration path as explicit
-    ///   pastes (large-paste placeholders, image-path detection, and popup sync).
+    ///   pastes (large-paste placeholders, image and audio path detection, and popup sync).
     /// - Then clear the burst timing and Enter-suppression window via
     ///   [`PasteBurst::clear_after_explicit_paste`].
     ///
@@ -3942,7 +3936,7 @@ impl ChatComposer {
         changed
     }
 
-    fn footer_props(&self) -> FooterProps {
+    pub(super) fn footer_props(&self) -> FooterProps {
         let mode = self.footer_mode();
         let is_wsl = {
             #[cfg(target_os = "linux")]

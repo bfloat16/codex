@@ -254,10 +254,14 @@ async fn start_or_steer(
     } = request;
     let has_explicit_input = match &input {
         SubmittedTurnInput::UserInput { content, .. } => !content.is_empty(),
-        SubmittedTurnInput::ResponseItem(ResponseItem::FunctionCallOutput {
-            call_id: None,
-            ..
-        }) => true,
+        SubmittedTurnInput::ResponseItem(item)
+            if matches!(
+                item.as_ref(),
+                ResponseItem::FunctionCallOutput { call_id: None, .. }
+            ) =>
+        {
+            true
+        }
         _ => {
             return Err(CodexErr::InvalidRequest(
                 "only user input or standalone function-call outputs can start or steer a turn"
@@ -578,13 +582,13 @@ async fn pending_turn_input(session: &Session, input: SubmittedTurnInput) -> Tur
         },
         SubmittedTurnInput::ResponseItem(mut item)
             if matches!(
-                &item,
+                item.as_ref(),
                 ResponseItem::FunctionCallOutput { call_id: None, .. }
             ) =>
         {
             Session::assign_missing_response_item_id(&mut item);
-            TurnInput::FunctionCallOutput(item)
+            TurnInput::FunctionCallOutput(*item)
         }
-        SubmittedTurnInput::ResponseItem(item) => TurnInput::ResponseItem(item.into()),
+        SubmittedTurnInput::ResponseItem(item) => TurnInput::ResponseItem((*item).into()),
     }
 }

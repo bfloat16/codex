@@ -106,7 +106,7 @@ impl ChatWidget {
                     /*profile_selection*/ None,
                 );
                 items.push(SelectionItem {
-                    name: base_name.clone(),
+                    name: base_name,
                     description: Some(
                         "Manual mode. Every command, file edit, and tool call prompts for approval (allow once, always allow, or reject)."
                             .to_string(),

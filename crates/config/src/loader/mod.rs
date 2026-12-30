@@ -753,16 +753,10 @@ fn has_local_managed_configuration_with_system_requirements_path(
         return Ok(true);
     }
 
-    if system_requirements_path.try_exists()? {
-        return Ok(true);
-    }
-
+    let found = system_requirements_path.try_exists()?;
     #[cfg(target_os = "macos")]
-    if macos::has_managed_preferences()? {
-        return Ok(true);
-    }
-
-    Ok(false)
+    let found = found || macos::has_managed_preferences()?;
+    Ok(found)
 }
 
 #[cfg(unix)]
