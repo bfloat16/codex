@@ -11,11 +11,6 @@ use super::app_server_event_targets::server_request_thread_id;
 use super::*;
 use crate::chatwidget::ThreadInputStateRestoreMode;
 
-#[derive(Clone, Copy)]
-pub(super) enum ThreadAttachPresentation {
-    SessionLineage,
-}
-
 impl App {
     pub(super) fn can_fallback_from_include_turns_error(err: &color_eyre::Report) -> bool {
         err.chain().any(|cause| {
@@ -139,7 +134,6 @@ impl App {
         }
         chat_widget.remote_connection = self.chat_widget.remote_connection.clone();
         chat_widget.set_local_worktree_operations(self.chat_widget.local_worktree_operations);
-        chat_widget.set_agents_navigation_enabled(/*enabled*/ true);
         self.chat_widget = chat_widget;
         self.sync_active_agent_label();
         self.app_event_tx.send(AppEvent::RefreshSubagents);
@@ -280,10 +274,6 @@ impl App {
             self.chat_widget.add_info_message(message, /*hint*/ None);
         }
         self.refresh_pending_thread_approvals().await;
-        let viewed_agent_id =
-            (self.primary_thread_id != Some(thread_id)).then(|| thread_id.to_string());
-        self.chat_widget.set_viewed_agent_id(viewed_agent_id);
-        self.app_event_tx.send(AppEvent::RefreshSubagents);
 
         Ok(())
     }
@@ -551,12 +541,7 @@ impl App {
                     None
                 };
                 if let Err(err) = self
-                    .replace_chat_widget_with_app_server_thread(
-                        tui,
-                        started,
-                        ThreadAttachPresentation::SessionLineage,
-                        initial_user_message,
-                    )
+                    .replace_chat_widget_with_app_server_thread(tui, started, initial_user_message)
                     .await
                 {
                     self.chat_widget.add_error_message(format!(
@@ -596,7 +581,6 @@ impl App {
         &mut self,
         tui: &mut tui::Tui,
         started: AppServerStartedThread,
-        presentation: ThreadAttachPresentation,
         initial_user_message: Option<crate::chatwidget::UserMessage>,
     ) -> Result<()> {
         // Initial messages are for freshly attached primary threads only. Thread switches and
@@ -615,12 +599,8 @@ impl App {
         if started.blocks_direct_input {
             self.mark_primary_thread_parent_owned(started.session.thread_id);
         }
-        self.enqueue_primary_thread_session_with_presentation(
-            started.session,
-            started.turns,
-            presentation,
-        )
-        .await?;
+        self.enqueue_primary_thread_session(started.session, started.turns)
+            .await?;
         Ok(())
     }
 
@@ -715,10 +695,7 @@ impl App {
             .update_search_dir(self.config.cwd.to_path_buf());
         match self
             .replace_chat_widget_with_app_server_thread(
-                tui,
-                resumed,
-                ThreadAttachPresentation::SessionLineage,
-                /*initial_user_message*/ None,
+                tui, resumed, /*initial_user_message*/ None,
             )
             .await
         {

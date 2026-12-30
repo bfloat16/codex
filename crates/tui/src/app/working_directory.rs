@@ -1,7 +1,6 @@
 //! Local directory transitions and managed worktrees with fresh or preserved conversation history.
 //! Managed transitions and widget attachment run separately at the top of the event loop.
 
-use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
 use crate::app_event::ManagedWorktreeTransition;
 use crate::app_server_session::ForkGoalContinuation::DeferUntilNextTurn;
@@ -439,9 +438,12 @@ impl App {
             .update_search_dir(self.config.cwd.to_path_buf());
         let notify = &self.local_settings.tui.notification_settings;
         tui.set_notification_settings(notify.method, notify.condition);
-        let attach_widget = App::replace_chat_widget_with_app_server_thread;
-        let (lineage, message) = (ThreadAttachPresentation::SessionLineage, None);
-        if let Err(error) = attach_widget(self, tui, started, lineage, message).await {
+        if let Err(error) = self
+            .replace_chat_widget_with_app_server_thread(
+                tui, started, /*initial_user_message*/ None,
+            )
+            .await
+        {
             return self.working_directory_error(format!("Could not restore session: {error}"));
         }
         if let Some(error) = name_error {

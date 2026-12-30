@@ -4,7 +4,6 @@
 //! channels, submits thread-scoped operations through the app server, and replays buffered events
 //! when the visible thread changes.
 
-use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
 use crate::app_event::ThreadTitleDestination;
 use crate::chatwidget::ThreadInputStateRestoreMode;
@@ -1111,15 +1110,6 @@ impl App {
             self.chat_widget
                 .apply_primary_subagent_panel_notification(&notification);
         }
-        if matches!(
-            notification,
-            ServerNotification::ThreadSettingsUpdated(_) | ServerNotification::ThreadArchived(_)
-        ) && self.primary_thread_id.is_some()
-            && self.primary_thread_id != Some(thread_id)
-            && !self.thread_event_channels.contains_key(&thread_id)
-        {
-            return Ok(());
-        }
         let mut permission_change_confirmed = false;
         if let ServerNotification::ThreadSettingsUpdated(notification) = &notification {
             self.apply_thread_settings_to_cached_session(thread_id, &notification.thread_settings)
@@ -1165,17 +1155,8 @@ impl App {
             None
         };
         let notification_status_change = SideParentStatusChange::for_notification(&notification);
-        let is_unattached_subagent_start =
-            matches!(notification, ServerNotification::ThreadStarted(_))
-                && self.primary_thread_id.is_some()
-                && self.primary_thread_id != Some(thread_id)
-                && !self.side_threads.contains_key(&thread_id)
-                && !self.thread_event_channels.contains_key(&thread_id);
         let (sender, store) = {
             let channel = self.ensure_thread_channel(thread_id);
-            if is_unattached_subagent_start {
-                channel.mark_unattached();
-            }
             (channel.sender.clone(), Arc::clone(&channel.store))
         };
         let (mut notification, previous_pending_status, pending_status) = {
@@ -1362,20 +1343,6 @@ impl App {
         session: ThreadSessionState,
         turns: Vec<Turn>,
     ) -> Result<()> {
-        self.enqueue_primary_thread_session_with_presentation(
-            session,
-            turns,
-            ThreadAttachPresentation::SessionLineage,
-        )
-        .await
-    }
-
-    pub(super) async fn enqueue_primary_thread_session_with_presentation(
-        &mut self,
-        session: ThreadSessionState,
-        turns: Vec<Turn>,
-        presentation: ThreadAttachPresentation,
-    ) -> Result<()> {
         if let Err(err) = self
             .config
             .permissions
@@ -1416,11 +1383,7 @@ impl App {
         if !turns.is_empty() {
             self.chat_widget.set_token_info(/*info*/ None);
         }
-        match presentation {
-            ThreadAttachPresentation::SessionLineage => {
-                self.chat_widget.handle_thread_session(session);
-            }
-        }
+        self.chat_widget.handle_thread_session(session);
         let should_buffer_initial_replay = !turns.is_empty();
         if should_buffer_initial_replay {
             self.app_event_tx

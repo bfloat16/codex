@@ -250,7 +250,7 @@ pub(crate) async fn run_turn(
     );
     let mut world_state = world_state?;
 
-    let Some((injection_items, explicitly_enabled_connectors)) = build_skills_and_plugins(
+    let Some(injection_items) = build_skills_and_plugins(
         &sess,
         first_step_context.as_ref(),
         &user_input,
@@ -278,8 +278,6 @@ pub(crate) async fn run_turn(
         }
     }
 
-    sess.merge_connector_selection(explicitly_enabled_connectors.clone())
-        .await;
     sess.set_previous_turn_settings(Some(PreviousTurnSettings {
         model: turn_context.model_info().slug.clone(),
         comp_hash: turn_context.model_info().comp_hash.clone(),
@@ -730,12 +728,12 @@ async fn build_skills_and_plugins(
     step_context: &StepContext,
     user_input: &[UserInput],
     cancellation_token: &CancellationToken,
-) -> Option<(Vec<ResponseItem>, HashSet<String>)> {
+) -> Option<Vec<ResponseItem>> {
     let turn_context = step_context.turn.as_ref();
     // Guardian input embeds the parent transcript as untrusted evidence. Do not interpret skill
     // mentions from that generated prompt as requests to inject additional instructions.
     if crate::guardian::is_basic_session_source(&turn_context.session_source) {
-        return Some((Vec::new(), HashSet::new()));
+        return Some(Vec::new());
     }
 
     let tracking = build_track_events_context(
@@ -799,7 +797,7 @@ async fn build_skills_and_plugins(
         None => skill_items,
     };
     injection_items.extend(extension_injection_items);
-    Some((injection_items, HashSet::new()))
+    Some(injection_items)
 }
 
 #[tracing::instrument(
@@ -1352,23 +1350,12 @@ async fn run_sampling_request(
     }
 }
 
-pub(crate) struct PreparedToolRecommendations;
-
-#[instrument(level = "trace", skip_all)]
-pub(crate) async fn prepare_tool_recommendations(
-    _sess: &Session,
-    _turn_context: &TurnContext,
-) -> PreparedToolRecommendations {
-    PreparedToolRecommendations
-}
-
 #[allow(clippy::too_many_arguments)]
 #[instrument(level = "trace",
     skip_all,
     fields(
         turn_id = %turn_context.sub_id,
         model = %model_info.slug,
-        apps_enabled = false
     )
 )]
 pub(crate) async fn built_tools(
@@ -1379,7 +1366,6 @@ pub(crate) async fn built_tools(
     environments: &TurnEnvironmentSnapshot,
     mcp: &Arc<codex_mcp::McpBinding>,
     step_store: &ExtensionData,
-    _prepared_recommendations: PreparedToolRecommendations,
 ) -> CodexResult<Arc<ToolRouter>> {
     Ok(Arc::new(build_tool_router(
         sess,
@@ -1388,7 +1374,6 @@ pub(crate) async fn built_tools(
         model_messages,
         environments,
         mcp,
-        /*apps_enabled*/ false,
         step_store,
     )?))
 }

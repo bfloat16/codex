@@ -505,7 +505,6 @@ pub(crate) struct ChatComposer {
     popups: PopupState,
     app_event_tx: AppEventSender,
     history: ChatComposerHistory,
-    agents_navigation_enabled: bool,
     footer: FooterState,
     pub(super) agent_panel: super::agent_panel::AgentPanel,
     has_focus: bool,
@@ -634,7 +633,6 @@ impl ChatComposer {
             popups: PopupState::default(),
             app_event_tx,
             history: ChatComposerHistory::new(),
-            agents_navigation_enabled: true,
             agent_panel: super::agent_panel::AgentPanel::default(),
             footer: FooterState {
                 quit_shortcut_expires_at: None,

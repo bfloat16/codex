@@ -20,7 +20,7 @@ pub(crate) struct DecodedHistoryText {
     pub(crate) task_mention_ranges: Vec<std::ops::Range<usize>>,
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn encode_history_mentions(text: &str, mentions: &[LinkedMention]) -> String {
     encode_history_mentions_at_elements(text, mentions, &[])
 }

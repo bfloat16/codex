@@ -150,9 +150,6 @@ pub(crate) async fn run_foreground(
                     std::future::pending::<()>().await;
                 }
             } => {
-                if let Some(updated) = ctx.entry.mark_backgrounded() {
-                    emit_task_updated(&ctx.parent_session, &ctx.parent_turn, updated).await;
-                }
                 return handoff_to_background(child_thread, event_rx, ctx, tracker).await;
             }
 

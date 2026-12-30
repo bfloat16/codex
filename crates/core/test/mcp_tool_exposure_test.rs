@@ -14,9 +14,7 @@ use rmcp::model::Tool;
 
 use super::*;
 use crate::config::CONFIG_TOML_FILE;
-use crate::config::Config;
 use crate::config::ConfigBuilder;
-use crate::config::test_config;
 use tempfile::tempdir;
 
 fn make_mcp_tool(
@@ -74,23 +72,13 @@ fn expected_runtimes(
 
 fn runtimes_by_name(
     tools: &[ToolInfo],
-    config: &Config,
-    apps_enabled: bool,
     search_tool_enabled: bool,
 ) -> HashMap<ToolName, ToolExposure> {
-    runtimes_by_name_with_catalog(
-        tools,
-        config,
-        apps_enabled,
-        &ResolvedMcpCatalog::default(),
-        search_tool_enabled,
-    )
+    runtimes_by_name_with_catalog(tools, &ResolvedMcpCatalog::default(), search_tool_enabled)
 }
 
 fn runtimes_by_name_with_catalog(
     tools: &[ToolInfo],
-    config: &Config,
-    apps_enabled: bool,
     mcp_server_catalog: &ResolvedMcpCatalog,
     search_tool_enabled: bool,
 ) -> HashMap<ToolName, ToolExposure> {
@@ -98,8 +86,6 @@ fn runtimes_by_name_with_catalog(
     let mut registry = ToolRegistry::default();
     append_mcp_tools(
         tools,
-        config,
-        apps_enabled,
         mcp_server_catalog,
         search_tool_enabled,
         &mut handlers,
@@ -176,9 +162,8 @@ async fn agent_plugin_budget_hides_only_overflow_agent_tools() {
     );
     tools.push(legacy_tool.clone());
 
-    let runtimes = runtimes_by_name_with_catalog(
-        &tools, &config, /*apps_enabled*/ false, &catalog, /*search_tool_enabled*/ false,
-    );
+    let runtimes =
+        runtimes_by_name_with_catalog(&tools, &catalog, /*search_tool_enabled*/ false);
     let agent_exposures = tools[..40]
         .iter()
         .map(|tool| runtimes[&tool.canonical_tool_name()])
@@ -208,12 +193,9 @@ fn with_visibility(mut tool: ToolInfo, visibility: &[&str]) -> ToolInfo {
 
 #[tokio::test]
 async fn directly_exposes_effective_tool_sets_when_search_is_unavailable() {
-    let config = test_config().await;
     let mcp_tools = numbered_mcp_tools(/*count*/ 2);
 
-    let runtimes = runtimes_by_name(
-        &mcp_tools, &config, /*apps_enabled*/ false, /*search_tool_enabled*/ false,
-    );
+    let runtimes = runtimes_by_name(&mcp_tools, /*search_tool_enabled*/ false);
 
     assert_eq!(
         runtimes,
@@ -223,7 +205,6 @@ async fn directly_exposes_effective_tool_sets_when_search_is_unavailable() {
 
 #[tokio::test]
 async fn excludes_tools_hidden_from_model_exposure() {
-    let config = test_config().await;
     let visible_tool = make_mcp_tool(
         "rmcp",
         "visible_tool",
@@ -255,9 +236,7 @@ async fn excludes_tools_hidden_from_model_exposure() {
         &[],
     );
     let mcp_tools = vec![visible_tool.clone(), hidden_tool, empty_visibility_tool];
-    let runtimes = runtimes_by_name(
-        &mcp_tools, &config, /*apps_enabled*/ false, /*search_tool_enabled*/ false,
-    );
+    let runtimes = runtimes_by_name(&mcp_tools, /*search_tool_enabled*/ false);
 
     assert_eq!(
         runtimes,
@@ -267,12 +246,9 @@ async fn excludes_tools_hidden_from_model_exposure() {
 
 #[tokio::test]
 async fn defers_effective_tool_sets_when_search_is_available() {
-    let config = test_config().await;
     let mcp_tools = numbered_mcp_tools(/*count*/ 2);
 
-    let runtimes = runtimes_by_name(
-        &mcp_tools, &config, /*apps_enabled*/ false, /*search_tool_enabled*/ true,
-    );
+    let runtimes = runtimes_by_name(&mcp_tools, /*search_tool_enabled*/ true);
 
     assert_eq!(
         runtimes,

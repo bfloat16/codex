@@ -17,7 +17,6 @@ use tracing::warn;
 const MAX_AGENT_PLUGIN_MCP_SPEC_BYTES: usize = 8_000;
 const MAX_AGENT_PLUGIN_MCP_TOTAL_BYTES: usize = 64_000;
 
-use crate::config::Config;
 use crate::tools::handlers::McpHandler;
 use crate::tools::registry::ToolRegistry;
 
@@ -35,8 +34,6 @@ impl McpHandlerCache {
     pub(crate) fn append_mcp_tools(
         &self,
         binding: &Arc<McpBinding>,
-        config: &Config,
-        apps_enabled: bool,
         mcp_server_catalog: &codex_mcp::ResolvedMcpCatalog,
         search_tool_enabled: bool,
         registry: &mut ToolRegistry,
@@ -59,8 +56,6 @@ impl McpHandlerCache {
         });
         append_mcp_tools(
             binding.tools(),
-            config,
-            apps_enabled,
             mcp_server_catalog,
             search_tool_enabled,
             &mut cached.handlers,
@@ -72,19 +67,11 @@ impl McpHandlerCache {
 #[instrument(level = "trace", skip_all)]
 fn append_mcp_tools(
     all_mcp_tools: &[McpToolInfo],
-    config: &Config,
-    apps_enabled: bool,
     mcp_server_catalog: &codex_mcp::ResolvedMcpCatalog,
     search_tool_enabled: bool,
     handlers: &mut HashMap<ToolName, Arc<McpHandler>>,
     registry: &mut ToolRegistry,
 ) -> HashSet<ToolName> {
-    // Keep regular MCP tools first; Apps tools also require connector and policy checks.
-    let non_app_tools = filter_non_codex_apps_mcp_tools_only(all_mcp_tools);
-    let app_tools = apps_enabled
-        .then(|| filter_codex_apps_mcp_tools(all_mcp_tools, config))
-        .into_iter()
-        .flatten();
     let exposure = if search_tool_enabled {
         ToolExposure::Deferred
     } else {
@@ -92,7 +79,7 @@ fn append_mcp_tools(
     };
     let mut registered_tools = HashSet::new();
     let mut agent_plugin_bytes = 0usize;
-    for tool in non_app_tools.chain(app_tools) {
+    for tool in filter_non_codex_apps_mcp_tools_only(all_mcp_tools) {
         let tool_name = tool.canonical_tool_name();
         let agent_plugin = mcp_server_catalog
             .server(&tool.server_name)
@@ -150,13 +137,6 @@ fn filter_non_codex_apps_mcp_tools_only(
     mcp_tools.iter().filter(|tool| {
         tool.server_name != CODEX_APPS_MCP_SERVER_NAME && tool_is_model_visible(tool)
     })
-}
-
-fn filter_codex_apps_mcp_tools<'a>(
-    _mcp_tools: &'a [McpToolInfo],
-    _config: &'a Config,
-) -> impl Iterator<Item = &'a McpToolInfo> + 'a {
-    std::iter::empty()
 }
 
 #[cfg(test)]

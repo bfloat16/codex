@@ -6,7 +6,6 @@
 use super::rate_limit_refresh::RateLimitReadStatus;
 use super::rate_limit_refresh::RateLimitRefreshOutcome;
 use super::resize_reflow::trailing_run_start;
-use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
 use crate::app_event::RecapTrigger;
 use crate::app_event::ThreadTitleDestination;
@@ -403,10 +402,7 @@ impl App {
                             self.shutdown_current_thread(app_server).await;
                             match self
                                 .replace_chat_widget_with_app_server_thread(
-                                    tui,
-                                    forked,
-                                    ThreadAttachPresentation::SessionLineage,
-                                    /*initial_user_message*/ None,
+                                    tui, forked, /*initial_user_message*/ None,
                                 )
                                 .await
                             {

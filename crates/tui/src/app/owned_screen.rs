@@ -196,14 +196,10 @@ impl OwnedScreen {
         {
             return false;
         }
-        let handled = match key_event.code {
-            KeyCode::PageUp | KeyCode::PageDown => {
-                self.scroll_acceleration.reset();
-                self.viewport
-                    .handle_navigation_key(self.last_conversation_area, key_event)
-            }
-            _ => false,
-        };
+        self.scroll_acceleration.reset();
+        let handled = self
+            .viewport
+            .handle_navigation_key(self.last_conversation_area, key_event);
         if handled {
             self.selection.clear();
         }

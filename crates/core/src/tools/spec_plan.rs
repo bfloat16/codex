@@ -100,7 +100,6 @@ pub(crate) fn build_tool_router(
     _model_messages: Option<&ModelMessages>,
     environments: &TurnEnvironmentSnapshot,
     mcp: &Arc<codex_mcp::McpBinding>,
-    apps_enabled: bool,
     step_store: &ExtensionData,
 ) -> CodexResult<ToolRouter> {
     let wait_for_environment_tool_config = session
@@ -122,8 +121,6 @@ pub(crate) fn build_tool_router(
     } else {
         let registered_mcp_tools = session.services.mcp_handler_cache.append_mcp_tools(
             mcp,
-            &turn_context.config,
-            apps_enabled,
             &mcp.config().mcp_server_catalog,
             search_tool_enabled(turn_context, model_info),
             &mut registry,

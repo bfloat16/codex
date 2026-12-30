@@ -484,7 +484,6 @@ async fn internal_guardian_sessions_exclude_optional_core_tools() {
         step_context.settings.model_info.model_messages.as_ref(),
         &step_context.environments,
         &step_context.mcp,
-        /*apps_enabled*/ false,
         &turn.extension_data,
     )
     .expect("build internal Guardian tool router");
@@ -535,7 +534,6 @@ async fn internal_guardian_sessions_respect_managed_shell_restrictions() {
             step_context.settings.model_info.model_messages.as_ref(),
             &step_context.environments,
             &step_context.mcp,
-            /*apps_enabled*/ false,
             &turn.extension_data,
         )
         .expect("build internal Guardian tool router");
@@ -603,7 +601,6 @@ async fn internal_guardian_sessions_require_managed_secondary_environments() {
             step_context.settings.model_info.model_messages.as_ref(),
             &step_context.environments,
             &step_context.mcp,
-            /*apps_enabled*/ false,
             &turn.extension_data,
         )
         .expect("build internal Guardian tool router");

@@ -550,33 +550,6 @@ mod thread_processor_behavior_tests {
     }
 
     #[test]
-    fn config_load_error_marks_cloud_config_bundle_failures_for_relogin() {
-        let err = std::io::Error::other(CloudConfigBundleLoadError::new(
-            CloudConfigBundleLoadErrorCode::Auth,
-            Some(401),
-            "Your authentication session could not be refreshed automatically. Please log out and sign in again.",
-        ));
-
-        let error = config_load_error(&err);
-
-        assert_eq!(
-            error.data,
-            Some(json!({
-                "reason": "cloudConfigBundle",
-                "errorCode": "Auth",
-                "action": "relogin",
-                "statusCode": 401,
-                "detail": "Your authentication session could not be refreshed automatically. Please log out and sign in again.",
-            }))
-        );
-        assert!(
-            error.message.contains("failed to load configuration"),
-            "unexpected error message: {}",
-            error.message
-        );
-    }
-
-    #[test]
     fn config_load_error_leaves_non_cloud_config_bundle_failures_unmarked() {
         let err = std::io::Error::other("required MCP servers failed to initialize");
 
@@ -587,46 +560,6 @@ mod thread_processor_behavior_tests {
             error.message.contains("failed to load configuration"),
             "unexpected error message: {}",
             error.message
-        );
-    }
-
-    #[test]
-    fn config_load_error_marks_non_auth_cloud_config_bundle_failures_without_relogin() {
-        let err = std::io::Error::other(CloudConfigBundleLoadError::new(
-            CloudConfigBundleLoadErrorCode::RequestFailed,
-            /*status_code*/ None,
-            "Failed to load cloud config bundle (workspace-managed policies).",
-        ));
-
-        let error = config_load_error(&err);
-
-        assert_eq!(
-            error.data,
-            Some(json!({
-                "reason": "cloudConfigBundle",
-                "errorCode": "RequestFailed",
-                "detail": "Failed to load cloud config bundle (workspace-managed policies).",
-            }))
-        );
-    }
-
-    #[test]
-    fn config_load_error_marks_invalid_cloud_config_bundle_failures_without_relogin() {
-        let err = std::io::Error::other(CloudConfigBundleLoadError::new(
-            CloudConfigBundleLoadErrorCode::InvalidBundle,
-            /*status_code*/ None,
-            "invalid cloud config bundle: invalid cloud config fragment Base policy (cfg_123)",
-        ));
-
-        let error = config_load_error(&err);
-
-        assert_eq!(
-            error.data,
-            Some(json!({
-                "reason": "cloudConfigBundle",
-                "errorCode": "InvalidBundle",
-                "detail": "invalid cloud config bundle: invalid cloud config fragment Base policy (cfg_123)",
-            }))
         );
     }
 

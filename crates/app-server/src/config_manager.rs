@@ -9,7 +9,6 @@ use codex_core::config::ConfigBuilder;
 use codex_core::config::ConfigOverrides;
 use codex_exec_server::LOCAL_FS;
 use codex_features::feature_for_key;
-use codex_login::AuthManager;
 use codex_login::default_client::set_default_client_residency_requirement;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_json_to_toml::json_to_toml;
@@ -89,23 +88,6 @@ impl ConfigManager {
             self.runtime_feature_enablement.write().map_err(|_| ())?;
         runtime_feature_enablement.extend(enablement);
         Ok(())
-    }
-
-    pub(crate) fn replace_cloud_config_bundle_loader(
-        &self,
-        _auth_manager: Arc<AuthManager>,
-        _chatgpt_base_url: String,
-        _http_client_factory: codex_http_client::HttpClientFactory,
-    ) {
-        self.clear_cloud_config_bundle_loader();
-    }
-
-    pub(crate) fn clear_cloud_config_bundle_loader(&self) {
-        if let Ok(mut guard) = self.cloud_config_bundle.write() {
-            *guard = CloudConfigBundleLoader::default();
-        } else {
-            warn!("failed to clear cloud config bundle loader");
-        }
     }
 
     pub(crate) async fn sync_default_client_residency_requirement(&self) {
