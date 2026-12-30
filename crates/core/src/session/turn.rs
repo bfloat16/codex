@@ -124,7 +124,6 @@ const POST_SAMPLING_TOKEN_ESTIMATE_TARGET: &str = "codex_core::post_sampling_tok
 #[derive(Default)]
 pub(crate) struct McpStartupRequirements {
     required_servers: Vec<String>,
-    required_plugins: HashSet<String>,
 }
 
 /// Takes initial turn input and runs a loop where, at each sampling request,
@@ -184,10 +183,7 @@ pub(crate) async fn run_turn(
     }
 
     let user_input = turn_user_input(&input);
-    let McpStartupRequirements {
-        required_servers,
-        required_plugins,
-    } = mcp_startup_requirements;
+    let McpStartupRequirements { required_servers } = mcp_startup_requirements;
     let input_required_servers =
         match required_mcp_servers_for_input(&sess, turn_context.as_ref(), &user_input)
             .or_cancel(&cancellation_token)
@@ -211,7 +207,6 @@ pub(crate) async fn run_turn(
             Arc::clone(&turn_context),
             &cancellation_token,
             required_servers,
-            required_plugins,
         )
         .await
     {
@@ -352,7 +347,6 @@ pub(crate) async fn run_turn(
                     Arc::clone(&turn_context),
                     &cancellation_token,
                     required_servers,
-                    required_plugins,
                 )
                 .await?
             }
@@ -372,7 +366,6 @@ pub(crate) async fn run_turn(
                     Arc::clone(&turn_context),
                     &cancellation_token,
                     required_servers,
-                    required_plugins,
                 )
                 .await?
             }

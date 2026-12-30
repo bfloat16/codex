@@ -455,8 +455,6 @@ fn adjust_start_for_wrapped_selection_visibility(
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RenderedRows {
     pub(crate) lines: u16,
-    #[allow(dead_code)]
-    pub(crate) items: usize,
 }
 
 fn render_rows_inner(
@@ -475,7 +473,6 @@ fn render_rows_inner(
         // Count the placeholder line only when there is vertical space to draw it.
         return RenderedRows {
             lines: u16::from(area.height > 0),
-            items: 0,
         };
     }
 
@@ -509,7 +506,6 @@ fn render_rows_inner(
     // shared description column. Stop when we run out of vertical space.
     let mut cur_y = area.y;
     let mut rendered_lines: u16 = 0;
-    let mut rendered_items = 0;
     for (i, row) in rows_all.iter().enumerate().skip(start_idx).take(max_items) {
         if cur_y >= area.y + area.height {
             break;
@@ -524,7 +520,6 @@ fn render_rows_inner(
         );
 
         // Render the wrapped lines.
-        let mut rendered_item = false;
         for line in wrapped {
             if cur_y >= area.y + area.height {
                 break;
@@ -540,16 +535,11 @@ fn render_rows_inner(
             );
             cur_y = cur_y.saturating_add(1);
             rendered_lines = rendered_lines.saturating_add(1);
-            rendered_item = true;
-        }
-        if rendered_item {
-            rendered_items += 1;
         }
     }
 
     RenderedRows {
         lines: rendered_lines,
-        items: rendered_items,
     }
 }
 
@@ -651,7 +641,6 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
         // Count the placeholder line only when there is vertical space to draw it.
         return RenderedRows {
             lines: u16::from(area.height > 0),
-            items: 0,
         };
     }
 
@@ -713,7 +702,6 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
 
     RenderedRows {
         lines: rendered_lines,
-        items: rendered_lines as usize,
     }
 }
 

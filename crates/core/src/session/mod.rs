@@ -3289,7 +3289,6 @@ impl Session {
             turn_context,
             cancellation_token,
             /*required_servers*/ &[],
-            /*required_plugins*/ &HashSet::new(),
         )
         .await
     }
@@ -3299,15 +3298,9 @@ impl Session {
         turn_context: Arc<TurnContext>,
         cancellation_token: &CancellationToken,
         required_servers: &[String],
-        required_plugins: &HashSet<String>,
     ) -> CodexResult<Arc<StepContext>> {
         let step_context = self
-            .capture_step_context_inner(
-                turn_context,
-                cancellation_token,
-                required_servers,
-                required_plugins,
-            )
+            .capture_step_context_inner(turn_context, cancellation_token, required_servers)
             .await?;
         self.set_last_known_step_context(&step_context).await;
         Ok(step_context)
@@ -3324,7 +3317,6 @@ impl Session {
             turn_context,
             cancellation_token,
             /*required_servers*/ &[],
-            /*required_plugins*/ &HashSet::new(),
         )
         .await
     }
@@ -3335,7 +3327,6 @@ impl Session {
         turn_context: Arc<TurnContext>,
         cancellation_token: &CancellationToken,
         required_servers: &[String],
-        required_plugins: &HashSet<String>,
     ) -> CodexResult<Arc<StepContext>> {
         // Capture once before asynchronous planning; all request consumers
         // retain this immutable settings version even if the turn is updated.
@@ -3412,23 +3403,9 @@ impl Session {
                 turn_context.as_ref(),
                 &selected_capability_roots,
                 required_servers,
-                required_plugins,
             )
             .or_cancel(cancellation_token)
             .await?;
-        let mut selected_plugins = self
-            .services
-            .thread_extension_data
-            .get::<codex_extension_api::SelectedPluginSnapshot>()
-            .map(|snapshot| snapshot.as_ref().clone())
-            .unwrap_or_default();
-        selected_plugins.plugins.retain(|plugin| {
-            ready_selected_capability_roots
-                .iter()
-                .any(|root| root.id == plugin.selected_root_id)
-        });
-        extension_data.insert(selected_plugins.clone());
-        turn_context.extension_data.insert(selected_plugins);
         // Tool availability still follows the admitted turn; the async message
         // description comes from the captured step model.
         let tool_router = turn::built_tools(

@@ -663,9 +663,6 @@ pub struct Config {
     /// Whether orchestrator-owned skills are exposed to the model.
     pub orchestrator_skills_enabled: bool,
 
-    /// Whether orchestrator-owned MCP tools are exposed to the model.
-    pub orchestrator_mcp_enabled: bool,
-
     /// Whether to inject the `<environment_context>` user block.
     pub include_environment_context: bool,
 
@@ -2629,8 +2626,6 @@ impl Config {
         let orchestrator = cfg.orchestrator.as_ref();
         let orchestrator_skills_enabled =
             resolve_orchestrator_feature_enabled(orchestrator.and_then(|value| value.skills.as_ref()));
-        let orchestrator_mcp_enabled =
-            resolve_orchestrator_feature_enabled(orchestrator.and_then(|value| value.mcp.as_ref()));
         let mut startup_warnings = config_layer_stack
             .startup_warnings()
             .unwrap_or_default()
@@ -3623,7 +3618,6 @@ impl Config {
             include_skill_instructions,
             skill_max_context_tokens,
             orchestrator_skills_enabled,
-            orchestrator_mcp_enabled,
             include_environment_context,
             // The config.toml omits "_mode" because it's a config file. However, "_mode"
             // is important in code to differentiate the mode from the store implementation.

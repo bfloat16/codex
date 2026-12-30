@@ -13,7 +13,6 @@ use std::borrow::Cow;
 pub(crate) struct UserHistoryCell {
     pub message: String,
     pub text_elements: Vec<TextElement>,
-    #[allow(dead_code)]
     pub local_image_paths: Vec<PathBuf>,
     pub remote_image_urls: Vec<String>,
     pub local_audio_paths: Vec<PathBuf>,

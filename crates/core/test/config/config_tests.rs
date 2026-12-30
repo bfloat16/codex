@@ -9689,13 +9689,7 @@ enabled = false
     )
     .await?;
 
-    assert_eq!(
-        (
-            config.orchestrator_skills_enabled,
-            config.orchestrator_mcp_enabled
-        ),
-        (false, false)
-    );
+    assert!(!config.orchestrator_skills_enabled);
     Ok(())
 }
 

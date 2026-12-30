@@ -11,7 +11,6 @@ use codex_extension_api::ExtensionDataInit;
 use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::McpServerContribution;
 use codex_extension_api::McpServerContributionContext;
-use codex_extension_api::SelectedPluginSnapshot;
 use codex_login::CodexAuth;
 use codex_mcp::EffectiveMcpServer;
 use codex_mcp::McpConfig;
@@ -30,7 +29,6 @@ use codex_protocol::protocol::TurnEnvironmentSelection;
 pub(crate) struct McpRuntimeProjection {
     pub(crate) config: McpConfig,
     pub(crate) plugins_available: bool,
-    pub(crate) selected_plugins: SelectedPluginSnapshot,
 }
 
 pub(crate) enum McpEnvironmentScope<'a> {
@@ -214,7 +212,6 @@ impl McpManager {
         McpRuntimeProjection {
             config: mcp_config,
             plugins_available: false,
-            selected_plugins: SelectedPluginSnapshot::default(),
         }
     }
 

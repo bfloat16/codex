@@ -10,7 +10,6 @@ use codex_tools::ToolSpec;
 
 use super::ListResourceArgs;
 use super::ListResourcesPayload;
-use super::model_can_access_mcp_server;
 use super::parse_args_with_default;
 use super::parse_arguments;
 use super::run_resource_operation;
@@ -73,7 +72,7 @@ impl ListMcpResourcesHandler {
         };
 
         run_resource_operation(&session, turn.as_ref(), &call_id, invocation, async {
-            if let Some((server_name, params)) = args.target(turn.as_ref())? {
+            if let Some((server_name, params)) = args.target()? {
                 let result = mcp
                     .list_resources(&server_name, params)
                     .await
@@ -85,11 +84,7 @@ impl ListMcpResourcesHandler {
                     result,
                 ))
             } else {
-                let resources = mcp
-                    .list_all_resources(|server_name| {
-                        model_can_access_mcp_server(turn.as_ref(), server_name)
-                    })
-                    .await;
+                let resources = mcp.list_all_resources(|_| true).await;
                 Ok(ListResourcesPayload::from_all_servers(resources))
             }
         })
