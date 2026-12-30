@@ -1,7 +1,8 @@
 //! Translates Codex [`ResponsesApiRequest`] payloads into Anthropic Messages API JSON requests.
 
-use std::collections::HashSet;
+use super::anthropic_tools::AnthropicTools;
 
+use super::anthropic_thinking::resolve_thinking_and_max_tokens;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -10,15 +11,12 @@ use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ReasoningItemContent;
 use codex_protocol::models::ReasoningItemReasoningSummary;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::openai_models::ReasoningEffort;
 use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
 use crate::common::ResponsesApiRequest;
-
-const DEFAULT_MAX_TOKENS: u32 = 16_384;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AnthropicMessagesRequest {
@@ -30,7 +28,11 @@ pub(crate) struct AnthropicMessagesRequest {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tools: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) thinking: Option<AnthropicThinking>,
+    pub(crate) thinking: Option<Value>,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    output_config: Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<Value>,
     pub(crate) stream: bool,
 }
 
@@ -38,13 +40,6 @@ pub(crate) struct AnthropicMessagesRequest {
 pub(crate) struct AnthropicMessage {
     pub(crate) role: &'static str,
     pub(crate) content: Vec<Value>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct AnthropicThinking {
-    #[serde(rename = "type")]
-    pub(crate) kind: &'static str,
-    pub(crate) budget_tokens: u32,
 }
 
 /// Policy for replaying historical reasoning items to Anthropic-style endpoints.
@@ -59,7 +54,7 @@ pub enum AnthropicThinkingReplay {
 
 pub(crate) struct BuiltAnthropicRequest {
     pub(crate) body: AnthropicMessagesRequest,
-    pub(crate) freeform_tool_names: HashSet<String>,
+    pub(crate) tools: AnthropicTools,
 }
 
 pub(crate) fn build_anthropic_messages_request(
@@ -74,18 +69,40 @@ pub(crate) fn build_anthropic_messages_request(
         }));
     }
 
-    let mut raw_tools: Vec<Value> = Vec::new();
-    if let Some(tools) = &request.tools
-        && let Ok(Value::Array(items)) = serde_json::from_str::<Value>(tools.as_raw_value().get())
+    let mut tools = AnthropicTools::default();
+    if let Some(raw) = &request.tools
+        && let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw.as_raw_value().get())
     {
-        flatten_tool_entries(&items, &mut raw_tools);
+        tools.register(&items);
     }
 
     let mut messages: Vec<AnthropicMessage> = Vec::new();
+    let mut compaction = None;
     for item in &request.input {
+        if let Some(block) = item.anthropic_block() {
+            match (item, block["type"].as_str()) {
+                (ResponseItem::ContextCompaction { .. }, Some("compaction")) => {
+                    compaction = Some(block.clone());
+                    continue;
+                }
+                (ResponseItem::WebSearchCall { .. }, Some("server_tool_use"))
+                    if block["name"] == "web_search" =>
+                {
+                    push_message_blocks(&mut messages, "assistant", vec![block.clone()]);
+                    continue;
+                }
+                (ResponseItem::Message { role, .. }, Some("web_search_tool_result" | "text"))
+                    if role == "assistant" =>
+                {
+                    push_message_blocks(&mut messages, "assistant", vec![block.clone()]);
+                    continue;
+                }
+                _ => {}
+            }
+        }
         match item {
-            ResponseItem::AdditionalTools { tools, .. } => {
-                flatten_tool_entries(tools, &mut raw_tools);
+            ResponseItem::AdditionalTools { tools: entries, .. } => {
+                tools.register(entries);
             }
             ResponseItem::Message { role, content, .. } => {
                 if role == "system" || role == "developer" {
@@ -183,6 +200,7 @@ pub(crate) fn build_anthropic_messages_request(
             ResponseItem::FunctionCall {
                 call_id,
                 name,
+                namespace,
                 arguments,
                 ..
             } => {
@@ -193,7 +211,7 @@ pub(crate) fn build_anthropic_messages_request(
                     vec![json!({
                         "type": "tool_use",
                         "id": call_id,
-                        "name": name,
+                        "name": tools.wire_name(namespace.as_deref(), name),
                         "input": input,
                     })],
                 );
@@ -201,6 +219,7 @@ pub(crate) fn build_anthropic_messages_request(
             ResponseItem::CustomToolCall {
                 call_id,
                 name,
+                namespace,
                 input,
                 ..
             } => {
@@ -210,7 +229,7 @@ pub(crate) fn build_anthropic_messages_request(
                     vec![json!({
                         "type": "tool_use",
                         "id": call_id,
-                        "name": name,
+                        "name": tools.wire_name(namespace.as_deref(), name),
                         "input": { "input": input },
                     })],
                 );
@@ -226,10 +245,38 @@ pub(crate) fn build_anthropic_messages_request(
                 let block = build_tool_result_block(call_id, output);
                 push_message_blocks(&mut messages, "user", vec![block]);
             }
+            ResponseItem::ToolSearchCall {
+                call_id: Some(id),
+                arguments,
+                ..
+            } => {
+                push_message_blocks(
+                    &mut messages,
+                    "assistant",
+                    vec![json!({
+                        "type": "tool_use", "id": id, "name": "tool_search", "input": arguments,
+                    })],
+                );
+            }
+            ResponseItem::ToolSearchOutput {
+                call_id: Some(id),
+                tools: entries,
+                ..
+            } => {
+                // Supply the discovered schemas once, in the top-level tools list.
+                let names = tools.register(entries);
+                push_message_blocks(
+                    &mut messages,
+                    "user",
+                    vec![json!({
+                        "type": "tool_result", "tool_use_id": id, "content": json!(names).to_string(),
+                    })],
+                );
+            }
             ResponseItem::FunctionCallOutput { call_id: None, .. }
             | ResponseItem::LocalShellCall { .. }
-            | ResponseItem::ToolSearchCall { .. }
-            | ResponseItem::ToolSearchOutput { .. }
+            | ResponseItem::ToolSearchCall { call_id: None, .. }
+            | ResponseItem::ToolSearchOutput { call_id: None, .. }
             | ResponseItem::WebSearchCall { .. }
             | ResponseItem::ImageGenerationCall { .. }
             | ResponseItem::Compaction { .. }
@@ -240,14 +287,28 @@ pub(crate) fn build_anthropic_messages_request(
         }
     }
 
-    let (mut tools, freeform_tool_names) = convert_tools(&raw_tools);
-
-    if messages.is_empty() {
-        messages.push(AnthropicMessage {
-            role: "user",
-            content: vec![json!({ "type": "text", "text": "Continue." })],
-        });
-    } else if messages[0].role != "user" {
+    // A notification can arrive between parallel results. Messages requires all
+    // results to precede text in the user message immediately after tool_use.
+    for message in &mut messages {
+        if message.role == "user" {
+            message
+                .content
+                .sort_by_key(|block| block["type"] != "tool_result");
+        }
+    }
+    // A signed summary is the first assistant block, even before the regenerated user context.
+    if let Some(block) = compaction {
+        messages.insert(
+            0,
+            AnthropicMessage {
+                role: "assistant",
+                content: vec![block],
+            },
+        );
+    } else if messages
+        .first()
+        .is_none_or(|message| message.role != "user")
+    {
         messages.insert(
             0,
             AnthropicMessage {
@@ -257,11 +318,23 @@ pub(crate) fn build_anthropic_messages_request(
         );
     }
 
+    // Limit repeated server-side pauses within a single assistant turn.
+    let previous_searches = messages
+        .last()
+        .filter(|msg| msg.role == "assistant")
+        .map_or(0, |msg| {
+            msg.content
+                .iter()
+                .filter(|block| block["type"] == "server_tool_use")
+                .count()
+        });
+    tools.remaining_search_turns = 5_usize.saturating_sub(previous_searches);
+
     // Apply ephemeral cache_control breakpoints for Anthropic prompt caching.
     if let Some(Value::Object(last_sys)) = system_blocks.last_mut() {
         last_sys.insert("cache_control".to_string(), json!({ "type": "ephemeral" }));
     }
-    if let Some(Value::Object(last_tool)) = tools.last_mut() {
+    if let Some(Value::Object(last_tool)) = tools.definitions.last_mut() {
         last_tool.insert("cache_control".to_string(), json!({ "type": "ephemeral" }));
     }
     if let Some(last_user) = messages.iter_mut().rev().find(|msg| msg.role == "user")
@@ -270,7 +343,29 @@ pub(crate) fn build_anthropic_messages_request(
         last_block.insert("cache_control".to_string(), json!({ "type": "ephemeral" }));
     }
 
-    let (thinking, max_tokens) = resolve_thinking_and_max_tokens(request);
+    let mut output_config = Map::new();
+    if let Some(format) = request.text.as_ref().and_then(|text| text.format.as_ref()) {
+        output_config.insert(
+            "format".into(),
+            json!({"type":"json_schema", "schema":format.schema}),
+        );
+    }
+    let (thinking, max_tokens) =
+        resolve_thinking_and_max_tokens(request, thinking_replay, &mut output_config);
+    let tool_choice = if tools.definitions.is_empty() {
+        None
+    } else if request.tool_choice == "none" {
+        Some(json!({"type":"none"}))
+    } else if !request.parallel_tool_calls || request.tool_choice == "required" {
+        let kind = if request.tool_choice == "required" {
+            "any"
+        } else {
+            "auto"
+        };
+        Some(json!({"type":kind, "disable_parallel_tool_use": !request.parallel_tool_calls}))
+    } else {
+        None
+    };
 
     BuiltAnthropicRequest {
         body: AnthropicMessagesRequest {
@@ -278,143 +373,13 @@ pub(crate) fn build_anthropic_messages_request(
             max_tokens,
             system: system_blocks,
             messages,
-            tools,
+            tools: std::mem::take(&mut tools.definitions),
             thinking,
+            output_config,
+            tool_choice,
             stream: true,
         },
-        freeform_tool_names,
-    }
-}
-
-fn resolve_thinking_and_max_tokens(
-    request: &ResponsesApiRequest,
-) -> (Option<AnthropicThinking>, u32) {
-    let Some(effort) = request
-        .reasoning
-        .as_ref()
-        .and_then(|reasoning| reasoning.effort.as_ref())
-    else {
-        return (None, DEFAULT_MAX_TOKENS);
-    };
-
-    let budget_tokens = match effort {
-        ReasoningEffort::None => return (None, DEFAULT_MAX_TOKENS),
-        ReasoningEffort::Minimal | ReasoningEffort::Low => 2_048,
-        ReasoningEffort::Medium => 8_192,
-        ReasoningEffort::High => 16_384,
-        ReasoningEffort::XHigh
-        | ReasoningEffort::Max
-        | ReasoningEffort::Ultra
-        | ReasoningEffort::Persistent => 24_576,
-        ReasoningEffort::Custom(value) if value == "disabled" => 24_576,
-        ReasoningEffort::Custom(_) => 8_192,
-    };
-
-    // Anthropic requires `max_tokens` to be strictly greater than `thinking.budget_tokens`.
-    let max_tokens = DEFAULT_MAX_TOKENS.max(budget_tokens + 8_192);
-    (
-        Some(AnthropicThinking {
-            kind: "enabled",
-            budget_tokens,
-        }),
-        max_tokens,
-    )
-}
-
-fn flatten_tool_entries(entries: &[Value], out: &mut Vec<Value>) {
-    for entry in entries {
-        let Some(obj) = entry.as_object() else {
-            continue;
-        };
-        if obj.get("type").and_then(Value::as_str) == Some("namespace")
-            && let Some(Value::Array(nested)) = obj.get("tools")
-        {
-            flatten_tool_entries(nested, out);
-        } else {
-            out.push(entry.clone());
-        }
-    }
-}
-
-fn convert_tools(raw_tools: &[Value]) -> (Vec<Value>, HashSet<String>) {
-    let mut tools = Vec::new();
-    let mut seen_names = HashSet::new();
-    let mut freeform_tool_names = HashSet::new();
-
-    for tool in raw_tools {
-        let Some(obj) = tool.as_object() else {
-            continue;
-        };
-        let Some(tool_type) = obj.get("type").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(name) = obj.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        if !seen_names.insert(name.to_string()) {
-            continue;
-        }
-        let description = obj
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-
-        match tool_type {
-            "function" => {
-                let input_schema = normalize_input_schema(obj.get("parameters"));
-                tools.push(json!({
-                    "name": name,
-                    "description": description,
-                    "input_schema": input_schema,
-                }));
-            }
-            "custom" => {
-                freeform_tool_names.insert(name.to_string());
-                let full_description = if description.is_empty() {
-                    "Pass the raw tool input string in the `input` property.".to_string()
-                } else {
-                    format!(
-                        "{description}\nPass the raw tool input string in the `input` property."
-                    )
-                };
-                tools.push(json!({
-                    "name": name,
-                    "description": full_description,
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "input": {
-                                "type": "string",
-                                "description": "Raw freeform input payload for this tool."
-                            }
-                        },
-                        "required": ["input"],
-                        "additionalProperties": false
-                    }
-                }));
-            }
-            _ => {
-                // Skip OpenAI-only hosted tools (e.g. `web_search`).
-            }
-        }
-    }
-
-    (tools, freeform_tool_names)
-}
-
-fn normalize_input_schema(parameters: Option<&Value>) -> Value {
-    match parameters {
-        Some(Value::Object(map)) => {
-            let mut normalized = map.clone();
-            normalized
-                .entry("type".to_string())
-                .or_insert_with(|| Value::String("object".to_string()));
-            Value::Object(normalized)
-        }
-        _ => json!({
-            "type": "object",
-            "properties": {}
-        }),
+        tools,
     }
 }
 
@@ -504,7 +469,7 @@ fn image_url_to_anthropic_block(image_url: &str) -> Value {
         && let Some(media_type) = meta.strip_suffix(";base64")
     {
         return json!({
-            "type": "image",
+            "type": if media_type == "application/pdf" { "document" } else { "image" },
             "source": {
                 "type": "base64",
                 "media_type": media_type,

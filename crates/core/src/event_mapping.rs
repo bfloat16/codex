@@ -176,6 +176,12 @@ fn parse_agent_message(
 
 pub fn parse_turn_item(item: &ResponseItem) -> Option<TurnItem> {
     match item {
+        // Raw search result blocks are retained for Messages replay only.
+        ResponseItem::Message { content, .. }
+            if content.is_empty() && item.anthropic_block().is_some() =>
+        {
+            None
+        }
         ResponseItem::Message {
             role,
             content,

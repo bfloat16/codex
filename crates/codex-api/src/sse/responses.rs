@@ -33,6 +33,21 @@ const OPENAI_MODEL_HEADER: &str = "openai-model";
 const REQUEST_ID_HEADER: &str = "x-request-id";
 const TRUSTED_ACCESS_FOR_CYBER_VERIFICATION: &str = "trusted_access_for_cyber";
 
+pub(crate) fn reasoning_included_header(headers: &http::HeaderMap) -> Option<bool> {
+    let value = headers
+        .get(X_REASONING_INCLUDED_HEADER)?
+        .to_str()
+        .ok()?
+        .trim();
+    if value.eq_ignore_ascii_case("true") || value == "1" {
+        Some(true)
+    } else if value.eq_ignore_ascii_case("false") || value == "0" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 pub fn spawn_response_stream(
     stream_response: StreamResponse,
     request_bytes: Option<u64>,
@@ -51,10 +66,7 @@ pub fn spawn_response_stream(
         .get(OPENAI_MODEL_HEADER)
         .and_then(|v| v.to_str().ok())
         .map(ToString::to_string);
-    let reasoning_included = stream_response
-        .headers
-        .get(X_REASONING_INCLUDED_HEADER)
-        .is_some();
+    let reasoning_included = reasoning_included_header(&stream_response.headers);
     let upstream_request_id = stream_response
         .headers
         .get(REQUEST_ID_HEADER)
@@ -86,9 +98,9 @@ pub fn spawn_response_stream(
         if let Some(etag) = models_etag {
             let _ = tx_event.send(Ok(ResponseEvent::ModelsEtag(etag))).await;
         }
-        if reasoning_included {
+        if let Some(included) = reasoning_included {
             let _ = tx_event
-                .send(Ok(ResponseEvent::ServerReasoningIncluded(true)))
+                .send(Ok(ResponseEvent::ServerReasoningIncluded(included)))
                 .await;
         }
         process_sse_with_treatment(
@@ -108,12 +120,13 @@ pub fn spawn_response_stream(
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[allow(dead_code)]
 struct Error {
     r#type: Option<String>,
     code: Option<String>,
     message: Option<String>,
+    headers: Option<Value>,
     plan_type: Option<String>,
     resets_at: Option<i64>,
     #[serde(default)]
@@ -187,6 +200,9 @@ pub struct ResponsesStreamEvent {
     pub(crate) headers: Option<Value>,
     metadata: Option<Value>,
     response: Option<Value>,
+    error: Option<Value>,
+    code: Option<String>,
+    message: Option<String>,
     item: Option<Value>,
     item_id: Option<String>,
     call_id: Option<String>,
@@ -365,12 +381,32 @@ impl ResponsesEventError {
     }
 }
 
-fn parse_response_item(mut item_val: Value) -> Result<ResponseItem, serde_json::Error> {
+pub(crate) fn parse_response_item(mut item_val: Value) -> Result<ResponseItem, serde_json::Error> {
     if let Some(obj) = item_val.as_object_mut()
         && obj.get("type").and_then(Value::as_str) == Some("reasoning")
         && obj.get("summary").is_none_or(Value::is_null)
     {
         obj.insert("summary".to_string(), Value::Array(Vec::new()));
+    }
+    // The API sends null before an image is ready and when generation fails.
+    // The existing image events use an empty string for an absent result.
+    if item_val.get("type").and_then(Value::as_str) == Some("image_generation_call")
+        && item_val.get("result").is_none_or(Value::is_null)
+    {
+        item_val["result"] = Value::String(String::new());
+    }
+    // Codex represents assistant text (including refusals) as OutputText in history.
+    if item_val.get("type").and_then(Value::as_str) == Some("message")
+        && let Some(parts) = item_val.get_mut("content").and_then(Value::as_array_mut)
+    {
+        for part in parts {
+            if part.get("type").and_then(Value::as_str) == Some("refusal")
+                && let Some(text) = part.get_mut("refusal")
+                && text.is_string()
+            {
+                *part = serde_json::json!({"type": "output_text", "text": text.take()});
+            }
+        }
     }
     serde_json::from_value::<ResponseItem>(item_val)
 }
@@ -381,13 +417,31 @@ pub fn process_responses_event(
     match event.kind.as_str() {
         "response.output_item.done" => {
             if let Some(item_val) = event.item {
+                // The item event can end before a tool's arguments are complete.
+                // Custom tools and older providers may omit the status entirely.
+                if item_val
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| status != "completed")
+                    && matches!(
+                        item_val.get("type").and_then(Value::as_str),
+                        Some(
+                            "function_call"
+                                | "custom_tool_call"
+                                | "tool_search_call"
+                                | "local_shell_call"
+                        )
+                    )
+                {
+                    return Ok(None);
+                }
                 if let Ok(item) = parse_response_item(item_val) {
                     return Ok(Some(ResponseEvent::OutputItemDone(item)));
                 }
                 debug!("failed to parse ResponseItem from output_item.done");
             }
         }
-        "response.output_text.delta" => {
+        "response.output_text.delta" | "response.refusal.delta" => {
             if let Some(delta) = event.delta {
                 return Ok(Some(ResponseEvent::OutputTextDelta(delta)));
             }
@@ -439,21 +493,31 @@ pub fn process_responses_event(
                 return Ok(Some(ResponseEvent::Created { response_id }));
             }
         }
-        "response.failed" => {
-            if let Some(resp_val) = event.response {
-                let mut response_error = ApiError::Stream("response.failed event received".into());
-                if let Some(error) = resp_val.get("error")
-                    && let Ok(error) = serde_json::from_value::<Error>(error.clone())
-                {
+        "response.failed" | "error" => {
+            let error = event
+                .response
+                .and_then(|mut response| response.get_mut("error").map(Value::take))
+                .or(event.error)
+                .and_then(|error| serde_json::from_value::<Error>(error).ok())
+                .or_else(|| {
+                    event.message.map(|message| Error {
+                        code: event.code,
+                        message: Some(message),
+                        ..Error::default()
+                    })
+                });
+            let response_error = match error {
+                None => ApiError::Stream(format!("{} event received", event.kind)),
+                Some(error) => {
                     if is_context_window_error(&error) {
-                        response_error = ApiError::ContextWindowExceeded;
+                        ApiError::ContextWindowExceeded
                     } else if is_quota_exceeded_error(&error) {
-                        response_error = ApiError::QuotaExceeded;
+                        ApiError::QuotaExceeded
                     } else if is_usage_not_included(&error) {
-                        response_error = ApiError::UsageNotIncluded;
+                        ApiError::UsageNotIncluded
                     } else if is_cyber_policy_error(&error) {
                         let message = cyber_policy_message(error.message);
-                        response_error = ApiError::CyberPolicy { message };
+                        ApiError::CyberPolicy { message }
                     } else if error.code.as_deref() == Some("misalignment_policy_violation") {
                         let message = error
                             .message
@@ -462,37 +526,35 @@ pub fn process_responses_event(
                                 "This request was blocked due to a misalignment policy violation."
                                     .to_string()
                             });
-                        response_error = ApiError::MisalignmentPolicyViolation {
+                        ApiError::MisalignmentPolicyViolation {
                             message,
                             misalignment: error.misalignment.and_then(|details| {
                                 serde_json::from_value::<MisalignmentErrorDetails>(details).ok()
                             }),
-                        };
-                    } else if matches!(error.code.as_deref(), Some("invalid_prompt" | "bio_policy"))
-                    {
+                        }
+                    } else if is_invalid_request_error(&error) {
                         let message = error
                             .message
                             .unwrap_or_else(|| "Invalid request.".to_string());
-                        response_error = ApiError::InvalidRequest { message };
+                        ApiError::InvalidRequest { message }
                     } else if is_server_overloaded_error(&error) {
-                        response_error = ApiError::ServerOverloaded;
+                        ApiError::ServerOverloaded
+                    } else if error.code.as_deref() == Some("rate_limit_exceeded")
+                        || error.r#type.as_deref() == Some("rate_limit_error")
+                    {
+                        ApiError::RateLimitExceeded {
+                            delay: try_parse_retry_after(&error),
+                            message: error.message.unwrap_or_default(),
+                        }
                     } else {
-                        let delay = try_parse_retry_after(&error);
-                        let message = error.message.unwrap_or_default();
-                        response_error = match error.code.as_deref() {
-                            Some("rate_limit_exceeded") => {
-                                ApiError::RateLimitExceeded { message, delay }
-                            }
-                            _ => ApiError::Retryable { message, delay },
-                        };
+                        ApiError::Retryable {
+                            message: error.message.unwrap_or_default(),
+                            delay: None,
+                        }
                     }
                 }
-                return Err(ResponsesEventError::Api(response_error));
-            }
-
-            return Err(ResponsesEventError::Api(ApiError::Stream(
-                "response.failed event received".into(),
-            )));
+            };
+            return Err(ResponsesEventError::Api(response_error));
         }
         "response.incomplete" => {
             let reason = event.response.as_ref().and_then(|response| {
@@ -503,6 +565,14 @@ pub fn process_responses_event(
             });
             let reason = reason.unwrap_or("unknown");
             let message = format!("Incomplete response returned, reason: {reason}");
+            if matches!(
+                reason,
+                "max_output_tokens" | "max_messages" | "content_filter"
+            ) {
+                return Err(ResponsesEventError::Api(ApiError::InvalidRequest {
+                    message,
+                }));
+            }
             return Err(ResponsesEventError::Api(ApiError::Stream(message)));
         }
         "response.completed" => {
@@ -555,6 +625,7 @@ pub fn process_responses_event(
         | "response.in_progress"
         | "response.metadata"
         | "response.output_text.done"
+        | "response.refusal.done"
         | "response.reasoning_summary_part.done"
         | "responsesapi.websocket_timing" => {
             trace!("unhandled responses event: {}", event.kind);
@@ -612,7 +683,6 @@ async fn process_sse_with_treatment(
         }
     });
     let mut stream = stream.eventsource();
-    let mut response_error: Option<ApiError> = None;
     let mut last_server_model: Option<String> = None;
 
     loop {
@@ -633,9 +703,7 @@ async fn process_sse_with_treatment(
                 return;
             }
             Ok(None) => {
-                let error = response_error.unwrap_or(ApiError::Stream(
-                    "stream closed before response.completed".into(),
-                ));
+                let error = ApiError::Stream("stream closed before response.completed".into());
                 let _ = tx_event.send(Err(error)).await;
                 return;
             }
@@ -715,15 +783,22 @@ async fn process_sse_with_treatment(
             }
             Ok(None) => {}
             Err(error) => {
-                response_error = Some(error.into_api_error());
+                let _ = tx_event.send(Err(error.into_api_error())).await;
+                return;
             }
         };
     }
 }
 
 fn try_parse_retry_after(err: &Error) -> Option<Duration> {
-    if err.code.as_deref() != Some("rate_limit_exceeded") {
-        return None;
+    // A WebSocket error without HTTP status goes through the stream parser.
+    if let Some(headers) = err.headers.as_ref().and_then(Value::as_object)
+        && let Some((_, value)) = headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("retry-after"))
+        && let Some(seconds) = value.as_str().and_then(|value| value.parse().ok())
+    {
+        return Some(Duration::from_secs(seconds));
     }
 
     let re = rate_limit_regex();
@@ -738,7 +813,7 @@ fn try_parse_retry_after(err: &Error) -> Option<Duration> {
             let unit = unit.as_str().to_ascii_lowercase();
 
             if unit == "s" || unit.starts_with("second") {
-                return Some(Duration::from_secs_f64(value));
+                return Duration::try_from_secs_f64(value).ok();
             } else if unit == "ms" {
                 return Some(Duration::from_millis(value as u64));
             }
@@ -749,6 +824,41 @@ fn try_parse_retry_after(err: &Error) -> Option<Duration> {
 
 fn is_context_window_error(error: &Error) -> bool {
     error.code.as_deref() == Some("context_length_exceeded")
+}
+
+fn is_invalid_request_error(error: &Error) -> bool {
+    // ResponseError.type is optional. Only classify permanent input failures by
+    // code here, since a failed image download or a store timeout can recover.
+    matches!(
+        error.code.as_deref(),
+        Some(
+            "invalid_prompt"
+                | "bio_policy"
+                | "invalid_request_error"
+                | "data_residency_mismatch"
+                | "invalid_image"
+                | "invalid_image_format"
+                | "invalid_base64_image"
+                | "invalid_image_url"
+                | "image_too_large"
+                | "image_too_small"
+                | "image_parse_error"
+                | "image_content_policy_violation"
+                | "invalid_image_mode"
+                | "image_file_too_large"
+                | "unsupported_image_media_type"
+                | "empty_image_file"
+                | "image_file_not_found"
+        )
+    ) || matches!(
+        error.r#type.as_deref(),
+        Some(
+            "invalid_request_error"
+                | "authentication_error"
+                | "permission_error"
+                | "not_found_error"
+        )
+    )
 }
 
 fn is_quota_exceeded_error(error: &Error) -> bool {

@@ -928,6 +928,11 @@ pub enum MessagePhase {
 #[serde_as]
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 pub struct InternalChatMessageMetadataPassthrough {
+    /// Original Messages server-tool or cited text block for replay, including opaque result data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub anthropic_block: Option<Box<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub turn_id: Option<String>,
@@ -1018,7 +1023,7 @@ pub enum ResponseItem {
         #[ts(optional)]
         id: Option<ResponseItemId>,
         summary: Vec<ReasoningItemReasoningSummary>,
-        #[serde(default, skip_serializing_if = "should_serialize_reasoning_content")]
+        #[serde(default, skip_serializing_if = "is_empty_reasoning_content")]
         #[ts(optional)]
         content: Option<Vec<ReasoningItemContent>>,
         encrypted_content: Option<String>,
@@ -1292,6 +1297,13 @@ impl ResponseItem {
             Self::Compaction { .. } | Self::ContextCompaction { .. } => Some("cmp"),
             Self::ConfigurationUpdate { .. } | Self::CompactionTrigger { .. } | Self::Other => None,
         }
+    }
+
+    /// Returns a persisted Messages block for replay on the same protocol.
+    pub fn anthropic_block(&self) -> Option<&serde_json::Value> {
+        self.internal_chat_message_metadata_passthrough()?
+            .anthropic_block
+            .as_deref()
     }
 
     /// Returns the non-empty turn ID stamped onto this item, if present.
@@ -1589,11 +1601,8 @@ fn render_command_prefix(prefix: &[String]) -> String {
     format!("[{tokens}]")
 }
 
-fn should_serialize_reasoning_content(content: &Option<Vec<ReasoningItemContent>>) -> bool {
-    match content {
-        Some(content) => content.is_empty(),
-        None => false,
-    }
+fn is_empty_reasoning_content(content: &Option<Vec<ReasoningItemContent>>) -> bool {
+    content.as_ref().is_none_or(Vec::is_empty)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -137,6 +137,8 @@ fn is_h1_heading(line: &str) -> bool {
 pub fn model_info_from_slug(slug: &str) -> ModelInfo {
     warn!("Unknown model {slug} is used. This will use fallback model metadata.");
     let mut info = default_catalog_model_info(slug);
+    // Unknown models can override the estimated window without an artificial cap.
+    info.max_context_window = None;
     info.visibility = ModelVisibility::None;
     info.used_fallback_model_metadata = true; // this is the fallback model metadata
     info
@@ -236,3 +238,7 @@ fn local_model_messages_for_slug(slug: &str) -> ModelMessages {
 #[cfg(test)]
 #[path = "../test/model_info_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../test/fallback_tests.rs"]
+mod fallback_tests;

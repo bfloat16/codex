@@ -11,6 +11,7 @@ use crate::rate_limits::parse_rate_limit_event;
 use crate::safety_buffering::treatment_from_headers;
 use crate::sse::ResponsesStreamEvent;
 use crate::sse::process_responses_event;
+use crate::sse::responses::reasoning_included_header;
 use crate::telemetry::WebsocketTelemetry;
 use codex_client::TransportError;
 use codex_http_client::HttpClientFactory;
@@ -154,7 +155,6 @@ impl Drop for WsStream {
 
 const X_CODEX_TURN_STATE_HEADER: &str = "x-codex-turn-state";
 const X_MODELS_ETAG_HEADER: &str = "x-models-etag";
-const X_REASONING_INCLUDED_HEADER: &str = "x-reasoning-included";
 const OPENAI_MODEL_HEADER: &str = "openai-model";
 const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE: &str = "websocket_connection_limit_reached";
 const WEBSOCKET_CONNECTION_LIMIT_REACHED_MESSAGE: &str = "Responses websocket connection limit reached (60 minutes). Create a new websocket connection to continue.";
@@ -185,7 +185,7 @@ pub struct ResponsesWebsocketConnection {
     endpoint: ResponsesEndpoint,
     // TODO (pakrym): is this the right place for timeout?
     idle_timeout: Duration,
-    server_reasoning_included: bool,
+    server_reasoning_included: Option<bool>,
     server_model: Option<String>,
     telemetry: Option<Arc<dyn WebsocketTelemetry>>,
 }
@@ -207,7 +207,7 @@ impl ResponsesWebsocketConnection {
     fn new(
         stream: WsStream,
         idle_timeout: Duration,
-        server_reasoning_included: bool,
+        server_reasoning_included: Option<bool>,
         server_model: Option<String>,
         telemetry: Option<Arc<dyn WebsocketTelemetry>>,
         endpoint: ResponsesEndpoint,
@@ -282,9 +282,9 @@ impl ResponsesWebsocketConnection {
                 if let Some(model) = server_model {
                     let _ = tx_event.send(Ok(ResponseEvent::ServerModel(model))).await;
                 }
-                if server_reasoning_included {
+                if let Some(included) = server_reasoning_included {
                     let _ = tx_event
-                        .send(Ok(ResponseEvent::ServerReasoningIncluded(true)))
+                        .send(Ok(ResponseEvent::ServerReasoningIncluded(included)))
                         .await;
                 }
                 let mut guard = tokio::select! {
@@ -466,7 +466,7 @@ impl ResponsesWebsocketClient {
         Ok(ResponsesWebsocketProbe {
             url: ws_url.to_string(),
             status,
-            reasoning_included,
+            reasoning_included: reasoning_included.unwrap_or_default(),
             server_model_present: server_model.is_some(),
             immediate_close,
         })
@@ -507,7 +507,7 @@ async fn connect_websocket(
     headers: HeaderMap,
     http_client_factory: &HttpClientFactory,
     turn_state: Option<Arc<OnceLock<String>>>,
-) -> Result<(WsStream, StatusCode, bool, Option<String>), ApiError> {
+) -> Result<(WsStream, StatusCode, Option<bool>, Option<String>), ApiError> {
     info!("connecting to websocket: {url}");
 
     let mut request = url
@@ -534,7 +534,7 @@ async fn connect_websocket(
         }
     };
 
-    let reasoning_included = response.headers().contains_key(X_REASONING_INCLUDED_HEADER);
+    let reasoning_included = reasoning_included_header(response.headers());
     let server_model = response
         .headers()
         .get(OPENAI_MODEL_HEADER)
@@ -593,6 +593,7 @@ fn map_ws_error(err: WsError, url: &Url) -> ApiError {
 struct WrappedWebsocketError {
     code: Option<String>,
     message: Option<String>,
+    headers: Option<JsonMap<String, Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -650,10 +651,18 @@ fn map_wrapped_websocket_error_event(
         return None;
     }
 
+    // Responses WebSocket errors carry HTTP headers inside `error`. Some
+    // gateways also attach headers to the envelope, including request IDs.
+    let mut headers = headers.as_ref().map(json_headers_to_http_headers);
+    if let Some(nested) = error.and_then(|error| error.headers) {
+        headers
+            .get_or_insert_with(HeaderMap::new)
+            .extend(json_headers_to_http_headers(&nested));
+    }
     Some(ApiError::Transport(TransportError::Http {
         status,
         url: None,
-        headers: headers.as_ref().map(json_headers_to_http_headers),
+        headers,
         body: Some(original_payload),
     }))
 }

@@ -9,6 +9,7 @@ use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use codex_features::Feature;
 use codex_model_provider::RemoteCompactionSupport;
+use codex_model_provider_info::ModelProviderApiStyle;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::CompactionMode;
 use codex_protocol::protocol::EventMsg;
@@ -60,6 +61,10 @@ impl SessionTask for CompactTask {
 
         let mode = if ctx.model_info().open_source {
             Some(CompactionMode::Local)
+        } else if ctx.provider.info().api_style == ModelProviderApiStyle::AnthropicStyle
+            && matches!(self.mode, Some(CompactionMode::RemoteV2))
+        {
+            Some(CompactionMode::RemoteV1)
         } else {
             self.mode.or(ctx.provider.info().compact)
         };

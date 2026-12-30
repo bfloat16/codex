@@ -295,7 +295,16 @@ struct ConfiguredModelProvider {
 }
 
 impl ConfiguredModelProvider {
-    fn new(provider_info: ModelProviderInfo, auth_manager: Option<Arc<AuthManager>>) -> Self {
+    fn new(mut provider_info: ModelProviderInfo, auth_manager: Option<Arc<AuthManager>>) -> Self {
+        // Both explicit remote modes use the Messages on-demand compaction protocol.
+        if provider_info.api_style == ModelProviderApiStyle::AnthropicStyle {
+            provider_info.compact = Some(match provider_info.compact {
+                Some(CompactionMode::RemoteV1 | CompactionMode::RemoteV2) => {
+                    CompactionMode::RemoteV1
+                }
+                None | Some(CompactionMode::Local) => CompactionMode::Local,
+            });
+        }
         let auth_manager = auth_manager_for_provider(auth_manager, &provider_info);
         Self {
             info: provider_info,
@@ -310,21 +319,16 @@ impl ModelProvider for ConfiguredModelProvider {
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
-        let default_remote_compaction =
-            if self.info.api_style == ModelProviderApiStyle::AnthropicStyle {
-                RemoteCompactionSupport::Unsupported
-            } else if self.info.is_openai()
-                || is_azure_responses_provider(&self.info.name, self.info.base_url.as_deref())
-            {
-                RemoteCompactionSupport::V2
-            } else {
-                RemoteCompactionSupport::Unsupported
-            };
         let remote_compaction = match self.info.compact {
             Some(CompactionMode::Local) => RemoteCompactionSupport::Unsupported,
             Some(CompactionMode::RemoteV1) => RemoteCompactionSupport::V1,
             Some(CompactionMode::RemoteV2) => RemoteCompactionSupport::V2,
-            None => default_remote_compaction,
+            None if self.info.is_openai()
+                || is_azure_responses_provider(&self.info.name, self.info.base_url.as_deref()) =>
+            {
+                RemoteCompactionSupport::V2
+            }
+            None => RemoteCompactionSupport::Unsupported,
         };
 
         ProviderCapabilities {
@@ -416,3 +420,7 @@ impl ModelProvider for ConfiguredModelProvider {
 #[cfg(test)]
 #[path = "../test/provider_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../test/anthropic_tests.rs"]
+mod anthropic_tests;

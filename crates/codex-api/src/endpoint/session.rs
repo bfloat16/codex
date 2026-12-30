@@ -45,6 +45,24 @@ impl<T: HttpTransport> EndpointSession<T> {
         &self.provider
     }
 
+    pub(super) async fn count_input_tokens(
+        &self,
+        path: &str,
+        body: Value,
+        configure: impl Fn(&mut Request),
+    ) -> Result<u64, ApiError> {
+        #[derive(serde::Deserialize)]
+        struct Count {
+            input_tokens: u64,
+        }
+        let response = self
+            .execute_with(Method::POST, path, HeaderMap::new(), Some(body), configure)
+            .await?;
+        serde_json::from_slice::<Count>(&response.body)
+            .map(|count| count.input_tokens)
+            .map_err(|err| ApiError::Stream(format!("Invalid token count: {err}")))
+    }
+
     fn make_request(
         &self,
         method: &Method,

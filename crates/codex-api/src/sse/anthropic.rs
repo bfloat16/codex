@@ -1,14 +1,14 @@
 //! Translates Anthropic Messages API SSE streams into Codex [`ResponseEvent`] streams.
 
+use crate::requests::anthropic_tools::AnthropicTools;
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::anthropic_web;
 use codex_client::ByteStream;
 use codex_client::StreamResponse;
 use codex_protocol::ResponseItemId;
-use codex_protocol::models::ContentItem;
 use codex_protocol::models::ReasoningItemContent;
 use codex_protocol::models::ReasoningItemReasoningSummary;
 use codex_protocol::models::ResponseItem;
@@ -35,7 +35,7 @@ pub(crate) fn spawn_anthropic_response_stream(
     request_bytes: Option<u64>,
     idle_timeout: Duration,
     telemetry: Option<Arc<dyn SseTelemetry>>,
-    freeform_tool_names: HashSet<String>,
+    tools: AnthropicTools,
 ) -> ResponseStream {
     let upstream_request_id = stream_response
         .headers
@@ -56,7 +56,7 @@ pub(crate) fn spawn_anthropic_response_stream(
             tx_event,
             idle_timeout,
             telemetry,
-            freeform_tool_names,
+            tools,
         )
         .await;
     });
@@ -72,7 +72,13 @@ enum ActiveBlock {
     Text {
         id: String,
         text: String,
+        citations: Vec<Value>,
     },
+    ServerSearch {
+        block: Value,
+        input: String,
+    },
+    SearchResult(Value),
     Thinking {
         id: String,
         summary_index: i64,
@@ -87,13 +93,12 @@ enum ActiveBlock {
         id: String,
         name: String,
         json_buf: String,
-        is_freeform: bool,
     },
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct AnthropicSseState {
-    freeform_tool_names: HashSet<String>,
+    tools: AnthropicTools,
     message_id: String,
     active_blocks: HashMap<usize, ActiveBlock>,
     next_summary_index: i64,
@@ -101,14 +106,18 @@ pub(crate) struct AnthropicSseState {
     cached_input_tokens: i64,
     cache_creation_input_tokens: i64,
     output_tokens: i64,
+    thinking_tokens: i64,
+    stop_explanation: Option<String>,
+    saw_tool_use: bool,
+    saw_search: bool,
     stop_reason: Option<String>,
     completed: bool,
 }
 
 impl AnthropicSseState {
-    pub(crate) fn new(freeform_tool_names: HashSet<String>) -> Self {
+    pub(crate) fn new(tools: AnthropicTools) -> Self {
         Self {
-            freeform_tool_names,
+            tools,
             ..Self::default()
         }
     }
@@ -150,22 +159,7 @@ impl AnthropicSseState {
                 self.message_id = id.to_string();
             }
             if let Some(usage) = message.get("usage") {
-                self.input_tokens = usage
-                    .get("input_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                self.cached_input_tokens = usage
-                    .get("cache_read_input_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                self.cache_creation_input_tokens = usage
-                    .get("cache_creation_input_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                self.output_tokens = usage
-                    .get("output_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
+                self.update_usage(usage);
             }
         }
         Ok(vec![ResponseEvent::Created {
@@ -209,6 +203,7 @@ impl AnthropicSseState {
                     ActiveBlock::Text {
                         id,
                         text: initial_text,
+                        citations: block["citations"].as_array().cloned().unwrap_or_default(),
                     },
                 );
                 Ok(events)
@@ -272,6 +267,21 @@ impl AnthropicSseState {
                     .insert(index, ActiveBlock::RedactedThinking { id, data });
                 Ok(events)
             }
+            "server_tool_use" if block["name"] == "web_search" => {
+                self.active_blocks.insert(
+                    index,
+                    ActiveBlock::ServerSearch {
+                        block: block.clone(),
+                        input: String::new(),
+                    },
+                );
+                Ok(Vec::new())
+            }
+            "web_search_tool_result" => {
+                self.active_blocks
+                    .insert(index, ActiveBlock::SearchResult(block.clone()));
+                Ok(Vec::new())
+            }
             "tool_use" => {
                 let id = block
                     .get("id")
@@ -283,7 +293,6 @@ impl AnthropicSseState {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
-                let is_freeform = self.freeform_tool_names.contains(&name);
                 let initial_json = block
                     .get("input")
                     .filter(|v| v.as_object().is_some_and(|map| !map.is_empty()))
@@ -295,7 +304,6 @@ impl AnthropicSseState {
                         id,
                         name,
                         json_buf: initial_json,
-                        is_freeform,
                     },
                 );
                 Ok(Vec::new())
@@ -358,7 +366,18 @@ impl AnthropicSseState {
                     signature.push_str(chunk);
                 }
             }
-            (ActiveBlock::ToolUse { json_buf, .. }, "input_json_delta") => {
+            (ActiveBlock::Text { citations, .. }, "citations_delta") => {
+                if let Some(citation) = delta.get("citation") {
+                    citations.push(citation.clone());
+                }
+            }
+            (
+                ActiveBlock::ServerSearch {
+                    input: json_buf, ..
+                }
+                | ActiveBlock::ToolUse { json_buf, .. },
+                "input_json_delta",
+            ) => {
                 if let Some(partial) = delta.get("partial_json").and_then(Value::as_str) {
                     json_buf.push_str(partial);
                 }
@@ -375,13 +394,30 @@ impl AnthropicSseState {
         };
 
         match active {
-            ActiveBlock::Text { id, text } => {
+            ActiveBlock::Text {
+                id,
+                text,
+                citations,
+            } => Ok(anthropic_web::finish_text(id, text, citations)),
+            ActiveBlock::ServerSearch { block, input } => {
+                self.saw_search = true;
+                Ok(vec![ResponseEvent::OutputItemDone(
+                    anthropic_web::finish_search(block, &input)?,
+                )])
+            }
+            ActiveBlock::SearchResult(block) => {
+                self.saw_search = true;
                 Ok(vec![ResponseEvent::OutputItemDone(ResponseItem::Message {
-                    id: Some(ResponseItemId::from_server(id)),
-                    role: "assistant".to_string(),
-                    content: vec![ContentItem::OutputText { text }],
+                    id: Some(ResponseItemId::from_server(format!(
+                        "{}-search-{index}",
+                        self.message_id
+                    ))),
+                    role: "assistant".into(),
+                    content: Vec::new(),
                     phase: None,
-                    internal_chat_message_metadata_passthrough: None,
+                    internal_chat_message_metadata_passthrough: Some(anthropic_web::metadata(
+                        block,
+                    )),
                 })])
             }
             ActiveBlock::Thinking {
@@ -420,12 +456,37 @@ impl AnthropicSseState {
                     )])
                 }
             }
-            ActiveBlock::ToolUse {
-                id,
-                name,
-                json_buf,
-                is_freeform,
-            } => {
+            ActiveBlock::ToolUse { id, name, json_buf } => {
+                self.saw_tool_use = true;
+                let json_buf = if json_buf.trim().is_empty() {
+                    "{}".to_owned()
+                } else {
+                    json_buf
+                };
+                if self.tools.search.as_deref() == Some(&name) {
+                    let arguments = serde_json::from_str(&json_buf).map_err(|err| {
+                        ApiError::InvalidRequest {
+                            message: format!("Invalid tool_search input: {err}"),
+                        }
+                    })?;
+                    return Ok(vec![ResponseEvent::OutputItemDone(
+                        ResponseItem::ToolSearchCall {
+                            id: Some(ResponseItemId::from_server(id.clone())),
+                            call_id: Some(id),
+                            status: Some("completed".into()),
+                            execution: "client".into(),
+                            arguments,
+                            internal_chat_message_metadata_passthrough: None,
+                        },
+                    )]);
+                }
+                let is_freeform = self.tools.freeform.contains(&name);
+                let codex_protocol::ToolName { name, namespace } = self
+                    .tools
+                    .names
+                    .get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| codex_protocol::ToolName::plain(name));
                 if is_freeform {
                     let input = extract_freeform_input(&json_buf);
                     Ok(vec![ResponseEvent::OutputItemDone(
@@ -434,23 +495,18 @@ impl AnthropicSseState {
                             status: None,
                             call_id: id,
                             name,
-                            namespace: None,
+                            namespace,
                             input,
                             internal_chat_message_metadata_passthrough: None,
                         },
                     )])
                 } else {
-                    let arguments = if json_buf.trim().is_empty() {
-                        "{}".to_string()
-                    } else {
-                        json_buf
-                    };
                     Ok(vec![ResponseEvent::OutputItemDone(
                         ResponseItem::FunctionCall {
                             id: Some(ResponseItemId::from_server(id.clone())),
                             name,
-                            namespace: None,
-                            arguments,
+                            namespace,
+                            arguments: json_buf,
                             encrypted_function_args: None,
                             call_id: id,
                             internal_chat_message_metadata_passthrough: None,
@@ -466,39 +522,69 @@ impl AnthropicSseState {
             && let Some(reason) = delta.get("stop_reason").and_then(Value::as_str)
         {
             self.stop_reason = Some(reason.to_string());
+            self.stop_explanation = delta["stop_details"]["explanation"]
+                .as_str()
+                .map(str::to_owned);
         }
         if let Some(usage) = value.get("usage") {
-            if let Some(input) = usage.get("input_tokens").and_then(Value::as_i64)
-                && input > 0
-            {
-                self.input_tokens = input;
-            }
-            if let Some(cache_read) = usage.get("cache_read_input_tokens").and_then(Value::as_i64)
-                && cache_read > 0
-            {
-                self.cached_input_tokens = cache_read;
-            }
-            if let Some(cache_creation) = usage
-                .get("cache_creation_input_tokens")
-                .and_then(Value::as_i64)
-                && cache_creation > 0
-            {
-                self.cache_creation_input_tokens = cache_creation;
-            }
-            if let Some(out) = usage.get("output_tokens").and_then(Value::as_i64) {
-                self.output_tokens = out;
-            }
+            self.update_usage(usage);
         }
         Ok(Vec::new())
     }
 
+    fn update_usage(&mut self, usage: &Value) {
+        // Delta counts are cumulative. Some compatible providers send zero
+        // placeholders for the input counts already sent at message_start.
+        if let Some(input) = usage.get("input_tokens").and_then(Value::as_i64)
+            && input > 0
+        {
+            self.input_tokens = input;
+        }
+        if let Some(cache_read) = usage.get("cache_read_input_tokens").and_then(Value::as_i64)
+            && cache_read > 0
+        {
+            self.cached_input_tokens = cache_read;
+        }
+        if let Some(cache_creation) = usage
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_i64)
+            && cache_creation > 0
+        {
+            self.cache_creation_input_tokens = cache_creation;
+        }
+        if let Some(out) = usage.get("output_tokens").and_then(Value::as_i64) {
+            self.output_tokens = out;
+        }
+        if let Some(tokens) = usage["output_tokens_details"]["thinking_tokens"].as_i64() {
+            self.thinking_tokens = tokens;
+        }
+    }
+
     fn handle_message_stop(&mut self) -> Result<Vec<ResponseEvent>, ApiError> {
         self.completed = true;
-        if self.stop_reason.as_deref() == Some("max_tokens") {
-            return Err(ApiError::Stream(
-                "Incomplete response returned, reason: max_tokens".to_string(),
-            ));
-        }
+        let end_turn = match self.stop_reason.as_deref() {
+            Some("tool_use") if self.saw_tool_use => Some(false),
+            Some("pause_turn")
+                if self.saw_search
+                    && !self.saw_tool_use
+                    && self.tools.remaining_search_turns > 0 =>
+            {
+                Some(false)
+            }
+            Some("end_turn" | "stop_sequence") => Some(true),
+            Some("model_context_window_exceeded") => return Err(ApiError::ContextWindowExceeded),
+            // A retry of a refusal, truncated response or unsupported server-tool
+            // continuation would prefill an assistant message or repeat the turn.
+            Some(reason) => {
+                let mut message = format!("Anthropic response stopped: {reason}");
+                if let Some(explanation) = self.stop_explanation.as_deref() {
+                    message.push_str(". ");
+                    message.push_str(explanation);
+                }
+                return Err(ApiError::InvalidRequest { message });
+            }
+            None => None,
+        };
 
         let total_input_tokens =
             self.input_tokens + self.cached_input_tokens + self.cache_creation_input_tokens;
@@ -507,14 +593,10 @@ impl AnthropicSseState {
             cached_input_tokens: self.cached_input_tokens,
             cache_write_input_tokens: self.cache_creation_input_tokens,
             output_tokens: self.output_tokens,
-            reasoning_output_tokens: 0,
+            reasoning_output_tokens: self.thinking_tokens,
             total_tokens: total_input_tokens + self.output_tokens,
             codex_rollout_budget_units: None,
         };
-        let end_turn = self
-            .stop_reason
-            .as_deref()
-            .map(|reason| reason == "end_turn");
         Ok(vec![ResponseEvent::Completed {
             response_id: self.message_id.clone(),
             token_usage: Some(token_usage),
@@ -554,12 +636,14 @@ fn map_anthropic_stream_error(value: &Value) -> ApiError {
             message,
             delay: None,
         },
-        Some("invalid_request_error") => {
-            if message.to_ascii_lowercase().contains("prompt is too long")
-                || message
-                    .to_ascii_lowercase()
-                    .contains("exceed context limit")
-            {
+        Some(
+            "invalid_request_error"
+            | "request_too_large"
+            | "authentication_error"
+            | "permission_error"
+            | "not_found_error",
+        ) => {
+            if crate::api_bridge::is_context_error(&message) {
                 ApiError::ContextWindowExceeded
             } else {
                 ApiError::InvalidRequest { message }
@@ -578,7 +662,7 @@ async fn process_anthropic_sse(
     tx_event: mpsc::Sender<Result<ResponseEvent, ApiError>>,
     idle_timeout: Duration,
     telemetry: Option<Arc<dyn SseTelemetry>>,
-    freeform_tool_names: HashSet<String>,
+    tools: AnthropicTools,
 ) {
     let mut response_bytes_received: u64 = 0;
     let progress_tx = tx_event.clone();
@@ -592,7 +676,9 @@ async fn process_anthropic_sse(
         }
     });
     let mut sse_stream = tracked_stream.eventsource();
-    let mut state = AnthropicSseState::new(freeform_tool_names);
+    let mut state = AnthropicSseState::new(tools);
+    // Do not dispatch side effects from a truncated or schema-invalid message.
+    let mut pending = Vec::new();
 
     loop {
         let start = Instant::now();
@@ -636,7 +722,11 @@ async fn process_anthropic_sse(
 
         match state.handle_event(&event.event, &event.data) {
             Ok(events) => {
-                for response_event in events {
+                if state.saw_tool_use && !state.completed {
+                    pending.extend(events);
+                    continue;
+                }
+                for response_event in pending.drain(..).chain(events) {
                     let is_completed = matches!(response_event, ResponseEvent::Completed { .. });
                     if tx_event.send(Ok(response_event)).await.is_err() {
                         return;

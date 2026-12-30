@@ -3,12 +3,14 @@ use crate::common::CompactionInput;
 use crate::endpoint::session::EndpointSession;
 use crate::error::ApiError;
 use crate::provider::Provider;
+use crate::sse::responses::parse_response_item;
 use codex_client::HttpTransport;
 use codex_client::RequestTelemetry;
 use codex_protocol::models::ResponseItem;
 use http::HeaderMap;
 use http::Method;
 use serde::Deserialize;
+use serde_json::Value;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -84,7 +86,20 @@ impl<T: HttpTransport> CompactClient<T> {
 
 #[derive(Debug, Deserialize)]
 struct CompactHistoryResponse {
+    #[serde(deserialize_with = "deserialize_output")]
     output: Vec<ResponseItem>,
+}
+
+// Compaction may retain any Responses output item alongside the compaction
+// record. Apply the same conversions as streaming, preserving order and errors.
+fn deserialize_output<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ResponseItem>, D::Error> {
+    Vec::<Value>::deserialize(deserializer)?
+        .into_iter()
+        .map(parse_response_item)
+        .collect::<Result<_, _>>()
+        .map_err(serde::de::Error::custom)
 }
 
 #[cfg(test)]

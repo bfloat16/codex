@@ -521,3 +521,37 @@ fn map_api_error_extracts_identity_auth_details_from_headers() {
     );
     assert_eq!(err.identity_error_code.as_deref(), Some("token_expired"));
 }
+
+#[test]
+fn maps_messages_and_responses_http_errors_before_streaming() {
+    let mapped = |status, error: Value| {
+        let mut headers = HeaderMap::new();
+        headers.insert("request-id", http::HeaderValue::from_static("req_123"));
+        headers.insert("retry-after", http::HeaderValue::from_static("17"));
+        map_api_error(ApiError::Transport(TransportError::Http {
+            status,
+            url: None,
+            headers: Some(headers),
+            body: Some(serde_json::json!({"error": error}).to_string()),
+        }))
+    };
+    for error in [
+        serde_json::json!({"type":"invalid_request_error","message":"prompt is too long: 1000040 tokens > 1000000 maximum"}),
+        serde_json::json!({"code":"context_length_exceeded"}),
+    ] {
+        assert!(matches!(
+            mapped(http::StatusCode::BAD_REQUEST, error).details(),
+            CodexErrorDetails::ContextWindowExceeded
+        ));
+    }
+    let invalid = mapped(
+        http::StatusCode::BAD_REQUEST,
+        serde_json::json!({"type":"invalid_request_error", "message":"invalid tool"}),
+    );
+    assert!(!invalid.is_retryable() && invalid.to_string().contains("req_123"));
+    let limited = mapped(
+        http::StatusCode::TOO_MANY_REQUESTS,
+        serde_json::json!({"type":"rate_limit_error","message":"slow down"}),
+    );
+    assert_eq!(limited.retry_delay(), Some(Duration::from_secs(17)));
+}

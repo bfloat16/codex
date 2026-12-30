@@ -33,7 +33,6 @@ use std::sync::atomic::Ordering;
 use async_channel::Sender;
 use codex_api::ANTHROPIC_MESSAGES_PATH;
 use codex_api::AnthropicMessagesClient as ApiAnthropicMessagesClient;
-use codex_api::AnthropicThinkingReplay;
 use codex_api::ApiError;
 use codex_api::AuthProvider;
 use codex_api::CompactClient as ApiCompactClient;
@@ -604,8 +603,14 @@ impl ModelClient {
             return Ok(Vec::new());
         }
         let client_setup = self.current_client_setup().await?;
-        let transport =
-            self.build_api_transport(&client_setup.api_provider, RESPONSES_COMPACT_ENDPOINT)?;
+        let provider = self.provider();
+        let messages = provider.info().api_style == ModelProviderApiStyle::AnthropicStyle;
+        let path = if messages {
+            ANTHROPIC_MESSAGES_PATH
+        } else {
+            RESPONSES_COMPACT_ENDPOINT
+        };
+        let transport = self.build_api_transport(&client_setup.api_provider, path)?;
         let request_telemetry = Self::build_request_telemetry(
             session_telemetry,
             AuthRequestTelemetryContext::new(
@@ -613,7 +618,7 @@ impl ModelClient {
                 client_setup.api_auth.as_ref(),
                 PendingUnauthorizedRetry::default(),
             ),
-            RequestRouteTelemetry::for_endpoint(RESPONSES_COMPACT_ENDPOINT),
+            RequestRouteTelemetry::for_endpoint(path),
             self.auth_env_telemetry(),
         );
         let request = self.build_responses_request(
@@ -624,6 +629,36 @@ impl ModelClient {
             settings.service_tier,
             responses_metadata,
         )?;
+        let mut extra_headers = ApiHeaderMap::new();
+        if let Ok(header_value) = HeaderValue::from_str(&responses_metadata.installation_id) {
+            extra_headers.insert(X_CODEX_INSTALLATION_ID_HEADER, header_value);
+        }
+        extra_headers.extend(build_responses_headers(
+            self.state.beta_features_header.as_deref(),
+            turn_state.as_ref(),
+        ));
+        add_originator_header(&mut extra_headers, self.state.originator.as_str());
+        extra_headers.extend(self.build_responses_compatibility_headers(responses_metadata));
+        extra_headers.extend(build_session_headers(
+            Some(responses_metadata.session_id.to_string()),
+            Some(responses_metadata.thread_id.to_string()),
+        ));
+        let compact_request_timeout = client_setup
+            .api_provider
+            .stream_idle_timeout
+            .saturating_mul(COMPACT_REQUEST_TIMEOUT_IDLE_MULTIPLIER);
+        if messages {
+            return ApiAnthropicMessagesClient::new(
+                transport,
+                client_setup.api_provider,
+                client_setup.api_auth,
+            )
+            .with_model_info(model_info)
+            .with_telemetry(Some(request_telemetry), /*sse*/ None)
+            .compact(&request, extra_headers, compact_request_timeout)
+            .await
+            .map_err(|err| provider.map_api_error(err));
+        }
         let ResponsesApiRequest {
             model,
             instructions,
@@ -650,20 +685,6 @@ impl ModelClient {
             access_programs: None,
         };
 
-        let mut extra_headers = ApiHeaderMap::new();
-        if let Ok(header_value) = HeaderValue::from_str(&responses_metadata.installation_id) {
-            extra_headers.insert(X_CODEX_INSTALLATION_ID_HEADER, header_value);
-        }
-        extra_headers.extend(build_responses_headers(
-            self.state.beta_features_header.as_deref(),
-            turn_state.as_ref(),
-        ));
-        add_originator_header(&mut extra_headers, self.state.originator.as_str());
-        extra_headers.extend(self.build_responses_compatibility_headers(responses_metadata));
-        extra_headers.extend(build_session_headers(
-            Some(responses_metadata.session_id.to_string()),
-            Some(responses_metadata.thread_id.to_string()),
-        ));
         if let Some(header_value) = self.build_routing_hint_header(
             client_setup.auth.as_ref(),
             &model,
@@ -672,10 +693,6 @@ impl ModelClient {
             extra_headers.insert(X_CODEX_ROUTING_HINT_HEADER, header_value);
         }
         add_responses_lite_header(&mut extra_headers, model_info.use_responses_lite);
-        let compact_request_timeout = client_setup
-            .api_provider
-            .stream_idle_timeout
-            .saturating_mul(COMPACT_REQUEST_TIMEOUT_IDLE_MULTIPLIER);
         let client =
             ApiCompactClient::new(transport, client_setup.api_provider, client_setup.api_auth)
                 .with_telemetry(Some(request_telemetry));
@@ -741,7 +758,16 @@ impl ModelClient {
         Reasoning {
             effort: effort
                 .or_else(|| model_info.default_reasoning_level.clone())
-                .map(|effort| model_info.resolve_reasoning_effort(effort)),
+                .map(|effort| {
+                    // The Codex backend's persistent-effort alias means "off" in Messages.
+                    if effort == ReasoningEffortConfig::Persistent
+                        && self.provider().info().api_style == ModelProviderApiStyle::AnthropicStyle
+                    {
+                        effort
+                    } else {
+                        model_info.resolve_reasoning_effort(effort)
+                    }
+                }),
             summary: (model_info.supports_reasoning_summary_parameter
                 && summary != ReasoningSummaryConfig::None)
                 .then_some(summary),
@@ -820,7 +846,19 @@ impl ModelClient {
                 Some(create_tools_raw_json_for_responses_api(&prompt.tools)?.into()),
             )
         };
-        if !is_openai {
+        let messages = provider.info().api_style == ModelProviderApiStyle::AnthropicStyle;
+        if !messages {
+            // Server-tool payloads are provider-specific. Keep only visible assistant text
+            // if an existing conversation is resumed on a different protocol.
+            input.retain_mut(|item| {
+                if item.anthropic_block().is_none() {
+                    return true;
+                }
+                item.clear_internal_chat_message_metadata_passthrough();
+                matches!(item, ResponseItem::Message { content, .. } if !content.is_empty())
+            });
+        }
+        if !is_openai && !messages {
             for item in &mut input {
                 item.clear_internal_chat_message_metadata_passthrough();
                 if let ResponseItem::FunctionCall {
@@ -898,14 +936,10 @@ impl ModelClient {
     ///
     /// WebSocket use is controlled by provider capability and session-scoped fallback state.
     pub fn responses_websocket_enabled(&self) -> bool {
-        if self.provider().info().api_style == ModelProviderApiStyle::AnthropicStyle
-            || !self.provider().info().supports_websockets
-            || self.state.disable_websockets.load(Ordering::Relaxed)
-        {
-            return false;
-        }
-
-        true
+        let provider = self.provider();
+        provider.info().api_style != ModelProviderApiStyle::AnthropicStyle
+            && provider.info().supports_websockets
+            && !self.state.disable_websockets.load(Ordering::Relaxed)
     }
 
     /// Returns auth + provider configuration resolved from the current session auth state.
@@ -1478,6 +1512,11 @@ impl ModelClientSession {
                 client_setup.auth.as_ref(),
                 endpoint,
             );
+            if !self.client.uses_codex_backend(client_setup.auth.as_ref()) {
+                // These extensions are for the Codex backend, not public Responses HTTP.
+                request.client_metadata = None;
+                request.stream_options = None;
+            }
             if endpoint == ResponsesEndpoint::Guardian {
                 request.service_tier = None;
             }
@@ -1501,17 +1540,12 @@ impl ModelClientSession {
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
             inference_trace_attempt.record_started(&request);
             let stream_result = if is_anthropic {
-                let thinking_replay = if model_info.open_source {
-                    AnthropicThinkingReplay::AllowUnsigned
-                } else {
-                    AnthropicThinkingReplay::SignedOnly
-                };
                 let client = ApiAnthropicMessagesClient::new(
                     transport,
                     client_setup.api_provider,
                     client_setup.api_auth,
                 )
-                .with_thinking_replay(thinking_replay)
+                .with_model_info(model_info)
                 .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
                 client.stream_request(request, options).await
             } else {

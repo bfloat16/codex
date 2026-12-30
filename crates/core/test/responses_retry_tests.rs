@@ -41,3 +41,23 @@ async fn sampling_retry_logs_stream_error_context() {
         "sampling_error=stream disconnected before completion: websocket closed by server before response.completed"
     ));
 }
+
+#[tokio::test]
+async fn terminal_api_errors_never_reconnect_or_switch_transports() {
+    let (session, turn) = make_session_and_context().await;
+    let mut client = session.services.model_client.new_session();
+    let mut state = super::ResponsesStreamRetryState::default();
+    let error = super::handle_retryable_response_stream_error(
+        &mut state,
+        /*max_retries*/ 3,
+        CodexErr::InvalidRequest("max_tokens".into()),
+        &mut client,
+        &session,
+        &turn,
+        ResponsesStreamRequest::Sampling,
+    )
+    .await
+    .expect_err("truncated output is terminal");
+    assert!(!error.is_retryable());
+    pretty_assertions::assert_eq!(state.retries, 0);
+}

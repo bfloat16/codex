@@ -1,4 +1,5 @@
 pub(crate) mod anthropic;
+mod anthropic_web;
 pub(crate) mod responses;
 
 pub(crate) use responses::ResponsesStreamEvent;

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 #[test]
 fn direct_serialization_preserves_websocket_request_payload() {
-    let api_request = ResponsesApiRequest {
+    let mut api_request = ResponsesApiRequest {
         model: "gpt-test".to_string(),
         instructions: "Use the available tools.".to_string(),
         input: vec![ResponseItem::Message {
@@ -52,14 +52,50 @@ fn direct_serialization_preserves_websocket_request_payload() {
             "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01".to_string(),
         )])),
     };
+    let reasoning = json!({
+        "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "final"
+    });
+    let call = json!({
+        "type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": "lookup", "arguments": "{\"query\":\"name\"}"
+    });
+    for item in [&reasoning, &call] {
+        let event =
+            serde_json::from_value(json!({"type": "response.output_item.done", "item": item}))
+                .expect("parse completed item");
+        let Some(ResponseEvent::OutputItemDone(item)) =
+            process_responses_event(event).expect("decode completed item")
+        else {
+            panic!("missing completed item");
+        };
+        api_request.input.push(item);
+    }
+    let output = json!({
+        "type": "function_call_output", "call_id": "call_1",
+        "output": [{"type": "input_text", "text": "result"}]
+    });
+    api_request
+        .input
+        .push(serde_json::from_value(output.clone()).expect("parse function call output"));
     let request = ResponsesWsRequest::ResponseCreate(ResponseCreateWsRequest {
         previous_response_id: Some("resp-1".to_string()),
         generate: Some(false),
         ..ResponseCreateWsRequest::from(&api_request)
     });
 
-    let mut expected_payload =
-        serde_json::to_value(&api_request).expect("serialize responses API request");
+    let http_body = codex_client::EncodedJsonBody::encode(&api_request).expect("encode HTTP body");
+    let mut expected_payload: Value =
+        serde_json::from_slice(http_body.as_bytes()).expect("parse HTTP body");
+    assert_eq!(
+        expected_payload["input"],
+        json!([
+            {"type": "message", "id": "msg_1", "role": "user",
+             "content": [{"type": "input_text", "text": "hello"}]},
+            reasoning,
+            call,
+            output
+        ])
+    );
     expected_payload["type"] = json!("response.create");
     expected_payload["previous_response_id"] = json!("resp-1");
     expected_payload["generate"] = json!(false);
@@ -126,6 +162,65 @@ fn parse_wrapped_websocket_error_event_maps_to_transport_http() {
     let body = body.expect("expected body");
     assert!(body.contains("usage_limit_reached"));
     assert!(body.contains("The usage limit has been reached"));
+}
+
+#[test]
+fn websocket_error_preserves_nested_retry_after_and_gateway_headers() {
+    let payload = json!({
+        "type": "error",
+        "status": 429,
+        "error": {
+            "type": "rate_limit_error",
+            "code": "rate_limit_exceeded",
+            "message": "Request limit reached",
+            "headers": {"Retry-After": "17", "x-request-id": "req_model"}
+        },
+        "headers": {"retry-after": "3", "x-gateway-id": "gateway"}
+    })
+    .to_string();
+    let event = parse_wrapped_websocket_error_event(&payload).expect("websocket error");
+    let error = map_wrapped_websocket_error_event(event, payload.clone()).expect("HTTP error");
+    let ApiError::Transport(TransportError::Http {
+        status,
+        headers: Some(headers),
+        body,
+        ..
+    }) = error
+    else {
+        panic!("expected HTTP error with headers");
+    };
+    let mut expected = HeaderMap::new();
+    expected.insert("retry-after", HeaderValue::from_static("17"));
+    expected.insert("x-request-id", HeaderValue::from_static("req_model"));
+    expected.insert("x-gateway-id", HeaderValue::from_static("gateway"));
+    assert_eq!(
+        (status, headers, body),
+        (StatusCode::TOO_MANY_REQUESTS, expected, Some(payload))
+    );
+}
+
+#[test]
+fn websocket_rate_limit_without_status_uses_nested_retry_after() {
+    let event = serde_json::from_value(json!({
+        "type": "error",
+        "error": {
+            "type": "rate_limit_error",
+            "code": null,
+            "message": "Try again in 1s.",
+            "headers": {"Retry-After": "17"}
+        }
+    }))
+    .expect("websocket error");
+    let error = process_responses_event(event)
+        .expect_err("rate limit")
+        .into_api_error();
+    let ApiError::RateLimitExceeded { message, delay } = error else {
+        panic!("expected rate limit error");
+    };
+    assert_eq!(
+        (message.as_str(), delay),
+        ("Try again in 1s.", Some(Duration::from_secs(17)))
+    );
 }
 
 #[test]

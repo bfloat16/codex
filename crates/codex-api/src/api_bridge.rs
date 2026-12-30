@@ -16,6 +16,14 @@ use codex_protocol::protocol::MisalignmentErrorDetails;
 use http::HeaderMap;
 use serde::Deserialize;
 use serde_json::Value;
+use std::time::Duration;
+
+pub(crate) fn is_context_error(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("prompt is too long")
+        || message.contains("exceed context limit")
+        || message.contains("exceeds the context window")
+}
 
 pub fn map_api_error(err: ApiError) -> CodexErr {
     match err {
@@ -70,6 +78,66 @@ pub fn map_api_error(err: ApiError) -> CodexErr {
                 body,
             } => {
                 let body_text = body.unwrap_or_default();
+                if status.as_u16() == 529 {
+                    return CodexErr::ServerOverloaded;
+                }
+                if status == http::StatusCode::PAYLOAD_TOO_LARGE {
+                    return CodexErr::InvalidRequest(format!("HTTP 413: {body_text}"));
+                }
+                if status.is_client_error()
+                    && let Ok(parsed) = serde_json::from_str::<Value>(&body_text)
+                {
+                    let error = &parsed["error"];
+                    let kind = error["type"].as_str();
+                    let code = error["code"].as_str();
+                    let message = error["message"].as_str().unwrap_or(&body_text);
+                    if code == Some("context_length_exceeded")
+                        || (kind == Some("invalid_request_error") && is_context_error(message))
+                    {
+                        return CodexErr::ContextWindowExceeded;
+                    }
+                    if code == Some("insufficient_quota") {
+                        return CodexErr::QuotaExceeded;
+                    }
+                    if status == http::StatusCode::TOO_MANY_REQUESTS
+                        && kind != Some("usage_limit_reached")
+                        && (kind == Some("rate_limit_error") || code == Some("rate_limit_exceeded"))
+                    {
+                        let delay = headers
+                            .as_ref()
+                            .and_then(|h| h.get(http::header::RETRY_AFTER))
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|v| v.parse().ok())
+                            .map(Duration::from_secs);
+                        return map_api_error(ApiError::RateLimitExceeded {
+                            message: message.to_owned(),
+                            delay,
+                        });
+                    }
+                    if !matches!(
+                        code,
+                        Some(CYBER_POLICY_ERROR_CODE | MISALIGNMENT_POLICY_VIOLATION_ERROR_CODE)
+                    ) && matches!(
+                        kind,
+                        Some(
+                            "invalid_request_error"
+                                | "authentication_error"
+                                | "permission_error"
+                                | "not_found_error"
+                        )
+                    ) && !message
+                        .contains("The image data you provided does not represent a valid image")
+                    {
+                        let id = extract_request_id(headers.as_ref())
+                            .or_else(|| parsed["request_id"].as_str().map(str::to_owned));
+                        let suffix = id
+                            .map(|id| format!(" (request id: {id})"))
+                            .unwrap_or_default();
+                        return CodexErr::InvalidRequest(format!(
+                            "HTTP {status}: {message}{suffix}"
+                        ));
+                    }
+                }
 
                 if status == http::StatusCode::SERVICE_UNAVAILABLE
                     && let Ok(value) = serde_json::from_str::<serde_json::Value>(&body_text)
@@ -233,6 +301,7 @@ fn api_error_user_message(status: http::StatusCode, body: &str) -> Option<String
 
 fn extract_request_id(headers: Option<&HeaderMap>) -> Option<String> {
     extract_header(headers, REQUEST_ID_HEADER)
+        .or_else(|| extract_header(headers, "request-id"))
         .or_else(|| extract_header(headers, OAI_REQUEST_ID_HEADER))
 }
 

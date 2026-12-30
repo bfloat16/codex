@@ -77,6 +77,32 @@ impl<T: HttpTransport> ResponsesClient<T> {
         self
     }
 
+    /// Count only the prompt fields accepted by the Responses input token endpoint.
+    pub async fn count_input_tokens(&self, request: &ResponsesApiRequest) -> Result<u64, ApiError> {
+        let mut body = serde_json::to_value(request).map_err(|err| ApiError::InvalidRequest {
+            message: err.to_string(),
+        })?;
+        if let Some(fields) = body.as_object_mut() {
+            fields.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "model"
+                        | "instructions"
+                        | "input"
+                        | "reasoning"
+                        | "tools"
+                        | "tool_choice"
+                        | "parallel_tool_calls"
+                        | "text"
+                        | "access_programs"
+                )
+            });
+        }
+        self.session
+            .count_input_tokens("/responses/input_tokens", body, |_| {})
+            .await
+    }
+
     pub fn with_telemetry(
         self,
         request: Option<Arc<dyn RequestTelemetry>>,

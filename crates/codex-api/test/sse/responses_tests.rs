@@ -204,6 +204,70 @@ fn parses_usage_with_missing_details_and_fallback_total_tokens() {
 }
 
 #[tokio::test]
+async fn streams_refusal_and_keeps_all_assistant_parts_in_history() {
+    let events = run_sse(vec![
+        json!({"type": "response.output_item.added", "item": {
+            "type": "message", "id": "msg_1", "role": "assistant", "content": []
+        }}),
+        json!({"type": "response.refusal.delta", "delta": "I can't help."}),
+        json!({"type": "response.refusal.done", "refusal": "I can't help."}),
+        json!({"type": "response.output_item.done", "item": {
+            "type": "message", "id": "msg_1", "role": "assistant", "phase": "final_answer",
+            "content": [
+                {"type": "refusal", "refusal": "I can't help."},
+                {"type": "output_text", "text": " Try another task."}
+            ]
+        }}),
+        json!({"type": "response.completed", "response": {"id": "resp_1"}}),
+    ])
+    .await;
+    let [
+        ResponseEvent::OutputItemAdded(_),
+        ResponseEvent::OutputTextDelta(delta),
+        ResponseEvent::OutputItemDone(item),
+        ResponseEvent::Completed { .. },
+    ] = events.as_slice()
+    else {
+        panic!("unexpected refusal stream: {events:?}");
+    };
+    assert_eq!(delta, "I can't help.");
+    assert_eq!(
+        json!(item),
+        json!({
+            "type": "message", "id": "msg_1", "role": "assistant", "phase": "final_answer",
+            "content": [
+                {"type": "output_text", "text": "I can't help."},
+                {"type": "output_text", "text": " Try another task."}
+            ]
+        })
+    );
+}
+
+#[tokio::test]
+async fn preserves_final_encrypted_reasoning_for_the_next_request() {
+    let events = run_sse(vec![
+        json!({"type": "response.output_item.added", "item": {
+            "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "partial"
+        }}),
+        json!({"type": "response.output_item.done", "item": {
+            "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "complete",
+            "status": "completed"
+        }}),
+        json!({"type": "response.completed", "response": {"id": "resp_1"}}),
+    ])
+    .await;
+    let ResponseEvent::OutputItemDone(item) = &events[1] else {
+        panic!("missing completed reasoning: {events:?}");
+    };
+    assert_eq!(
+        json!(item),
+        json!({
+            "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "complete"
+        })
+    );
+}
+
+#[tokio::test]
 async fn parses_unencrypted_reasoning_item_without_summary_field() {
     let events = run_sse(vec![
         json!({
@@ -291,6 +355,40 @@ async fn error_when_missing_completed() {
         }
         other => panic!("unexpected second event: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn image_generation_preserves_progress_and_failure_with_null_results() {
+    let events = run_sse(vec![
+        json!({"type": "response.output_item.added", "item": {
+            "type": "image_generation_call", "id": "ig_1", "status": "in_progress", "result": null
+        }}),
+        json!({"type": "response.output_item.done", "item": {
+            "type": "image_generation_call", "id": "ig_1", "status": "failed", "result": null
+        }}),
+        json!({"type": "response.output_item.done", "item": {
+            "type": "image_generation_call", "id": "ig_2", "status": "completed", "result": "YWJj"
+        }}),
+        json!({"type": "response.completed", "response": {"id": "resp_1"}}),
+    ])
+    .await;
+    let [
+        ResponseEvent::OutputItemAdded(started),
+        ResponseEvent::OutputItemDone(failed),
+        ResponseEvent::OutputItemDone(completed),
+        ResponseEvent::Completed { .. },
+    ] = events.as_slice()
+    else {
+        panic!("unexpected image events: {events:?}");
+    };
+    assert_eq!(
+        json!([started, failed, completed]),
+        json!([
+            {"type": "image_generation_call", "id": "ig_1", "status": "in_progress", "result": ""},
+            {"type": "image_generation_call", "id": "ig_1", "status": "failed", "result": ""},
+            {"type": "image_generation_call", "id": "ig_2", "status": "completed", "result": "YWJj"}
+        ])
+    );
 }
 
 #[tokio::test]
@@ -406,6 +504,75 @@ async fn emits_completed_without_stream_end() {
         }
         other => panic!("unexpected event: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn emits_top_level_error_without_waiting_for_stream_close() {
+    let event = json!({"type": "error", "code": "invalid_prompt", "message": "Bad prompt"});
+    let body = format!("event: error\ndata: {event}\n\n");
+    let stream = stream::iter([Ok(Bytes::from(body))]).chain(stream::pending());
+    let (tx, mut rx) = mpsc::channel(/*buffer*/ 1);
+    process_sse(
+        Box::pin(stream),
+        tx,
+        idle_timeout(),
+        /*telemetry*/ None,
+    )
+    .await;
+    assert_matches!(
+        rx.recv().await,
+        Some(Err(ApiError::InvalidRequest { message })) if message == "Bad prompt"
+    );
+}
+
+#[tokio::test]
+async fn truncated_calls_are_not_dispatched_before_terminal_incomplete() {
+    let call = json!({"type": "response.output_item.done", "item": {
+        "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "run",
+        "status": "incomplete", "arguments": "{}"
+    }});
+    for reason in ["max_output_tokens", "max_messages", "content_filter"] {
+        let incomplete = json!({"type": "response.incomplete", "response": {
+            "id": "resp_1", "incomplete_details": {"reason": reason}
+        }});
+        let body = format!("data: {call}\n\ndata: {incomplete}\n\n");
+        let events = collect_events(&[body.as_bytes()]).await;
+        assert_matches!(
+            events.as_slice(),
+            [Err(ApiError::InvalidRequest { message })] if message.ends_with(reason)
+        );
+    }
+}
+
+#[tokio::test]
+async fn dispatches_only_finished_tool_calls_and_preserves_call_identifiers() {
+    let calls = [
+        json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
+               "name": "lookup", "namespace": "crm", "arguments": "{}"}),
+        json!({"type": "custom_tool_call", "id": "ctc_1", "call_id": "call_2",
+               "name": "apply_patch", "input": "patch"}),
+        json!({"type": "tool_search_call", "id": "tsc_1", "call_id": "call_3",
+               "status": "completed", "execution": "client", "arguments": {"query": "lookup"}}),
+    ];
+    let mut input = Vec::new();
+    for item in &calls {
+        let mut pending = item.clone();
+        pending["status"] = json!("in_progress");
+        input.push(json!({"type": "response.output_item.done", "item": pending}));
+        input.push(json!({"type": "response.output_item.done", "item": item}));
+    }
+    input.push(json!({"type": "response.completed", "response": {"id": "resp_1"}}));
+    let events = run_sse(input).await;
+    let [
+        ResponseEvent::OutputItemDone(function),
+        ResponseEvent::OutputItemDone(custom),
+        ResponseEvent::OutputItemDone(search),
+        ResponseEvent::Completed { .. },
+    ] = events.as_slice()
+    else {
+        panic!("unexpected dispatched items: {events:?}");
+    };
+    assert_eq!(json!([function, custom, search]), json!(calls));
 }
 
 #[tokio::test]
@@ -671,7 +838,7 @@ async fn malformed_misalignment_details_preserve_the_fatal_policy_error() {
 }
 
 #[tokio::test]
-async fn content_policy_errors_without_type_are_invalid_requests() {
+async fn permanent_response_errors_without_type_are_invalid_requests() {
     for (code, expected_message) in [
         (
             "invalid_prompt",
@@ -681,6 +848,10 @@ async fn content_policy_errors_without_type_are_invalid_requests() {
             "bio_policy",
             "This content was flagged for possible biological risk.",
         ),
+        ("invalid_base64_image", "Invalid image encoding."),
+        ("image_too_large", "Image exceeds maximum size."),
+        ("image_content_policy_violation", "Image was blocked."),
+        ("data_residency_mismatch", "Wrong region."),
     ] {
         let raw_error = json!({
             "type": "response.failed",
@@ -773,16 +944,6 @@ async fn table_driven_event_kinds() {
             expected_len: 1,
         },
         TestCase {
-            name: "refusal_delta",
-            event: json!({
-                "type": "response.refusal.delta",
-                "delta": "no",
-                "sequence_number": 1
-            }),
-            expect_first: is_completed,
-            expected_len: 1,
-        },
-        TestCase {
             name: "mcp_call_arguments_delta",
             event: json!({
                 "type": "response.mcp_call_arguments.delta",
@@ -842,6 +1003,32 @@ async fn spawn_response_stream_emits_header_events() {
             assert_eq!(model, CYBER_RESTRICTED_MODEL_FOR_TESTS);
         }
         other => panic!("expected server model event, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn explicit_reasoning_header_controls_token_accounting() {
+    for (value, expected) in [("false", false), ("True", true), ("0", false), ("1", true)] {
+        let mut headers = HeaderMap::new();
+        headers.insert(X_REASONING_INCLUDED_HEADER, HeaderValue::from_static(value));
+        let mut stream = spawn_response_stream(
+            StreamResponse {
+                status: StatusCode::OK,
+                headers,
+                bytes: Box::pin(stream::empty()),
+            },
+            /*request_bytes*/ None,
+            idle_timeout(),
+            /*telemetry*/ None,
+            /*turn_state*/ None,
+        );
+        let mut included = Vec::new();
+        while let Some(Ok(event)) = stream.next().await {
+            if let ResponseEvent::ServerReasoningIncluded(value) = event {
+                included.push(value);
+            }
+        }
+        assert_eq!(included, vec![expected]);
     }
 }
 
@@ -1341,6 +1528,7 @@ fn test_try_parse_retry_after() {
         r#type: None,
         message: Some("Rate limit reached for gpt-5.1 in organization org- on tokens per min (TPM): Limit 1, Used 1, Requested 19304. Please try again in 28ms. Visit https://platform.openai.com/account/rate-limits to learn more.".to_string()),
         code: Some("rate_limit_exceeded".to_string()),
+        headers: None,
         plan_type: None,
         resets_at: None,
         misalignment: None,
@@ -1356,6 +1544,7 @@ fn test_try_parse_retry_after_no_delay() {
         r#type: None,
         message: Some("Rate limit reached for gpt-5.1 in organization <ORG> on tokens per min (TPM): Limit 30000, Used 6899, Requested 24050. Please try again in 1.898s. Visit https://platform.openai.com/account/rate-limits to learn more.".to_string()),
         code: Some("rate_limit_exceeded".to_string()),
+        headers: None,
         plan_type: None,
         resets_at: None,
         misalignment: None,
@@ -1370,6 +1559,7 @@ fn test_try_parse_retry_after_azure() {
         r#type: None,
         message: Some("Rate limit exceeded. Try again in 35 seconds.".to_string()),
         code: Some("rate_limit_exceeded".to_string()),
+        headers: None,
         plan_type: None,
         resets_at: None,
         misalignment: None,

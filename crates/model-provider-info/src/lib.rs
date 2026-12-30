@@ -82,10 +82,8 @@ pub enum ModelProviderApiStyle {
     AnthropicStyle,
 }
 
-impl ModelProviderApiStyle {
-    fn is_default(&self) -> bool {
-        matches!(self, Self::OpenaiStyle)
-    }
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// Serializable representation of a provider definition.
@@ -96,11 +94,7 @@ pub struct ModelProviderInfo {
     #[serde(default)]
     pub name: String,
     /// API style spoken by this provider (`openai_style` or `anthropic_style`).
-    #[serde(
-        rename = "type",
-        default,
-        skip_serializing_if = "ModelProviderApiStyle::is_default"
-    )]
+    #[serde(rename = "type", default, skip_serializing_if = "is_default")]
     pub api_style: ModelProviderApiStyle,
     /// Base URL for the provider's OpenAI-compatible API.
     pub base_url: Option<String>,
@@ -222,10 +216,12 @@ impl ModelProviderInfo {
     }
 
     pub fn to_api_provider(&self, auth_mode: Option<AuthMode>) -> CodexResult<ApiProvider> {
-        let default_base_url = if matches!(auth_mode, Some(AuthMode::Chatgpt)) {
-            CHATGPT_CODEX_BASE_URL
-        } else {
-            "https://api.openai.com/v1"
+        let default_base_url = match (self.api_style, auth_mode) {
+            (ModelProviderApiStyle::AnthropicStyle, _) => "https://api.anthropic.com/v1",
+            (ModelProviderApiStyle::OpenaiStyle, Some(AuthMode::Chatgpt)) => CHATGPT_CODEX_BASE_URL,
+            (ModelProviderApiStyle::OpenaiStyle, Some(AuthMode::ApiKey) | None) => {
+                "https://api.openai.com/v1"
+            }
         };
         let base_url = self
             .base_url

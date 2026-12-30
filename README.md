@@ -187,7 +187,7 @@ wire_api = "responses"
 env_key = "CUSTOM_API_KEY"
 # requires_openai_auth = false
 # env_http_headers = { "X-Custom-Header" = "CUSTOM_HEADER_ENV" }
-# compact = "local"                    # local | remote
+# compact = "local"                    # local | remotev1 | remotev2
 
 # Anthropic Messages API provider (POST /messages)
 [model_providers.anthropic]
@@ -196,7 +196,7 @@ type = "anthropic_style"
 base_url = "https://api.anthropic.com/v1"
 env_key = "ANTHROPIC_API_KEY"
 # http_headers = { "anthropic-beta" = "..." }
-# compact = "local"
+# compact = "local"                    # remotev1 or remotev2 opts into Messages on-demand compaction
 
 # Local stdio MCP server
 [mcp_servers.my_tool]
@@ -297,6 +297,10 @@ codex --env dev-gpu -C /home/dev/project resume
 ## Model Catalog Overrides (`models_modified.json`)
 
 `$CODEX_HOME/models_modified.json` is an optional overlay applied on top of the active base catalog (`model_catalog_json`, `$CODEX_HOME/models.json`, or bundled `crates/models-manager/models.json`).
+
+For `anthropic_style`, the merged model's `max_context_window` controls the automatic `context-1m-2025-08-07` beta header. When the maximum is absent, Codex uses the resolved `context_window`. A value of at least 1,000,000 enables the header for any model name. This check runs before local headroom and auto-compaction limits are applied. Codex preserves other configured beta headers. The provider must support the requested window.
+
+Messages uses local compaction by default. Both remote modes use the provider's signed on-demand compaction API (`compact-2026-09-04`). Open-source models retain local compaction. Live web search (`web_search = "live"`) requires an endpoint that supports the Messages web search tool. MCP servers are invoked by Codex.
 
 ### Merge Rules
 
