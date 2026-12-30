@@ -247,7 +247,6 @@ impl MessageProcessor {
             rpc_transport,
         } = args;
         let thread_state_manager = ThreadStateManager::new();
-        outgoing.watch_user_verification_auth(Arc::clone(&auth_manager));
         // The thread store is intentionally process-scoped. Config reloads can
         // affect per-thread behavior, but they must not move newly started,
         // resumed, or forked threads to a different persistence backend/root.
@@ -653,9 +652,6 @@ impl MessageProcessor {
         session_state: &ConnectionSessionState,
     ) {
         session_state.rpc_gate.close().await;
-        self.outgoing
-            .disconnect_user_verification_connection(connection_id)
-            .await;
         if timeout(
             CONNECTION_RPC_DRAIN_TIMEOUT,
             session_state.rpc_gate.shutdown(),
