@@ -4,7 +4,7 @@
 //! transcript entries and, transiently, an in-flight active cell that can mutate in place while
 //! streaming.
 //!
-//! The transcript overlay (`Ctrl+T`) appends a cached live tail derived from the active cell, and
+//! The expanded conversation (`Ctrl+T`) appends a cached live tail derived from the active cell, and
 //! that cached tail is refreshed based on an active-cell cache key. Cells that change based on
 //! elapsed time expose `transcript_animation_tick()`, and code that mutates the active cell in place
 //! bumps the active-cell revision tracked by `ChatWidget`, so the cache key changes whenever the
@@ -98,6 +98,7 @@ mod messages;
 mod notices;
 mod patches;
 mod plans;
+mod reasoning;
 mod request_user_input;
 mod search;
 mod separators;
@@ -120,6 +121,7 @@ pub(crate) use messages::*;
 pub(crate) use notices::*;
 pub(crate) use patches::*;
 pub(crate) use plans::*;
+pub(crate) use reasoning::ReasoningCell;
 pub(crate) use request_user_input::*;
 pub(crate) use search::*;
 pub(crate) use separators::*;
@@ -131,10 +133,14 @@ pub(crate) use subagent::*;
 pub(crate) enum HistoryRenderMode {
     Rich,
     Raw,
+    Transcript,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ToolActivity {
+    pub(crate) thought: bool,
+    /// Kept separate from presence: older recordings may lack timing metadata.
+    pub(crate) thought_duration: Option<Duration>,
     pub(crate) call_count: usize,
     pub(crate) read_files: usize,
     pub(crate) searches: usize,
@@ -156,6 +162,14 @@ pub(crate) struct FileChangeDisplayLines {
 
 impl ToolActivity {
     pub(crate) fn merge(&mut self, other: Self) {
+        self.thought |= other.thought;
+        if let Some(elapsed) = other.thought_duration {
+            self.thought_duration = Some(
+                self.thought_duration
+                    .unwrap_or_default()
+                    .saturating_add(elapsed),
+            );
+        }
         self.call_count = self.call_count.saturating_add(other.call_count);
         self.read_files = self.read_files.saturating_add(other.read_files);
         self.searches = self.searches.saturating_add(other.searches);
@@ -212,11 +226,6 @@ pub(crate) fn plain_lines(lines: impl IntoIterator<Item = Line<'static>>) -> Vec
 /// heights when they apply additional layout logic beyond what
 /// `Paragraph::line_count` captures.
 pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
-    /// Retain this cell in Ctrl+T without occupying space or separating visible chat cells.
-    fn is_transcript_only(&self) -> bool {
-        false
-    }
-
     /// Returns the logical lines for the main chat viewport.
     fn display_lines(&self, width: u16) -> Vec<Line<'static>>;
 
@@ -292,6 +301,7 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
         match mode {
             HistoryRenderMode::Rich => visible_lines(self.display_hyperlink_lines(width)),
             HistoryRenderMode::Raw => self.raw_lines(),
+            HistoryRenderMode::Transcript => visible_lines(self.transcript_hyperlink_lines(width)),
         }
     }
 
@@ -303,6 +313,7 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
         match mode {
             HistoryRenderMode::Rich => self.display_hyperlink_lines(width),
             HistoryRenderMode::Raw => plain_hyperlink_lines(self.raw_lines()),
+            HistoryRenderMode::Transcript => self.transcript_hyperlink_lines(width),
         }
     }
 
@@ -325,7 +336,7 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
             .unwrap_or(0)
     }
 
-    /// Returns lines for the transcript overlay (`Ctrl+T`).
+    /// Returns lines for the expanded conversation (`Ctrl+T`).
     ///
     /// Defaults to `display_lines`. Override when the transcript
     /// representation differs (e.g. `ExecCell` shows all calls with
@@ -334,25 +345,13 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
         self.display_lines(width)
     }
 
-    /// Returns transcript-overlay lines plus terminal hyperlink metadata.
+    /// Returns expanded conversation lines plus terminal hyperlink metadata.
     ///
     /// Defaults to the plain transcript representation because some cells render different
     /// display and transcript content. Rich cells whose transcript mirrors their display should
     /// delegate to `display_hyperlink_lines`.
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         plain_hyperlink_lines(self.transcript_lines(width))
-    }
-
-    /// Returns the number of viewport rows for the transcript overlay.
-    ///
-    /// Uses the same `Paragraph::line_count` measurement as `desired_height`.
-    fn desired_transcript_height(&self, width: u16) -> u16 {
-        let lines = visible_lines(self.transcript_hyperlink_lines(width));
-        Paragraph::new(Text::from(lines))
-            .wrap(Wrap { trim: false })
-            .line_count(width)
-            .try_into()
-            .unwrap_or(0)
     }
 
     /// Whether the transcript height remains valid across later overlay renders.
@@ -369,7 +368,7 @@ pub(crate) trait HistoryCell: std::fmt::Debug + Send + Sync + Any {
 
     /// Returns a coarse "animation tick" when transcript output is time-dependent.
     ///
-    /// The transcript overlay caches the rendered output of the in-flight active cell, so cells
+    /// The expanded conversation caches the rendered output of the in-flight active cell, so cells
     /// that include time-based UI (spinner, shimmer, etc.) should return a tick that changes over
     /// time to signal that the cached tail should be recomputed. Returning `None` means the
     /// transcript lines are stable, while returning `Some(tick)` during an in-flight animation

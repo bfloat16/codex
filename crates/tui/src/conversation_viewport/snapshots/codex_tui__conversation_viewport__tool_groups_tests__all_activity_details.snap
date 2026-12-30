@@ -1,0 +1,29 @@
+---
+source: crates/tui/src/conversation_viewport/tool_groups_tests.rs
+expression: draw(&mut view)
+---
+∴ Raw only
+
+● Checking resources.
+
+● Called example.list_resources({})
+
+∴ Heading
+
+  Summary only
+
+● Called example.list_templates({})
+
+∴ Mirrored
+
+● Checking configuration.
+
+$ echo one
+✓ • 0ms
+
+$ echo two
+✓ • 0ms
+
+∴ Details
+
+● Result

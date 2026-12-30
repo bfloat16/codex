@@ -2,8 +2,7 @@
 //!
 //! This module intentionally owns only transcript projection and bottom-follow state. The app
 //! decides when the terminal is owned and how much space remains after the bottom pane is laid
-//! out. Committed cells use their main-viewport representation; the more detailed `Ctrl+T`
-//! representation remains owned by `pager_overlay`.
+//! out. Compact, raw and expanded views share the same cells and live-tail lifecycle.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -139,6 +138,9 @@ impl ConversationViewport {
     }
 
     pub(crate) fn handle_left_click(&mut self, area: Rect, position: Position) -> bool {
+        if self.render_mode != HistoryRenderMode::Rich {
+            return false;
+        }
         if let Some(group_start) = self.tool_group_hit(area, position) {
             let previous = self.expanded_tool_group;
             let previous_hover = self.hovered_tool_group.take();
@@ -262,10 +264,9 @@ impl ConversationViewport {
         let inserted_count = cells.len();
         let rebuild_start = self.tool_run_start(index);
         let mut old_rebuild_end = self.tool_run_end(index);
-        if Self::last_visible(&self.cells[..index]).is_none() && old_rebuild_end < self.cells.len()
-        {
-            // The first visible cell can acquire leading spacing after a prepend.
-            old_rebuild_end += 1;
+        if index == 0 && old_rebuild_end == 0 && !self.cells.is_empty() {
+            // The first cell acquires leading spacing after a prepend.
+            old_rebuild_end = 1;
         }
         self.shift_tool_group_state(index, inserted_count);
         self.shift_file_change_state(index, inserted_count);
@@ -306,7 +307,7 @@ impl ConversationViewport {
         self.hovered_file_change = None;
         self.expanded_file_changes.clear();
         self.render_mode = render_mode;
-        self.content.replace(Self::render_cells(
+        self.content.replace_projection(Self::render_cells(
             &self.cells,
             self.render_mode,
             self.hovered_tool_group,
@@ -387,6 +388,15 @@ impl ConversationViewport {
         )
     }
 
+    fn has_prior_cells(cells: &[Arc<dyn HistoryCell>], mode: HistoryRenderMode) -> bool {
+        if mode == HistoryRenderMode::Raw {
+            return cells
+                .iter()
+                .any(|cell| !cell.as_any().is::<crate::history_cell::ReasoningCell>());
+        }
+        !cells.is_empty()
+    }
+
     fn cell_renderable(
         cell: Arc<dyn HistoryCell>,
         render_mode: HistoryRenderMode,
@@ -394,7 +404,9 @@ impl ConversationViewport {
         hovered_file_change: bool,
         expanded_file_change: bool,
     ) -> Box<dyn Renderable> {
-        if cell.is_transcript_only() {
+        if render_mode == HistoryRenderMode::Raw
+            && cell.as_any().is::<crate::history_cell::ReasoningCell>()
+        {
             return Box::new(());
         }
         let is_stream_continuation = cell.is_stream_continuation();
@@ -445,14 +457,14 @@ impl ConversationViewport {
         let Some(display) = self.live_display.as_ref() else {
             return;
         };
-        if self.render_mode == HistoryRenderMode::Raw {
+        if self.render_mode != HistoryRenderMode::Rich {
             if !display.lines.is_empty() {
                 let is_stream_continuation = self
                     .live_tail_key
                     .is_some_and(|key| key.is_stream_continuation);
                 self.content.push(Self::live_tail_renderable(
                     display.lines.clone(),
-                    Self::last_visible(&self.cells).is_some(),
+                    Self::has_prior_cells(&self.cells, self.render_mode),
                     is_stream_continuation,
                 ));
                 self.live_renderable_count = 1;
@@ -476,7 +488,7 @@ impl ConversationViewport {
         if !lines.is_empty() {
             self.content.push(Self::live_tail_renderable(
                 lines.clone(),
-                Self::last_visible(&self.cells).is_some() || self.live_renderable_count > 0,
+                !self.cells.is_empty() || self.live_renderable_count > 0,
                 display.tool.is_none()
                     && self
                         .live_tail_key
@@ -504,7 +516,9 @@ impl Renderable for ConversationCellRenderable {
             .cell
             .display_hyperlink_lines_for_mode(area.width, self.render_mode);
         let block_style = match self.render_mode {
-            HistoryRenderMode::Rich => self.cell.rich_block_style().unwrap_or_default(),
+            HistoryRenderMode::Rich | HistoryRenderMode::Transcript => {
+                self.cell.rich_block_style().unwrap_or_default()
+            }
             HistoryRenderMode::Raw => Default::default(),
         };
         HyperlinkParagraph::new(&hyperlink_lines, block_style).render(area, buf);
@@ -520,7 +534,11 @@ impl Renderable for ConversationCellRenderable {
             return height;
         }
         let height = self.cell.desired_height_for_mode(width, self.render_mode);
-        self.cached_height.set(Some((width, height)));
+        if self.render_mode != HistoryRenderMode::Transcript
+            || self.cell.has_stable_transcript_height()
+        {
+            self.cached_height.set(Some((width, height)));
+        }
         height
     }
 
@@ -532,7 +550,9 @@ impl Renderable for ConversationCellRenderable {
             .cell
             .display_hyperlink_lines_for_mode(area.width, self.render_mode);
         let block_style = match self.render_mode {
-            HistoryRenderMode::Rich => self.cell.rich_block_style().unwrap_or_default(),
+            HistoryRenderMode::Rich | HistoryRenderMode::Transcript => {
+                self.cell.rich_block_style().unwrap_or_default()
+            }
             HistoryRenderMode::Raw => Default::default(),
         };
         HyperlinkParagraph::new(&hyperlink_lines, block_style)

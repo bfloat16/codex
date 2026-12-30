@@ -2,10 +2,5 @@
 source: crates/tui/src/conversation_viewport/tool_groups_tests.rs
 expression: draw(&mut view)
 ---
-● Plain summary
-
-● Mirrored text
-
-● Raw only
-
-● Detailed text
+  Thinking for 10m 2s, ran 1 shell command
+  └ Ran echo one

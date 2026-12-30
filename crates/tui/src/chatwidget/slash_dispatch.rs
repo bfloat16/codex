@@ -718,9 +718,6 @@ impl ChatWidget {
                         && !self.only_user_shell_commands_running();
                     if should_submit_now {
                         if !self.turn_lifecycle.agent_turn_running {
-                            self.reasoning_buffer.clear();
-                            self.reasoning_header = None;
-                            self.reasoning_summary_parts.clear();
                             self.set_status_header(String::from("Working"));
                         }
                         self.submit_user_message_with_shell_escape_policy(

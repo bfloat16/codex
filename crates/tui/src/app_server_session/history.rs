@@ -7,7 +7,6 @@ use super::AppServerSession;
 use crate::history_cell::HistoryRenderMode;
 use crate::legacy_core::config::Config;
 use crate::resize_reflow_cap::resize_reflow_max_rows;
-use crate::thread_transcript::RawReasoningVisibility;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::SortDirection;
 use codex_app_server_protocol::Thread;
@@ -378,11 +377,6 @@ fn rendered_history_rows(
     width: u16,
     rendered_rows: usize,
 ) -> usize {
-    let visibility = if config.show_raw_agent_reasoning {
-        RawReasoningVisibility::Visible
-    } else {
-        RawReasoningVisibility::Hidden
-    };
     let mode = if local_settings.tui.raw_output_mode {
         HistoryRenderMode::Raw
     } else {
@@ -393,8 +387,6 @@ fn rendered_history_rows(
             Some(thread_id),
             &thread.cwd,
             items,
-            visibility,
-            crate::thread_transcript::TranscriptSurface::Chat,
             Some(config),
         )
         .into_iter()

@@ -31,6 +31,7 @@ use crate::tui::MouseInteractionKind;
 use crate::tui::MouseScrollDirection;
 use crate::tui::MouseScrollEvent;
 
+mod details;
 mod scroll;
 mod selection;
 
@@ -42,6 +43,7 @@ const COPY_NOTICE_DURATION: Duration = Duration::from_secs(2);
 
 pub(super) struct OwnedScreen {
     pub(super) viewport: ConversationViewport,
+    details: details::DetailMode,
     diff_panel: Option<DiffPanel>,
     diff_panel_generation: u64,
     replay_in_progress: bool,
@@ -81,6 +83,7 @@ struct RenderedOwnedScreen {
 impl OwnedScreen {
     pub(super) fn new(chat_widget: &ChatWidget, keymap: crate::keymap::PagerKeymap) -> Self {
         Self {
+            details: details::DetailMode::Compact,
             viewport: ConversationViewport::new(
                 Vec::new(),
                 chat_widget.history_render_mode(),
@@ -151,15 +154,15 @@ impl OwnedScreen {
         self.last_diff_panel_area = diff_panel_area;
         self.last_selection_area = area;
 
-        self.viewport
-            .set_render_mode(chat_widget.history_render_mode());
+        let mode = self.details.render_mode(chat_widget);
+        self.viewport.set_render_mode(mode);
         let active_key = chat_widget.active_cell_render_key();
         let tool_group_state = chat_widget.active_tool_group_state();
         self.viewport.sync_live_tail(
             conversation_area.width,
             active_key,
             tool_group_state,
-            |width| chat_widget.active_cell_display(width),
+            |width| chat_widget.active_cell_display(width, mode),
         );
         self.viewport.render(conversation_area, buffer);
         Self::extend_conversation_backgrounds(
@@ -192,7 +195,9 @@ impl OwnedScreen {
             return true;
         }
         if !matches!(key_event.kind, KeyEventKind::Press | KeyEventKind::Repeat)
-            || !matches!(key_event.code, KeyCode::PageUp | KeyCode::PageDown)
+            || !(matches!(key_event.code, KeyCode::PageUp | KeyCode::PageDown)
+                || self.details != details::DetailMode::Compact
+                    && matches!(key_event.code, KeyCode::Home | KeyCode::End))
         {
             return false;
         }
@@ -690,7 +695,7 @@ impl App {
         if let Some(screen) = &mut self.owned_screen {
             screen
                 .viewport
-                .set_render_mode(self.chat_widget.history_render_mode());
+                .set_render_mode(screen.details.render_mode(&self.chat_widget));
         }
     }
 

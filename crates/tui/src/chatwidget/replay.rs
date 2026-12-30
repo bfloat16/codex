@@ -159,9 +159,22 @@ impl ChatWidget {
             }
             ThreadItem::Plan { text, .. } => self.on_plan_item_completed(text),
             ThreadItem::Reasoning {
-                summary, content, ..
+                duration_ms,
+                id,
+                summary,
+                content,
             } => {
-                self.on_agent_reasoning_final(summary, content);
+                self.bump_active_cell_revision();
+                if let Some(cell) = self.transcript.reasoning.finish(
+                    &id,
+                    &summary,
+                    &content,
+                    self.config.cwd.as_path(),
+                ) {
+                    // Commit preceding tools first so both expansion paths preserve event order.
+                    self.flush_active_cell();
+                    self.add_to_history(cell.with_duration_ms(duration_ms));
+                }
             }
             item @ ThreadItem::CommandExecution {
                 status: codex_app_server_protocol::CommandExecutionStatus::InProgress,

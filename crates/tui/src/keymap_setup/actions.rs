@@ -85,7 +85,7 @@ impl KeymapActionDescriptor {
 #[rustfmt::skip]
 pub(super) const KEYMAP_ACTIONS: &[KeymapActionDescriptor] = &[
     action("global", "Global", "open_agents", "Open the shared agent-session overview."),
-    action("global", "Global", "open_transcript", "Open the transcript overlay."),
+    action("global", "Global", "open_transcript", "Toggle all conversation details."),
     action("global", "Global", "open_external_editor", "Open the current draft in an external editor."),
     action("global", "Global", "copy", "Copy the last agent response to the clipboard."),
     action("global", "Global", "clear_terminal", "Clear the terminal UI."),
@@ -201,7 +201,7 @@ pub(super) const KEYMAP_ACTIONS: &[KeymapActionDescriptor] = &[
     action("pager", "Pager", "jump_top", "Jump to the beginning."),
     action("pager", "Pager", "jump_bottom", "Jump to the end."),
     action("pager", "Pager", "close", "Close the pager overlay."),
-    action("pager", "Pager", "close_transcript", "Close the transcript overlay."),
+    action("pager", "Pager", "close_transcript", "Collapse conversation details."),
     action("list", "List", "move_up", "Move list selection up."),
     action("list", "List", "move_down", "Move list selection down."),
     action("list", "List", "move_left", "Move horizontally left in list pickers."),

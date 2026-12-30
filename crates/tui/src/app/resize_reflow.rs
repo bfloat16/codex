@@ -256,7 +256,7 @@ impl App {
     ///
     /// The oldest rows are dropped first because terminal scrollback caps preserve the tail of the
     /// transcript. Keeping this policy local to display lines is important: trimming source cells
-    /// here would make copy, transcript overlay, and future replay paths disagree about history.
+    /// here would make copy, conversation details, and future replay paths disagree about history.
     pub(super) fn buffer_initial_history_replay_display_lines(
         buffer: &mut InitialHistoryReplayBuffer,
         display: Vec<HyperlinkLine>,

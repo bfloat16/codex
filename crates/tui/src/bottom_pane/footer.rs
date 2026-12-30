@@ -1296,7 +1296,7 @@ const SHORTCUTS: &[ShortcutDescriptor] = &[
             condition: DisplayCondition::Always,
         }],
         prefix: "",
-        label: " to view transcript",
+        label: " to toggle details",
     },
     ShortcutDescriptor {
         id: ShortcutId::ChangeMode,

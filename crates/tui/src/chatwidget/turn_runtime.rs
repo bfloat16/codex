@@ -67,8 +67,6 @@ impl ChatWidget {
         self.collect_runtime_metrics_delta();
     }
 
-    // Raw reasoning uses the same flow as summarized reasoning
-
     pub(super) fn on_task_started(&mut self) {
         self.clear_waiting();
         self.clear_context_compaction();
@@ -118,9 +116,6 @@ impl ChatWidget {
                 .unwrap_or("Working");
             self.set_status_header(header.to_string());
         }
-        self.reasoning_summary_parts.clear();
-        self.reasoning_buffer.clear();
-        self.reasoning_header = None;
         self.request_redraw();
     }
 
@@ -131,6 +126,7 @@ impl ChatWidget {
         from_replay: bool,
     ) {
         self.input_queue.submit_pending_steers_after_interrupt = false;
+        self.transcript.reasoning = Default::default();
         let sanitized_last_agent_message = last_agent_message.as_deref().map(|message| {
             parse_assistant_markdown(message, self.config.cwd.as_path()).visible_markdown
         });

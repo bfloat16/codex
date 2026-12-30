@@ -55,31 +55,22 @@ struct CellRangeRenderState<'a> {
 }
 
 impl ConversationViewport {
-    pub(super) fn last_visible(cells: &[Arc<dyn HistoryCell>]) -> Option<usize> {
-        cells.iter().rposition(|cell| !cell.is_transcript_only())
-    }
-
-    /// Start at the first actual tool, not a hidden reasoning cell before it.
     pub(super) fn tool_run_start(&self, end: usize) -> usize {
         let mut start = end;
-        if self.render_mode == HistoryRenderMode::Rich {
-            for (index, cell) in self.cells[..end].iter().enumerate().rev() {
-                if cell.is_transcript_only() {
-                    continue;
-                }
-                if cell.tool_activity().is_none() {
-                    break;
-                }
-                start = index;
-            }
+        while self.render_mode == HistoryRenderMode::Rich
+            && start > 0
+            && self.cells[start - 1].tool_activity().is_some()
+        {
+            start -= 1;
         }
         start
     }
 
     pub(super) fn tool_run_end(&self, start: usize) -> usize {
         let mut end = start;
-        while let Some(cell) = self.cells.get(end)
-            && (cell.is_transcript_only() || cell.tool_activity().is_some())
+        while self.render_mode == HistoryRenderMode::Rich
+            && end < self.cells.len()
+            && self.cells[end].tool_activity().is_some()
         {
             end += 1;
         }
@@ -122,7 +113,7 @@ impl ConversationViewport {
                         vec![Self::cell_renderable(
                             cell.clone(),
                             self.render_mode,
-                            Self::last_visible(&self.cells[..index]).is_some(),
+                            Self::has_prior_cells(&self.cells[..index], self.render_mode),
                             /*hovered_file_change*/ false,
                             /*expanded_file_change*/ false,
                         )],
@@ -144,10 +135,8 @@ impl ConversationViewport {
             self.live_preview_expiry = live_expiry;
             if let Some(index) = self.synthetic_live_tool_group_index() {
                 groups.insert(index);
-            } else if let Some(last) = Self::last_visible(&self.cells)
-                && self.cells[last].tool_activity().is_some()
-            {
-                groups.insert(last);
+            } else if self.trailing_cells_form_tool_group() {
+                groups.insert(self.cells.len() - 1);
             }
         }
         self.refresh_tool_groups(groups, width);
@@ -168,6 +157,13 @@ impl ConversationViewport {
             .iter()
             .filter_map(|state| state.next_expiry)
             .chain(self.live_preview_expiry)
+            .chain(
+                self.live_display
+                    .as_ref()
+                    .and_then(|d| d.tool.as_ref())
+                    .and_then(|tool| tool.reasoning.as_ref())
+                    .map(|_| now + Duration::from_secs(/*secs*/ 1)),
+            )
             .min()
             .map(|at| at.saturating_duration_since(now))
     }
@@ -232,19 +228,17 @@ impl ConversationViewport {
                 let start = index;
                 let mut merged = activity;
                 index += 1;
-                while index < range.end {
-                    if let Some(activity) = cells[index].tool_activity() {
-                        merged.merge(activity);
-                    } else if !cells[index].is_transcript_only() {
-                        break;
-                    }
+                while index < range.end
+                    && let Some(activity) = cells[index].tool_activity()
+                {
+                    merged.merge(activity);
                     index += 1;
                 }
                 let live_tool = (index == cells.len()).then_some(state.tail.tool).flatten();
                 if let Some(live_tool) = live_tool {
                     merged.merge(live_tool.activity);
                 }
-                if merged.call_count >= MIN_GROUPED_TOOL_CALLS {
+                if merged.thought || merged.call_count >= MIN_GROUPED_TOOL_CALLS {
                     let running = cells[start..index]
                         .iter()
                         .any(|cell| cell.tool_group_preview_is_active())
@@ -252,13 +246,7 @@ impl ConversationViewport {
                             tool.previews.iter().any(|preview| preview.running)
                         });
                     renderables.push(Box::new(ToolActivityGroupRenderable {
-                        // Preserve source indices via the zero-height placeholders below,
-                        // but never expose transcript-only text when expanding a group.
-                        cells: cells[start..index]
-                            .iter()
-                            .filter(|cell| !cell.is_transcript_only())
-                            .cloned()
-                            .collect(),
+                        cells: cells[start..index].to_vec(),
                         live_tool: live_tool.cloned(),
                         activity: merged,
                         running,
@@ -281,7 +269,7 @@ impl ConversationViewport {
                     renderables.push(Self::cell_renderable(
                         cell.clone(),
                         render_mode,
-                        Self::last_visible(&cells[..cell_index]).is_some(),
+                        /*has_prior_cells*/ cell_index > 0,
                         /*hovered_file_change*/
                         state.hovered_file_change == Some(cell_index),
                         /*expanded_file_change*/
@@ -294,7 +282,7 @@ impl ConversationViewport {
             renderables.push(Self::cell_renderable(
                 cells[index].clone(),
                 render_mode,
-                Self::last_visible(&cells[..index]).is_some(),
+                Self::has_prior_cells(&cells[..index], render_mode),
                 /*hovered_file_change*/ state.hovered_file_change == Some(index),
                 /*expanded_file_change*/ state.expanded_file_changes.contains(&index),
             ));
@@ -314,17 +302,17 @@ impl ConversationViewport {
         let end = self.tool_run_end(index + 1);
         let mut activity = ToolActivity::default();
         for cell in &self.cells[start..end] {
-            if let Some(tool) = cell.tool_activity() {
-                activity.merge(tool);
-            }
+            activity.merge(cell.tool_activity()?);
         }
-        (activity.call_count >= MIN_GROUPED_TOOL_CALLS).then_some(start..end)
+        (activity.thought || activity.call_count >= MIN_GROUPED_TOOL_CALLS).then_some(start..end)
     }
 
     pub(super) fn trailing_cells_form_tool_group(&self) -> bool {
         self.render_mode == HistoryRenderMode::Rich
-            && Self::last_visible(&self.cells)
-                .is_some_and(|index| self.cells[index].tool_activity().is_some())
+            && self
+                .cells
+                .last()
+                .is_some_and(|cell| cell.tool_activity().is_some())
     }
 
     pub(super) fn synthetic_live_tool_group_index(&self) -> Option<usize> {
@@ -340,7 +328,7 @@ impl ConversationViewport {
 
     pub(super) fn synthetic_live_tool_group_top_padding(&self) -> u16 {
         u16::from(
-            Self::last_visible(&self.cells).is_some()
+            !self.cells.is_empty()
                 && self
                     .live_display
                     .as_ref()
@@ -387,9 +375,7 @@ impl ConversationViewport {
     }
 
     pub(super) fn tool_group_top_padding(cells: &[Arc<dyn HistoryCell>], start: usize) -> u16 {
-        u16::from(
-            Self::last_visible(&cells[..start]).is_some() && !cells[start].is_stream_continuation(),
-        )
+        u16::from(start > 0 && !cells[start].is_stream_continuation())
     }
 
     pub(super) fn set_hovered_tool_group(&mut self, next: Option<usize>, width: u16) -> bool {
@@ -474,6 +460,19 @@ struct ToolGroupLayout {
 impl ToolActivityGroupRenderable {
     fn summary_lines(&self, width: u16) -> Vec<Line<'static>> {
         let mut spans = Vec::new();
+        if self.activity.thought {
+            let thinking = self
+                .live_tool
+                .as_ref()
+                .is_some_and(|tool| tool.reasoning.is_some());
+            spans.push(if thinking { "Thinking" } else { "Thought" }.into());
+            if let Some(elapsed) = self.activity.thought_duration {
+                let duration = crate::status_indicator_widget::format_banner_duration(
+                    elapsed.max(Duration::from_secs(/*secs*/ 1)),
+                );
+                spans.extend([" for ".into(), duration.bold()]);
+            }
+        }
         for (count, initial_verb, verb, singular, plural) in [
             (
                 self.activity.searches,
@@ -615,6 +614,12 @@ impl ToolActivityGroupRenderable {
                 lines.push(HyperlinkLine::from(""));
             }
             lines.extend(live_tool.detail_lines.clone());
+            if let Some(reasoning) = &live_tool.reasoning {
+                if !live_tool.detail_lines.is_empty() {
+                    lines.push(HyperlinkLine::from(""));
+                }
+                lines.extend(reasoning.tool_group_detail_lines(width));
+            }
         }
         lines
     }
@@ -655,10 +660,8 @@ impl Renderable for ToolActivityGroupRenderable {
             .borrow()
             .as_ref()
             .map_or(/*default*/ 0, |layout| layout.lines.len());
-        let top_padding = if self.expanded { 1 } else { self.top_padding };
-        top_padding
+        self.top_padding
             .saturating_add(u16::try_from(line_count).unwrap_or(/*default*/ u16::MAX))
-            .saturating_add(u16::from(self.expanded))
     }
 
     fn render_scrolled(&self, area: Rect, buf: &mut Buffer, scroll_offset: u16) -> bool {
@@ -669,7 +672,7 @@ impl Renderable for ToolActivityGroupRenderable {
         if scroll_offset >= self.desired_height(area.width) {
             return true;
         }
-        let top_padding = if self.expanded { 1 } else { self.top_padding };
+        let top_padding = self.top_padding;
         let visible_padding = top_padding.saturating_sub(scroll_offset);
         let content_scroll = scroll_offset.saturating_sub(top_padding);
         let content_area = Rect::new(

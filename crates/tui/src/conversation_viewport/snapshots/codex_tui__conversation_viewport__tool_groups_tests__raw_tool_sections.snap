@@ -1,0 +1,19 @@
+---
+source: crates/tui/src/conversation_viewport/tool_groups_tests.rs
+expression: draw(&mut view)
+---
+Checking resources.
+
+Called example.list_resources({})
+
+Called example.list_templates({})
+
+Checking configuration.
+
+$ echo one
+✓ • 0ms
+
+$ echo two
+✓ • 0ms
+
+**Result**

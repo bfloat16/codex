@@ -1,71 +1,7 @@
-//! Viewport-aware transcript rendering and the fallback for generic pager content.
-
-use std::sync::Arc;
-
-use crate::history_cell::HistoryCell;
+//! Scrolling fallback for generic pager content.
 use crate::render::renderable::Renderable;
-use crate::terminal_hyperlinks::HyperlinkLine;
-use crate::terminal_hyperlinks::HyperlinkParagraph;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
-use ratatui::widgets::Widget;
-
-/// Renders a committed history cell directly into the visible transcript viewport.
-pub(super) struct CellRenderable {
-    pub(super) cell: Arc<dyn HistoryCell>,
-    pub(super) highlighted: bool,
-}
-
-impl Renderable for CellRenderable {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.render_scrolled(area, buf, /*scroll_offset*/ 0);
-    }
-
-    /// Scroll visible text and hyperlink metadata together without rendering hidden rows.
-    fn render_scrolled(&self, area: Rect, buf: &mut Buffer, scroll_offset: u16) -> bool {
-        let hyperlink_lines = self.cell.transcript_hyperlink_lines(area.width);
-        let style = match self.cell.rich_block_style() {
-            Some(style) if self.highlighted => style.reversed(),
-            Some(style) => style,
-            None => Style::default(),
-        };
-        HyperlinkParagraph::new(&hyperlink_lines, style)
-            .scroll(scroll_offset)
-            .render(area, buf);
-        true
-    }
-
-    fn desired_height(&self, width: u16) -> u16 {
-        self.cell.desired_transcript_height(width)
-    }
-}
-
-/// Renders the optional in-flight transcript tail without allocating hidden rows.
-pub(super) struct HyperlinkLinesRenderable {
-    pub(super) lines: Vec<HyperlinkLine>,
-}
-
-impl Renderable for HyperlinkLinesRenderable {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.render_scrolled(area, buf, /*scroll_offset*/ 0);
-    }
-
-    /// Keep live-tail hyperlinks aligned with the same visible rows as their text.
-    fn render_scrolled(&self, area: Rect, buf: &mut Buffer, scroll_offset: u16) -> bool {
-        HyperlinkParagraph::new(&self.lines, Style::default())
-            .scroll(scroll_offset)
-            .render(area, buf);
-        true
-    }
-
-    fn desired_height(&self, width: u16) -> u16 {
-        HyperlinkParagraph::new(&self.lines, Style::default())
-            .line_count(width)
-            .try_into()
-            .unwrap_or(/*default*/ 0)
-    }
-}
 
 /// Render visible rows directly when supported, preserving the legacy scratch-buffer fallback.
 pub(super) fn render_offset_content(

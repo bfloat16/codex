@@ -795,10 +795,11 @@ impl App {
             _ => {}
         }
 
-        if self.overlay.is_some() {
-            let _ = self
-                .handle_backtrack_overlay_event(tui, app_server, event)
-                .await?;
+        if let Some(overlay) = self.overlay.as_mut() {
+            overlay.handle_event(tui, event)?;
+            if overlay.is_done() {
+                self.close_static_overlay(tui);
+            }
         } else {
             match event {
                 TuiEvent::Key(key_event) => {

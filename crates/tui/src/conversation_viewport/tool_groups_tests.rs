@@ -2,16 +2,18 @@ use super::*;
 use crate::chatwidget::ActiveToolDisplay;
 use crate::exec_cell::CommandOutput;
 use crate::exec_cell::new_active_exec_command;
-use crate::history_cell::AgentMarkdownCell;
-use crate::history_cell::new_reasoning_summary_block;
 use crate::keymap::RuntimeKeymap;
+use crate::thread_transcript::thread_items_to_transcript_cells;
 use codex_app_server_protocol::CommandExecutionSource;
+use codex_app_server_protocol::McpToolCallResult;
+use codex_app_server_protocol::McpToolCallStatus;
+use codex_app_server_protocol::ThreadItem;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
-use std::path::Path;
 use std::time::Duration;
 
 const AREA: Rect = Rect::new(
-    /*x*/ 0, /*y*/ 0, /*width*/ 64, /*height*/ 24,
+    /*x*/ 0, /*y*/ 0, /*width*/ 64, /*height*/ 34,
 );
 
 fn command(id: &str) -> Arc<dyn HistoryCell> {
@@ -30,10 +32,6 @@ fn command(id: &str) -> Arc<dyn HistoryCell> {
     Arc::new(cell)
 }
 
-fn reasoning(text: &str) -> Arc<dyn HistoryCell> {
-    new_reasoning_summary_block(vec![text.into()], Path::new(".")).into()
-}
-
 fn draw(view: &mut ConversationViewport) -> String {
     let mut buf = Buffer::empty(AREA);
     view.render(AREA, &mut buf);
@@ -50,21 +48,75 @@ fn draw(view: &mut ConversationViewport) -> String {
 }
 
 #[test]
-fn replay_and_live_append_group_across_transcript_only_reasoning() {
-    let mut cells = vec![reasoning("Before the first batch")];
-    for batch in 0..4 {
-        for call in 0..4 {
-            cells.push(command(&format!("{batch}-{call}")));
-        }
-        cells.push(reasoning("Internal summary"));
-    }
-    cells.push(Arc::new(AgentMarkdownCell::new(
-        "Progress update".into(),
-        Path::new("."),
-    )));
-    cells.push(command("next"));
-    cells.push(reasoning("**Heading**\n\nVisible summary"));
-    cells.push(command("last"));
+fn replay_and_live_append_keep_tool_groups_and_assistant_sections_aligned() {
+    let cwd = AbsolutePathBuf::current_dir().unwrap();
+    let mcp_call = |tool: &str| ThreadItem::McpToolCall {
+        id: tool.into(),
+        server: "example".into(),
+        tool: tool.into(),
+        status: McpToolCallStatus::Completed,
+        arguments: serde_json::json!({}),
+        app_context: None,
+        mcp_app_resource_uri: None,
+        plugin_id: None,
+        read_only_hint: None,
+        result: Some(Box::new(McpToolCallResult {
+            content: vec![],
+            structured_content: None,
+            meta: None,
+        })),
+        error: None,
+        duration_ms: Some(10),
+    };
+    let assistant = |text: &str| ThreadItem::AgentMessage {
+        id: text.into(),
+        text: text.into(),
+        phase: None,
+        delivery: None,
+    };
+    let project = |items| {
+        thread_items_to_transcript_cells(/*thread_id*/ None, &cwd, items, /*config*/ None)
+    };
+    let mut cells = project(vec![
+        ThreadItem::Reasoning {
+            duration_ms: Some(150),
+            id: "raw".into(),
+            summary: vec![],
+            content: vec!["Raw only".into()],
+        },
+        assistant("Checking resources."),
+        ThreadItem::Reasoning {
+            duration_ms: Some(22_000),
+            id: "encrypted".into(),
+            summary: vec!["<!-- -->".into()],
+            content: vec!["  ".into()],
+        },
+        mcp_call("list_resources"),
+        ThreadItem::Reasoning {
+            duration_ms: Some(1_800),
+            id: "summary".into(),
+            summary: vec!["**Heading**\n\nSummary only".into()],
+            content: vec![],
+        },
+        mcp_call("list_templates"),
+        ThreadItem::Reasoning {
+            duration_ms: Some(1_500),
+            id: "mirrored".into(),
+            summary: vec!["Mirrored".into()],
+            content: vec!["Mirrored".into()],
+        },
+        assistant("Checking configuration."),
+    ]);
+    cells.extend([command("one"), command("two")]);
+    cells.extend(project(vec![
+        ThreadItem::Reasoning {
+            duration_ms: None,
+            id: "both".into(),
+            summary: vec!["Summary".into()],
+            content: vec!["Details".into()],
+        },
+        assistant("**Result**"),
+    ]));
     let mut view = ConversationViewport::new(
         vec![],
         HistoryRenderMode::Rich,
@@ -75,28 +127,38 @@ fn replay_and_live_append_group_across_transcript_only_reasoning() {
     }
     let live = draw(&mut view);
     insta::assert_snapshot!(live);
-    view.replace_cells(cells.clone());
-    assert_eq!(draw(&mut view), live);
-    assert_eq!(view.tool_group_at(/*index*/ 18), Some(1..21));
-    assert!(!view.cells()[5].transcript_lines(AREA.width).is_empty());
-    view.set_render_mode(HistoryRenderMode::Raw);
-    let raw = draw(&mut view);
-    cells.retain(|cell| !cell.is_transcript_only());
     view.replace_cells(cells);
-    assert_eq!(draw(&mut view), raw);
+    assert_eq!(draw(&mut view), live);
+    assert_eq!(view.committed_cell_count(), 11);
+    assert_eq!(view.tool_group_at(/*index*/ 3), Some(2..6));
+    assert_eq!(view.tool_group_at(/*index*/ 8), Some(7..10));
+    let thought = Position::new(/*x*/ 2, /*y*/ 0);
+    assert!(view.handle_left_click(AREA, thought));
+    insta::assert_snapshot!("expanded_standalone_thought", draw(&mut view));
+    assert!(view.handle_left_click(AREA, thought));
+    assert_eq!(draw(&mut view), live);
+    let mcp = Position::new(/*x*/ 2, /*y*/ 4);
+    assert!(view.handle_left_click(AREA, mcp));
+    insta::assert_snapshot!("expanded_mcp_with_thoughts", draw(&mut view));
+    assert!(view.handle_left_click(AREA, mcp));
+    assert_eq!(draw(&mut view), live);
+    view.set_render_mode(HistoryRenderMode::Transcript);
+    insta::assert_snapshot!("all_activity_details", draw(&mut view));
+    view.set_render_mode(HistoryRenderMode::Rich);
+    assert_eq!(draw(&mut view), live);
+    view.set_render_mode(HistoryRenderMode::Raw);
+    insta::assert_snapshot!("raw_tool_sections", draw(&mut view));
 }
 
 #[test]
-fn inserted_hidden_reasoning_preserves_click_targets_and_live_preview() {
+fn prepended_tool_preserves_click_targets_and_live_preview() {
     let mut view = ConversationViewport::new(
-        vec![command("one"), command("two")],
+        vec![command("two")],
         HistoryRenderMode::Rich,
         RuntimeKeymap::defaults().pager,
     );
+    view.insert_cells(/*index*/ 0, vec![command("one")], AREA.width);
     let collapsed = draw(&mut view);
-    view.insert_cells(/*index*/ 1, vec![reasoning("Hidden")], AREA.width);
-    view.push_cell(reasoning("Also hidden"));
-    assert_eq!(draw(&mut view), collapsed);
     let top = Position::new(/*x*/ 2, /*y*/ 0);
     assert!(view.handle_left_click(AREA, top));
     insta::assert_snapshot!(draw(&mut view));
@@ -115,6 +177,7 @@ fn inserted_hidden_reasoning_preserves_click_targets_and_live_preview() {
                 lines: vec![],
                 auxiliary_lines: vec![],
                 tool: Some(ActiveToolDisplay {
+                    reasoning: None,
                     activity: next.tool_activity().unwrap(),
                     previews: Vec::new(),
                     detail_lines: next.tool_group_detail_lines(width),
@@ -128,63 +191,81 @@ fn inserted_hidden_reasoning_preserves_click_targets_and_live_preview() {
 }
 
 #[test]
-fn paged_reasoning_respects_visibility_and_uses_one_copy() {
-    use crate::thread_transcript::RawReasoningVisibility;
-    use crate::thread_transcript::TranscriptSurface;
-    use crate::thread_transcript::thread_turn_items_to_transcript_cells;
-    use codex_app_server_protocol::ThreadItem;
-    use codex_utils_absolute_path::AbsolutePathBuf;
-
-    let cwd = AbsolutePathBuf::current_dir().unwrap();
-    let project = |visibility, surface| {
-        let entries = [
-            (vec!["Plain summary"], vec![]),
-            (vec!["Mirrored text"], vec!["Mirrored text"]),
-            (vec![], vec!["Raw only"]),
-            (vec!["Summary"], vec!["Detailed text"]),
-        ];
-        thread_turn_items_to_transcript_cells(
-            /*thread_id*/ None,
-            &cwd,
-            entries
-                .into_iter()
-                .enumerate()
-                .map(|(index, (summary, content))| {
-                    (
-                        None,
-                        ThreadItem::Reasoning {
-                            id: index.to_string(),
-                            summary: summary.into_iter().map(String::from).collect(),
-                            content: content.into_iter().map(String::from).collect(),
-                        },
-                    )
-                }),
-            visibility,
-            surface,
-            /*config*/ None,
-        )
-    };
-    let compact = project(RawReasoningVisibility::Hidden, TranscriptSurface::Chat);
-    let full = project(
-        RawReasoningVisibility::Hidden,
-        TranscriptSurface::FullTranscript,
-    );
-    let transcript = |cells: &[Arc<dyn HistoryCell>]| {
-        cells
-            .iter()
-            .flat_map(|cell| cell.transcript_lines(AREA.width))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(transcript(&compact), transcript(&full));
+fn toggling_details_keeps_the_visible_message_anchored() {
+    let mut cells = Vec::new();
+    for index in 0..30 {
+        cells.push(command(&format!("tool-{index}")));
+        cells.push(Arc::new(crate::history_cell::PlainHistoryCell::new(vec![
+            format!("Section {index}").into(),
+        ])));
+    }
     let mut view = ConversationViewport::new(
-        compact,
+        cells,
         HistoryRenderMode::Rich,
         RuntimeKeymap::defaults().pager,
     );
-    assert_eq!(draw(&mut view), "");
-    view.replace_cells(project(
-        RawReasoningVisibility::Visible,
-        TranscriptSurface::Chat,
-    ));
+    let bottom = draw(&mut view);
+    view.scroll_rows(MouseScrollDirection::Up, /*rows*/ 23);
+    let compact = draw(&mut view);
+    assert_ne!(compact, bottom);
+    view.set_render_mode(HistoryRenderMode::Transcript);
+    let expanded = draw(&mut view);
+    let first_section = |s: &str| {
+        s.lines()
+            .find(|line| line.starts_with("Section"))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(first_section(&expanded), first_section(&compact));
+    view.set_render_mode(HistoryRenderMode::Rich);
+    assert_eq!(draw(&mut view), compact);
+}
+
+#[test]
+fn active_thinking_adds_to_the_group_then_commits_once() {
+    use crate::history_cell::ReasoningCell;
+    let cwd = AbsolutePathBuf::current_dir().unwrap();
+    let thought = |ms| {
+        Arc::new(
+            ReasoningCell::from_parts(&["Thinking text".into()], &[], cwd.as_path())
+                .unwrap()
+                .with_duration_ms(Some(ms)),
+        )
+    };
+    let mut view = ConversationViewport::new(
+        vec![thought(750_000), command("one")],
+        HistoryRenderMode::Rich,
+        RuntimeKeymap::defaults().pager,
+    );
+    let pending = thought(2_300);
+    view.sync_live_tail(
+        AREA.width,
+        /*active_key*/ None,
+        ActiveToolGroupState {
+            accepting_content: true,
+            ..Default::default()
+        },
+        |_| {
+            Some(ActiveCellDisplay {
+                lines: vec![],
+                auxiliary_lines: vec![],
+                tool: Some(ActiveToolDisplay {
+                    activity: pending.tool_activity().unwrap(),
+                    reasoning: Some(pending.clone()),
+                    previews: vec![],
+                    detail_lines: vec![],
+                    is_stream_continuation: false,
+                }),
+            })
+        },
+    );
     insta::assert_snapshot!(draw(&mut view));
+    view.push_cell(pending);
+    view.sync_live_tail(
+        AREA.width,
+        /*active_key*/ None,
+        ActiveToolGroupState::default(),
+        |_| None,
+    );
+    assert_eq!(draw(&mut view), "  Thought for 10m 2s, ran 1 shell command");
 }

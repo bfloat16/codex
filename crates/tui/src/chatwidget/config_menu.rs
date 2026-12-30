@@ -82,7 +82,6 @@ impl ChatWidget {
             | ConfigSettingId::ShowTooltips
             | ConfigSettingId::AutoRecap
             | ConfigSettingId::AutoResumeOnUsageLimit
-            | ConfigSettingId::ShowRawReasoning
             | ConfigSettingId::StatusLineColors
             | ConfigSettingId::AlternateScreen => {}
         }
@@ -114,9 +113,6 @@ impl ChatWidget {
                 if !*enabled {
                     self.cancel_quota_auto_resume(/*notify*/ false);
                 }
-            }
-            ConfigSettingUpdate::ShowRawReasoning(enabled) => {
-                self.config.show_raw_agent_reasoning = *enabled;
             }
             ConfigSettingUpdate::StatusLineColors(enabled) => {
                 self.local_settings.tui.status_line_use_colors = *enabled;
@@ -275,12 +271,6 @@ impl ChatWidget {
                 label: "Auto-resume after quota reset",
                 keywords: "quota usage rate limit auto resume continue reset",
                 kind: ConfigItemKind::Bool(self.local_settings.tui.auto_resume_on_usage_limit),
-            },
-            ConfigSettingItem {
-                id: ConfigSettingId::ShowRawReasoning,
-                label: "Show raw reasoning",
-                keywords: "thinking chain of thought raw reasoning",
-                kind: ConfigItemKind::Bool(self.config.show_raw_agent_reasoning),
             },
             ConfigSettingItem {
                 id: ConfigSettingId::StatusLineColors,

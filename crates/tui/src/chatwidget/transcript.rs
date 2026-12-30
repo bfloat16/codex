@@ -4,6 +4,7 @@ use super::HistoryCell;
 use super::HistoryRenderMode;
 use std::cell::Cell;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Identifies the render state that determines an active cell's viewport height.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,10 +34,11 @@ pub(super) struct StatusCopySource {
 
 #[derive(Default)]
 pub(super) struct TranscriptState {
+    pub(super) reasoning: ReasoningStream,
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,
     pub(super) running_tool_cells:
         std::collections::HashMap<String, crate::history_cell::LiveToolCell>,
-    /// Monotonic-ish counter used to invalidate transcript overlay caching.
+    /// Monotonic-ish counter used to invalidate live tail caching.
     pub(super) active_cell_revision: u64,
     /// One bounded entry shared by layout and paint across unchanged active-cell frames.
     pub(super) active_cell_layout: Cell<Option<ActiveCellLayoutCache>>,
@@ -68,6 +70,66 @@ pub(super) struct TranscriptState {
     pub(super) plan_delta_buffer: String,
     /// True while a plan item is streaming.
     pub(super) plan_item_active: bool,
+}
+
+/// A completed item is authoritative. Deltas cover providers that omit the final text.
+#[derive(Default)]
+pub(super) struct ReasoningStream {
+    id: String,
+    pub(super) started_at: Option<Instant>,
+    pub(super) summary: String,
+    pub(super) content: String,
+}
+
+impl ReasoningStream {
+    pub(super) fn for_item(&mut self, id: &str) -> &mut Self {
+        if self.id != id {
+            *self = Self {
+                id: id.to_owned(),
+                ..Default::default()
+            };
+        }
+        self
+    }
+
+    pub(super) fn preview(
+        &self,
+        cwd: &std::path::Path,
+    ) -> Option<crate::history_cell::ReasoningCell> {
+        crate::history_cell::ReasoningCell::from_parts(
+            std::slice::from_ref(&self.summary),
+            std::slice::from_ref(&self.content),
+            cwd,
+        )
+        .map(|cell| self.timed(cell))
+    }
+
+    fn timed(
+        &self,
+        cell: crate::history_cell::ReasoningCell,
+    ) -> crate::history_cell::ReasoningCell {
+        match self.started_at {
+            Some(start) => cell.with_elapsed(start.elapsed()),
+            None => cell,
+        }
+    }
+
+    pub(super) fn finish(
+        &mut self,
+        id: &str,
+        summary: &[String],
+        content: &[String],
+        cwd: &std::path::Path,
+    ) -> Option<crate::history_cell::ReasoningCell> {
+        let stream = std::mem::take(self);
+        let completed = crate::history_cell::ReasoningCell::from_parts(summary, content, cwd);
+        if stream.id != id {
+            return completed;
+        }
+        completed
+            .map(|cell| stream.timed(cell))
+            .or_else(|| stream.preview(cwd))
+    }
 }
 
 impl TranscriptState {
@@ -109,6 +171,7 @@ impl TranscriptState {
     }
 
     pub(super) fn reset_turn_flags(&mut self) {
+        self.reasoning = ReasoningStream::default();
         self.saw_copy_source_this_turn = false;
         self.saw_effective_model_output_this_turn = false;
         self.last_completed_agent_message = None;
@@ -120,3 +183,7 @@ impl TranscriptState {
         self.plan_item_active = false;
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;

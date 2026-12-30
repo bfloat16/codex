@@ -45,12 +45,7 @@ impl App {
         let ready_to_render = !warnings.pending_header;
         self.transcript_cells
             .insert(header.map_or(0, |index| index + 1), Arc::new(warnings));
-        if let Some(Overlay::Transcript(overlay)) = &mut self.overlay {
-            overlay.replace_cells(self.transcript_cells.clone());
-        }
-        if self.backtrack.overlay_preview_active {
-            self.apply_backtrack_selection_internal(self.backtrack.nth_user_message);
-        }
+        self.sync_owned_screen_cells();
         if ready_to_render {
             if let Some(buffer) = self.initial_history_replay_buffer.as_mut() {
                 buffer.retained_lines.clear();

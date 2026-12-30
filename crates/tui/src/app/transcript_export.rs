@@ -21,12 +21,10 @@ use crate::history_cell::AgentMarkdownCell;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::PlainHistoryCell;
 use crate::history_cell::ProposedPlanCell;
-use crate::history_cell::ReasoningSummaryCell;
 use crate::history_cell::SessionInfoCell;
 use crate::history_cell::UserHistoryCell;
 use crate::history_cell::raw_lines_from_source;
 use crate::legacy_core::config::Config;
-use crate::thread_transcript::RawReasoningVisibility;
 use crate::thread_transcript::thread_items_to_transcript_cells;
 
 impl App {
@@ -39,15 +37,9 @@ impl App {
             .chat_widget
             .thread_id()
             .ok_or_else(|| "No active conversation to export.".to_string())?;
-        let visibility = if self.config.show_raw_agent_reasoning {
-            RawReasoningVisibility::Visible
-        } else {
-            RawReasoningVisibility::Hidden
-        };
         let cells = load_export_transcript(
             app_server,
             thread_id,
-            visibility,
             Some(&self.config),
             self.transcript_cells.clone(),
         )
@@ -77,7 +69,6 @@ impl App {
 pub(super) async fn load_export_transcript(
     app_server: &mut AppServerSession,
     thread_id: ThreadId,
-    visibility: RawReasoningVisibility,
     config: Option<&Config>,
     visible_transcript: Vec<Arc<dyn HistoryCell>>,
 ) -> Result<Vec<Arc<dyn HistoryCell>>, String> {
@@ -124,7 +115,6 @@ pub(super) async fn load_export_transcript(
                 Some(thread_id),
                 &thread.cwd,
                 [item],
-                visibility,
                 config,
             ));
         }
@@ -266,8 +256,6 @@ fn render_markdown_transcript(cells: &[Arc<dyn HistoryCell>]) -> Result<String, 
             ("Assistant", false)
         } else if cell.as_any().is::<ProposedPlanCell>() {
             ("Plan", false)
-        } else if cell.as_any().is::<ReasoningSummaryCell>() {
-            ("Reasoning", false)
         } else {
             ("Activity", true)
         };

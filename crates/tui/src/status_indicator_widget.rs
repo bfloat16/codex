@@ -179,10 +179,6 @@ impl StatusIndicatorWidget {
         self.hook_status_message = message;
     }
 
-    pub(crate) fn header(&self) -> &str {
-        &self.header
-    }
-
     #[cfg(test)]
     #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn details(&self) -> Option<&str> {

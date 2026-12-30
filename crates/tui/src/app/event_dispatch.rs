@@ -13,7 +13,6 @@ use crate::app_server_session::ForkGoalContinuation;
 use crate::app_server_session::UnsupportedLegacyPermissionProfile;
 use crate::app_server_session::turn_permissions_overrides;
 use crate::config_update::format_config_error;
-use crate::pager_overlay::TranscriptHistoryState;
 use crate::session_resume::cwds_differ;
 #[cfg(target_os = "windows")]
 use codex_config::types::WindowsSandboxModeToml;
@@ -239,12 +238,6 @@ impl App {
                             "Failed to load earlier prompts before rewind: {err}"
                         ));
                         self.open_backtrack_message_picker(tui);
-                    }
-                    if self.chat_widget.thread_id() == Some(thread_id)
-                        && let Some(Overlay::Transcript(overlay)) = self.overlay.as_mut()
-                    {
-                        overlay.set_history_state(TranscriptHistoryState::Failed);
-                        tui.frame_requester().schedule_frame();
                     }
                     tracing::warn!(%thread_id, error = %err, "failed to load older transcript history");
                 }
@@ -556,19 +549,10 @@ impl App {
                             .consolidate_tail(start, consolidated.clone());
                     }
 
-                    if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-                        t.consolidate_cells(start..end, consolidated.clone());
-                        tui.frame_requester().schedule_frame();
-                    }
-
                     self.finish_required_stream_reflow(tui)?;
                 } else {
                     self.transcript_cells.push(consolidated.clone());
                     self.owned_screen_push_cell(consolidated.clone());
-                    if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-                        t.insert_cell(consolidated.clone());
-                        tui.frame_requester().schedule_frame();
-                    }
                     self.insert_history_cell_lines(
                         tui,
                         consolidated.as_ref(),
@@ -1874,12 +1858,6 @@ impl App {
             AppEvent::PersistConfigSetting(update) => {
                 use crate::bottom_pane::ConfigSettingUpdate;
                 let edit = match &update {
-                    ConfigSettingUpdate::ShowRawReasoning(enabled) => {
-                        crate::config_update::replace_config_value(
-                            "show_raw_agent_reasoning",
-                            serde_json::json!(enabled),
-                        )
-                    }
                     ConfigSettingUpdate::Animations(enabled) => {
                         crate::config_update::replace_config_value(
                             "tui.animations",
@@ -1955,9 +1933,6 @@ impl App {
                             ConfigSettingUpdate::AutoResumeOnUsageLimit(enabled) => {
                                 self.local_settings.tui.auto_resume_on_usage_limit = *enabled;
                                 self.config.tui_auto_resume_on_usage_limit = *enabled;
-                            }
-                            ConfigSettingUpdate::ShowRawReasoning(enabled) => {
-                                self.config.show_raw_agent_reasoning = *enabled;
                             }
                             ConfigSettingUpdate::StatusLineColors(enabled) => {
                                 self.local_settings.tui.status_line_use_colors = *enabled;

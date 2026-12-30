@@ -19,6 +19,24 @@ pub(super) struct ThreadUsageStatusHistory {
 }
 
 impl App {
+    pub(super) fn close_static_overlay(&mut self, tui: &mut tui::Tui) {
+        let _ = tui.leave_alt_screen();
+        self.overlay = None;
+        if !self.deferred_history_lines.is_empty() {
+            let lines = std::mem::take(&mut self.deferred_history_lines);
+            tui.insert_history_hyperlink_lines_with_wrap_policy(
+                lines,
+                self.history_line_wrap_policy(),
+            );
+        }
+        if self.pending_thread_usage_history_refresh
+            && let Err(err) = self.refresh_thread_usage_history_tail(tui)
+        {
+            tracing::warn!(error = %err, "failed to refresh thread usage after closing overlay");
+        }
+        tui.frame_requester().schedule_frame();
+    }
+
     pub(super) fn insert_history_cell(&mut self, tui: &mut tui::Tui, cell: Box<dyn HistoryCell>) {
         if let Some(warnings) = cell
             .as_any()
@@ -46,10 +64,6 @@ impl App {
         } else {
             cell.into()
         };
-        if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-            t.insert_cell(cell.clone());
-            tui.frame_requester().schedule_frame();
-        }
         self.transcript_cells.push(cell.clone());
         let width = self
             .chat_widget
@@ -340,7 +354,7 @@ impl App {
         if self.overlay.is_some()
             && let Err(err) = tui.leave_alt_screen()
         {
-            tracing::warn!(error = %err, "failed to release transcript overlay while clearing UI");
+            tracing::warn!(error = %err, "failed to release pager while clearing UI");
         }
         self.reset_transcript_state_after_clear();
     }

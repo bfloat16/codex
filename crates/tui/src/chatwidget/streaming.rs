@@ -1,24 +1,11 @@
 //! Streaming transcript updates for `ChatWidget`.
 //!
-//! This module owns assistant, plan, and reasoning deltas, including stream-tail
+//! This module owns assistant and plan deltas, including stream-tail
 //! cells, commit ticks, and interrupt deferral.
 
 use super::*;
 
 impl ChatWidget {
-    pub(super) fn restore_reasoning_status_header(&mut self) {
-        if self.reasoning_header.is_none() {
-            self.reasoning_header = extract_first_bold(&self.reasoning_buffer);
-        }
-        if let Some(header) = self.reasoning_header.clone() {
-            self.status_state.terminal_title_status_kind = TerminalTitleStatusKind::Thinking;
-            self.set_status_header(header);
-        } else if self.bottom_pane.is_task_running() {
-            self.status_state.terminal_title_status_kind = TerminalTitleStatusKind::Working;
-            self.set_status_header(String::from("Working"));
-        }
-    }
-
     pub(super) fn flush_answer_stream_with_separator(&mut self) {
         self.flush_answer_stream(/*completed_message*/ None);
     }
@@ -226,86 +213,6 @@ impl ChatWidget {
             self.maybe_restore_status_indicator_after_stream_idle();
             self.request_pending_usage_output_insertion_after_stream_shutdown();
         }
-    }
-
-    pub(super) fn on_agent_reasoning_delta(&mut self, delta: String) {
-        // For reasoning deltas, do not stream to history. Accumulate the
-        // current reasoning block and extract the first bold element
-        // (between **/**) as the chunk header. Show this header as status.
-        self.reasoning_buffer.push_str(&delta);
-
-        if self.reasoning_header.is_none() {
-            self.reasoning_header = extract_first_bold(&self.reasoning_buffer);
-        }
-        let Some(header) = self.reasoning_header.as_deref() else {
-            // Fallback while we don't yet have a bold header: leave existing header as-is.
-            return;
-        };
-
-        let status = &self.status_state.current_status;
-        if self.status_state.terminal_title_status_kind == TerminalTitleStatusKind::Thinking
-            && status.header == header
-            && status.details.is_none()
-            && status.details_max_lines == STATUS_DETAILS_DEFAULT_MAX_LINES
-            && self
-                .bottom_pane
-                .status_widget()
-                .is_none_or(|status| status.header() == header)
-        {
-            return;
-        }
-
-        // Update the shimmer header to the extracted reasoning chunk header.
-        let header = header.to_string();
-        self.status_state.terminal_title_status_kind = TerminalTitleStatusKind::Thinking;
-        if !self.set_status_header(header) {
-            self.request_redraw();
-        }
-    }
-
-    pub(super) fn on_agent_reasoning_final(
-        &mut self,
-        mut summary: Vec<String>,
-        content: Vec<String>,
-    ) {
-        use crate::thread_transcript::RawReasoningVisibility;
-        use crate::thread_transcript::TranscriptSurface;
-
-        // A provider may send only the completed item or only deltas. Prefer
-        // the completed fields rather than appending them to their own deltas.
-        if summary.is_empty() && (!self.config.show_raw_agent_reasoning || content.is_empty()) {
-            summary = std::mem::take(&mut self.reasoning_summary_parts);
-            if !self.reasoning_buffer.is_empty() {
-                summary.push(std::mem::take(&mut self.reasoning_buffer));
-            }
-        }
-        let visibility = if self.config.show_raw_agent_reasoning {
-            RawReasoningVisibility::Visible
-        } else {
-            RawReasoningVisibility::Hidden
-        };
-        if let Some(cell) = crate::thread_transcript::reasoning_cell(
-            summary,
-            content,
-            visibility,
-            TranscriptSurface::Chat,
-            &self.config.cwd,
-        ) {
-            self.add_boxed_history(cell);
-        }
-        self.reasoning_buffer.clear();
-        self.reasoning_header = None;
-        self.reasoning_summary_parts.clear();
-        self.request_redraw();
-    }
-
-    pub(super) fn on_reasoning_section_break(&mut self) {
-        // Start a new reasoning block for header extraction and accumulate transcript.
-        if !self.reasoning_buffer.is_empty() {
-            self.reasoning_summary_parts
-                .push(std::mem::take(&mut self.reasoning_buffer));
-        }
-        self.reasoning_header = None;
     }
 
     pub(super) fn on_stream_error(

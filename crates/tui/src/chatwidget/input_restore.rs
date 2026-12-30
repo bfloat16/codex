@@ -235,6 +235,7 @@ impl ChatWidget {
     /// When there are queued user messages, restore them into the composer
     /// separated by newlines rather than auto-submitting the next one.
     pub(super) fn on_interrupted_turn(&mut self, reason: TurnAbortReason) {
+        self.transcript.reasoning = Default::default();
         if reason == TurnAbortReason::Interrupted {
             self.interrupted_unified_exec_calls.extend(
                 self.unified_exec_processes

@@ -1,4 +1,4 @@
-//! User, assistant, reasoning, and streaming message history cells.
+//! User, assistant, and streaming message history cells.
 
 use super::markdown_render_cache::MarkdownRenderCache;
 use super::*;
@@ -326,83 +326,6 @@ impl HistoryCell for UserHistoryCell {
 }
 
 #[derive(Debug)]
-pub(crate) struct ReasoningSummaryCell {
-    _header: String,
-    content: String,
-    /// Session cwd used to render local file links inside the reasoning body.
-    cwd: PathBuf,
-    transcript_only: bool,
-}
-
-impl ReasoningSummaryCell {
-    /// Create a reasoning summary cell that will render local file links relative to the session
-    /// cwd active when the summary was recorded.
-    pub(crate) fn new(header: String, content: String, cwd: &Path, transcript_only: bool) -> Self {
-        Self {
-            _header: header,
-            content,
-            cwd: cwd.to_path_buf(),
-            transcript_only,
-        }
-    }
-
-    fn lines(&self, width: u16) -> Vec<Line<'static>> {
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        append_markdown(
-            &self.content,
-            crate::width::usable_content_width_u16(width, /*reserved_cols*/ 2),
-            Some(self.cwd.as_path()),
-            &mut lines,
-        );
-        let summary_style = Style::default().dim().italic();
-        let summary_lines = lines
-            .into_iter()
-            .map(|mut line| {
-                line.spans = line
-                    .spans
-                    .into_iter()
-                    .map(|span| span.patch_style(summary_style))
-                    .collect();
-                line
-            })
-            .collect::<Vec<_>>();
-
-        adaptive_wrap_lines(
-            &summary_lines,
-            RtOptions::new(width as usize)
-                .initial_indent("● ".dim().bold().into())
-                .subsequent_indent("  ".into()),
-        )
-    }
-}
-
-impl HistoryCell for ReasoningSummaryCell {
-    fn is_transcript_only(&self) -> bool {
-        self.transcript_only || self.content.trim().is_empty()
-    }
-
-    fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        if self.is_transcript_only() {
-            Vec::new()
-        } else {
-            self.lines(width)
-        }
-    }
-
-    fn transcript_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.lines(width)
-    }
-
-    fn raw_lines(&self) -> Vec<Line<'static>> {
-        if self.is_transcript_only() {
-            Vec::new()
-        } else {
-            raw_lines_from_source(self.content.trim())
-        }
-    }
-}
-
-#[derive(Debug)]
 pub(crate) struct AgentMessageCell {
     lines: Vec<HyperlinkLine>,
     is_first_line: bool,
@@ -660,78 +583,4 @@ pub(crate) fn new_user_prompt_with_turn_id(
         remote_audio_urls,
         turn_id,
     }
-}
-/// Create the reasoning history cell emitted at the end of a reasoning block.
-///
-/// The helper snapshots `cwd` into the returned cell so local file links render the same way they
-/// did while the turn was live, even if rendering happens after other app state has advanced. Part
-/// boundaries are preserved so standalone empty placeholders can be removed without changing
-/// literal HTML comments or bold-only summary content.
-pub(crate) fn new_reasoning_summary_block(
-    reasoning_parts: Vec<String>,
-    cwd: &Path,
-) -> Box<dyn HistoryCell> {
-    let (header, content) = split_reasoning_summary_parts(&reasoning_parts);
-    let title_only = content
-        .strip_prefix("**")
-        .and_then(|content| content.strip_suffix("**"))
-        .is_some_and(|content| !content.is_empty() && !content.contains("**"));
-    let transcript_only = header.is_empty() && !title_only;
-    Box::new(ReasoningSummaryCell::new(
-        header,
-        content,
-        cwd,
-        transcript_only,
-    ))
-}
-
-/// Split structured reasoning-summary parts into the status header and renderable content.
-pub(crate) fn split_reasoning_summary_parts(reasoning_parts: &[String]) -> (String, String) {
-    let mut leading_empty_part_header = None;
-    let mut content_parts = Vec::with_capacity(reasoning_parts.len());
-
-    for part in reasoning_parts {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-
-        let header_end = part.strip_prefix("**").and_then(|after_open| {
-            after_open
-                .find("**")
-                .and_then(|close| (close > 0).then_some(close + 4))
-        });
-        let body = header_end.map_or(part, |header_end| &part[header_end..]);
-        if body.trim() == "<!-- -->" {
-            if content_parts.is_empty()
-                && leading_empty_part_header.is_none()
-                && let Some(header_end) = header_end
-            {
-                leading_empty_part_header = Some(part[..header_end].to_string());
-            }
-            continue;
-        }
-
-        content_parts.push(part);
-    }
-
-    let content = content_parts.join("\n\n");
-    if content.is_empty() {
-        return (leading_empty_part_header.unwrap_or_default(), content);
-    }
-
-    if let Some(after_open) = content.strip_prefix("**")
-        && let Some(close) = after_open.find("**")
-    {
-        let after_close_idx = 2 + close + 2;
-        let after_close = &content[after_close_idx..];
-        if after_close.starts_with('\n') || after_close.starts_with('\r') {
-            return (
-                content[..after_close_idx].to_string(),
-                after_close.to_string(),
-            );
-        }
-    }
-
-    (leading_empty_part_header.unwrap_or_default(), content)
 }

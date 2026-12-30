@@ -33,7 +33,6 @@ pub(crate) enum ConfigSettingId {
     ShowTooltips,
     AutoRecap,
     AutoResumeOnUsageLimit,
-    ShowRawReasoning,
     StatusLineColors,
     AlternateScreen,
     Model,
@@ -59,7 +58,6 @@ pub(crate) enum ConfigSettingUpdate {
     ShowTooltips(bool),
     AutoRecap(bool),
     AutoResumeOnUsageLimit(bool),
-    ShowRawReasoning(bool),
     StatusLineColors(bool),
     AlternateScreen(AltScreenMode),
 }
@@ -354,7 +352,6 @@ fn setting_update_for_bool(id: ConfigSettingId, value: bool) -> Option<ConfigSet
         ConfigSettingId::AutoResumeOnUsageLimit => {
             Some(ConfigSettingUpdate::AutoResumeOnUsageLimit(value))
         }
-        ConfigSettingId::ShowRawReasoning => Some(ConfigSettingUpdate::ShowRawReasoning(value)),
         ConfigSettingId::StatusLineColors => Some(ConfigSettingUpdate::StatusLineColors(value)),
         _ => None,
     }

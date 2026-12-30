@@ -236,7 +236,8 @@ impl ChatWidget {
             self.bottom_pane.set_task_running(/*running*/ true);
         }
         if self.bottom_pane.is_task_running() && mcp_startup_owned_status {
-            self.restore_reasoning_status_header();
+            self.status_state.terminal_title_status_kind = super::TerminalTitleStatusKind::Working;
+            self.set_status_header(String::from("Working"));
         }
         self.maybe_send_next_queued_input();
         self.request_redraw();

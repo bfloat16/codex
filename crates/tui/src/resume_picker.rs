@@ -8,6 +8,8 @@ use crate::app_server_session::AppServerSession;
 use crate::clipboard_paste::normalize_pasted_search_query;
 use crate::color::blend;
 use crate::color::is_light;
+use crate::conversation_viewport::ConversationViewport;
+use crate::history_cell::HistoryRenderMode;
 use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::is_plain_text_key_event;
 use crate::keymap::ListAction;
@@ -19,13 +21,11 @@ use crate::legacy_core::config::Config;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
 use crate::line_truncation::truncate_str_to_width;
 use crate::markdown_render::render_streaming_markdown_lines_with_width_and_cwd as render_assistant;
-use crate::pager_overlay::Overlay;
 use crate::status::format_directory_display;
 use crate::style::footer_hint_key_style;
 use crate::style::footer_hint_label_style;
 use crate::terminal_palette::best_color;
 use crate::terminal_palette::default_bg;
-use crate::thread_transcript::RawReasoningVisibility;
 use crate::thread_transcript::TranscriptCells;
 use crate::thread_transcript::load_session_transcript;
 use crate::tui::FrameRequester;
@@ -477,7 +477,6 @@ async fn run_resume_picker_with_launch_context(
         app_server,
         archive_request_handle,
         include_non_interactive,
-        raw_reasoning_visibility(config),
         (!uses_remote_workspace).then(|| config.clone()),
         bg_tx,
     );
@@ -540,7 +539,6 @@ pub async fn run_fork_picker_with_app_server(
         app_server,
         archive_request_handle,
         /*include_non_interactive*/ false,
-        raw_reasoning_visibility(config),
         (!uses_remote_workspace).then(|| config.clone()),
         bg_tx,
     );
@@ -644,14 +642,6 @@ async fn run_session_picker_with_loader(
     Ok(SessionSelection::StartFresh)
 }
 
-fn raw_reasoning_visibility(config: &Config) -> RawReasoningVisibility {
-    if config.show_raw_agent_reasoning {
-        RawReasoningVisibility::Visible
-    } else {
-        RawReasoningVisibility::Hidden
-    }
-}
-
 fn local_picker_cwd_filter(
     cwd_filter: &Option<PathBuf>,
     uses_remote_filesystem: bool,
@@ -696,7 +686,6 @@ fn spawn_app_server_page_loader(
     app_server: AppServerSession,
     archive_request_handle: AppServerRequestHandle,
     include_non_interactive: bool,
-    raw_reasoning_visibility: RawReasoningVisibility,
     config: Option<Config>,
     bg_tx: mpsc::UnboundedSender<BackgroundEvent>,
 ) -> (PickerLoader, tokio::task::JoinHandle<()>) {
@@ -746,7 +735,6 @@ fn spawn_app_server_page_loader(
                         transcript = load_session_transcript(
                             &mut app_server,
                             thread_id,
-                            raw_reasoning_visibility,
                             config.as_ref(),
                         ) => {
                             let _ = bg_tx.send(BackgroundEvent::Transcript {
@@ -878,7 +866,7 @@ struct PickerState {
     pending_transcript_open: Option<ThreadId>,
     pending_transcript_cancellation: Option<oneshot::Sender<()>>,
     transcript_loading_frame_shown: bool,
-    overlay: Option<Overlay>,
+    overlay: Option<ConversationViewport>,
     pager_keymap: PagerKeymap,
     list_keymap: ListKeymap,
     initial_page_mode: PageLoadMode,
@@ -1134,8 +1122,9 @@ impl PickerState {
         else {
             return;
         };
-        self.overlay = Some(Overlay::new_transcript(
+        self.overlay = Some(ConversationViewport::new(
             cells.clone(),
+            HistoryRenderMode::Transcript,
             self.pager_keymap.clone(),
         ));
         self.pending_transcript_open = None;
@@ -1153,11 +1142,25 @@ impl PickerState {
         let Some(overlay) = &mut self.overlay else {
             return Ok(());
         };
-        overlay.handle_event(tui, event)?;
-        if overlay.is_done() {
-            self.overlay = None;
-            self.request_frame();
+        match event {
+            TuiEvent::Key(key)
+                if self.pager_keymap.close.is_pressed(key)
+                    || self.pager_keymap.close_transcript.is_pressed(key)
+                    || crate::key_hint::plain(KeyCode::Esc).is_press(key) =>
+            {
+                self.overlay = None
+            }
+            TuiEvent::Key(key) => {
+                overlay.handle_navigation_key(tui.terminal.last_known_screen_size.into(), key);
+            }
+            TuiEvent::MouseScroll(event) => overlay.scroll_rows(event.direction, /*rows*/ 3),
+            TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
+                tui.draw(u16::MAX, |frame| overlay.render(frame.area(), frame.buffer))?;
+                return Ok(());
+            }
+            _ => return Ok(()),
         }
+        self.request_frame();
         Ok(())
     }
 

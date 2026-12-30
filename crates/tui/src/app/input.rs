@@ -1,7 +1,7 @@
 //! Keyboard input, external editor, and status-line dispatch for the TUI app.
 //!
-//! This module owns global key bindings that sit above ChatWidget, including transcript overlay
-//! entry, Ctrl-L clear, external editor launch, and agent navigation shortcuts.
+//! This module owns global key bindings that sit above ChatWidget, including conversation detail
+//! toggling, Ctrl-L clear, external editor launch, and agent navigation shortcuts.
 
 use super::*;
 use crate::app_backtrack::SIDE_EDIT_PREVIOUS_UNAVAILABLE_MESSAGE;
@@ -232,6 +232,11 @@ impl App {
         if self.handle_owned_screen_selection_key(tui, key_event) {
             return;
         }
+        if self.app_keymap_shortcuts_available()
+            && self.handle_detail_key(tui, app_server, key_event)
+        {
+            return;
+        }
         if self.agent_views.viewing()
             && self.chat_widget.no_modal_or_popup_active()
             && (crate::key_hint::plain(KeyCode::Esc).is_press(key_event)
@@ -369,40 +374,6 @@ impl App {
                 .handle_shared_app_keymap_action(tui, app_server, key_event)
                 .await
         {
-            return;
-        }
-
-        if app_keymap_shortcuts_available && self.keymap.app.open_transcript.is_pressed(key_event) {
-            if let Some(view) = self.agent_views.selected_mut() {
-                let width = tui.terminal.last_known_screen_size.width;
-                let lines = view
-                    .screen
-                    .viewport
-                    .cells()
-                    .iter()
-                    .flat_map(|cell| cell.transcript_lines(width))
-                    .chain(
-                        view.widget
-                            .active_cell_transcript_hyperlink_lines(width)
-                            .map(crate::terminal_hyperlinks::visible_lines)
-                            .into_iter()
-                            .flatten(),
-                    )
-                    .collect();
-                let _ = tui.enter_alt_screen();
-                self.overlay = Some(Overlay::new_static_with_lines(
-                    lines,
-                    "Agent transcript".into(),
-                    self.keymap.pager.clone(),
-                ));
-                tui.frame_requester().schedule_frame();
-                return;
-            }
-            self.scrollback_has_older_history = self
-                .chat_widget
-                .thread_id()
-                .is_some_and(|thread_id| app_server.has_older_history(thread_id));
-            self.open_transcript_overlay(tui);
             return;
         }
 

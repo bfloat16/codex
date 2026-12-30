@@ -81,7 +81,7 @@ pub(crate) struct RuntimeKeymap {
 pub(crate) struct AppKeymap {
     /// Open the daemon-wide agent-session overview.
     pub(crate) open_agents: Vec<KeyBinding>,
-    /// Open transcript overlay.
+    /// Toggle conversation details.
     pub(crate) open_transcript: Vec<KeyBinding>,
     /// Open external editor for the current draft.
     pub(crate) open_external_editor: Vec<KeyBinding>,

@@ -5,16 +5,8 @@
 //!
 //! The UI has both committed transcript cells (finalized `HistoryCell`s) and an in-flight active
 //! cell (`ChatWidget.active_cell`) that can mutate in place while streaming (often representing a
-//! coalesced exec/tool group). The transcript overlay (`Ctrl+T`) renders committed cells plus a
-//! cached, render-only live tail derived from the current active cell so in-flight tool calls are
-//! visible immediately.
-//!
-//! The transcript overlay is kept in sync by `App::overlay_forward_event`, which syncs a live tail
-//! during draws using `active_cell_render_key()` and
-//! `active_cell_transcript_hyperlink_lines()`. The
-//! cache key is designed to change when the active cell mutates in place or when its transcript
-//! output is time-dependent so the overlay can refresh its cached tail without rebuilding it on
-//! every draw.
+//! coalesced exec/tool group). Both compact and expanded conversation views use
+//! `active_cell_render_key()` to cache the render-only tail while streaming.
 //!
 //! The bottom pane exposes a single "task running" indicator that drives the spinner and interrupt
 //! hints. This module treats that indicator as derived UI-busy state: it is set while an agent turn
@@ -616,12 +608,6 @@ pub(crate) struct ChatWidget {
     interrupts: InterruptManager,
     /// Identifiers for tool calls and interactive requests currently blocking progress.
     waiting_items: HashSet<String>,
-    // Accumulates the current reasoning block text to extract a header
-    reasoning_buffer: String,
-    // Caches the first completed bold header so later deltas do not rescan the whole block.
-    reasoning_header: Option<String>,
-    // Preserves reasoning-summary part boundaries for transcript-only recording.
-    reasoning_summary_parts: Vec<String>,
     status_state: StatusState,
     review: ReviewState,
     // Active hook runs render in a dedicated live cell so they can run alongside tools.
@@ -756,7 +742,7 @@ pub(crate) struct ActiveCellRenderKey {
     /// Cache-busting revision for in-place updates.
     ///
     /// Many active cells are updated incrementally while streaming (for example when exec groups
-    /// add output or change status), and the transcript overlay caches its live tail, so this
+    /// add output or change status), and the viewport caches its live tail, so this
     /// revision gives a cheap way to say "same active cell, but its transcript output is different
     /// now". Callers bump it on any mutation that can affect `HistoryCell::transcript_lines`.
     pub(crate) revision: u64,
@@ -774,6 +760,7 @@ pub(crate) struct ActiveCellRenderKey {
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveToolDisplay {
     pub(crate) activity: ToolActivity,
+    pub(crate) reasoning: Option<Arc<history_cell::ReasoningCell>>,
     pub(crate) previews: Vec<history_cell::ToolPreview>,
     pub(crate) detail_lines: Vec<HyperlinkLine>,
     pub(crate) is_stream_continuation: bool,
@@ -1906,21 +1893,17 @@ impl ChatWidget {
         self.current_rollout_path.clone()
     }
 
-    /// Returns a cache key describing the current in-flight cells for the transcript overlay.
-    ///
-    /// `Ctrl+T` renders committed transcript cells plus a render-only live tail derived from the
-    /// current active and asynchronous usage cells, and the overlay caches that tail; this
-    /// key is what it uses to decide whether it must recompute. When there are no live cells, this
-    /// returns `None` so the overlay can drop the tail entirely.
-    ///
-    /// If callers mutate the active cell's transcript output without bumping the revision (or
-    /// providing an appropriate animation tick), the overlay will keep showing a stale tail while
-    /// the main viewport updates.
+    /// Bump the active cell revision when the retained viewport needs a new live tail.
     pub(crate) fn active_cell_render_key(&self) -> Option<ActiveCellRenderKey> {
         let cell = self.transcript.active_cell.as_ref();
         let token_activity_cell = self.pending_token_activity_output();
         let rate_limit_reset_hint = self.pending_rate_limit_reset_hint();
-        if cell.is_none() && token_activity_cell.is_none() && rate_limit_reset_hint.is_none() {
+        if cell.is_none()
+            && token_activity_cell.is_none()
+            && rate_limit_reset_hint.is_none()
+            && self.transcript.reasoning.content.is_empty()
+            && self.transcript.reasoning.summary.is_empty()
+        {
             return None;
         }
         Some(ActiveCellRenderKey {
@@ -1928,44 +1911,22 @@ impl ChatWidget {
             is_stream_continuation: cell
                 .map(|cell| cell.is_stream_continuation())
                 .unwrap_or(false),
-            animation_tick: cell.and_then(|cell| cell.transcript_animation_tick()),
+            animation_tick: cell
+                .and_then(|cell| cell.transcript_animation_tick())
+                .or_else(|| {
+                    self.transcript
+                        .reasoning
+                        .started_at
+                        .map(|start| start.elapsed().as_secs())
+                }),
         })
     }
 
-    /// Returns the active cell's annotated transcript lines for a given terminal width.
-    ///
-    /// This is a convenience for the transcript overlay live-tail path, and it intentionally
-    /// filters out empty results so the overlay can treat "nothing to render" as "no tail". Callers
-    /// should pass the same width the overlay uses; using a different width will cause wrapping
-    /// mismatches between the main viewport and the transcript overlay.
-    pub(crate) fn active_cell_transcript_hyperlink_lines(
+    pub(crate) fn active_cell_display(
         &self,
         width: u16,
-    ) -> Option<Vec<HyperlinkLine>> {
-        let mut lines = Vec::new();
-        if let Some(cell) = self.transcript.active_cell.as_ref() {
-            lines.extend(cell.transcript_hyperlink_lines(width));
-        }
-        if let Some(token_activity_cell) = self.pending_token_activity_output() {
-            let token_activity_lines = token_activity_cell.transcript_hyperlink_lines(width);
-            if !token_activity_lines.is_empty() && !lines.is_empty() {
-                lines.push(HyperlinkLine::from(""));
-            }
-            lines.extend(token_activity_lines);
-        }
-        if let Some(rate_limit_reset_hint) = self.pending_rate_limit_reset_hint() {
-            let hint_lines = rate_limit_reset_hint.transcript_hyperlink_lines(width);
-            if !hint_lines.is_empty() && !lines.is_empty() {
-                lines.push(HyperlinkLine::from(""));
-            }
-            lines.extend(hint_lines);
-        }
-        (!lines.is_empty()).then_some(lines)
-    }
-
-    /// Returns the active cells' main-viewport projection for a given terminal width.
-    pub(crate) fn active_cell_display(&self, width: u16) -> Option<ActiveCellDisplay> {
-        let mode = self.history_render_mode();
+        mode: HistoryRenderMode,
+    ) -> Option<ActiveCellDisplay> {
         let mut lines = Vec::new();
         let mut auxiliary_lines = Vec::new();
         let append = |lines: &mut Vec<HyperlinkLine>, cell: &dyn HistoryCell| {
@@ -1975,16 +1936,41 @@ impl ChatWidget {
             }
             lines.extend(cell_lines);
         };
-        let tool = self.transcript.active_cell.as_deref().and_then(|cell| {
-            cell.tool_activity().map(|activity| ActiveToolDisplay {
-                activity,
-                previews: cell.tool_group_previews(),
-                detail_lines: cell.tool_group_detail_lines(width),
-                is_stream_continuation: cell.is_stream_continuation(),
-            })
-        });
+        let mut tool = self
+            .transcript
+            .active_cell
+            .as_deref()
+            .filter(|_| mode == HistoryRenderMode::Rich)
+            .and_then(|cell| {
+                cell.tool_activity().map(|activity| ActiveToolDisplay {
+                    activity,
+                    reasoning: None,
+                    previews: cell.tool_group_previews(),
+                    detail_lines: cell.tool_group_detail_lines(width),
+                    is_stream_continuation: cell.is_stream_continuation(),
+                })
+            });
         if let Some(cell) = self.transcript.active_cell.as_deref() {
             append(&mut lines, cell);
+        }
+        if mode != HistoryRenderMode::Raw
+            && let Some(reasoning) = self.transcript.reasoning.preview(self.config.cwd.as_path())
+        {
+            if mode == HistoryRenderMode::Transcript {
+                append(&mut lines, &reasoning);
+            } else if (tool.is_some() || self.transcript.active_cell.is_none())
+                && let Some(activity) = reasoning.tool_activity()
+            {
+                let active = tool.get_or_insert_with(|| ActiveToolDisplay {
+                    activity: ToolActivity::default(),
+                    reasoning: None,
+                    previews: Vec::new(),
+                    detail_lines: Vec::new(),
+                    is_stream_continuation: false,
+                });
+                active.activity.merge(activity);
+                active.reasoning = Some(Arc::new(reasoning));
+            }
         }
         if let Some(cell) = self.active_hook_cell.as_ref() {
             append(&mut lines, cell);
@@ -2032,13 +2018,6 @@ impl ChatWidget {
         }
     }
 
-    #[cfg(test)]
-    #[cfg_attr(test, allow(dead_code))]
-    pub(crate) fn active_cell_transcript_lines(&self, width: u16) -> Option<Vec<Line<'static>>> {
-        self.active_cell_transcript_hyperlink_lines(width)
-            .map(crate::terminal_hyperlinks::visible_lines)
-    }
-
     /// Return a reference to the widget's current config (includes any
     /// runtime overrides applied via TUI, e.g., model or approval policy).
     pub(crate) fn config_ref(&self) -> &Config {
@@ -2079,33 +2058,3 @@ impl Drop for ChatWidget {
 
 const PLACEHOLDER: &str = "Ask Codex to do anything";
 const SIDE_PLACEHOLDER: &str = "Ask a follow-up question";
-
-// Extract the first bold (Markdown) element in the form **...** from `s`.
-// Returns the inner text if found; otherwise `None`.
-pub(crate) fn extract_first_bold(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'*' && bytes[i + 1] == b'*' {
-            let start = i + 2;
-            let mut j = start;
-            while j + 1 < bytes.len() {
-                if bytes[j] == b'*' && bytes[j + 1] == b'*' {
-                    // Found closing **
-                    let inner = &s[start..j];
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
-                    } else {
-                        return None;
-                    }
-                }
-                j += 1;
-            }
-            // No closing; stop searching (wait for more deltas)
-            return None;
-        }
-        i += 1;
-    }
-    None
-}

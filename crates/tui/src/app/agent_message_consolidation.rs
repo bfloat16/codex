@@ -18,7 +18,6 @@ use crate::app_event::ConsolidationScrollbackReflow;
 use crate::history_cell;
 use crate::history_cell::HistoryCell;
 use crate::inline_visualization::InlineVisualizationContext;
-use crate::pager_overlay::Overlay;
 use crate::tui;
 
 impl App {
@@ -36,9 +35,6 @@ impl App {
         // source-backed cell during consolidation.
         if let Some(cell) = deferred_history_cell {
             let cell: Arc<dyn HistoryCell> = cell.into();
-            if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-                t.insert_cell(cell.clone());
-            }
             self.transcript_cells.push(cell.clone());
             self.owned_screen_push_cell(cell);
         }
@@ -68,11 +64,6 @@ impl App {
                 screen
                     .viewport
                     .consolidate_tail(start, consolidated.clone());
-            }
-
-            if let Some(Overlay::Transcript(t)) = &mut self.overlay {
-                t.consolidate_cells(start..end, consolidated.clone());
-                tui.frame_requester().schedule_frame();
             }
 
             self.finish_agent_message_consolidation(tui, scrollback_reflow)?;

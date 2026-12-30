@@ -135,6 +135,12 @@ impl ChatWidget {
                 self.on_plan_delta(notification.delta);
             }
             ServerNotification::ReasoningSummaryTextDelta(notification) => {
+                self.transcript
+                    .reasoning
+                    .for_item(&notification.item_id)
+                    .summary
+                    .push_str(&notification.delta);
+                self.bump_active_cell_revision();
                 if !from_replay && self.bottom_pane.is_task_running() {
                     let snapshot = self.status_state.on_banner_reasoning_summary_delta(
                         &notification.item_id,
@@ -143,9 +149,14 @@ impl ChatWidget {
                     );
                     self.bottom_pane.update_banner_metrics(snapshot);
                 }
-                self.on_agent_reasoning_delta(notification.delta);
             }
             ServerNotification::ReasoningTextDelta(notification) => {
+                self.transcript
+                    .reasoning
+                    .for_item(&notification.item_id)
+                    .content
+                    .push_str(&notification.delta);
+                self.bump_active_cell_revision();
                 if !from_replay && self.bottom_pane.is_task_running() {
                     let snapshot = self.status_state.on_banner_reasoning_raw_delta(
                         &notification.item_id,
@@ -154,11 +165,17 @@ impl ChatWidget {
                     );
                     self.bottom_pane.update_banner_metrics(snapshot);
                 }
-                if self.config.show_raw_agent_reasoning {
-                    self.on_agent_reasoning_delta(notification.delta);
+            }
+            ServerNotification::ReasoningSummaryPartAdded(notification) => {
+                let summary = &mut self
+                    .transcript
+                    .reasoning
+                    .for_item(&notification.item_id)
+                    .summary;
+                if !summary.is_empty() {
+                    summary.push_str("\n\n");
                 }
             }
-            ServerNotification::ReasoningSummaryPartAdded(_) => self.on_reasoning_section_break(),
             ServerNotification::CommandExecutionOutputDelta(notification) => {
                 self.on_exec_command_output_delta(&notification.item_id, &notification.delta);
             }
@@ -455,7 +472,12 @@ impl ChatWidget {
         }
         if replay_kind.is_none() && self.bottom_pane.is_task_running() {
             match &notification.item {
-                ThreadItem::Reasoning { .. } => {
+                ThreadItem::Reasoning { id, .. } => {
+                    self.transcript
+                        .reasoning
+                        .for_item(id)
+                        .started_at
+                        .get_or_insert_with(Instant::now);
                     let snapshot = self
                         .status_state
                         .on_banner_reasoning_started(Instant::now());
