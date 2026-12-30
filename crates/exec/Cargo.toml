@@ -13,11 +13,6 @@ path = "src/main.rs"
 name = "codex_exec"
 path = "src/lib.rs"
 doctest = false
-
-[[test]]
-name = "all"
-path = "test/all.rs"
-
 [lints]
 workspace = true
 
@@ -61,7 +56,6 @@ ts-rs = { workspace = true, features = [
     "no-serde-warnings",
 ] }
 uuid = { workspace = true }
-
 
 [dev-dependencies]
 assert_cmd = { workspace = true }

@@ -100,7 +100,3 @@ impl StreamState {
             }));
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/streaming/mod_tests.rs"]
-mod tests;

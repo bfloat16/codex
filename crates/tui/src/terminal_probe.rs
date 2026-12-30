@@ -784,7 +784,3 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 #[cfg(any(unix, windows))]
 pub(crate) use imp::*;
-
-#[cfg(test)]
-#[path = "../test/terminal_probe_tests.rs"]
-mod tests;

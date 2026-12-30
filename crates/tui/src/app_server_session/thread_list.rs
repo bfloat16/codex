@@ -35,7 +35,3 @@ impl AppServerSession {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app_server_session/thread_list_tests.rs"]
-mod tests;

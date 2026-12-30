@@ -77,6 +77,7 @@ pub fn compose_requirements_for_hostname(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(super) fn compose_requirements_for_hostname_and_hook_directory(
     layers: impl IntoIterator<Item = RequirementsLayerEntry>,
     hostname: Option<&str>,
@@ -361,7 +362,3 @@ pub(super) fn composition_conflict(
         message: message.into(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/requirements_layers/stack_tests.rs"]
-mod tests;

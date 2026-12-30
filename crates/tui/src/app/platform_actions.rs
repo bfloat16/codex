@@ -84,7 +84,3 @@ pub(super) fn side_return_shortcut_matches(key_event: KeyEvent) -> bool {
             && (c.eq_ignore_ascii_case(&'c') || c.eq_ignore_ascii_case(&'d'))
     )
 }
-
-#[cfg(test)]
-#[path = "../../test/app/platform_actions_tests.rs"]
-mod tests;

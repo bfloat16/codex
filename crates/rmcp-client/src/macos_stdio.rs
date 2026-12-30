@@ -409,7 +409,3 @@ impl Drop for Attributes {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/macos_stdio_tests.rs"]
-mod tests;

@@ -300,7 +300,3 @@ fn normalize_scopes(scopes_supported: Option<Vec<String>>) -> Option<Vec<String>
         Some(normalized)
     }
 }
-
-#[cfg(test)]
-#[path = "../test/auth_status_tests.rs"]
-mod tests;

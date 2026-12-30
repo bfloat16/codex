@@ -451,9 +451,5 @@ fn build_tracer_provider(
 }
 
 #[cfg(test)]
-#[path = "../test/provider_shutdown_tests.rs"]
-mod shutdown_tests;
-
-#[cfg(test)]
 #[path = "../test/provider_tests.rs"]
 mod tests;

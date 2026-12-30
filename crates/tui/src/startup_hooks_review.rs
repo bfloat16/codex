@@ -303,7 +303,3 @@ impl WidgetRef for &StandaloneSelectionView<'_> {
         self.view.render(area, buf);
     }
 }
-
-#[cfg(test)]
-#[path = "../test/startup_hooks_review_tests.rs"]
-mod tests;

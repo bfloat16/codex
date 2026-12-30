@@ -79,6 +79,7 @@ impl FooterState {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(super) fn status_line_text(&self) -> Option<String> {
         self.status_line_value.as_ref().map(|line| {
             line.spans

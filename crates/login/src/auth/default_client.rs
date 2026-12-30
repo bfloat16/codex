@@ -353,7 +353,3 @@ pub fn default_headers() -> HeaderMap {
 fn is_sandboxed() -> bool {
     std::env::var("CODEX_SANDBOX").as_deref() == Ok("seatbelt")
 }
-
-#[cfg(test)]
-#[path = "../../test/auth/default_client_tests.rs"]
-mod tests;

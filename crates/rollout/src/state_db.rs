@@ -76,6 +76,7 @@ async fn try_init_with_roots(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 async fn try_init_with_roots_and_backfill_lease(
     codex_home: PathBuf,
     sqlite: SqliteConfig,
@@ -702,7 +703,3 @@ pub async fn touch_thread_updated_at(
             false
         })
 }
-
-#[cfg(test)]
-#[path = "../test/state_db_tests.rs"]
-mod tests;

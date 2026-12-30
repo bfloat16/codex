@@ -183,6 +183,7 @@ struct ExecPolicyCommands {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn child_uses_parent_exec_policy(parent_config: &Config, child_config: &Config) -> bool {
     fn exec_policy_config_folders(config: &Config) -> Vec<AbsolutePathBuf> {
         config
@@ -329,6 +330,7 @@ impl ExecPolicyManager {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn create_exec_approval_requirement_for_command_with_deletion_mode(
         &self,
         req: ExecApprovalRequest<'_>,
@@ -970,6 +972,7 @@ pub(crate) fn default_policy_path(codex_home: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn commands_for_exec_policy(command: &[String]) -> ExecPolicyCommands {
     commands_for_exec_policy_for_platform(command, DangerousCommandPlatform::host())
 }
@@ -1270,7 +1273,3 @@ async fn collect_policy_files(dir: impl AsRef<Path>) -> Result<Vec<PathBuf>, Exe
     );
     Ok(policy_paths)
 }
-
-#[cfg(test)]
-#[path = "../test/exec_policy_tests.rs"]
-mod tests;

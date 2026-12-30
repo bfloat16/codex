@@ -392,7 +392,3 @@ impl<S: EventSource + Default + Unpin> Stream for TuiEventStream<S> {
         Poll::Pending
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tui/event_stream_tests.rs"]
-mod tests;

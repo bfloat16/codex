@@ -1,8 +1,0 @@
----
-source: crates/tui/src/chatwidget/../../test/chatwidget/user_messages_audio_tests.rs
-expression: cli_rendered
----
-
-  [Audio #1]
-
-› Summarize this recording

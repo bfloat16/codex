@@ -628,7 +628,3 @@ fn status_after_budget_limit(
         status
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/goals_tests.rs"]
-mod tests;

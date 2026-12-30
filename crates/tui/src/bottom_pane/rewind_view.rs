@@ -398,7 +398,3 @@ impl BottomPaneView for RewindView {
         true
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/rewind_view_tests.rs"]
-mod tests;

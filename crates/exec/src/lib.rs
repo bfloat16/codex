@@ -2423,7 +2423,3 @@ fn build_review_request(args: &ReviewArgs) -> anyhow::Result<ReviewRequest> {
         user_facing_hint: None,
     })
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

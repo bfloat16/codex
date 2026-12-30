@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(dead_code))]
 const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
 
 #[derive(Clone, Copy)]

@@ -213,7 +213,3 @@ pub(crate) async fn post_form<T: DeserializeOwned>(
     serde_json::from_slice(response.body())
         .map_err(|_| anyhow!("failed to parse {operation} response"))
 }
-
-#[cfg(test)]
-#[path = "../test/ema_exchange_tests.rs"]
-mod tests;

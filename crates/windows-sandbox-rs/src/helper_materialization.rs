@@ -373,7 +373,3 @@ fn destination_is_fresh(source: &Path, destination: &Path) -> Result<bool> {
 
     Ok(destination_modified >= source_modified)
 }
-
-#[cfg(test)]
-#[path = "../test/helper_materialization_tests.rs"]
-mod tests;

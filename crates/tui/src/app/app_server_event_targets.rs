@@ -190,7 +190,3 @@ pub(super) fn server_notification_thread_target(
         None => ServerNotificationThreadTarget::Global,
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/app_server_event_targets_tests.rs"]
-mod tests;

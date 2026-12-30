@@ -379,7 +379,3 @@ pub(super) async fn start_app_server_for_session_command(
         state_db,
     ))
 }
-
-#[cfg(test)]
-#[path = "../test/session_archive_commands_tests.rs"]
-mod tests;

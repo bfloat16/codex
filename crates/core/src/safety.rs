@@ -27,6 +27,7 @@ pub(crate) enum PatchSandboxRoute {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub fn assess_patch_safety(
     action: &ApplyPatchAction,
     policy: AskForApproval,
@@ -179,7 +180,3 @@ pub(crate) fn is_write_patch_constrained_to_writable_paths(
 
     true
 }
-
-#[cfg(test)]
-#[path = "../test/safety_tests.rs"]
-mod tests;

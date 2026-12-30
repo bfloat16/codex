@@ -40,8 +40,6 @@ use crate::relay_proto::RelayMessageFrame;
 use crate::relay_proto::RelayReset;
 use crate::relay_proto::RelayResume;
 use crate::relay_proto::relay_message_frame;
-#[cfg(test)]
-use crate::server::ConnectionProcessor;
 use crate::telemetry::ExecutorRegistration;
 use crate::websocket_pong_watchdog::WEBSOCKET_PONG_TIMEOUT;
 use crate::websocket_pong_watchdog::WEBSOCKET_PONG_TIMEOUT_REASON;
@@ -935,11 +933,3 @@ fn send_reset(physical_outgoing_tx: &mpsc::Sender<Vec<u8>>, stream_id: String) {
     let reset = RelayMessageFrame::reset(stream_id, NOISE_RELAY_RESET_REASON.to_string());
     let _ = physical_outgoing_tx.try_send(encode_relay_message_frame(&reset));
 }
-
-#[cfg(test)]
-#[path = "../test/relay_noise_tests.rs"]
-mod noise_tests;
-
-#[cfg(test)]
-#[path = "../test/relay_tests.rs"]
-mod tests;

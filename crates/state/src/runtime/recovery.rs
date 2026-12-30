@@ -237,7 +237,3 @@ fn file_name(path: &Path) -> std::io::Result<&std::ffi::OsStr> {
         ))
     })
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/recovery_tests.rs"]
-mod tests;

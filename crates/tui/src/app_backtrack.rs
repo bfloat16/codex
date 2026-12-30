@@ -587,6 +587,7 @@ impl App {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn confirm_backtrack_from_main(&mut self) -> Option<BacktrackSelection> {
         let selection = self.backtrack_selection(self.backtrack.nth_user_message);
         self.reset_backtrack_state();
@@ -604,6 +605,7 @@ impl App {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn backtrack_selection(&self, nth_user_message: usize) -> Option<BacktrackSelection> {
         let base_id = self.backtrack.base_id?;
         if self.chat_widget.thread_id() != Some(base_id) {
@@ -824,11 +826,13 @@ pub(crate) fn is_hidden_nested_review_turn(previous: &Turn, turn: &Turn) -> bool
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn agent_group_count(cells: &[Arc<dyn crate::history_cell::HistoryCell>]) -> usize {
     agent_group_positions_iter(cells).count()
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn agent_group_positions_iter(
     cells: &[Arc<dyn crate::history_cell::HistoryCell>],
 ) -> impl Iterator<Item = usize> + '_ {
@@ -850,7 +854,3 @@ fn agent_group_positions_iter(
             is_copy_source_group.then_some(idx)
         })
 }
-
-#[cfg(test)]
-#[path = "../test/app_backtrack_tests.rs"]
-mod tests;

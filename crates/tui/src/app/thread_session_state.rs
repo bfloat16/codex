@@ -143,7 +143,3 @@ impl App {
             .active_permission_profile()
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/thread_session_state_tests.rs"]
-mod tests;

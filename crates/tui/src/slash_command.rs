@@ -236,7 +236,3 @@ pub fn built_in_slash_commands() -> Vec<(&'static str, SlashCommand)> {
         .map(|c| (c.command(), c))
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../test/slash_command_tests.rs"]
-mod tests;

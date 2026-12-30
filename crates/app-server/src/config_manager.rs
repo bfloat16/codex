@@ -278,6 +278,7 @@ impl ConfigManager {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn new_for_tests(
         codex_home: PathBuf,
         cli_overrides: Vec<(String, TomlValue)>,
@@ -296,6 +297,7 @@ impl ConfigManager {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn without_managed_config_for_tests(codex_home: PathBuf) -> Self {
         Self::new_for_tests(
             codex_home,

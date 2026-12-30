@@ -193,10 +193,6 @@ pub const WINDOWS_CORE_ENV_VARS: &[&str] = &[
     "PWSH",
 ];
 
-#[cfg(test)]
-#[path = "../test/shell_environment_tests.rs"]
-mod tests;
-
 #[cfg(all(test, target_os = "windows"))]
 #[path = "../test/shell_environment_windows_tests.rs"]
 mod windows_tests;

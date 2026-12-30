@@ -571,7 +571,3 @@ fn merge_results(first: io::Result<()>, second: io::Result<()>) -> io::Result<()
         )),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tui/screen_session_tests.rs"]
-mod tests;

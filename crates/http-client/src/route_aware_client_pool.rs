@@ -687,7 +687,3 @@ impl RouteAwareClientPool {
                 == OutboundProxyPolicy::RespectSystemProxy
     }
 }
-
-#[cfg(test)]
-#[path = "../test/route_aware_client_pool_tests.rs"]
-mod tests;

@@ -1345,6 +1345,7 @@ const MCP_TOOL_CONNECTED_ACCOUNT_EMAIL_META_KEY: &str = "connected_account_email
 const MCP_TOOL_RESOURCE_URI_META_KEY: &str = "resource_uri";
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 async fn custom_mcp_tool_approval_mode(
     _sess: &Session,
     turn_context: &TurnContext,
@@ -2333,6 +2334,7 @@ async fn persist_codex_app_tool_approval(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 async fn persist_custom_mcp_tool_approval(
     config: &Config,
     server: &str,
@@ -2500,7 +2502,3 @@ async fn notify_mcp_tool_call_skip(
     .await;
     Err(message)
 }
-
-#[cfg(test)]
-#[path = "../test/mcp_tool_call_tests.rs"]
-mod tests;

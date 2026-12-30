@@ -373,7 +373,3 @@ fn should_confirm_before_replacing_goal(goal: &ThreadGoal) -> bool {
         | ThreadGoalStatus::BudgetLimited => true,
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/thread_goal_actions_tests.rs"]
-mod tests;

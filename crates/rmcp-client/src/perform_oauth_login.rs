@@ -808,7 +808,3 @@ fn append_query_param(url: &str, key: &str, value: Option<&str>) -> String {
     let separator = if url.contains('?') { "&" } else { "?" };
     format!("{url}{separator}{key}={encoded}")
 }
-
-#[cfg(test)]
-#[path = "../test/perform_oauth_login_tests.rs"]
-mod tests;

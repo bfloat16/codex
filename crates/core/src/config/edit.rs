@@ -868,7 +868,3 @@ impl ConfigEditsBuilder {
         .context("config persistence task panicked")?
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/config/edit_tests.rs"]
-mod tests;

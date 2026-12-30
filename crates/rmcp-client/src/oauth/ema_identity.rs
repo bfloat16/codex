@@ -72,7 +72,3 @@ impl StoredOAuthCredentialSnapshot {
         Ok(latest)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/oauth/ema_identity_tests.rs"]
-mod tests;

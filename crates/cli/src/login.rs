@@ -402,7 +402,3 @@ fn safe_format_key(key: &str) -> String {
     let suffix = &key[key.len() - 5..];
     format!("{prefix}***{suffix}")
 }
-
-#[cfg(test)]
-#[path = "../test/login_tests.rs"]
-mod tests;

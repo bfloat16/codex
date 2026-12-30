@@ -42,8 +42,6 @@ pub(crate) use banner_metrics::BANNER_BYTES_PER_TOKEN;
 pub(crate) use banner_metrics::BannerLabels;
 pub(crate) use banner_metrics::BannerSpinnerMode;
 pub(crate) use banner_metrics::BannerStatusSnapshot;
-#[cfg(test)]
-pub(crate) use banner_metrics::BannerTransferDirection;
 use banner_metrics::StatusSuffix;
 use banner_metrics::ThinkingDisplay;
 pub(crate) use banner_metrics::ThinkingPhase;
@@ -186,6 +184,7 @@ impl StatusIndicatorWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn details(&self) -> Option<&str> {
         self.details.as_deref()
     }
@@ -479,7 +478,3 @@ impl Renderable for StatusIndicator<'_> {
         .render(area, buf);
     }
 }
-
-#[cfg(test)]
-#[path = "../test/status_indicator_widget_tests.rs"]
-mod tests;

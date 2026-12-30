@@ -1646,6 +1646,7 @@ impl ChatComposer {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn cursor(&self) -> usize {
         self.current_cursor()
     }
@@ -1895,6 +1896,7 @@ impl ChatComposer {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn status_line_text(&self) -> Option<String> {
         self.footer.status_line_text()
     }

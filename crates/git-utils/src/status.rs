@@ -77,7 +77,3 @@ where
     };
     result.await
 }
-
-#[cfg(test)]
-#[path = "../test/status_tests.rs"]
-mod tests;

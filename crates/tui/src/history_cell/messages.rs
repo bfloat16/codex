@@ -406,6 +406,7 @@ pub(crate) struct AgentMessageCell {
 
 impl AgentMessageCell {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn new(lines: Vec<Line<'static>>, is_first_line: bool) -> Self {
         Self {
             lines: plain_hyperlink_lines(lines),
@@ -490,6 +491,7 @@ impl AgentMarkdownCell {
     /// wrapped terminal lines. Passing rendered lines here would make future resize reflow preserve
     /// stale wrapping instead of repairing it.
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn new(markdown_source: String, cwd: &Path) -> Self {
         Self::new_with_inline_visualizations(
             markdown_source,

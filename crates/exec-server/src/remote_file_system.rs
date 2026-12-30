@@ -431,10 +431,6 @@ fn map_remote_error(error: ExecServerError) -> io::Error {
     }
 }
 
-#[cfg(all(test, any(unix, windows)))]
-#[path = "../test/remote_file_system_path_uri_tests.rs"]
-mod path_uri_tests;
-
 #[cfg(test)]
 #[path = "../test/remote_file_system_tests.rs"]
 mod tests;

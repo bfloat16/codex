@@ -1202,7 +1202,3 @@ fn windows_sandbox_mode_from_effective_config(
 fn windows_toml_from_json(value: &serde_json::Value) -> Option<WindowsToml> {
     serde_json::from_value(value.clone()).ok()
 }
-
-#[cfg(test)]
-#[path = "../../test/app/config_persistence_tests.rs"]
-mod tests;

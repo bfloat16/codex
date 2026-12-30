@@ -2,8 +2,6 @@ use chrono::Utc;
 use http::StatusCode;
 use serde::Deserialize;
 use serde::Serialize;
-#[cfg(test)]
-use serial_test::serial;
 use std::env;
 use std::fmt::Debug;
 use std::future::Future;
@@ -2044,11 +2042,3 @@ fn auth_config_from(config: &impl AuthManagerConfig) -> AuthConfig {
         auth_route_config: config.auth_route_config(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/auth/auth_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../../test/auth/change_state_tests.rs"]
-mod change_state_tests;

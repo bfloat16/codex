@@ -581,7 +581,3 @@ async fn emit_patch_end(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tools/events_tests.rs"]
-mod tests;

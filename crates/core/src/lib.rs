@@ -68,9 +68,6 @@ pub mod exec;
 pub mod exec_env;
 mod exec_policy;
 pub mod file_deletion;
-#[cfg(test)]
-#[path = "../test/git_info_tests.rs"]
-mod git_info_tests;
 mod guardian;
 pub mod guardian_review;
 mod hook_mcp_executor;

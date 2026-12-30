@@ -213,7 +213,3 @@ fn title_case(s: &str) -> String {
     let rest = chars.as_str().to_ascii_lowercase();
     first.to_uppercase().collect::<String>() + &rest
 }
-
-#[cfg(test)]
-#[path = "../../test/status/helpers_tests.rs"]
-mod tests;

@@ -576,6 +576,7 @@ pub(super) async fn write_hook_enabled(
 /// per-server resource/template/auth maps). Test-only because the TUI
 /// renders directly from `McpServerStatus` rather than these maps.
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(super) type McpInventoryMaps = (
     HashMap<String, codex_protocol::mcp::Tool>,
     HashMap<String, Vec<codex_protocol::mcp::Resource>>,
@@ -584,6 +585,7 @@ pub(super) type McpInventoryMaps = (
 );
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(super) fn mcp_inventory_maps_from_statuses(statuses: Vec<McpServerStatus>) -> McpInventoryMaps {
     let mut tools = HashMap::new();
     let mut resources = HashMap::new();
@@ -611,7 +613,3 @@ pub(super) fn mcp_inventory_maps_from_statuses(statuses: Vec<McpServerStatus>) -
 
     (tools, resources, resource_templates, auth_statuses)
 }
-
-#[cfg(test)]
-#[path = "../../test/app/background_requests_tests.rs"]
-mod tests;

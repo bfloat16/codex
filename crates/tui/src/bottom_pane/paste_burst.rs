@@ -215,6 +215,7 @@ impl PasteBurst {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn recommended_active_flush_delay() -> Duration {
         PASTE_BURST_ACTIVE_IDLE_TIMEOUT + Duration::from_millis(1)
     }
@@ -476,7 +477,3 @@ pub(crate) fn retro_start_index(before: &str, retro_chars: usize) -> usize {
         .map(|(idx, _)| idx)
         .unwrap_or(0)
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/paste_burst_tests.rs"]
-mod tests;

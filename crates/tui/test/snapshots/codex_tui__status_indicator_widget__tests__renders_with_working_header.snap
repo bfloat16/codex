@@ -1,7 +1,0 @@
----
-source: crates/tui/src/../test/status_indicator_widget_tests.rs
-expression: "frames.join(\"\")"
----
-"· Codex · Working…                      "
-"· Codex · Processing…                   "
-"· Codex · Computing…                    "

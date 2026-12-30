@@ -234,6 +234,7 @@ where
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn with_screen_size_and_cursor_position_for_test(
         backend: B,
         screen_size: Size,

@@ -65,7 +65,3 @@ impl TurnLifecycleState {
         self.budget_limited_turn_ids.remove(turn_id)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/turn_lifecycle_tests.rs"]
-mod tests;

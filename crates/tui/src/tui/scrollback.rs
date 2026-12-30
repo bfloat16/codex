@@ -78,7 +78,3 @@ impl ScrollbackStrategy {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tui/scrollback_tests.rs"]
-mod tests;

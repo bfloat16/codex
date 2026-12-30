@@ -201,7 +201,3 @@ impl AppServerSession {
         Ok(started)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app_server_session/rollout_history_tests.rs"]
-mod tests;

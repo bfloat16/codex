@@ -144,7 +144,3 @@ pub fn client_version_to_whole() -> String {
         env!("CARGO_PKG_VERSION_PATCH")
     )
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

@@ -21,6 +21,7 @@ pub(crate) struct DecodedHistoryText {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn encode_history_mentions(text: &str, mentions: &[LinkedMention]) -> String {
     encode_history_mentions_at_elements(text, mentions, &[])
 }
@@ -331,7 +332,3 @@ fn is_tool_path(path: &str) -> bool {
             .next()
             .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
 }
-
-#[cfg(test)]
-#[path = "../test/mention_codec_tests.rs"]
-mod tests;

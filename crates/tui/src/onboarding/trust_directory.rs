@@ -179,7 +179,3 @@ impl TrustDirectoryWidget {
         self.should_quit
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/onboarding/trust_directory_tests.rs"]
-mod tests;

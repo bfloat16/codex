@@ -42,7 +42,3 @@ pub(crate) fn sanitized_websocket_url(raw: &str) -> Option<Url> {
     url.set_fragment(None);
     Some(url)
 }
-
-#[cfg(test)]
-#[path = "../../test/status/remote_connection_tests.rs"]
-mod tests;

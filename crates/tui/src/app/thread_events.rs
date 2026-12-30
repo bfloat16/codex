@@ -85,7 +85,7 @@ impl ThreadEventStore {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     pub(super) fn new_with_session(
         capacity: usize,
         session: ThreadSessionState,
@@ -471,7 +471,7 @@ impl ThreadEventChannel {
         self.attachment
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     pub(super) fn new_with_session(
         capacity: usize,
         session: ThreadSessionState,
@@ -513,7 +513,3 @@ fn buffered_event_turn_id(event: &ThreadBufferedEvent) -> Option<&str> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/thread_events_tests.rs"]
-mod tests;

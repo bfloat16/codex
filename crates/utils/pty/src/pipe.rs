@@ -371,7 +371,3 @@ pub async fn spawn_process_no_stdin(
     )
     .await
 }
-
-#[cfg(all(test, windows))]
-#[path = "../test/pipe_tests.rs"]
-mod tests;

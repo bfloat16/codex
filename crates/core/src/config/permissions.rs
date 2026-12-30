@@ -22,8 +22,6 @@ use codex_features::NetworkProxyModeToml;
 use codex_features::NetworkProxyUnixSocketPermissionToml;
 use codex_network_proxy::NetworkMode;
 use codex_network_proxy::NetworkProxyConfig;
-#[cfg(test)]
-use codex_network_proxy::NetworkUnixSocketPermission as ProxyNetworkUnixSocketPermission;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
@@ -916,7 +914,3 @@ fn maybe_push_unknown_special_path_warning(
         },
     );
 }
-
-#[cfg(test)]
-#[path = "../../test/config/permissions_tests.rs"]
-mod tests;

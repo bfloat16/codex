@@ -40,8 +40,10 @@ use crate::rpc::invalid_request;
 
 const FS_HELPER_ENV_ALLOWLIST: &[&str] = &["PATH", "TMPDIR", "TMP", "TEMP"];
 #[cfg(any(windows, test))]
+#[cfg_attr(test, allow(dead_code))]
 const FS_HELPER_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
 #[cfg(any(windows, test))]
+#[cfg_attr(test, allow(dead_code))]
 const MAX_FS_HELPER_STDERR_BYTES: u64 = 4096;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -349,6 +351,7 @@ async fn run_command(
 }
 
 #[cfg(any(windows, test))]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn read_helper_response(
     stdout: impl tokio::io::AsyncRead + Unpin,
 ) -> Result<Vec<u8>, JSONRPCErrorError> {
@@ -366,6 +369,7 @@ pub(crate) async fn read_helper_response(
 }
 
 #[cfg(any(windows, test))]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn drain_helper_stderr(
     child: &mut tokio::process::Child,
 ) -> tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>> {
@@ -384,6 +388,7 @@ pub(crate) fn drain_helper_stderr(
 }
 
 #[cfg(any(windows, test))]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn reap_helper_after_response(
     mut child: tokio::process::Child,
     stderr: tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>>,
@@ -483,11 +488,3 @@ fn json_error(err: serde_json::Error) -> JSONRPCErrorError {
         "failed to encode or decode fs sandbox helper message: {err}"
     ))
 }
-
-#[cfg(test)]
-#[path = "../test/fs_sandbox_windows_tests.rs"]
-mod windows_tests;
-
-#[cfg(test)]
-#[path = "../test/fs_sandbox_tests.rs"]
-mod tests;

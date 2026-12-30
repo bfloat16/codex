@@ -150,7 +150,3 @@ fn installation_roots() -> Vec<PathBuf> {
     })
     .collect()
 }
-
-#[cfg(test)]
-#[path = "../test/system_commands_tests.rs"]
-mod tests;

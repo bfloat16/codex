@@ -525,7 +525,3 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/tools/runtimes/unified_exec_tests.rs"]
-mod tests;

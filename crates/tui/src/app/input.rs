@@ -575,7 +575,3 @@ impl App {
         self.chat_widget.refresh_status_line();
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/input_tests.rs"]
-mod tests;

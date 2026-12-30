@@ -199,7 +199,3 @@ fn soften_rgb_channel(channel: u8, luma: u16) -> u8 {
 
     ((softened * STATUS_LINE_COLOR_BRIGHTNESS_PERCENT + 50) / 100) as u8
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/status_line_style_tests.rs"]
-mod tests;

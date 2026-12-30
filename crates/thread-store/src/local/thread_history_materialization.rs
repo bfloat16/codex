@@ -351,7 +351,3 @@ fn thread_store_io_error(err: std::io::Error) -> ThreadStoreError {
         message: err.to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/local/thread_history_materialization_tests.rs"]
-mod tests;

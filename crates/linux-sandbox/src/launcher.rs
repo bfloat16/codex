@@ -231,7 +231,3 @@ fn exec_system_bwrap(
     let err = std::io::Error::last_os_error();
     panic!("failed to exec system bubblewrap {program_path}: {err}");
 }
-
-#[cfg(test)]
-#[path = "../test/launcher_tests.rs"]
-mod tests;

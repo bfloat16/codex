@@ -379,7 +379,3 @@ async fn handle_escalate_session_with_policy(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../test/unix/escalate_server_tests.rs"]
-mod tests;

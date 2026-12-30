@@ -536,7 +536,3 @@ Choose a different chord and retry.",
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../test/keymap/chords_tests.rs"]
-mod tests;

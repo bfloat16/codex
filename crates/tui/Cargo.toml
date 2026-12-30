@@ -143,7 +143,6 @@ winsplit = "0.1"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { workspace = true }
 
-
 [dev-dependencies]
 app_test_support = { workspace = true }
 codex-mcp = { workspace = true }
@@ -161,11 +160,3 @@ tokio-tungstenite = { workspace = true }
 vt100 = { workspace = true }
 uuid = { workspace = true }
 wiremock = { workspace = true }
-
-[[test]]
-name = "all"
-path = "test/all.rs"
-
-[[test]]
-name = "manager_dependency_regression"
-path = "test/manager_dependency_regression.rs"

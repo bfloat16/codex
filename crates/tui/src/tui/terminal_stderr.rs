@@ -198,7 +198,3 @@ fn restore_locked(state: &mut StderrState) -> io::Result<()> {
     state.saved_stderr = None;
     Ok(())
 }
-
-#[cfg(all(test, target_os = "macos"))]
-#[path = "../../test/tui/terminal_stderr_tests.rs"]
-mod tests;

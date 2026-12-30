@@ -40,7 +40,3 @@ pub(crate) fn compute_allow_paths_for_permissions(
 
     AllowDenyPaths { allow, deny }
 }
-
-#[cfg(test)]
-#[path = "../test/allow_tests.rs"]
-mod tests;

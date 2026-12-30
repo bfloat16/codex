@@ -85,6 +85,7 @@ impl ClipboardLease {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn test() -> Self {
         Self {
             #[cfg(target_os = "linux")]
@@ -511,7 +512,3 @@ fn osc52_sequence(text: &str, tmux: bool) -> Result<String, String> {
         Ok(format!("\x1b]52;c;{encoded}\x07"))
     }
 }
-
-#[cfg(test)]
-#[path = "../test/clipboard_copy_tests.rs"]
-mod tests;

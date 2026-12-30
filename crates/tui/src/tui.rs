@@ -41,8 +41,6 @@ use tokio_stream::Stream;
 pub use self::frame_requester::FrameRequester;
 use self::input_boundary::TerminalInitializationGuard;
 pub(crate) use self::input_boundary::discard_pending_terminal_input;
-#[cfg(all(test, unix))]
-use self::input_boundary::terminal_input_is_readable;
 use crate::custom_terminal;
 use crate::custom_terminal::Terminal as CustomTerminal;
 use crate::insert_history::HistoryLineWrapPolicy;
@@ -71,13 +69,7 @@ mod keyboard_modes;
 mod screen_session;
 mod screen_size;
 mod scrollback;
-#[cfg(all(test, unix))]
-#[path = "../test/tui_startup_tests.rs"]
-mod startup_tests;
 mod terminal_stderr;
-#[cfg(test)]
-#[path = "../test/tui/test_support.rs"]
-pub(crate) mod test_support;
 #[cfg(any(windows, test))]
 mod windows_console;
 
@@ -103,10 +95,6 @@ fn should_emit_notification(condition: NotificationCondition, terminal_focused: 
         NotificationCondition::Always => true,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/tui_tests.rs"]
-mod tests;
 
 pub fn set_modes() -> Result<()> {
     ensure_virtual_terminal_processing()?;

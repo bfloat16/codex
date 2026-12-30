@@ -586,7 +586,3 @@ fn should_print_final_message_to_tty(
 ) -> bool {
     final_message.is_some() && !final_message_rendered && stdout_is_terminal && stderr_is_terminal
 }
-
-#[cfg(test)]
-#[path = "../test/event_processor_with_human_output_tests.rs"]
-mod tests;

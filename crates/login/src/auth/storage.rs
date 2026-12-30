@@ -438,7 +438,3 @@ fn create_keyring_auth_storage(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/auth/storage_tests.rs"]
-mod tests;

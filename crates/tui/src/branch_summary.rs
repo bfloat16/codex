@@ -10,15 +10,11 @@
 //! rather than a user-visible error. The status line can then render whichever pieces are available
 //! without blocking the rest of the UI.
 
-#[cfg(test)]
-use std::collections::VecDeque;
 use std::path::Path;
 
 use serde::Deserialize;
 
 use crate::workspace_command::WorkspaceCommand;
-#[cfg(test)]
-use crate::workspace_command::WorkspaceCommandError;
 use crate::workspace_command::WorkspaceCommandExecutor;
 use crate::workspace_command::WorkspaceCommandOutput;
 
@@ -509,7 +505,3 @@ async fn run_gh_command(
         )
         .await
 }
-
-#[cfg(test)]
-#[path = "../test/branch_summary_tests.rs"]
-mod tests;

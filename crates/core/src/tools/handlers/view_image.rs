@@ -248,7 +248,3 @@ impl ToolOutput for ViewImageOutput {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/tools/handlers/view_image_tests.rs"]
-mod tests;

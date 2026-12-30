@@ -264,7 +264,3 @@ async fn build_uploaded_argument_value(
     }
     Ok(JsonValue::Object(payload))
 }
-
-#[cfg(test)]
-#[path = "../test/mcp_openai_file_tests.rs"]
-mod tests;

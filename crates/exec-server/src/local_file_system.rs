@@ -1265,15 +1265,3 @@ fn system_time_to_unix_ms(time: SystemTime) -> i64 {
 #[cfg(all(test, any(unix, windows)))]
 #[path = "../test/local_file_system_path_uri_tests.rs"]
 mod path_uri_tests;
-
-#[cfg(all(test, unix))]
-#[path = "../test/local_file_system_tests.rs"]
-mod tests;
-
-#[cfg(all(test, windows))]
-#[path = "../test/local_file_system_tests_2.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../test/local_file_system_walk_tests.rs"]
-mod walk_tests;

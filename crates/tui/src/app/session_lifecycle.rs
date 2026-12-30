@@ -605,6 +605,7 @@ impl App {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(super) fn fresh_session_config(&self) -> Config {
         let mut config = self.config.clone();
         config.service_tier = self.chat_widget.configured_service_tier();
@@ -751,7 +752,3 @@ impl App {
         Ok(AppRunControl::Continue)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/session_lifecycle_tests.rs"]
-mod tests;

@@ -89,6 +89,7 @@ impl std::fmt::Debug for EnvironmentRegistryClient {
 
 impl EnvironmentRegistryClient {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn new(base_url: String, auth_provider: SharedAuthProvider) -> Result<Self, ExecServerError> {
         Self::new_with_telemetry(
             base_url,
@@ -901,11 +902,3 @@ fn preview_error_body(body: &str) -> Option<String> {
     }
     Some(trimmed.chars().take(ERROR_BODY_PREVIEW_BYTES).collect())
 }
-
-#[cfg(test)]
-#[path = "../test/remote_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../test/remote/noise_tests.rs"]
-mod noise_tests;

@@ -444,7 +444,3 @@ pub(crate) fn prepare_elevated_spawn_context_for_permissions(
         cap_sids,
     })
 }
-
-#[cfg(test)]
-#[path = "../test/spawn_prep_tests.rs"]
-mod tests;

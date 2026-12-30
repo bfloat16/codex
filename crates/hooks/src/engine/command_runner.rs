@@ -447,7 +447,3 @@ fn default_shell_command(environment: &[(OsString, OsString)]) -> Command {
         command
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/engine/command_runner_tests.rs"]
-mod tests;

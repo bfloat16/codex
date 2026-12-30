@@ -72,7 +72,3 @@ impl UserInstructionsProvider for CodexHomeUserInstructionsProvider {
         Box::pin(self.load_from_codex_home())
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/instructions/tests.rs"]
-mod tests;

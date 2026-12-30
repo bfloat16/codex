@@ -546,7 +546,3 @@ fn parse_rfc3339_non_optional(value: &str) -> Option<DateTime<Utc>> {
         .ok()
         .map(|dt| dt.with_timezone(&Utc))
 }
-
-#[cfg(test)]
-#[path = "../../test/local/read_thread_tests.rs"]
-mod tests;

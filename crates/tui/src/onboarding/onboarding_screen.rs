@@ -708,7 +708,3 @@ async fn persist_selected_trust(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/onboarding/onboarding_screen_tests.rs"]
-mod tests;

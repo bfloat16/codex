@@ -590,7 +590,3 @@ fn command_under_cursor(first_line: &str, cursor: usize) -> Option<(&str, &str)>
 
     Some((name, rest))
 }
-
-#[cfg(test)]
-#[path = "../../../test/bottom_pane/chat_composer/slash_input_tests.rs"]
-mod tests;

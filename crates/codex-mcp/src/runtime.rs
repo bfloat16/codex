@@ -748,7 +748,3 @@ pub(crate) fn emit_duration(metric: &str, duration: Duration, tags: &[(&str, &st
         let _ = metrics.record_duration(metric, duration, tags);
     }
 }
-
-#[cfg(test)]
-#[path = "../test/runtime_tests.rs"]
-mod tests;

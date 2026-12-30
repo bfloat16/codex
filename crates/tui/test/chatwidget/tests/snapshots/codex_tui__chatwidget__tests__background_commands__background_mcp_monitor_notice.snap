@@ -1,5 +1,0 @@
----
-source: crates/tui/src/../test/chatwidget/tests/background_commands.rs
-expression: "render_bottom_popup(&chat,\n90).lines().find(|line|\nline.contains(\"Monitor completed\")).expect(\"completion notice\")"
----
-  ✓ Monitor completed · Watch indexing

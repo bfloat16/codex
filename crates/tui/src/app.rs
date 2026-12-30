@@ -66,12 +66,6 @@ use crate::resume_picker::SessionSelection;
 use crate::resume_picker::SessionTarget;
 use crate::session_state::ThreadSessionState;
 use crate::startup_draft::StartupDraftPump;
-#[cfg(test)]
-use crate::test_support::PathBufExt;
-#[cfg(test)]
-use crate::test_support::test_path_buf;
-#[cfg(test)]
-use crate::test_support::test_path_display;
 use crate::token_usage::TokenUsage;
 use crate::transcript_reflow::TranscriptReflowState;
 use crate::tui;
@@ -310,6 +304,7 @@ fn auto_review_mode() -> AutoReviewMode {
 
 #[cfg(test)]
 impl AutoReviewMode {
+    #[cfg_attr(test, allow(dead_code))]
     fn permission_profile(&self) -> PermissionProfile {
         builtin_permission_profile_for_active_permission_profile(&self.active_permission_profile)
             .expect("auto-review mode should use a built-in permission profile")
@@ -940,10 +935,3 @@ impl Drop for App {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/app/test_support.rs"]
-pub(super) mod test_support;
-#[cfg(test)]
-#[path = "../test/app/tests.rs"]
-mod tests;

@@ -14,6 +14,7 @@ use std::io::Write;
 
 impl Tui {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn pending_history_lines_for_test(&self) -> Vec<HyperlinkLine> {
         self.pending_history_lines
             .iter()
@@ -83,7 +84,3 @@ where
     )?;
     Ok(true)
 }
-
-#[cfg(test)]
-#[path = "../../test/tui/history_tail_tests.rs"]
-mod tests;

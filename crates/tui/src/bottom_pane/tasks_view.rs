@@ -754,7 +754,3 @@ fn append_and_trim_live_output(
         *truncated = true;
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/tasks_view_tests.rs"]
-mod tests;

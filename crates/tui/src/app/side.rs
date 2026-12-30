@@ -106,10 +106,6 @@ impl SideParentStatus {
     }
 }
 
-#[cfg(test)]
-#[path = "../../test/app/side_tests.rs"]
-mod tests;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SideParentStatusChange {
     Set(SideParentStatus),

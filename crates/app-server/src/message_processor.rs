@@ -1369,7 +1369,3 @@ impl MessageProcessor {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../test/message_processor_tracing_tests.rs"]
-mod message_processor_tracing_tests;

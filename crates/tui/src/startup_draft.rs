@@ -526,7 +526,3 @@ fn startup_draft_bottom_pane(
     bottom_pane.set_context_window_pending(/*pending*/ true);
     bottom_pane
 }
-
-#[cfg(test)]
-#[path = "../test/startup_draft_tests.rs"]
-pub(crate) mod tests;

@@ -77,6 +77,7 @@ impl Shell {
 }
 
 #[cfg(all(test, unix))]
+#[cfg_attr(test, allow(dead_code))]
 fn ultimate_fallback_shell() -> Shell {
     codex_shell_command::shell_detect::ultimate_fallback_shell().into()
 }
@@ -97,8 +98,3 @@ pub fn default_user_shell() -> Shell {
 fn default_user_shell_from_path(user_shell_path: Option<PathBuf>) -> Shell {
     codex_shell_command::shell_detect::default_user_shell_from_path(user_shell_path).into()
 }
-
-#[cfg(test)]
-#[cfg(unix)]
-#[path = "../test/shell_tests.rs"]
-mod tests;

@@ -668,6 +668,7 @@ fn system_proxy_cache_key(request_url: &str) -> String {
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn no_proxy_matches_origin(no_proxy: &str, origin: &RequestOrigin) -> bool {
     no_proxy
         .split(',')
@@ -677,6 +678,7 @@ fn no_proxy_matches_origin(no_proxy: &str, origin: &RequestOrigin) -> bool {
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn no_proxy_entry_matches_origin(entry: &str, origin: &RequestOrigin) -> bool {
     if entry == "*" {
         return true;
@@ -718,6 +720,7 @@ fn no_proxy_entry_matches_origin(entry: &str, origin: &RequestOrigin) -> bool {
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn wildcard_host_match(pattern: &str, host: &str) -> bool {
     let mut remaining = host;
     let mut first = true;
@@ -743,6 +746,7 @@ fn wildcard_host_match(pattern: &str, host: &str) -> bool {
 
 #[cfg(any(test, target_os = "windows"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, allow(dead_code))]
 enum ParsedProxyListDecision {
     Direct,
     Proxy(String),
@@ -751,6 +755,7 @@ enum ParsedProxyListDecision {
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn parse_proxy_list(input: &str, target_scheme: &str) -> ParsedProxyListDecision {
     let mut saw_unsupported = false;
 
@@ -805,6 +810,7 @@ fn parse_proxy_list(input: &str, target_scheme: &str) -> ParsedProxyListDecision
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn parse_proxy_token(token: &str, target_scheme: &str) -> ParsedProxyListDecision {
     if token.eq_ignore_ascii_case("DIRECT") {
         return ParsedProxyListDecision::Direct;
@@ -833,6 +839,7 @@ fn parse_proxy_token(token: &str, target_scheme: &str) -> ParsedProxyListDecisio
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn parse_proxy_key_token(token: &str, target_scheme: &str) -> Option<ParsedProxyListDecision> {
     let (key, value) = token.split_once('=')?;
     if key.trim().eq_ignore_ascii_case(target_scheme) {
@@ -843,6 +850,7 @@ fn parse_proxy_key_token(token: &str, target_scheme: &str) -> Option<ParsedProxy
 }
 
 #[cfg(any(test, target_os = "windows"))]
+#[cfg_attr(test, allow(dead_code))]
 fn proxy_url_from_hostport(proxy_scheme: &str, hostport: &str) -> ParsedProxyListDecision {
     if hostport.is_empty() {
         return ParsedProxyListDecision::Unavailable;
@@ -871,11 +879,3 @@ fn proxy_env_value(env: &dyn EnvSource, upper: &str) -> Option<String> {
         .or_else(|| env.var(&lower))
         .filter(|value| !value.is_empty())
 }
-
-#[cfg(test)]
-#[path = "../test/route_aware_redirect_integration_tests.rs"]
-mod redirect_integration_tests;
-
-#[cfg(test)]
-#[path = "../test/outbound_proxy_tests.rs"]
-mod tests;

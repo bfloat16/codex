@@ -33,6 +33,7 @@ impl PendingThreadApprovals {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn threads(&self) -> &[String] {
         &self.threads
     }

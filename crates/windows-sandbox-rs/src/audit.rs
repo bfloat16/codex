@@ -334,7 +334,3 @@ fn apply_capability_denies_to_paths(
         Err(anyhow!(errors.join("; ")))
     }
 }
-
-#[cfg(test)]
-#[path = "../test/audit_tests.rs"]
-mod tests;

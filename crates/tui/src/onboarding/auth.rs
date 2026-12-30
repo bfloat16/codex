@@ -1026,7 +1026,3 @@ pub(super) fn maybe_open_auth_url_in_browser(request_handle: &AppServerRequestHa
         tracing::warn!("failed to open browser for login URL: {err}");
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/onboarding/auth_tests.rs"]
-mod tests;

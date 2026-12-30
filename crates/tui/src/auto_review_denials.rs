@@ -82,7 +82,3 @@ pub(crate) fn action_summary(action: &GuardianAssessmentAction) -> String {
             .unwrap_or_else(|| "permission request".to_string()),
     }
 }
-
-#[cfg(test)]
-#[path = "../test/auto_review_denials_tests.rs"]
-mod tests;

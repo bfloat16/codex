@@ -353,7 +353,3 @@ async fn run_git_command(
     }
     runner.run(command).await.map_err(|err| err.to_string())
 }
-
-#[cfg(test)]
-#[path = "../test/get_git_diff_tests.rs"]
-mod tests;

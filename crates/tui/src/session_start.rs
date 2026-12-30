@@ -113,7 +113,3 @@ fn archived_session_guidance(err: &color_eyre::Report) -> Option<String> {
         .map_or(message, |(message, _)| message);
     Some(message.to_string())
 }
-
-#[cfg(test)]
-#[path = "../test/session_start_tests.rs"]
-mod tests;

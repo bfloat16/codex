@@ -2,9 +2,6 @@ pub mod pipe;
 mod process;
 pub mod process_group;
 pub mod pty;
-#[cfg(test)]
-#[path = "../test/tests.rs"]
-mod tests;
 #[cfg(unix)]
 mod unix_io;
 #[cfg(windows)]

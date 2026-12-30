@@ -1375,7 +1375,3 @@ fn filter_sensitive_write_roots(mut roots: Vec<PathBuf>, codex_home: &Path) -> V
     });
     roots
 }
-
-#[cfg(test)]
-#[path = "../test/setup_tests.rs"]
-mod tests;

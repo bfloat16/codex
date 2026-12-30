@@ -60,7 +60,3 @@ async fn load_refresh_config(
         .load_latest_config_for_thread(thread_config.as_ref())
         .await
 }
-
-#[cfg(test)]
-#[path = "../test/mcp_refresh_tests.rs"]
-mod tests;

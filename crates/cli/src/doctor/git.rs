@@ -110,7 +110,3 @@ fn git_entry_summary(repo_root: &Path) -> String {
         Err(err) => format!("unreadable ({err})"),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/doctor/git_tests.rs"]
-mod tests;

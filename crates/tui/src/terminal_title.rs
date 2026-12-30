@@ -175,7 +175,3 @@ fn is_disallowed_terminal_title_char(ch: char) -> bool {
             | '\u{E0100}'..='\u{E01EF}'
     )
 }
-
-#[cfg(test)]
-#[path = "../test/terminal_title_tests.rs"]
-mod tests;

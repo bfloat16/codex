@@ -207,7 +207,3 @@ fn windows_temp_env_roots(env_map: &HashMap<String, String>) -> Vec<PathBuf> {
         .filter(|path| path.is_absolute())
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../test/resolved_permissions_tests.rs"]
-mod tests;

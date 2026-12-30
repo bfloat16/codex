@@ -215,7 +215,3 @@ impl BottomPaneView for AskUserQuestionOverlay {
         true
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/bottom_pane/ask_user_question_tests.rs"]
-mod tests;

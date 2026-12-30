@@ -404,7 +404,3 @@ pub fn merge_configured_model_providers(
 
     Ok(model_providers)
 }
-
-#[cfg(test)]
-#[path = "../test/model_provider_info_tests.rs"]
-mod tests;

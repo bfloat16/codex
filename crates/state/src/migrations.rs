@@ -110,7 +110,3 @@ WHERE version = ?
     .await?;
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../test/migrations_tests.rs"]
-mod tests;

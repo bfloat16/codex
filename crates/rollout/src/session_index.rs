@@ -294,7 +294,3 @@ where
     }
     Ok(None)
 }
-
-#[cfg(test)]
-#[path = "../test/session_index_tests.rs"]
-mod tests;

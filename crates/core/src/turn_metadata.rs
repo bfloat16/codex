@@ -534,7 +534,3 @@ async fn git_workspaces(
     }
     workspaces
 }
-
-#[cfg(test)]
-#[path = "../test/turn_metadata_tests.rs"]
-mod tests;

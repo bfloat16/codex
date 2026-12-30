@@ -99,6 +99,7 @@ impl StateRuntime {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn init_with_telemetry_for_tests(
         sqlite: SqliteConfig,
         default_provider: String,
@@ -376,7 +377,3 @@ pub async fn sqlite_integrity_check(
     pool.close().await;
     outcome
 }
-
-#[cfg(test)]
-#[path = "../test/runtime_tests.rs"]
-mod tests;

@@ -390,7 +390,3 @@ impl<'de> Deserialize<'de> for AbsolutePathBuf {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

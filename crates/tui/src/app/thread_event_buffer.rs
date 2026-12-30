@@ -74,7 +74,3 @@ impl ThreadEventStore {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/thread_event_buffer_tests.rs"]
-mod tests;

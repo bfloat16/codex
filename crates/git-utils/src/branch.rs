@@ -115,7 +115,3 @@ fn resolve_upstream_if_remote_ahead(
         Ok(None)
     }
 }
-
-#[cfg(test)]
-#[path = "../test/branch_tests.rs"]
-mod tests;

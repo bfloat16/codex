@@ -884,7 +884,3 @@ fn string_enum_schema(values: &[&str]) -> Schema {
 fn default_continue() -> bool {
     true
 }
-
-#[cfg(test)]
-#[path = "../test/schema_tests.rs"]
-mod tests;

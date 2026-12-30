@@ -385,6 +385,7 @@ macro_rules! client_request_definitions {
         }
 
         #[cfg(test)]
+        #[cfg_attr(test, allow(dead_code))]
         pub(crate) fn visit_client_response_types(v: &mut impl ::ts_rs::TypeVisitor) {
             $(
                 v.visit::<$response>();
@@ -1328,6 +1329,7 @@ macro_rules! server_request_definitions {
         }
 
         #[cfg(test)]
+        #[cfg_attr(test, allow(dead_code))]
         pub(crate) fn visit_server_response_types(v: &mut impl ::ts_rs::TypeVisitor) {
             $(
                 v.visit::<$response>();

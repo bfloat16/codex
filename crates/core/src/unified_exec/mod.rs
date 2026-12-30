@@ -80,8 +80,6 @@ pub(crate) use stdin_approval::TerminalSandboxSource;
 pub(crate) use timeout::DEFAULT_EXEC_TIMEOUT_MS as BACKGROUND_TERMINAL_WAIT_TIME_MS;
 pub(crate) use timeout::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 pub(crate) use timeout::MIN_EMPTY_YIELD_TIME_MS;
-#[cfg(all(test, not(windows)))]
-pub(crate) use timeout::MIN_YIELD_TIME_MS;
 pub(crate) use timeout::TimeoutAction;
 pub(crate) use timeout::default_exec_timeout_ms;
 pub(crate) use timeout::format_timeout_duration;
@@ -225,6 +223,7 @@ struct ProcessEntry {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn clamp_yield_time(yield_time_ms: u64) -> u64 {
     resolve_exec_yield_time_ms(Some(yield_time_ms), /*tty*/ true)
 }

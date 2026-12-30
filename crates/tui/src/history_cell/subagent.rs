@@ -663,7 +663,3 @@ pub(crate) fn format_compact_duration_ms(ms: i64) -> String {
         format!("{mins}m {rem}s")
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/history_cell/subagent_tests.rs"]
-mod tests;

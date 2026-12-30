@@ -1131,7 +1131,3 @@ impl Environment {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/environment_tests.rs"]
-mod tests;

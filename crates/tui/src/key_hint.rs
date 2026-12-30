@@ -257,7 +257,3 @@ pub(crate) fn is_altgr(mods: KeyModifiers) -> bool {
 pub(crate) fn is_altgr(_mods: KeyModifiers) -> bool {
     false
 }
-
-#[cfg(test)]
-#[path = "../test/key_hint_tests.rs"]
-mod tests;

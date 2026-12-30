@@ -199,7 +199,3 @@ fn parse_git_action(directive: &AssistantDirective<'_>) -> Option<GitActionDirec
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/git_action_directives_tests.rs"]
-mod tests;

@@ -422,7 +422,3 @@ impl Renderable for AgentsView {
         render::render(self, area, buf);
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/agents_view_tests.rs"]
-mod tests;

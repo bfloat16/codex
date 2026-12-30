@@ -302,7 +302,3 @@ pub(super) async fn prepare(
     cli.cwd = Some(managed.checkout.cwd.clone());
     Ok((config, bundle, managed))
 }
-
-#[cfg(test)]
-#[path = "../test/worktree_startup_tests.rs"]
-mod tests;

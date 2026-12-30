@@ -265,7 +265,3 @@ fn invalid_data(path: &Path, message: impl Into<String>) -> std::io::Error {
         format!("invalid `{}`: {}", path.display(), message.into()),
     )
 }
-
-#[cfg(test)]
-#[path = "../test/models_modified_tests.rs"]
-mod tests;

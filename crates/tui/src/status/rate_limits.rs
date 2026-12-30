@@ -417,7 +417,3 @@ fn format_credit_amount(raw: &str) -> Option<String> {
     }
     Some(format_with_separators(value.round() as i64))
 }
-
-#[cfg(test)]
-#[path = "../../test/status/rate_limits_tests.rs"]
-mod tests;

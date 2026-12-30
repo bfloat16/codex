@@ -20,6 +20,7 @@ pub(crate) struct ClientToolCatalog {
     current: RwLock<ToolCatalogSnapshot>,
     /// Serialize fetches without blocking calls against the current catalog.
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     refresh_lock: Mutex<()>,
 }
 
@@ -50,6 +51,7 @@ impl ClientToolCatalog {
         clippy::await_holding_invalid_type,
         reason = "refreshes must remain serialized through fetching and catalog publication"
     )]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn refresh<C, R, F, Fut, P>(&self, fetch: F, publish: P) -> Result<R>
     where
         F: FnOnce() -> Fut,

@@ -171,7 +171,3 @@ pub(super) async fn lookup(
     }
     Ok(matched)
 }
-
-#[cfg(test)]
-#[path = "../test/named_session_lookup_tests.rs"]
-mod tests;

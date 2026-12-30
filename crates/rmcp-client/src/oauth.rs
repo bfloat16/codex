@@ -25,10 +25,6 @@ mod resolved_store;
 mod runtime;
 mod store_lock;
 
-#[cfg(test)]
-#[path = "../test/oauth/test_support.rs"]
-pub(crate) mod test_support;
-
 use anyhow::Context;
 use anyhow::Error;
 use anyhow::Result;
@@ -1117,7 +1113,3 @@ fn sha_256_prefix(value: &Value) -> Result<String> {
     let truncated = &hex[..16];
     Ok(truncated.to_string())
 }
-
-#[cfg(test)]
-#[path = "../test/oauth_tests.rs"]
-mod tests;

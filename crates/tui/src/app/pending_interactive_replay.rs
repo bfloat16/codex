@@ -557,7 +557,3 @@ impl PendingInteractiveReplayState {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/pending_interactive_replay_tests.rs"]
-mod tests;

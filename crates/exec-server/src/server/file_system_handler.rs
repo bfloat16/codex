@@ -352,7 +352,3 @@ fn map_fs_error(err: io::Error) -> JSONRPCErrorError {
         _ => internal_error(err.to_string()),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/server/file_system_handler_tests.rs"]
-mod tests;

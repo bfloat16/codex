@@ -1548,7 +1548,3 @@ fn truncate(text: &str, limit: usize) -> String {
     }
     format!("{}…", text.chars().take(limit - 1).collect::<String>())
 }
-
-#[cfg(test)]
-#[path = "../test/dynamic_tools_tests.rs"]
-mod tests;

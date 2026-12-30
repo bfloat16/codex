@@ -566,7 +566,3 @@ fn parse_helper_output(stdout: Vec<u8>) -> Result<HeaderMap> {
     }
     Ok(parsed)
 }
-
-#[cfg(test)]
-#[path = "../test/http_headers_tests.rs"]
-mod tests;

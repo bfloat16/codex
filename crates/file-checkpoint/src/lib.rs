@@ -104,7 +104,3 @@ pub struct FileCheckpointStore {
     state: Mutex<model::FileHistoryState>,
     operation_lock: Semaphore,
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

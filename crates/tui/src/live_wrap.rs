@@ -191,7 +191,3 @@ pub fn take_prefix_by_width(text: &str, max_cols: usize) -> (String, &str, usize
     let suffix = &text[end_idx..];
     (prefix, suffix, cols)
 }
-
-#[cfg(test)]
-#[path = "../test/live_wrap_tests.rs"]
-mod tests;

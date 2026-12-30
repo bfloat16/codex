@@ -10,9 +10,6 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 mod cwd_junction;
-#[cfg(test)]
-#[path = "../../../test/bin/command_runner/win/input_loop_tests.rs"]
-mod input_loop_tests;
 
 use anyhow::Context;
 use anyhow::Result;

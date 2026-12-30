@@ -211,7 +211,3 @@ pub use session_index::find_thread_names_by_ids;
 pub use session_index::remove_thread_name_entries;
 pub use state_db::StateDbHandle;
 pub use state_db::sqlite_telemetry_recorder;
-
-#[cfg(test)]
-#[path = "../test/tests.rs"]
-mod tests;

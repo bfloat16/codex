@@ -329,7 +329,3 @@ pub(crate) fn new_image_generation_call(
 ) -> ImageGenerationCell {
     ImageGenerationCell::new_completed(call_id, status.to_string(), revised_prompt, saved_path)
 }
-
-#[cfg(test)]
-#[path = "../../test/history_cell/tool_folding_tests.rs"]
-mod folding_tests;

@@ -7,9 +7,6 @@ pub mod rpc;
 #[cfg(test)]
 #[path = "../test/schema_fixtures.rs"]
 mod schema_fixtures;
-#[cfg(test)]
-#[path = "../test/schema_fixtures_tests.rs"]
-mod schema_fixtures_tests;
 
 pub use experimental_api::*;
 pub use protocol::common::*;

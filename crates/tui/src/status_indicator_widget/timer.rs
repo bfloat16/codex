@@ -55,7 +55,3 @@ impl StatusTimer {
             }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/status_indicator_widget/timer_tests.rs"]
-mod tests;

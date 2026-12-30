@@ -546,7 +546,3 @@ impl<'a> SandboxAttempt<'a> {
         Ok(exec_request)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tools/sandboxing_tests.rs"]
-mod tests;

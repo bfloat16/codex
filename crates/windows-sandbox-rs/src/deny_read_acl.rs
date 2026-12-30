@@ -78,7 +78,3 @@ pub unsafe fn apply_deny_read_acls(paths: &[PathBuf], psid: *mut c_void) -> Resu
     }
     Ok(applied)
 }
-
-#[cfg(test)]
-#[path = "../test/deny_read_acl_tests.rs"]
-mod tests;

@@ -371,7 +371,3 @@ pub(super) fn normalize_harness_overrides_for_cwd(
     overrides.additional_writable_roots = normalized;
     Ok(overrides)
 }
-
-#[cfg(test)]
-#[path = "../../test/app/startup_prompts_tests.rs"]
-mod tests;

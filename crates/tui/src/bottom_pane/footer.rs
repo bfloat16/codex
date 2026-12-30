@@ -124,6 +124,7 @@ pub(crate) struct FooterKeyHints {
 
 impl FooterKeyHints {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn default_bindings() -> Self {
         Self {
             agents: None,

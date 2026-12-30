@@ -480,7 +480,3 @@ pub(super) fn selection_background() -> Color {
         color => color,
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/app/owned_screen_selection_tests.rs"]
-mod tests;

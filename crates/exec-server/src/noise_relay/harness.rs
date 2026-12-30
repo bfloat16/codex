@@ -653,7 +653,3 @@ fn send_disconnected(
         reason: Some(reason),
     });
 }
-
-#[cfg(test)]
-#[path = "../../test/noise_relay/harness_tests.rs"]
-mod tests;

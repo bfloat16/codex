@@ -48,7 +48,3 @@ pub(crate) fn file_update_changes_to_display(
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../test/app_server_approval_conversions_tests.rs"]
-mod tests;

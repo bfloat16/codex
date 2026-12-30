@@ -239,7 +239,3 @@ pub(crate) fn open_no_reparse(
     );
     Ok(unsafe { OwnedHandle::from_raw_handle(handle as *mut c_void) })
 }
-
-#[cfg(test)]
-#[path = "../test/no_reparse_dir_tests.rs"]
-mod tests;

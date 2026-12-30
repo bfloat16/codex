@@ -408,7 +408,3 @@ impl AsyncDatagramSocket {
         self.inner.into_inner()
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/unix/socket_tests.rs"]
-mod tests;

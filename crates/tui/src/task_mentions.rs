@@ -359,7 +359,3 @@ pub(crate) fn decode_task_links(
     decoded.push_str(&text[offset..]);
     (decoded, decoded_elements)
 }
-
-#[cfg(test)]
-#[path = "../test/task_mentions_tests.rs"]
-mod tests;

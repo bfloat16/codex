@@ -28,8 +28,6 @@ use std::time::Duration;
 use tokio::process::Command;
 
 #[cfg(test)]
-use nucleo::Utf32Str;
-#[cfg(test)]
 use nucleo::pattern::AtomKind;
 #[cfg(test)]
 use nucleo::pattern::Pattern;
@@ -314,6 +312,7 @@ pub fn run(
 
 /// Sort matches in-place by descending score, then ascending path.
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn sort_matches(matches: &mut [(u32, String)]) {
     matches.sort_by(cmp_by_score_desc_then_path_asc::<(u32, String), _, _>(
         |t| t.0,
@@ -339,6 +338,7 @@ where
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn create_pattern(pattern: &str) -> Pattern {
     Pattern::new(
         pattern,
@@ -651,7 +651,3 @@ impl RunReporter {
         self.snapshot.read().unwrap().clone()
     }
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

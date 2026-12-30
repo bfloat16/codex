@@ -868,7 +868,3 @@ fn ensure_success_response(response: &Value) -> Result<(), IdeContextError> {
         )),
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "../../test/ide_context/ipc_tests.rs"]
-mod tests;

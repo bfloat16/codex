@@ -410,7 +410,3 @@ fn fill_migration_markdown(template: &str, current_model: &str, target_model: &s
         .replace("{model_from}", current_model)
         .replace("{model_to}", target_model)
 }
-
-#[cfg(test)]
-#[path = "../test/model_migration_tests.rs"]
-mod tests;

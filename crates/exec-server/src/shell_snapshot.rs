@@ -393,7 +393,3 @@ fn parse_snapshot(output: &[u8], env_policy: Option<&ExecEnvPolicy>) -> CaptureR
         environment,
     })
 }
-
-#[cfg(test)]
-#[path = "../test/shell_snapshot_tests.rs"]
-mod tests;

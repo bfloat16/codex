@@ -746,6 +746,7 @@ impl FileCheckpointStore {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn canonical_key_for_test(environment_id: &str, raw_path: &str) -> CanonicalFileKey {
     CanonicalFileKey::new(environment_id, &crate::model::normalize_path_key(raw_path))
 }

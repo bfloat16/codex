@@ -109,7 +109,3 @@ impl RemoteEnvironmentOptions {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/environment/connect_options_tests.rs"]
-mod tests;

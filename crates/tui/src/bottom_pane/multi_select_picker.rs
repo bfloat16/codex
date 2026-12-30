@@ -898,7 +898,3 @@ pub(crate) fn match_item(
     }
     None
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/multi_select_picker_tests.rs"]
-mod tests;

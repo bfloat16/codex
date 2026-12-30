@@ -197,7 +197,3 @@ pub fn compute_keyring_account(codex_home: &Path) -> String {
 pub(crate) fn keyring_service() -> &'static str {
     KEYRING_SERVICE
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

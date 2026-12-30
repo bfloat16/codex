@@ -300,7 +300,3 @@ enum ProxyRouting {
     TransportDefault,
     Direct,
 }
-
-#[cfg(test)]
-#[path = "../test/client_builder_tests.rs"]
-mod tests;

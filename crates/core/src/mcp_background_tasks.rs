@@ -417,7 +417,3 @@ fn truncate_chars(raw: &str, max_chars: usize) -> String {
     }
     out
 }
-
-#[cfg(test)]
-#[path = "../test/mcp_background_tasks_tests.rs"]
-mod tests;

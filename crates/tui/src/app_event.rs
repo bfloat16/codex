@@ -1008,7 +1008,7 @@ pub(crate) enum AppEvent {
     SkipNextWorldWritableScan,
 
     /// Re-open the approval presets popup.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     OpenApprovalsPopup,
 
     /// Open the skills list popup.

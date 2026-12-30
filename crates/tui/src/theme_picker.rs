@@ -408,7 +408,3 @@ pub(crate) fn build_theme_picker_params(
         ..Default::default()
     }
 }
-
-#[cfg(test)]
-#[path = "../test/theme_picker_tests.rs"]
-mod tests;

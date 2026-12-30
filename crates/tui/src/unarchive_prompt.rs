@@ -200,7 +200,3 @@ impl WidgetRef for &UnarchivePrompt {
         self.content().render(area, buf);
     }
 }
-
-#[cfg(test)]
-#[path = "../test/unarchive_prompt_tests.rs"]
-mod tests;

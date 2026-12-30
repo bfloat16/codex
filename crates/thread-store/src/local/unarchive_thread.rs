@@ -141,7 +141,3 @@ pub(super) async fn unarchive_thread(
     )
     .await
 }
-
-#[cfg(test)]
-#[path = "../../test/local/unarchive_thread_tests.rs"]
-mod tests;

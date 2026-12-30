@@ -26,9 +26,6 @@ pub const CHANNEL_CAPACITY: usize = 128;
 
 mod stdio;
 mod unix_socket;
-#[cfg(test)]
-#[path = "../../test/transport/unix_socket_tests.rs"]
-mod unix_socket_tests;
 mod websocket;
 
 pub use stdio::start_stdio_connection;

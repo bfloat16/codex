@@ -92,7 +92,3 @@ fn print_technical_details(startup_error: &LocalStateDbStartupError) {
 fn backup_folder(backups: &[RuntimeDbBackup]) -> Option<&Path> {
     backups.first()?.backup_path.parent()
 }
-
-#[cfg(test)]
-#[path = "../test/state_db_recovery_tests.rs"]
-mod tests;

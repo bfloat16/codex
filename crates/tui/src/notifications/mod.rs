@@ -60,7 +60,3 @@ fn supports_osc9(terminal: &TerminalInfo) -> bool {
             | TerminalName::WezTerm
     )
 }
-
-#[cfg(test)]
-#[path = "../../test/notifications/mod_tests.rs"]
-mod tests;

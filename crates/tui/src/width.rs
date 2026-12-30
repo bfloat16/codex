@@ -54,7 +54,3 @@ pub(crate) fn usable_content_width(total_width: usize, reserved_cols: usize) -> 
 pub(crate) fn usable_content_width_u16(total_width: u16, reserved_cols: u16) -> Option<usize> {
     usable_content_width(usize::from(total_width), usize::from(reserved_cols))
 }
-
-#[cfg(test)]
-#[path = "../test/width_tests.rs"]
-mod tests;

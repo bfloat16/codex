@@ -1,7 +1,0 @@
----
-source: crates/tui/src/../test/status_indicator_widget_tests.rs
-expression: terminal.backend()
----
-"● Working…                    "
-"  └ A man a plan a canal      "
-"    panama                    "

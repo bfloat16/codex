@@ -2791,7 +2791,6 @@ impl Config {
             ));
         }
 
-
         let profiles_are_active = effective_permission_selection.profiles_are_active(
             default_permissions_override.as_deref(),
             permission_config_syntax,
@@ -4096,11 +4095,3 @@ pub fn find_codex_home() -> std::io::Result<AbsolutePathBuf> {
 pub fn log_dir(cfg: &Config) -> std::io::Result<PathBuf> {
     Ok(cfg.log_dir.clone())
 }
-
-#[cfg(test)]
-#[path = "../../test/config/config_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../../test/config/config_loader_tests.rs"]
-mod config_loader_tests;

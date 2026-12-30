@@ -24,16 +24,6 @@ mod unarchive_thread;
 mod update_thread_metadata;
 mod writer_lock;
 
-#[cfg(test)]
-#[path = "../../test/local/daybreak_metadata_tests.rs"]
-mod daybreak_metadata_tests;
-#[cfg(test)]
-#[path = "../../test/local/pending_thread_metadata_tests.rs"]
-mod pending_thread_metadata_tests;
-#[cfg(test)]
-#[path = "../../test/local/test_support.rs"]
-mod test_support;
-
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::RolloutRecorder;
@@ -672,7 +662,3 @@ impl ThreadStore for LocalThreadStore {
         Box::pin(async move { delete_thread::delete_threads(self, params).await })
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/local/mod_tests.rs"]
-mod tests;

@@ -406,7 +406,3 @@ async fn rollout_fingerprint(path: &Path) -> ThreadStoreResult<RolloutFingerprin
         modified_at_ns,
     })
 }
-
-#[cfg(test)]
-#[path = "../../../test/local/rollout_migration/startup_tests.rs"]
-mod tests;

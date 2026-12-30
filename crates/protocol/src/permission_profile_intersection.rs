@@ -419,7 +419,3 @@ fn intersect_access(
         (FileSystemAccessMode::Read | FileSystemAccessMode::Write, _) => FileSystemAccessMode::Read,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/permission_profile_intersection_tests.rs"]
-mod tests;

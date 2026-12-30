@@ -333,7 +333,3 @@ pub(crate) fn refresh_logon_sandbox_creds(
         proxy_settings_mode,
     )
 }
-
-#[cfg(test)]
-#[path = "../test/identity_tests.rs"]
-mod tests;

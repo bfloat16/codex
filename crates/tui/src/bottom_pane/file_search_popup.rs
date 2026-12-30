@@ -152,7 +152,3 @@ impl WidgetRef for &FileSearchPopup {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/file_search_popup_tests.rs"]
-mod tests;

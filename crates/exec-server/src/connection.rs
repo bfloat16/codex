@@ -20,8 +20,6 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 use tokio::time::timeout;
-#[cfg(test)]
-use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::debug;
 use tracing::warn;
@@ -696,7 +694,3 @@ where
 fn serialize_jsonrpc_message(message: &JSONRPCMessage) -> Result<String, serde_json::Error> {
     serde_json::to_string(message)
 }
-
-#[cfg(test)]
-#[path = "../test/connection_tests.rs"]
-mod tests;

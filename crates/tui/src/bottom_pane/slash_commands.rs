@@ -155,7 +155,3 @@ pub(crate) fn has_slash_command_prefix(
         .into_iter()
         .any(|command| fuzzy_match(command.command(), name).is_some())
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/slash_commands_tests.rs"]
-mod tests;

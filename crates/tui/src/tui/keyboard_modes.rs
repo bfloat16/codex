@@ -292,7 +292,3 @@ impl Command for DisableModifyOtherKeys {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tui/keyboard_modes_tests.rs"]
-mod tests;

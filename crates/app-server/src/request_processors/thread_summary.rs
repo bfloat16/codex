@@ -5,6 +5,7 @@ use chrono::DateTime;
 use chrono::Utc;
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn read_summary_from_rollout(
     path: &Path,
     fallback_provider: &str,
@@ -191,6 +192,7 @@ pub(crate) fn thread_settings_from_config_snapshot(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn parse_datetime(timestamp: Option<&str>) -> Option<DateTime<Utc>> {
     timestamp.and_then(|ts| {
         chrono::DateTime::parse_from_rfc3339(ts)
@@ -200,6 +202,7 @@ fn parse_datetime(timestamp: Option<&str>) -> Option<DateTime<Utc>> {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 async fn read_updated_at(path: &Path, created_at: Option<&str>) -> Option<String> {
     let updated_at = tokio::fs::metadata(path)
         .await
@@ -218,6 +221,7 @@ pub(super) fn thread_started_notification(mut thread: Thread) -> ThreadStartedNo
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn summary_to_thread(
     summary: ConversationSummary,
     fallback_cwd: &AbsolutePathBuf,

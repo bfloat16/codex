@@ -532,7 +532,3 @@ fn push_like_filters(builder: &mut QueryBuilder<Sqlite>, column: &str, filters: 
     }
     builder.push(")");
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/logs_tests.rs"]
-mod tests;

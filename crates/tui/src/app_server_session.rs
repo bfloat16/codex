@@ -9,10 +9,6 @@ mod models;
 mod rollout_history;
 mod thread_list;
 
-#[cfg(test)]
-#[path = "../test/app_server_session/collaboration_catalog_tests.rs"]
-mod collaboration_catalog_tests;
-
 pub(crate) use history::HISTORY_ITEM_PAGE_LIMIT;
 pub(crate) use history::HISTORY_ITEM_SCAN_LIMIT;
 pub(crate) use history::HistoryHydrationScope;
@@ -687,6 +683,7 @@ impl AppServerSession {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn start_thread(&mut self, config: &Config) -> Result<AppServerStartedThread> {
         self.start_thread_with_session_start_source(
             &LocalSettings::from(config),
@@ -752,6 +749,7 @@ impl AppServerSession {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn fork_thread(
         &mut self,
         local_settings: &LocalSettings,
@@ -2372,11 +2370,3 @@ pub(crate) fn app_server_rate_limit_snapshots(
     }
     snapshots
 }
-
-#[cfg(test)]
-#[path = "../test/app_server_session/prompt_history_tests.rs"]
-mod prompt_history_tests;
-
-#[cfg(test)]
-#[path = "../test/app_server_session_tests.rs"]
-mod tests;

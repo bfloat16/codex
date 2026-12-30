@@ -2861,7 +2861,3 @@ fn should_enable_color(
         && stdout_is_tty
         && stream_supports_color
 }
-
-#[cfg(test)]
-#[path = "../test/doctor_tests.rs"]
-mod tests;

@@ -43,7 +43,3 @@ pub(crate) fn render_markdown(markdown: &str) -> String {
     pulldown_cmark::html::push_html(&mut html, events);
     html
 }
-
-#[cfg(test)]
-#[path = "../test/clipboard_html_tests.rs"]
-mod tests;

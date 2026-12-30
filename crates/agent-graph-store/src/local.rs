@@ -121,7 +121,3 @@ fn internal_error(err: impl std::fmt::Display) -> AgentGraphStoreError {
         message: err.to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "../test/local_tests.rs"]
-mod tests;

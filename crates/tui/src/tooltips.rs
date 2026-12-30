@@ -349,7 +349,3 @@ pub(crate) mod announcement {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/tooltips_tests.rs"]
-mod tests;

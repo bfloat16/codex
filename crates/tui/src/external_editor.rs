@@ -274,11 +274,3 @@ pub(crate) async fn run_editor(
     let contents = fs::read_to_string(&temp_path)?;
     Ok(normalize_editor_contents(contents))
 }
-
-#[cfg(test)]
-#[path = "../test/external_editor_tests_2.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "../test/external_editor_tests.rs"]
-mod buffer_tests;

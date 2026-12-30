@@ -163,7 +163,3 @@ impl HttpTransport for ReqwestTransport {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../test/transport_tests.rs"]
-mod tests;

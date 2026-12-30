@@ -810,7 +810,3 @@ async fn apply_thread_git_info_to_rollout(
 fn rollout_path_is_archived(store: &LocalThreadStore, path: &Path) -> bool {
     super::helpers::rollout_path_is_archived(store.config.codex_home.as_path(), path)
 }
-
-#[cfg(test)]
-#[path = "../../test/local/update_thread_metadata_tests.rs"]
-mod tests;

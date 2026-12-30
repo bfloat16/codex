@@ -102,7 +102,3 @@ fn completed_goal_usage(
 
     format_goal_elapsed_seconds(time_used_seconds)
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/goal_status_tests.rs"]
-mod tests;

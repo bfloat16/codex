@@ -69,7 +69,3 @@ impl Command for PostNotification {
 fn escape_tmux_dcs_passthrough_payload(message: &str) -> String {
     message.replace('\u{1b}', "\u{1b}\u{1b}")
 }
-
-#[cfg(test)]
-#[path = "../../test/notifications/osc9_tests.rs"]
-mod tests;

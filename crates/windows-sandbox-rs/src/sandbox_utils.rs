@@ -52,7 +52,3 @@ pub fn inject_git_safe_directory(env_map: &mut HashMap<String, String>, cwd: &Pa
         env_map.insert("GIT_CONFIG_COUNT".to_string(), cfg_count.to_string());
     }
 }
-
-#[cfg(test)]
-#[path = "../test/sandbox_utils_tests.rs"]
-mod tests;

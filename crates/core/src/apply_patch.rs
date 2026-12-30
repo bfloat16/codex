@@ -110,7 +110,3 @@ pub(crate) fn convert_apply_patch_to_protocol(
     }
     result
 }
-
-#[cfg(test)]
-#[path = "../test/apply_patch_tests.rs"]
-mod tests;

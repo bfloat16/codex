@@ -211,7 +211,3 @@ impl ToolOutput for ViewAudioOutput {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/tools/handlers/view_audio_tests.rs"]
-mod tests;

@@ -710,7 +710,3 @@ fn der_item_length(der: &[u8]) -> Option<usize> {
         .checked_add(content_length)
         .filter(|length| *length <= der.len())
 }
-
-#[cfg(test)]
-#[path = "../test/custom_ca_tests.rs"]
-mod tests;

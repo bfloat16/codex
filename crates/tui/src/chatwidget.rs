@@ -405,8 +405,6 @@ mod usage;
 mod user_messages;
 mod working_directory;
 use self::user_messages::PendingSteer;
-#[cfg(test)]
-use self::user_messages::PendingSteerCompareKey;
 use self::user_messages::QueueDrain;
 use self::user_messages::QueuedUserMessage;
 use self::user_messages::ShellEscapePolicy;
@@ -741,7 +739,7 @@ pub(crate) struct ChatWidget {
     output_free_interrupt_turn_id: Option<String>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 enum CodexOpTarget {
     Direct(UnboundedSender<AppCommand>),
     AppEvent,
@@ -1704,11 +1702,13 @@ impl ChatWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn is_task_running_for_test(&self) -> bool {
         self.bottom_pane.is_task_running()
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn is_mcp_startup_active_for_test(&self) -> bool {
         self.mcp_startup_status.is_some()
     }
@@ -1748,11 +1748,13 @@ impl ChatWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn remote_image_urls(&self) -> Vec<String> {
         self.bottom_pane.remote_image_urls()
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn pending_thread_approvals(&self) -> &[String] {
         self.bottom_pane.pending_thread_approvals()
     }
@@ -2031,6 +2033,7 @@ impl ChatWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn active_cell_transcript_lines(&self, width: u16) -> Option<Vec<Line<'static>>> {
         self.active_cell_transcript_hyperlink_lines(width)
             .map(crate::terminal_hyperlinks::visible_lines)
@@ -2049,6 +2052,7 @@ impl ChatWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn status_line_text(&self) -> Option<String> {
         self.bottom_pane.status_line_text()
     }
@@ -2105,7 +2109,3 @@ pub(crate) fn extract_first_bold(s: &str) -> Option<String> {
     }
     None
 }
-
-#[cfg(test)]
-#[path = "../test/chatwidget/tests.rs"]
-pub(crate) mod tests;

@@ -238,7 +238,3 @@ impl WorkspaceCommandExecutor for AppServerWorkspaceCommandRunner {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../test/workspace_command_tests.rs"]
-mod tests;

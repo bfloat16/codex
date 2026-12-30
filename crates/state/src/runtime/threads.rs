@@ -1431,7 +1431,3 @@ fn metadata_preview(metadata: &crate::ThreadMetadata) -> &str {
         .or(metadata.first_user_message.as_deref())
         .unwrap_or_default()
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/threads_tests.rs"]
-mod tests;

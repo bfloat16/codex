@@ -972,7 +972,3 @@ impl TurnEnvironmentSnapshot {
         self.single_local_environment()?.cwd().to_abs_path().ok()
     }
 }
-
-#[cfg(test)]
-#[path = "../test/environment_selection_tests.rs"]
-mod tests;

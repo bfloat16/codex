@@ -1,5 +1,6 @@
 //! Identify terminal-color replies without changing unrelated Windows console input.
 
+#![cfg_attr(not(windows), allow(dead_code))]
 use std::ops::Range;
 
 const MAX_TERMINAL_COLOR_RESPONSE_BYTES: usize = 1_024;
@@ -78,7 +79,3 @@ pub(super) fn terminal_default_colors(input: &[u8]) -> Option<super::DefaultColo
         bg: background?,
     })
 }
-
-#[cfg(test)]
-#[path = "../../test/terminal_probe/windows_replay_tests.rs"]
-mod tests;

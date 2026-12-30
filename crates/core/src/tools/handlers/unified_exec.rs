@@ -15,9 +15,6 @@ use serde::Deserialize;
 use std::path::Path;
 use std::sync::Arc;
 
-#[cfg(test)]
-use crate::tools::handlers::parse_arguments;
-
 mod exec_command;
 mod monitor;
 mod monitor_ws;
@@ -154,7 +151,3 @@ pub(crate) fn shell_mode_for_environment(
         turn_shell_mode.clone()
     }
 }
-
-#[cfg(test)]
-#[path = "../../../test/tools/handlers/unified_exec_tests.rs"]
-mod tests;

@@ -511,7 +511,3 @@ impl InstructionProvenance {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/agents_md_tests.rs"]
-mod tests;

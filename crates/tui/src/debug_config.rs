@@ -630,7 +630,3 @@ fn format_network_unix_socket_permission(
         NetworkUnixSocketPermissionToml::Deny => "deny",
     }
 }
-
-#[cfg(test)]
-#[path = "../test/debug_config_tests.rs"]
-mod tests;

@@ -351,7 +351,3 @@ pub(super) async fn list_rollout_threads(
         message: format!("failed to list threads: {err}"),
     })
 }
-
-#[cfg(test)]
-#[path = "../../test/local/list_threads_tests.rs"]
-mod tests;

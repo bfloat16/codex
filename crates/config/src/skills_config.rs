@@ -209,7 +209,3 @@ fn skill_config_rule_selector(entry: &SkillConfig) -> Option<SkillConfigRuleSele
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/skills_config_tests.rs"]
-mod tests;

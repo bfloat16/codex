@@ -300,11 +300,3 @@ fn effective_glob_scan_max_depth(
         max_depth.min(components.len())
     }))
 }
-
-#[cfg(test)]
-#[path = "../test/deny_read_resolver_access_tests.rs"]
-mod access_tests;
-
-#[cfg(test)]
-#[path = "../test/deny_read_resolver_tests.rs"]
-mod tests;

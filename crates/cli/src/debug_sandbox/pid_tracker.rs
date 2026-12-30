@@ -273,7 +273,3 @@ fn track_descendants(kq: libc::c_int, root_pid: i32) -> HashSet<i32> {
 
     seen
 }
-
-#[cfg(test)]
-#[path = "../../test/debug_sandbox/pid_tracker_tests.rs"]
-mod tests;

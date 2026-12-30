@@ -331,6 +331,7 @@ impl FileWatcherSubscriber {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn register_path(&self, path: PathBuf, recursive: bool) -> WatchRegistration {
         self.register_paths(vec![WatchPath { path, recursive }])
     }
@@ -733,11 +734,13 @@ impl FileWatcher {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn send_paths_for_test(&self, paths: Vec<PathBuf>) {
         Self::notify_subscribers(&self.state, self.inner.as_ref(), &paths).await;
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn spawn_event_loop_for_test(
         &self,
         raw_rx: mpsc::UnboundedReceiver<notify::Result<Event>>,
@@ -746,6 +749,7 @@ impl FileWatcher {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn watch_counts_for_test(&self, path: &Path) -> Option<(usize, usize)> {
         let state = self
             .state
@@ -893,7 +897,3 @@ fn changed_path_for_matched_path(
             .unwrap_or_else(|_| event_path.to_path_buf()),
     )
 }
-
-#[cfg(test)]
-#[path = "../test/file_watcher_tests.rs"]
-mod tests;

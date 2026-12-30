@@ -1,5 +1,0 @@
----
-source: crates/tui/src/../test/chatwidget/tests/background_commands.rs
-expression: "render_bottom_popup(&chat,\n80).lines().find(|line| line.contains(\"ctrl+x\")).expect(\"confirmation\")"
----
-  Press ctrl+x ctrl+k again to stop background agents

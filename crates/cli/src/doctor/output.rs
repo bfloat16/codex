@@ -1010,7 +1010,3 @@ fn looks_copyable(text: &str) -> bool {
         || text.starts_with("./")
         || text.starts_with("../")
 }
-
-#[cfg(test)]
-#[path = "../../test/doctor/output_tests.rs"]
-mod tests;

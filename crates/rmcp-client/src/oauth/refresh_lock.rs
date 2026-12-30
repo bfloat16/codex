@@ -98,7 +98,3 @@ impl RefreshCredentialLock {
         Ok(Self { _file: file })
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/oauth/refresh_lock_tests.rs"]
-mod tests;

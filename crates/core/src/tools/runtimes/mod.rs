@@ -422,7 +422,3 @@ fn shell_single_quote(input: &str) -> String {
 #[cfg(test)]
 #[path = "../../../test/tools/runtimes/mod_prepare_powershell_command_tests.rs"]
 mod prepare_powershell_command_tests;
-
-#[cfg(all(test, unix))]
-#[path = "../../../test/tools/runtimes/mod_tests.rs"]
-mod tests;

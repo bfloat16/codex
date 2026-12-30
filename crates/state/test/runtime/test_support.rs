@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::ThreadMetadata;
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn unique_temp_dir() -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -38,6 +39,7 @@ pub(crate) fn unique_temp_dir() -> PathBuf {
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(super) fn test_thread_metadata(
     codex_home: &Path,
     thread_id: ThreadId,

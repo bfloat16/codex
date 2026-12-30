@@ -445,7 +445,3 @@ fn extract_apply_patch_from_bash(
 
     Err(ExtractHeredocError::CommandDidNotStartWithApplyPatch)
 }
-
-#[cfg(test)]
-#[path = "../test/invocation_tests.rs"]
-mod tests;

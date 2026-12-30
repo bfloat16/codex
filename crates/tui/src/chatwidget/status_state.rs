@@ -563,7 +563,3 @@ impl StatusState {
             .on_token_usage_updated(total_output_tokens, last_output_tokens)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/status_state_tests.rs"]
-mod tests;

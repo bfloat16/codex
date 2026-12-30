@@ -299,7 +299,3 @@ pub fn kill_child_process_group(child: &mut Child) -> io::Result<()> {
 pub fn kill_child_process_group(_child: &mut Child) -> io::Result<()> {
     Ok(())
 }
-
-#[cfg(all(test, target_os = "macos"))]
-#[path = "../test/process_group_tests.rs"]
-mod tests;

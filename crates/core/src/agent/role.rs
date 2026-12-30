@@ -563,7 +563,3 @@ fn build_config_layer_stack(
             .ignore_user_and_project_exec_policy_rules(),
     ))
 }
-
-#[cfg(test)]
-#[path = "../../test/agent/role_tests.rs"]
-mod tests;

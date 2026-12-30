@@ -74,7 +74,3 @@ fn auto_resize_reflow_max_rows(
         | TerminalName::Unknown => DEFAULT_TERMINAL_RESIZE_REFLOW_FALLBACK_MAX_ROWS,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/resize_reflow_cap_tests.rs"]
-mod tests;

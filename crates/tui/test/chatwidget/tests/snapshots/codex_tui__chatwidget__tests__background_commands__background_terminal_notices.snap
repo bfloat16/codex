@@ -1,6 +1,0 @@
----
-source: crates/tui/src/../test/chatwidget/tests/background_commands.rs
-expression: "notices.join(\"\\n\")"
----
-  ✓ Shell completed · cargo build
-  ✗ Monitor failed (exit 2) · Watch build output

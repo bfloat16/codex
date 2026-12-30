@@ -304,6 +304,7 @@ impl ChatWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn queued_user_message_texts(&self) -> Vec<String> {
         self.input_queue
             .rejected_steers_queue

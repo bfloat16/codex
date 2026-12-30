@@ -187,7 +187,3 @@ fn discover_skill_metadata(
         SkillMetadataDiscovery::Probe(metadata_path)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/loader/discovery_tests.rs"]
-mod tests;

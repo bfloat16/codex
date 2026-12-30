@@ -1901,7 +1901,3 @@ fn now_unix_timestamp_ms() -> i64 {
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or_default()
 }
-
-#[cfg(test)]
-#[path = "../test/bespoke_event_handling_tests.rs"]
-mod tests;

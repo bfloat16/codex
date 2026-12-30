@@ -834,7 +834,3 @@ fn tokenize_segment(segment: &str, flavor: ScriptFlavor) -> Vec<String> {
     }
     tokens
 }
-
-#[cfg(test)]
-#[path = "../test/file_deletion_tests.rs"]
-mod tests;

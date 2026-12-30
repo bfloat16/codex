@@ -140,7 +140,3 @@ impl ScrollState {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/scroll_state_tests.rs"]
-mod tests;

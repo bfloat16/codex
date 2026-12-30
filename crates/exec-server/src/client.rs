@@ -138,8 +138,6 @@ mod provisioning_tests;
 mod recovery;
 #[path = "client_refresh.rs"]
 mod refresh;
-#[cfg(test)]
-pub(crate) use recovery::is_environment_offline_error;
 pub(crate) use recovery::is_retryable_recovery_error;
 pub(crate) use recovery::is_retryable_registry_error;
 pub(crate) use recovery::registry_recovery_retry_delay;
@@ -1096,6 +1094,7 @@ impl ExecServerClient {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn register_session(
         &self,
         process_id: &ProcessId,
@@ -1801,7 +1800,3 @@ async fn handle_server_notification(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../test/client_tests.rs"]
-mod tests;

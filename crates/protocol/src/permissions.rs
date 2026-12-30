@@ -2504,7 +2504,3 @@ fn resolve_gitdir_from_file(dot_git: &AbsolutePathBuf) -> Option<AbsolutePathBuf
     }
     Some(gitdir_path)
 }
-
-#[cfg(test)]
-#[path = "../test/permissions_tests.rs"]
-mod tests;

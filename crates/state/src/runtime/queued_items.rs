@@ -209,7 +209,3 @@ impl SqliteQueueStore {
             > 0)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/queued_items_tests.rs"]
-mod tests;

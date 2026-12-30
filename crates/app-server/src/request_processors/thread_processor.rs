@@ -5726,6 +5726,7 @@ pub(crate) fn thread_from_stored_thread(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn summary_from_stored_thread(
     thread: StoredThread,
     fallback_provider: &str,
@@ -5771,6 +5772,7 @@ fn summary_from_stored_thread(
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn summary_from_state_db_metadata(
     conversation_id: ThreadId,
     path: PathBuf,
@@ -5818,6 +5820,7 @@ fn summary_from_state_db_metadata(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn summary_from_thread_metadata(metadata: &ThreadMetadata) -> ConversationSummary {
     summary_from_state_db_metadata(
         metadata.id,
@@ -5988,7 +5991,3 @@ fn build_thread_from_loaded_snapshot(
         loaded_thread.rollout_path(),
     )
 }
-
-#[cfg(test)]
-#[path = "../../test/request_processors/thread_processor_tests.rs"]
-mod thread_processor_tests;

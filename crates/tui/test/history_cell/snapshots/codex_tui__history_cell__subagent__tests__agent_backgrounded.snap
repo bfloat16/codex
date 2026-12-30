@@ -1,6 +1,0 @@
----
-source: crates/tui/src/history_cell/../../test/history_cell/subagent_tests.rs
-expression: "render_cell_snapshot(&cell, 60)"
----
-"● Agent(Check workspace paths)                              "
-"  └ Backgrounded agent · /tasks to manage                   "

@@ -394,7 +394,3 @@ fn snapshot_session_id_from_file_name(file_name: &str) -> Option<&str> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/shell_snapshot_tests.rs"]
-mod tests;

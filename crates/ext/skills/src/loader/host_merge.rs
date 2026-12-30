@@ -20,6 +20,7 @@ use crate::host_service::RequestSkillRootSnapshots;
 use crate::host_service::config_skill_root_cache_key;
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn load_and_merge_host_skill_roots(
     roots: Vec<HostSkillRoot>,
     root_scan_slots: &Semaphore,
@@ -154,7 +155,3 @@ fn scope_rank(scope: SkillScope) -> u8 {
         SkillScope::Admin => 3,
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/loader/host_merge_tests.rs"]
-mod tests;

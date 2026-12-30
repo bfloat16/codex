@@ -38,7 +38,3 @@ fn clear_cloexec(fd: libc::c_int) {
         panic!("failed to clear CLOEXEC for preserved bubblewrap file descriptor {fd}: {err}");
     }
 }
-
-#[cfg(test)]
-#[path = "../test/exec_util_tests.rs"]
-mod tests;

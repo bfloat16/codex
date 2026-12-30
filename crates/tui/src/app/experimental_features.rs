@@ -61,7 +61,3 @@ impl App {
         });
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/experimental_features_tests.rs"]
-mod tests;

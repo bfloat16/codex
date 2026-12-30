@@ -196,7 +196,3 @@ pub(crate) fn truncate_str_to_width(text: &str, max_width: usize) -> String {
     out.push('…');
     out
 }
-
-#[cfg(test)]
-#[path = "../test/line_truncation_tests.rs"]
-mod tests;

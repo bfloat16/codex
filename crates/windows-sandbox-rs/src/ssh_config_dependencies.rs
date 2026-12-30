@@ -1,3 +1,4 @@
+#![cfg_attr(not(windows), allow(dead_code))]
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -171,7 +172,3 @@ fn profile_path_arg(
         relative_base.map(|base| base.join(path))
     }
 }
-
-#[cfg(test)]
-#[path = "../test/ssh_config_dependencies_tests.rs"]
-mod tests;

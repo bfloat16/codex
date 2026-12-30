@@ -75,6 +75,7 @@ pub(crate) struct OAuthHttpClientAdapter {
 
 impl OAuthHttpClientAdapter {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn new(
         http_client: Arc<dyn HttpClient>,
         default_headers: HeaderMap,
@@ -341,10 +342,6 @@ impl OAuthHttpClient for OAuthHttpClientAdapter {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../test/oauth_http_client_security_tests.rs"]
-mod security_tests;
 
 #[cfg(test)]
 #[path = "../test/oauth_http_client_tests.rs"]

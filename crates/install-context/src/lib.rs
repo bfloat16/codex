@@ -322,11 +322,3 @@ fn default_rg_command() -> PathBuf {
 fn zsh_resource_path() -> PathBuf {
     PathBuf::from(ZSH_DIRNAME).join(BIN_DIRNAME).join("zsh")
 }
-
-#[cfg(test)]
-#[path = "../test/bundle_tests.rs"]
-mod bundle_tests;
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

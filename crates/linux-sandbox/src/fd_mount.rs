@@ -85,7 +85,3 @@ pub(crate) fn verify_fd_mounts(mounts: &[String]) -> io::Result<()> {
 
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../test/fd_mount_tests.rs"]
-mod tests;

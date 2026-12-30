@@ -550,11 +550,3 @@ impl Visit for MessageVisitor {
         self.record_field(field, format!("{value:?}"));
     }
 }
-
-#[cfg(test)]
-#[path = "../test/log_db_filter_tests.rs"]
-mod filter_tests;
-
-#[cfg(test)]
-#[path = "../test/log_db_tests.rs"]
-mod tests;

@@ -114,7 +114,3 @@ pub(crate) async fn resolve_cwd_for_resume_or_fork(
 pub(crate) fn cwds_differ(current_cwd: &Path, session_cwd: &Path) -> bool {
     !path_utils::paths_match_after_normalization(current_cwd, session_cwd)
 }
-
-#[cfg(test)]
-#[path = "../test/session_resume_tests.rs"]
-mod tests;

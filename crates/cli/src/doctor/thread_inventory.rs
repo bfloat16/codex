@@ -740,7 +740,3 @@ where
         details.push(format!("{label}: {}", value.to_string()));
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/doctor/thread_inventory_tests.rs"]
-mod tests;

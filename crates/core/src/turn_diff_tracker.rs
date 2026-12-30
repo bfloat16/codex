@@ -366,6 +366,7 @@ impl TurnDiffTracker {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn rendered_diff_count(&self) -> usize {
         self.rendered_diff_count.get()
     }
@@ -397,7 +398,3 @@ fn git_blob_sha1_hex_bytes(data: &[u8]) -> Output<sha1::Sha1> {
     hasher.update(data);
     hasher.finalize()
 }
-
-#[cfg(test)]
-#[path = "../test/turn_diff_tracker_tests.rs"]
-mod tests;

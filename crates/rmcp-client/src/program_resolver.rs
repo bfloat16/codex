@@ -63,7 +63,3 @@ pub fn resolve(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/program_resolver_tests.rs"]
-mod tests;

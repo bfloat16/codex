@@ -475,7 +475,3 @@ fn format_byte_cap(bytes: u64) -> String {
         format!("{bytes} B")
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/unified_exec/disk_output_tests.rs"]
-mod tests;

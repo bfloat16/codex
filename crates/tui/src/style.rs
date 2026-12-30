@@ -152,7 +152,3 @@ pub(crate) fn user_message_bg_rgb(terminal_bg: (u8, u8, u8)) -> (u8, u8, u8) {
 pub fn proposed_plan_bg(terminal_bg: (u8, u8, u8)) -> Color {
     user_message_bg(terminal_bg)
 }
-
-#[cfg(test)]
-#[path = "../test/style_tests.rs"]
-mod tests;

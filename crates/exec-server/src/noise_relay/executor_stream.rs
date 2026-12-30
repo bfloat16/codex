@@ -189,7 +189,3 @@ pub(crate) fn spawn_noise_virtual_stream<H: NoiseStreamHandler>(
 #[cfg(test)]
 #[path = "../../test/noise_relay/executor_stream_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "../../test/noise_relay/forward_stream_tests.rs"]
-mod forward_tests;

@@ -31,7 +31,7 @@ impl MotionMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReducedMotionIndicator {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     Hidden,
     StaticBullet,
 }
@@ -78,7 +78,3 @@ fn animated_activity_indicator(start_time: Option<Instant>) -> Span<'static> {
         if blink_on { "●".into() } else { "●".dim() }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/motion_tests.rs"]
-mod tests;

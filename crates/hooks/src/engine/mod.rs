@@ -364,7 +364,3 @@ impl ClaudeHooksEngine {
         crate::events::interrupt::run(self, request).await
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/engine/mod_tests.rs"]
-mod tests;

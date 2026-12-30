@@ -438,7 +438,3 @@ struct McpRequestKey {
     server_name: String,
     request_id: AppServerRequestId,
 }
-
-#[cfg(test)]
-#[path = "../../test/app/app_server_requests_tests.rs"]
-mod tests;

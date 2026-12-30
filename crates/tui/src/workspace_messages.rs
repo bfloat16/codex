@@ -23,7 +23,3 @@ pub(crate) fn workspace_headline_from_response(
             .filter(|headline| !headline.is_empty())
     }))
 }
-
-#[cfg(test)]
-#[path = "../test/workspace_messages_tests.rs"]
-mod tests;

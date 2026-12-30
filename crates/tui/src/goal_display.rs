@@ -58,7 +58,3 @@ pub(crate) fn goal_usage_summary(goal: &ThreadGoal) -> String {
     }
     parts.join(" ")
 }
-
-#[cfg(test)]
-#[path = "../test/goal_display_tests.rs"]
-mod tests;

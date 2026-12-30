@@ -76,7 +76,3 @@ pub(crate) fn is_disk_file(file: &impl std::os::windows::io::AsRawHandle) -> boo
 fn is_disk_file(_file: &tokio::fs::File) -> bool {
     true
 }
-
-#[cfg(test)]
-#[path = "../test/regular_file_tests.rs"]
-mod tests;

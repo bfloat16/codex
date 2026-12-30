@@ -94,7 +94,3 @@ impl AsciiAnimation {
         self.variants[self.variant_idx]
     }
 }
-
-#[cfg(test)]
-#[path = "../test/ascii_animation_tests.rs"]
-mod tests;

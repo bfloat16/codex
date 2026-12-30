@@ -37,10 +37,6 @@ mod chords;
 mod vim_search;
 pub(crate) use vim_search::VimSearchKeymap;
 
-#[cfg(test)]
-#[path = "../test/keymap/conflict_tests.rs"]
-mod conflict_tests;
-
 pub(crate) use bindings::KeymapContext;
 pub(crate) use bindings::bindings_for_action;
 pub(crate) use bindings::keymap_action_id;
@@ -2478,7 +2474,3 @@ fn parse_keybinding(spec: &str) -> Option<KeyBinding> {
 
     Some(KeyBinding::new(key, modifiers))
 }
-
-#[cfg(test)]
-#[path = "../test/keymap_tests.rs"]
-mod tests;

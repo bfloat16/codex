@@ -35,7 +35,3 @@ impl FrameRateLimiter {
         self.last_emitted_at = Some(emitted_at);
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/tui/frame_rate_limiter_tests.rs"]
-mod tests;

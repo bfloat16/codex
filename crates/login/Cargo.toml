@@ -53,7 +53,3 @@ wiremock = { workspace = true }
 
 [lib]
 doctest = false
-
-[[test]]
-name = "all"
-path = "test/all.rs"

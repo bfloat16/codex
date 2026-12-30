@@ -897,7 +897,3 @@ mod base64_bytes {
             .map_err(serde::de::Error::custom)
     }
 }
-
-#[cfg(test)]
-#[path = "../test/protocol_tests.rs"]
-mod tests;

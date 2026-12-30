@@ -264,7 +264,3 @@ fn delete_rollout_path(store: &LocalThreadStore, rollout_path: &Path) -> ThreadS
         }),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/local/delete_thread_tests.rs"]
-mod tests;

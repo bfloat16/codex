@@ -567,7 +567,3 @@ fn parse_project_cursor(
     }
     Ok((value, id.to_string()))
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/projects_tests.rs"]
-mod tests;

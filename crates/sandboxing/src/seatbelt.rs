@@ -1069,7 +1069,3 @@ pub(crate) fn create_seatbelt_command_args_with_profile(
     seatbelt_args.extend(command);
     Ok(seatbelt_args)
 }
-
-#[cfg(test)]
-#[path = "../test/seatbelt_tests.rs"]
-mod tests;

@@ -274,6 +274,7 @@ impl ChatWidget {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn selected_index_for_active_view(&self, view_id: &'static str) -> Option<usize> {
         self.bottom_pane.selected_index_for_active_view(view_id)
     }

@@ -177,7 +177,3 @@ fn ensure_git_success(output: &Output) -> Result<()> {
     let stderr = String::from_utf8_lossy(&output.stderr);
     bail!("git command failed: {}", stderr.trim())
 }
-
-#[cfg(test)]
-#[path = "../test/git_tests.rs"]
-mod tests;

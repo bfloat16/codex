@@ -1942,7 +1942,3 @@ impl App {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/app/thread_routing_tests.rs"]
-mod tests;

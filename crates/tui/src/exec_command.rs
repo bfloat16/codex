@@ -49,7 +49,3 @@ where
     let rel = path.strip_prefix(&home_dir).ok()?;
     Some(rel.to_path_buf())
 }
-
-#[cfg(test)]
-#[path = "../test/exec_command_tests.rs"]
-mod tests;

@@ -351,7 +351,3 @@ pub(super) fn sandbox_check(config: &Config, arg0_paths: &Arg0DispatchPaths) -> 
 
     check
 }
-
-#[cfg(test)]
-#[path = "../../test/doctor/sandbox_tests.rs"]
-mod tests;

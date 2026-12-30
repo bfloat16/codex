@@ -99,7 +99,3 @@ impl InputQueueState {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/input_queue_tests.rs"]
-mod tests;

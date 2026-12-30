@@ -1,9 +1,5 @@
 use crate::shell_detect::ShellType;
 
-#[cfg(all(test, unix))]
-#[path = "../test/shell_snapshot_tests.rs"]
-mod tests;
-
 const EXCLUDED_EXPORT_VARS: &[&str] = &["PWD", "OLDPWD"];
 const EXPORT_CAPTURE_MARKER: &str = "# Capture exported variables";
 

@@ -188,7 +188,3 @@ impl Drop for WriterLockGuard {
         drop(coordination_lock);
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/local/writer_lock_tests.rs"]
-mod tests;

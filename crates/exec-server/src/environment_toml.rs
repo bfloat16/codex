@@ -57,6 +57,7 @@ struct TomlEnvironmentProvider {
 
 impl TomlEnvironmentProvider {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn new(config: EnvironmentsToml) -> Result<Self, ExecServerError> {
         Self::new_with_config_dir(config, /*config_dir*/ None)
     }
@@ -329,7 +330,3 @@ mod option_duration_secs {
             .transpose()
     }
 }
-
-#[cfg(test)]
-#[path = "../test/environment_toml_tests.rs"]
-mod tests;

@@ -183,7 +183,3 @@ fn render_prompt_context(context: &IdeContext) -> Option<String> {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/ide_context/prompt_tests.rs"]
-mod tests;

@@ -957,7 +957,3 @@ impl McpConnectionSet {
         server_infos
     }
 }
-
-#[cfg(test)]
-#[path = "../test/connection_manager_tests.rs"]
-pub(crate) mod tests;

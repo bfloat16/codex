@@ -637,7 +637,3 @@ async fn copy_prefix_to_private_file(
     }
     result
 }
-
-#[cfg(test)]
-#[path = "../../test/tools/output_persistence_tests.rs"]
-mod tests;

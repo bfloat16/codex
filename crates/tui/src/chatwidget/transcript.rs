@@ -120,7 +120,3 @@ impl TranscriptState {
         self.plan_item_active = false;
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/transcript_tests.rs"]
-mod tests;

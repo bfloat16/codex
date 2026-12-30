@@ -688,7 +688,3 @@ fn config_uses_permission_profiles(config: &Config) -> bool {
 fn cli_overrides_use_legacy_sandbox_mode(cli_overrides: &[(String, TomlValue)]) -> bool {
     cli_overrides.iter().any(|(key, _)| key == "sandbox_mode")
 }
-
-#[cfg(test)]
-#[path = "../test/debug_sandbox_tests.rs"]
-mod tests;

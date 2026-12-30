@@ -383,6 +383,7 @@ impl ConversationViewport {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn committed_cell_count(&self) -> usize {
         self.cells.len()
     }

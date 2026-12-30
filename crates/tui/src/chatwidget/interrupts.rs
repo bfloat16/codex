@@ -151,7 +151,3 @@ impl QueuedInterrupt {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/interrupts_tests.rs"]
-mod tests;

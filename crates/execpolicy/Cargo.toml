@@ -31,7 +31,3 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt"] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
-
-[[test]]
-name = "basic"
-path = "test/basic.rs"

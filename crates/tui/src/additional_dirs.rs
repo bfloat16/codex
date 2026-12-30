@@ -42,7 +42,3 @@ fn format_warning(additional_dirs: &[PathBuf]) -> String {
         "Ignoring --add-dir ({joined_paths}) because the effective permissions do not allow additional writable roots. Switch to workspace-write or danger-full-access to allow them."
     )
 }
-
-#[cfg(test)]
-#[path = "../test/additional_dirs_tests.rs"]
-mod tests;

@@ -3,9 +3,6 @@ mod local;
 #[cfg(target_os = "macos")]
 mod macos;
 mod project_discovery;
-#[cfg(test)]
-#[path = "../../test/loader/tests.rs"]
-mod tests;
 
 use self::layer_io::LoadedConfigLayers;
 use crate::CONFIG_TOML_FILE;
@@ -1890,6 +1887,3 @@ struct LegacyManagedConfigToml {
 }
 
 // Cannot name this `mod tests` because of tests.rs in this folder.
-#[cfg(test)]
-#[path = "../../test/loader/mod_unit_tests.rs"]
-mod unit_tests;

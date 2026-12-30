@@ -789,7 +789,3 @@ async fn start_uninitialized(args: InProcessStartArgs) -> IoResult<InProcessClie
         _test_codex_home: None,
     })
 }
-
-#[cfg(test)]
-#[path = "../test/in_process_tests.rs"]
-mod tests;

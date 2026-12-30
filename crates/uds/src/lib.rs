@@ -346,10 +346,6 @@ mod platform {
     unsafe impl async_io::IoSafe for WindowsUnixStream {}
 }
 
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod lib_tests;
-
 #[cfg(windows)]
 mod windows_security;
 

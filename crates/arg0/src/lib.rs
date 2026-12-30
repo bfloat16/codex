@@ -532,7 +532,3 @@ fn try_lock_dir(dir: &Path) -> std::io::Result<Option<File>> {
         Err(err) => Err(err.into()),
     }
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

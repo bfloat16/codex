@@ -584,7 +584,3 @@ impl Renderable for AgentPanel {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/agent_panel_tests.rs"]
-mod tests;

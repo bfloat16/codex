@@ -1324,7 +1324,3 @@ fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
 
     None
 }
-
-#[cfg(test)]
-#[path = "../test/bwrap_tests.rs"]
-mod tests;

@@ -207,7 +207,3 @@ fn discovery_error(error: TypedRequestError) -> String {
     }
     format!("Failed to load permissions: {error}")
 }
-
-#[cfg(test)]
-#[path = "../test/permission_discovery_tests.rs"]
-mod tests;

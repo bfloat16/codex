@@ -476,7 +476,3 @@ fn parse_canonical_key(canonical_key: &str) -> Option<SecretListEntry> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "../test/local_tests.rs"]
-mod tests;

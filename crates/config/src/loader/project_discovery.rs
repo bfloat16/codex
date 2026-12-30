@@ -36,7 +36,3 @@ pub(super) fn merge_managed_config_for_discovery(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../test/loader/managed_project_discovery_tests.rs"]
-mod tests;

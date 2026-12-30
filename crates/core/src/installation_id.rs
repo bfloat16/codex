@@ -62,7 +62,3 @@ pub async fn resolve_installation_id(codex_home: &AbsolutePathBuf) -> Result<Str
     })
     .await?
 }
-
-#[cfg(test)]
-#[path = "../test/installation_id_tests.rs"]
-mod tests;

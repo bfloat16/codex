@@ -2,6 +2,7 @@
 use std::ffi::OsStr;
 
 /// Returns true if the current process is running under WSL.
+#[cfg(test)]
 pub use codex_utils_path::is_wsl;
 
 /// Convert a Windows absolute path (`C:\foo\bar` or `C:/foo/bar`) to a WSL mount path (`/mnt/c/foo/bar`).

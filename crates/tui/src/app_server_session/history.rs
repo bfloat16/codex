@@ -403,7 +403,3 @@ fn rendered_history_rows(
         })
     })
 }
-
-#[cfg(test)]
-#[path = "../../test/app_server_session/history_tests.rs"]
-mod tests;

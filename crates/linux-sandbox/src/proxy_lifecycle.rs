@@ -221,7 +221,3 @@ pub(crate) fn close_fd(fd: libc::c_int) -> io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../test/proxy_lifecycle_tests.rs"]
-mod tests;

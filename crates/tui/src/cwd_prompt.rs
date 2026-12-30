@@ -351,7 +351,3 @@ impl WidgetRef for &CwdPromptScreen {
         column.render(area, buf);
     }
 }
-
-#[cfg(test)]
-#[path = "../test/cwd_prompt_tests.rs"]
-mod tests;

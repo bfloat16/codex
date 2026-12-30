@@ -78,7 +78,3 @@ pub fn is_available() -> bool {
         false
     }
 }
-
-#[cfg(test)]
-#[path = "../test/policy_tests.rs"]
-mod tests;

@@ -989,6 +989,7 @@ impl BottomPane {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn composer_cursor(&self) -> usize {
         self.composer.cursor()
     }
@@ -1109,6 +1110,7 @@ impl BottomPane {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn status_line_text(&self) -> Option<String> {
         self.composer.status_line_text()
     }

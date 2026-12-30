@@ -2361,7 +2361,3 @@ enum ProcessStatus {
     },
     Unknown,
 }
-
-#[cfg(test)]
-#[path = "../../test/unified_exec/process_manager_tests.rs"]
-mod tests;

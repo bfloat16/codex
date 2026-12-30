@@ -148,7 +148,3 @@ async fn archive_thread_with_paths(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../test/local/archive_thread_tests.rs"]
-mod tests;

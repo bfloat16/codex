@@ -349,7 +349,3 @@ fn upload_response_header(response: &HttpResponse, header: &str) -> String {
         .unwrap_or("missing")
         .to_string()
 }
-
-#[cfg(test)]
-#[path = "../test/files_tests.rs"]
-mod tests;

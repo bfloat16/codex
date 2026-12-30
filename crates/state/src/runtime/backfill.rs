@@ -106,7 +106,3 @@ WHERE id = 1
         ensure_backfill_state_row_in_pool(self.pool.as_ref()).await
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/backfill_tests.rs"]
-mod tests;

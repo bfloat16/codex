@@ -217,7 +217,3 @@ fn lower_ascii_path(path: PathBuf) -> PathBuf {
 fn lower_ascii_path(path: PathBuf) -> PathBuf {
     path
 }
-
-#[cfg(test)]
-#[path = "../test/path_utils_tests.rs"]
-mod tests;

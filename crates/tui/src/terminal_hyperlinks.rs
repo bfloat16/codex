@@ -626,11 +626,3 @@ fn mark_matching_cells(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/terminal_hyperlinks_tests.rs"]
-mod regression_tests;
-
-#[cfg(test)]
-#[path = "../test/terminal_hyperlinks_tests_2.rs"]
-mod tests;

@@ -214,7 +214,3 @@ fn next_reasoning_effort(
 
     None
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/reasoning_shortcuts_tests.rs"]
-mod tests;

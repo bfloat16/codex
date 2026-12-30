@@ -48,7 +48,3 @@ impl EnvironmentRegistryClient {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/remote/registration_retry_tests.rs"]
-mod tests;

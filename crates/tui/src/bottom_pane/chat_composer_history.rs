@@ -944,7 +944,3 @@ impl HistorySearchState {
         self.exhausted_newer = false;
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/chat_composer_history_tests.rs"]
-mod tests;

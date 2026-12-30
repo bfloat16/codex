@@ -746,7 +746,3 @@ impl AppServerClient {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

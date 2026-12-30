@@ -87,7 +87,3 @@ impl StateRuntime {
         Ok(deleted)
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/runtime/thread_sections_tests.rs"]
-mod tests;

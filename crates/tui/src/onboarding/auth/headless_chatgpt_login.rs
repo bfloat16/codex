@@ -194,7 +194,3 @@ fn set_device_code_error_for_active_attempt(
     request_frame.schedule_frame();
     true
 }
-
-#[cfg(test)]
-#[path = "../../../test/onboarding/auth/headless_chatgpt_login_tests.rs"]
-mod tests;

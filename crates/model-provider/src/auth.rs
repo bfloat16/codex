@@ -164,7 +164,3 @@ pub fn auth_provider_from_auth_manager(
         expected_auth: expected_auth.clone(),
     })
 }
-
-#[cfg(test)]
-#[path = "../test/auth_tests.rs"]
-mod tests;

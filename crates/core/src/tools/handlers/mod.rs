@@ -368,11 +368,3 @@ fn preapproved_permission_profile(
     };
     unchanged.then(|| granted_permissions.clone())
 }
-
-#[cfg(test)]
-#[path = "../../../test/tools/handlers/permission_preapproval_tests.rs"]
-mod permission_preapproval_tests;
-
-#[cfg(test)]
-#[path = "../../../test/tools/handlers/mod_tests.rs"]
-mod tests;

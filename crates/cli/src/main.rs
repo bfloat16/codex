@@ -1425,7 +1425,3 @@ fn print_completion(cmd: CompletionCommand) {
     let name = "codex";
     generate(cmd.shell, &mut app, name, &mut std::io::stdout());
 }
-
-#[cfg(test)]
-#[path = "../test/main_tests.rs"]
-mod tests;

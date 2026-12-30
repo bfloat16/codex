@@ -433,7 +433,3 @@ fn render_action_row_candidate(
     }
     line
 }
-
-#[cfg(test)]
-#[path = "../../test/bottom_pane/footer_two_line_tests.rs"]
-mod tests;

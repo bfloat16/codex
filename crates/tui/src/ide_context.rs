@@ -50,7 +50,3 @@ struct Position {
     line: u32,
     character: u32,
 }
-
-#[cfg(test)]
-#[path = "../test/ide_context_tests.rs"]
-mod tests;

@@ -612,7 +612,3 @@ impl EventProcessor for EventProcessorWithJsonOutput {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../test/event_processor_with_jsonl_output_tests.rs"]
-mod tests;

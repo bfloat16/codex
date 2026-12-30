@@ -1001,6 +1001,7 @@ fn render_catalog(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 fn available_skills_fragment(
     catalog: &SkillCatalog,
     include_skills_usage_instructions: bool,
@@ -1181,7 +1182,3 @@ pub(crate) fn truncate_utf8_to_bytes(contents: &str, max_bytes: usize) -> (Strin
     let truncated = take_bytes_at_char_boundary(contents, max_bytes);
     (truncated.to_string(), truncated.len() < contents.len())
 }
-
-#[cfg(test)]
-#[path = "../test/render_tests.rs"]
-mod tests;

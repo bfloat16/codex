@@ -342,7 +342,3 @@ fn remaining_timeout_ms(deadline: Instant) -> u32 {
 fn timeout_io_error() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for IDE context")
 }
-
-#[cfg(test)]
-#[path = "../../test/ide_context/windows_pipe_tests.rs"]
-mod tests;

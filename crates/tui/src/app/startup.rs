@@ -119,6 +119,7 @@ impl App {
 
     /// Wait until visible and queued startup decisions cannot consume a delayed OSC response.
     #[cfg(any(windows, test))]
+    #[cfg_attr(test, allow(dead_code))]
     pub(super) fn ready_for_terminal_color_probe(&self, has_pending_app_events: bool) -> bool {
         !has_pending_app_events
             && !self.chat_widget.has_active_view()

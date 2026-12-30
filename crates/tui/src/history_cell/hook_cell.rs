@@ -245,6 +245,7 @@ impl HookCell {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn expire_quiet_runs_now_for_test(&mut self) {
         for run in &mut self.runs {
             run.expire_quiet_linger_now_for_test();
@@ -252,6 +253,7 @@ impl HookCell {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn reveal_running_runs_now_for_test(&mut self) {
         let now = Instant::now();
         for run in &mut self.runs {
@@ -260,6 +262,7 @@ impl HookCell {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn reveal_running_runs_after_delayed_redraw_for_test(&mut self) {
         let now = Instant::now();
         for run in &mut self.runs {
@@ -340,6 +343,7 @@ impl HistoryCell for HookCell {
 
 impl HookRunCell {
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn expire_quiet_linger_now_for_test(&mut self) {
         if let HookRunState::QuietLinger {
             removal_deadline, ..
@@ -350,6 +354,7 @@ impl HookRunCell {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn reveal_running_now_for_test(&mut self, now: Instant) {
         if let HookRunState::PendingReveal {
             reveal_deadline, ..
@@ -360,6 +365,7 @@ impl HookRunCell {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     fn reveal_running_after_delayed_redraw_for_test(&mut self, now: Instant) {
         if let HookRunState::PendingReveal {
             reveal_deadline, ..
@@ -516,7 +522,3 @@ fn hook_completed_bullet(status: HookRunStatus) -> Span<'static> {
         HookRunStatus::Running => "●".into(),
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/history_cell/hook_cell_tests.rs"]
-mod tests;

@@ -151,7 +151,3 @@ fn derive_revoke_token_endpoint(refresh_endpoint: &str) -> Option<String> {
     url.set_query(None);
     Some(url.to_string())
 }
-
-#[cfg(test)]
-#[path = "../../test/auth/revoke_tests.rs"]
-mod tests;

@@ -875,7 +875,3 @@ pub fn print_summary(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-mod tests;

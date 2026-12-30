@@ -314,6 +314,7 @@ impl ThreadStateManager {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn first_attestation_capable_connection_for_thread(
         &self,
         thread_id: ThreadId,
@@ -481,6 +482,7 @@ impl ThreadStateManager {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) async fn has_subscribers(&self, thread_id: ThreadId) -> bool {
         self.state
             .lock()

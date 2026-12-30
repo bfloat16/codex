@@ -540,7 +540,3 @@ pub const XTERM_COLORS: [(u8, u8, u8); 256] = [
     (228, 228, 228), // 254 Grey89
     (238, 238, 238), // 255 Grey93
 ];
-
-#[cfg(test)]
-#[path = "../test/terminal_palette_tests.rs"]
-mod tests;

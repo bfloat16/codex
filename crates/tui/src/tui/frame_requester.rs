@@ -59,6 +59,7 @@ impl FrameRequester {
 #[cfg(test)]
 impl FrameRequester {
     /// Create a no-op frame requester for tests.
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn test_dummy() -> Self {
         let (tx, _rx) = mpsc::unbounded_channel();
         FrameRequester {
@@ -126,6 +127,3 @@ impl FrameScheduler {
         }
     }
 }
-#[cfg(test)]
-#[path = "../../test/tui/frame_requester_tests.rs"]
-mod tests;

@@ -1,5 +1,0 @@
----
-source: crates/tui/src/../test/app/tests.rs
-expression: rendered
----
-■ Failed to rewind before the selected prompt: rollback unavailable

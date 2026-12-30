@@ -43,7 +43,9 @@ pub(crate) fn flat_tool_name(tool_name: &ToolName) -> Cow<'_, str> {
 
     match tool_name.namespace.as_deref() {
         Some(namespace) => {
-            let needs_separator = !namespace.ends_with("__") && !namespace.ends_with("::");
+            let needs_separator = !namespace.ends_with("__")
+                && !namespace.ends_with("::")
+                && !namespace.ends_with('.');
             let separator = if needs_separator { "__" } else { "" };
             Cow::Owned(format!("{namespace}{separator}{}", tool_name.name))
         }

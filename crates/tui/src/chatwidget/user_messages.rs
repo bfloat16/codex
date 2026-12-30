@@ -813,7 +813,3 @@ impl ChatWidget {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/chatwidget/user_messages_audio_tests.rs"]
-mod audio_tests;

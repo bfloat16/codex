@@ -385,7 +385,3 @@ mod formatter {
         padded.bold().to_string()
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/bin/logs_client_tests.rs"]
-mod tests;

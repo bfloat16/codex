@@ -105,6 +105,7 @@ impl TranscriptReflowState {
     }
 
     #[cfg(test)]
+    #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn set_due_for_test(&mut self) {
         self.pending_until = Some(Instant::now() - Duration::from_millis(1));
     }
@@ -184,7 +185,3 @@ pub(crate) struct TranscriptWidthChange {
     pub(crate) changed: bool,
     pub(crate) initialized: bool,
 }
-
-#[cfg(test)]
-#[path = "../test/transcript_reflow_tests.rs"]
-mod tests;

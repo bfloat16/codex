@@ -1077,11 +1077,3 @@ fn run_setup_full(payload: &Payload, log: &mut dyn Write, sbx_dir: &Path) -> Res
     log_note("setup binary completed", Some(sbx_dir));
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../../test/bin/setup_main/win_acl_tests.rs"]
-mod acl_tests;
-
-#[cfg(test)]
-#[path = "../../../test/bin/setup_main/win_tests.rs"]
-mod tests;

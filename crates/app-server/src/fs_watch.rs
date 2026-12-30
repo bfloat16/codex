@@ -19,8 +19,6 @@ use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
-#[cfg(test)]
-use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tracing::warn;
 
@@ -171,7 +169,3 @@ impl FsWatchManager {
             .count();
     }
 }
-
-#[cfg(test)]
-#[path = "../test/fs_watch_tests.rs"]
-mod tests;

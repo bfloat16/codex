@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::ClientNotification;
 use crate::ClientRequest;
 use crate::JsonSchema;

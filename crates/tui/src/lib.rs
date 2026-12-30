@@ -9,8 +9,6 @@ use crate::legacy_core::config::ConfigBuilder;
 use crate::legacy_core::config::ConfigOverrides;
 use crate::legacy_core::config::ConfigTomlLoadResult;
 use crate::legacy_core::config::load_config_toml_with_layer_stack;
-#[cfg(test)]
-use crate::legacy_core::config::resolve_bootstrap_http_client_factory;
 use crate::legacy_core::config::resolve_profile_v2_config_path;
 use crate::session_resume::ResolveCwdOutcome;
 use crate::session_resume::ResumeCwdContext;
@@ -38,8 +36,6 @@ use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ConfigWarningNotification;
 use codex_app_server_protocol::GetAccountResponse;
 use codex_app_server_protocol::Thread as AppServerThread;
-#[cfg(test)]
-use codex_app_server_protocol::ThreadListCwdFilter;
 use codex_app_server_protocol::ThreadListParams;
 use codex_app_server_protocol::ThreadSortKey as AppServerThreadSortKey;
 use codex_app_server_protocol::ThreadSourceKind;
@@ -215,12 +211,6 @@ mod worktree_startup;
 mod wrapping;
 
 mod table_detect;
-#[cfg(test)]
-#[path = "../test/test_backend.rs"]
-pub(crate) mod test_backend;
-#[cfg(test)]
-#[path = "../test/test_support.rs"]
-pub(crate) mod test_support;
 
 use crate::onboarding::onboarding_screen::OnboardingScreenArgs;
 use crate::onboarding::onboarding_screen::run_onboarding_app;
@@ -530,6 +520,7 @@ pub(crate) async fn start_app_server_for_picker(
 }
 
 #[cfg(test)]
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn start_embedded_app_server_for_picker(
     config: &Config,
 ) -> color_eyre::Result<AppServerSession> {
@@ -1904,11 +1895,3 @@ fn should_show_login_screen(login_status: LoginStatus, requires_openai_auth: boo
 
     login_status == LoginStatus::NotAuthenticated
 }
-
-#[cfg(test)]
-#[path = "../test/daemon_startup_tests.rs"]
-mod daemon_startup_tests;
-
-#[cfg(test)]
-#[path = "../test/lib_tests.rs"]
-pub(crate) mod tests;

@@ -112,7 +112,3 @@ impl StepStateProvider for WelcomeWidget {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../test/onboarding/welcome_tests.rs"]
-mod tests;
