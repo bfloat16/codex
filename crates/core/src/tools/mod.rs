@@ -43,10 +43,9 @@ pub(crate) fn flat_tool_name(tool_name: &ToolName) -> Cow<'_, str> {
 
     match tool_name.namespace.as_deref() {
         Some(namespace) => {
-            let mut name = String::with_capacity(namespace.len() + tool_name.name.len());
-            name.push_str(namespace);
-            name.push_str(&tool_name.name);
-            Cow::Owned(name)
+            let needs_separator = !namespace.ends_with("__") && !namespace.ends_with("::");
+            let separator = if needs_separator { "__" } else { "" };
+            Cow::Owned(format!("{namespace}{separator}{}", tool_name.name))
         }
         None => Cow::Borrowed(tool_name.name.as_str()),
     }

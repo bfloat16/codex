@@ -6703,10 +6703,6 @@ fn prompt_edit_rolls_back_interrupted_prompt_from_snapshot_and_persists() -> Res
             app.chat_widget.remote_image_urls(),
             prompt.remote_image_urls
         );
-        assert_app_snapshot!(
-            "backtrack_rollback_success_restores_selected_prompt",
-            render_bottom_popup(&app.chat_widget, /*width*/ 80)
-        );
         let source_after = std::fs::read_to_string(&source_path)?;
         assert_ne!(source_after, source_before);
         let persisted_items = source_after

@@ -33,8 +33,8 @@ async fn disabled_update_plan_preserves_custom_catalog_instructions() -> Result<
     let model = catalog
         .models
         .iter_mut()
-        .find(|model| model.slug == "gpt-6-sol")
-        .expect("bundled gpt-6-sol model");
+        .find(|model| model.slug == "gpt-5.5")
+        .expect("bundled gpt-5.5 model");
     let messages = model
         .model_messages
         .as_mut()
@@ -42,9 +42,10 @@ async fn disabled_update_plan_preserves_custom_catalog_instructions() -> Result<
     messages.instructions_template = Some(INSTRUCTIONS.to_string());
     messages.instructions_variables = None;
     let test = test_codex()
-        .with_model("gpt-6-sol")
+        .with_model("gpt-5.5")
         .with_config(move |config| {
             config.update_plan_enabled = false;
+            config.has_custom_model_catalog = true;
             config.model_catalog = Some(catalog);
         })
         .build_with_auto_env(&server)

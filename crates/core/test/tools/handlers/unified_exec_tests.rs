@@ -124,8 +124,7 @@ fn test_get_command_resolves_powershell_by_type() -> anyhow::Result<()> {
         /*allow_login_shell*/ true,
     )
     .map_err(anyhow::Error::msg)?;
-    let expected_shell = get_shell(ShellType::PowerShell)
-        .unwrap_or_else(|| codex_shell_command::shell_detect::ultimate_fallback_shell().into());
+    let expected_shell = get_shell(ShellType::PowerShell).unwrap_or_else(default_user_shell);
     assert_eq!(
         resolved.command,
         expected_shell.derive_exec_args("echo hello", /*use_login_shell*/ true)

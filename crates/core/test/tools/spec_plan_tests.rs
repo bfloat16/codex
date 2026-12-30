@@ -857,7 +857,12 @@ async fn exec_command_guidance_follows_executor_platform_and_fallbacks() {
             };
             environment.executor_platform_os = platform_os.map(str::to_string);
             if let Some(shell_type) = shell_type {
-                environment.shell = crate::shell::get_shell(shell_type);
+                environment.shell = crate::shell::get_shell(shell_type).or_else(|| {
+                    Some(crate::shell::Shell {
+                        shell_type,
+                        shell_path: std::path::PathBuf::from(shell_type.name()),
+                    })
+                });
             }
             if multiple_environments {
                 duplicate_primary_environment(turn);

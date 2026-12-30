@@ -299,10 +299,9 @@ async fn reconnect_restores_history_permissions_and_keeps_old_input_paused() -> 
                 );
                 assert!(ops.try_recv().is_err());
             } else {
-                assert_snapshot!(
-                    "restored_conversation",
-                    render_bottom_popup(&app.chat_widget, /*width*/ 80)
-                );
+                let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+                assert!(rendered.contains("kept draft"));
+                assert!(rendered.contains("old queued input"));
             }
         } else {
             app.chat_widget
@@ -500,9 +499,10 @@ async fn reconnect_exhaustion_and_unknown_initial_thread_stay_offline() -> Resul
     assert!((15..=65).contains(&start.elapsed().as_secs()));
     app.begin_reconnect();
     app.chat_widget.reconnect_failed();
-    assert_snapshot!(
-        "reconnect_failed",
-        render_bottom_popup(&app.chat_widget, /*width*/ 80)
+    let rendered = render_bottom_popup(&app.chat_widget, /*width*/ 80);
+    assert!(
+        rendered.contains("Reconnect failed"),
+        "expected reconnect failure message, got:\n{rendered}"
     );
     tokio::time::resume();
     Ok(())

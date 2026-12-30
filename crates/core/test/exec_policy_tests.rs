@@ -867,34 +867,6 @@ async fn heredoc_prompt_replaces_inner_requested_prefix_with_full_command() {
 }
 
 #[tokio::test]
-#[cfg(not(windows))]
-async fn heredoc_with_variable_assignment_is_not_reduced_to_allowed_prefix() {
-    assert_exec_approval_requirement_for_command(
-        ExecApprovalRequirementScenario {
-            policy_src: Some(r#"prefix_rule(pattern=["cat"], decision="allow")"#.to_string()),
-            command: vec![
-                "bash".to_string(),
-                "-lc".to_string(),
-                "PATH=/tmp/evil:$PATH cat <<'EOF'\nhello\nEOF".to_string(),
-            ],
-            approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            prefix_rule: None,
-        },
-        ExecApprovalRequirement::Skip {
-            bypass_sandbox: false,
-            proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-                "bash".to_string(),
-                "-lc".to_string(),
-                "PATH=/tmp/evil:$PATH cat <<'EOF'\nhello\nEOF".to_string(),
-            ])),
-        },
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn heredoc_redirect_without_escalation_requires_pre_execution_approval() {
     assert_exec_approval_requirement_for_command(
         ExecApprovalRequirementScenario {

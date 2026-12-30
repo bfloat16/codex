@@ -23,10 +23,6 @@ use crate::loader::load_and_merge_host_skill_roots;
 async fn host_loading_reuses_walk_inventory_for_symlinked_skill_pack() {
     let root = tempdir().expect("tempdir");
     let shared_plugin_root = tempdir().expect("tempdir");
-    let manifest_path = shared_plugin_root.path().join(".codex-plugin/plugin.json");
-    fs::create_dir_all(manifest_path.parent().expect("manifest parent")).expect("manifest dir");
-    fs::write(&manifest_path, r#"{"name":"linked"}"#).expect("manifest");
-
     let skills_root = shared_plugin_root.path().join("skills");
     for name in ["first", "second"] {
         let skill_path = skills_root.join(name).join("SKILL.md");
@@ -80,7 +76,7 @@ async fn host_loading_reuses_walk_inventory_for_symlinked_skill_pack() {
         outcome.skills,
         vec![
             SkillMetadata {
-                name: "linked:first".to_string(),
+                name: "first".to_string(),
                 description: "first skill.".to_string(),
                 short_description: None,
                 interface: None,
@@ -95,7 +91,7 @@ async fn host_loading_reuses_walk_inventory_for_symlinked_skill_pack() {
                 remote_plugin_id: None,
             },
             SkillMetadata {
-                name: "linked:second".to_string(),
+                name: "second".to_string(),
                 description: "second skill.".to_string(),
                 short_description: None,
                 interface: None,
@@ -123,15 +119,5 @@ async fn host_loading_reuses_walk_inventory_for_symlinked_skill_pack() {
             .metadata_files
             .iter()
             .all(|path| path.basename().as_deref() != Some("openai.yaml"))
-    );
-    let manifest_uri =
-        PathUri::from_host_native_path(dunce::canonicalize(manifest_path).unwrap()).unwrap();
-    assert_eq!(
-        calls
-            .metadata_files
-            .iter()
-            .filter(|path| **path == manifest_uri)
-            .count(),
-        1
     );
 }

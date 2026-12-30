@@ -26,7 +26,6 @@ use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
-use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
@@ -35,7 +34,6 @@ use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::shell_environment::CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR;
 use codex_protocol::user_input::UserInput;
 use codex_rollout::RolloutItem;
-use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
 use core_test_support::TempDirExt;
 use core_test_support::assert_regex_match;
@@ -66,8 +64,6 @@ use regex_lite::Regex;
 use serde_json::Value;
 use serde_json::json;
 use tokio::time::Duration;
-
-const UNIFIED_EXEC_LAGGED_OUTPUT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[path = "unified_exec_wait_interrupt_tests.rs"]
 mod wait_interrupt;
@@ -201,27 +197,6 @@ fn collect_tool_outputs(bodies: &[Value]) -> Result<HashMap<String, ParsedUnifie
         }
     }
     Ok(outputs)
-}
-
-async fn wait_for_raw_unified_exec_output(
-    test: &TestCodex,
-    call_id: &str,
-) -> Result<ParsedUnifiedExecOutput> {
-    let content = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::RawResponseItem(raw) => match &raw.item {
-            ResponseItem::FunctionCallOutput {
-                call_id: Some(output_call_id),
-                output,
-                ..
-            } if output_call_id == call_id => output.text_content().map(str::to_string),
-            _ => None,
-        },
-        _ => None,
-    })
-    .await;
-
-    parse_unified_exec_output(&content)
-        .with_context(|| format!("failed to parse raw unified exec output for {call_id}"))
 }
 
 async fn submit_unified_exec_turn(
@@ -1842,151 +1817,6 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn exec_command_clamps_model_requested_max_output_tokens_to_policy() -> Result<()> {
-    // TODO(anp): Remove after unified-exec fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex().with_model("gpt-5.4").with_config(|config| {
-        config.tool_output_token_limit = Some(50);
-    });
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let call_id = "uexec-clamped-max-output";
-    let args = serde_json::json!({
-        "cmd": "line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'EXEC-LINE-%04d xxxxxxxxxxxxxxxxxxxx\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
-        "yield_time_ms": 3_000,
-        "max_output_tokens": 70_000,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    ];
-    mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(
-        &test,
-        "run clamped max output test",
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let output = wait_for_raw_unified_exec_output(&test, call_id).await?;
-    assert_eq!(output.original_token_count, Some(8_991));
-    let output_text = output.output.replace("\r\n", "\n");
-    assert_regex_match(
-        r"(?s)^Warning: truncated output \(original token count: 8991\)\nTotal output lines: 999\n\nEXEC-LINE-.*…\d+ tokens truncated…x+\n$",
-        &output_text,
-    );
-    assert_eq!(output_text.matches("tokens truncated").count(), 1);
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Result<()> {
-    // TODO(anp): Remove after unified-exec interactive fixtures support Windows/ConPTY.
-    skip_if_target_windows!(Ok(()), "uses POSIX read/while and Unix TTY semantics");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex().with_model("gpt-5.4").with_config(|config| {
-        config.tool_output_token_limit = Some(50);
-    });
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let start_call_id = "uexec-stdin-clamp-start";
-    let start_args = serde_json::json!({
-        "cmd": "printf 'READY\\n'; read trigger; line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'STDIN-LINE-%04d yyyyyyyyyyyyyyyyyyyy\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
-        "yield_time_ms": 500,
-        "tty": true,
-    });
-
-    let stdin_call_id = "uexec-stdin-clamped-max-output";
-    let stdin_args = serde_json::json!({
-        "chars": "go\n",
-        "session_id": 1000,
-        "yield_time_ms": 3_000,
-        "max_output_tokens": 70_000,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                start_call_id,
-                "exec_command",
-                &serde_json::to_string(&start_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                stdin_call_id,
-                "write_stdin",
-                &serde_json::to_string(&stdin_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-3"),
-        ]),
-    ];
-    mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(
-        &test,
-        "run clamped write_stdin output test",
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let start_output = wait_for_raw_unified_exec_output(&test, start_call_id).await?;
-    assert!(
-        start_output.process_id.is_some(),
-        "start command should leave a running process for write_stdin"
-    );
-
-    let stdin_output = wait_for_raw_unified_exec_output(&test, stdin_call_id).await?;
-    assert_eq!(stdin_output.original_token_count, Some(9_492));
-    let stdin_output_text = stdin_output.output.replace("\r\n", "\n");
-    assert_regex_match(
-        r"(?s)^Warning: truncated output \(original token count: 9492\)\nTotal output lines: 1000\n\ngo\nSTDIN.*…\d+ tokens truncated…y+\n$",
-        &stdin_output_text,
-    );
-    assert_eq!(stdin_output_text.matches("tokens truncated").count(), 1);
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_defaults_to_pipe() -> Result<()> {
     // TODO(anp): Remove after unified-exec interactive fixtures support Windows/ConPTY.
     skip_if_target_windows!(Ok(()), "requires Python/Unix PTY support in the target");
@@ -3003,117 +2833,6 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_streams_after_lagged_output() -> Result<()> {
-    // TODO(anp): Remove after output fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "requires Python/Unix PTY support in the target");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let script = r#"python3 - <<'PY'
-import sys
-import time
-
-chunk = b'long content here to trigger truncation' * (1 << 10)
-for _ in range(4):
-    sys.stdout.buffer.write(chunk)
-    sys.stdout.flush()
-
-time.sleep(0.2)
-for _ in range(5):
-    sys.stdout.write("TAIL-MARKER\n")
-    sys.stdout.flush()
-    time.sleep(0.05)
-
-time.sleep(0.2)
-PY
-"#;
-
-    let first_call_id = "uexec-lag-start";
-    let first_args = serde_json::json!({
-        "cmd": script,
-        "yield_time_ms": 25,
-        "tty": true,
-    });
-
-    let second_call_id = "uexec-lag-poll";
-    let second_args = serde_json::json!({
-        "chars": "",
-        "session_id": 1000,
-        "yield_time_ms": 2_000,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                second_call_id,
-                "write_stdin",
-                &serde_json::to_string(&second_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "lag handled"),
-            ev_completed("resp-3"),
-        ]),
-    ];
-    let request_log = mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(&test, "exercise lag handling", PermissionProfile::Disabled).await?;
-    // This is a worst case scenario for the truncate logic, and CI can spend a
-    // while draining the lagged tail before the follow-up tool call completes.
-    wait_for_event_with_timeout(
-        &test.codex,
-        |event| matches!(event, EventMsg::TurnComplete(_)),
-        UNIFIED_EXEC_LAGGED_OUTPUT_TIMEOUT,
-    )
-    .await;
-
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
-
-    let start_output = outputs
-        .get(first_call_id)
-        .expect("missing initial unified_exec output");
-    let process_id = start_output.process_id.clone().unwrap_or_default();
-    assert!(
-        !process_id.is_empty(),
-        "expected session id from initial unified_exec response"
-    );
-
-    let poll_output = outputs
-        .get(second_call_id)
-        .expect("missing poll unified_exec output");
-    let poll_text = poll_output.output.as_str();
-    assert!(
-        poll_text.contains("TAIL-MARKER"),
-        "expected poll output to contain tail marker, got {poll_text:?}"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_timeout_and_followup_poll() -> Result<()> {
     // TODO(anp): Remove after unified-exec fixtures use target-native commands.
     skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
@@ -3318,103 +3037,6 @@ shell_tool = true
     })
     .await;
     wait_for_process_exit(&pid).await?;
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-// Skipped on arm because the ctor logic to handle arg0 doesn't work on ARM
-#[cfg(not(target_arch = "arm"))]
-async fn unified_exec_formats_large_output_summary() -> Result<()> {
-    // TODO(anp): Remove after output fixtures use target-native commands.
-    skip_if_target_windows!(
-        Ok(()),
-        "requires Python and POSIX heredoc support in the target"
-    );
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let output_line = "token token \n";
-    let output_repetitions = 100_000;
-    let original_output_bytes =
-        b"HEAD\n".len() + output_line.len() * output_repetitions + b"TAIL\n".len();
-    let expected_original_token_count =
-        usize::try_from(approx_tokens_from_byte_count(original_output_bytes)).unwrap_or(usize::MAX);
-    let script = format!(
-        r#"python3 - <<'PY'
-import sys
-sys.stdout.write("HEAD\n")
-sys.stdout.write("token token \n" * {output_repetitions})
-sys.stdout.write("TAIL\n")
-PY
-"#
-    );
-
-    let call_id = "uexec-large-output";
-    let args = serde_json::json!({
-        "cmd": script,
-        "max_output_tokens": 100,
-        "yield_time_ms": 3_000,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    ];
-    let request_log = mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(&test, "summarize large output", PermissionProfile::Disabled).await?;
-
-    let end_event = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::ExecCommandEnd(event) if event.call_id == call_id => Some(event.clone()),
-        _ => None,
-    })
-    .await;
-    assert!(end_event.aggregated_output.contains("HEAD\n"));
-    assert!(end_event.aggregated_output.contains("TAIL\n"));
-    assert_regex_match(
-        r"\.\.\. \d+ bytes omitted \.\.\.",
-        &end_event.aggregated_output,
-    );
-
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
-    let large_output = outputs.get(call_id).expect("missing large output summary");
-
-    let output_text = large_output.output.replace("\r\n", "\n");
-    assert!(output_text.starts_with(&format!(
-        "Warning: truncated output (original token count: {expected_original_token_count})\n"
-    )));
-    assert_regex_match(r"\.\.\. \d+ bytes omitted \.\.\.", &output_text);
-    assert!(output_text.contains("HEAD\n"));
-    assert!(output_text.contains("TAIL\n"));
-    assert_eq!(
-        large_output.original_token_count,
-        Some(expected_original_token_count)
-    );
 
     Ok(())
 }

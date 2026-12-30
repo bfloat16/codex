@@ -843,7 +843,7 @@ async fn view_image_tool_can_preserve_original_resolution_when_requested_on_gpt5
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-6.1-sol");
+    let mut builder = test_codex().with_model("gpt-5.5");
     let test = builder.build_with_auto_env(&server).await?;
     let TestCodex {
         codex,
@@ -935,7 +935,9 @@ async fn view_image_unified_budget_hides_detail_but_accepts_legacy_hints() -> an
 
     let server = start_mock_server().await;
     let mut builder = test_codex()
-        .with_model("gpt-6.1-sol")
+        .with_model_info_override("gpt-5.5", |model_info| {
+            model_info.supports_image_detail_original = true;
+        })
         .with_config(|config| {
             let _ = config.features.enable(Feature::UnifiedImageBudget);
         });
@@ -1090,7 +1092,7 @@ async fn view_image_tool_treats_null_detail_as_omitted() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-6.1-sol");
+    let mut builder = test_codex().with_model("gpt-5.5");
     let test = builder.build_with_auto_env(&server).await?;
     let TestCodex {
         codex,
@@ -1194,7 +1196,7 @@ async fn assert_view_image_tool_resizes_without_original_support(
 ) -> anyhow::Result<()> {
     let server = start_mock_server().await;
     let mut builder = test_codex()
-        .with_model_info_override("gpt-6-sol", |model_info| {
+        .with_model_info_override("gpt-5.5", |model_info| {
             model_info.supports_image_detail_original = false;
         })
         .with_config(move |config| {
@@ -1295,7 +1297,7 @@ async fn view_image_tool_does_not_force_original_resolution_with_capability_only
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_model("gpt-6.1-sol");
+    let mut builder = test_codex().with_model("gpt-5.5");
     let test = builder.build_with_auto_env(&server).await?;
     let TestCodex {
         codex,

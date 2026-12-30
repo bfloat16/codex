@@ -427,7 +427,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
                     "turn_id": turn_id,
                     "create_time": output_create_time,
                     "executed_tool_calls": [{
-                        "name": format!("{namespace}__{tool_name}"),
+                        "name": format!("{namespace}{tool_name}"),
                         "arguments": input,
                     }],
                 },
@@ -469,12 +469,12 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
         escaped_request.custom_tool_call_output(call_id)["internal_chat_message_metadata_passthrough"]
             ["executed_tool_calls"],
         json!([{
-            "name": format!("{namespace}__{tool_name}"),
+            "name": format!("{namespace}{tool_name}"),
             "arguments": input,
         }]),
     );
     let expected_escaped_calls = json!([{
-        "name": format!("{namespace}__{tool_name}"),
+        "name": format!("{namespace}{tool_name}"),
         "arguments": {
             "_codex_executed_tool_call_truncated": {
                 "original_bytes": serde_json::to_vec(&escaped_input)?.len(),
@@ -519,7 +519,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
         direct_exec_request.custom_tool_call_output(call_id)["internal_chat_message_metadata_passthrough"]
             ["executed_tool_calls"],
         json!([{
-            "name": format!("{namespace}__{tool_name}"),
+            "name": format!("{namespace}{tool_name}"),
             "arguments": input,
         }]),
     );

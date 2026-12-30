@@ -31,17 +31,6 @@ pub(crate) async fn mount_analytics_capture(server: &MockServer, codex_home: &Pa
     Ok(())
 }
 
-pub(crate) async fn wait_for_analytics_event(
-    server: &MockServer,
-    read_timeout: Duration,
-    event_type: &str,
-) -> Result<Value> {
-    wait_for_matching_analytics_event(server, read_timeout, |event| {
-        event["event_type"] == event_type
-    })
-    .await
-}
-
 pub(crate) async fn wait_for_matching_analytics_event(
     server: &MockServer,
     read_timeout: Duration,
