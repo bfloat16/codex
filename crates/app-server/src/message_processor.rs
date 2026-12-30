@@ -7,7 +7,6 @@ use std::sync::atomic::AtomicBool;
 use crate::config_manager::ConfigManager;
 use crate::connection_rpc_gate::ConnectionRpcGate;
 use crate::current_time::app_server_time_provider;
-use crate::error_code::internal_error;
 use crate::error_code::invalid_params;
 use crate::error_code::invalid_request;
 use crate::extensions::ThreadExtensionDependencies;
@@ -25,8 +24,6 @@ use crate::request_processors::ConfigRequestProcessor;
 use crate::request_processors::EnvironmentRequestProcessor;
 use crate::request_processors::FsRequestProcessor;
 use crate::request_processors::InitializeRequestProcessor;
-use crate::request_processors::McpEventStreamReady;
-use crate::request_processors::McpEventStreams;
 use crate::request_processors::McpRequestProcessor;
 use crate::request_processors::ProcessExecRequestProcessor;
 use crate::request_processors::ProjectRequestProcessor;
@@ -141,7 +138,6 @@ pub(crate) struct MessageProcessor {
 #[derive(Debug)]
 pub(crate) struct ConnectionSessionState {
     pub(crate) rpc_gate: Arc<ConnectionRpcGate>,
-    pub(crate) mcp_event_streams: McpEventStreams,
     initialized: OnceLock<InitializedConnectionSessionState>,
 }
 
@@ -165,7 +161,6 @@ impl ConnectionSessionState {
     pub(crate) fn new() -> Self {
         Self {
             rpc_gate: Arc::new(ConnectionRpcGate::new()),
-            mcp_event_streams: McpEventStreams::default(),
             initialized: OnceLock::new(),
         }
     }
@@ -367,7 +362,6 @@ impl MessageProcessor {
         let mcp_processor = McpRequestProcessor::new(
             auth_manager.clone(),
             Arc::clone(&thread_manager),
-            thread_state_manager.clone(),
             outgoing.clone(),
             config_manager.clone(),
         );
@@ -662,7 +656,6 @@ impl MessageProcessor {
         self.outgoing
             .disconnect_user_verification_connection(connection_id)
             .await;
-        session_state.mcp_event_streams.clear().await;
         if timeout(
             CONNECTION_RPC_DRAIN_TIMEOUT,
             session_state.rpc_gate.shutdown(),
@@ -779,15 +772,6 @@ impl MessageProcessor {
             &codex_request,
         );
 
-        let event_stream_ready = match &codex_request {
-            ClientRequest::McpServerEventStreamStart { params, .. } => Some(
-                session
-                    .mcp_event_streams
-                    .start(connection_id, params.clone(), self.mcp_processor.clone())
-                    .await?,
-            ),
-            _ => None,
-        };
         let serialization_scope = codex_request.serialization_scope();
         let error_request_id = connection_request_id.clone();
         let rpc_gate = Arc::clone(&session.rpc_gate);
@@ -803,7 +787,6 @@ impl MessageProcessor {
                         codex_request,
                         request_context,
                         session,
-                        event_stream_ready,
                     )
                     .await;
                 if let Err(error) = result {
@@ -832,7 +815,6 @@ impl MessageProcessor {
         codex_request: ClientRequest,
         request_context: RequestContext,
         session: Arc<ConnectionSessionState>,
-        event_stream_ready: Option<McpEventStreamReady>,
     ) -> Result<(), JSONRPCErrorError> {
         let connection_id = connection_request_id.connection_id;
         let app_server_client_name = session.app_server_client_name().map(str::to_string);
@@ -951,15 +933,9 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::ThreadUnsubscribe { params, .. } => {
-                let thread_id = params.thread_id.clone();
-                let response = self
-                    .thread_processor
+                self.thread_processor
                     .thread_unsubscribe(&request_id, params)
-                    .await?;
-                if let Ok(thread_id) = ThreadId::from_string(&thread_id) {
-                    session.mcp_event_streams.stop_thread(thread_id).await;
-                }
-                Ok(response)
+                    .await
             }
             ClientRequest::ThreadResume { params, .. } => {
                 self.thread_processor
@@ -1268,26 +1244,14 @@ impl MessageProcessor {
                     .await
             }
             ClientRequest::McpServerEventStreamStart { params, .. } => {
-                let ready = event_stream_ready.ok_or_else(|| {
-                    internal_error("MCP event subscription was not reserved before startup")
-                })?;
-                session
-                    .mcp_event_streams
-                    .wait_for_activation(&params.subscription_id, ready)
-                    .await?;
-                Ok(Some(
-                    codex_app_server_protocol::McpServerEventStreamStartResponse {}.into(),
-                ))
+                Err(invalid_request(format!(
+                    "MCP event streams are not supported for server {}",
+                    params.server
+                )))
             }
-            ClientRequest::McpServerEventStreamStop { params, .. } => {
-                session
-                    .mcp_event_streams
-                    .stop(&params.subscription_id)
-                    .await;
-                Ok(Some(
-                    codex_app_server_protocol::McpServerEventStreamStopResponse {}.into(),
-                ))
-            }
+            ClientRequest::McpServerEventStreamStop { .. } => Ok(Some(
+                codex_app_server_protocol::McpServerEventStreamStopResponse {}.into(),
+            )),
             ClientRequest::McpServerToolCall { params, .. } => {
                 self.mcp_processor
                     .mcp_server_tool_call(&request_id, params)

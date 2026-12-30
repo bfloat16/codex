@@ -5,8 +5,6 @@ use codex_mcp::McpServerSource;
 use codex_mcp::ReadResourceRequestParams;
 use codex_mcp::resolve_oauth_callback;
 
-use crate::thread_state::ThreadStateManager;
-
 const MCP_TOOL_THREAD_ID_META_KEY: &str = "threadId";
 
 #[derive(Clone)]
@@ -15,14 +13,12 @@ pub(crate) struct McpRequestProcessor {
     thread_manager: Arc<ThreadManager>,
     pub(super) outgoing: Arc<OutgoingMessageSender>,
     config_manager: ConfigManager,
-    pub(super) thread_state_manager: ThreadStateManager,
 }
 
 impl McpRequestProcessor {
     pub(crate) fn new(
         auth_manager: Arc<AuthManager>,
         thread_manager: Arc<ThreadManager>,
-        thread_state_manager: ThreadStateManager,
         outgoing: Arc<OutgoingMessageSender>,
         config_manager: ConfigManager,
     ) -> Self {
@@ -31,7 +27,6 @@ impl McpRequestProcessor {
             thread_manager,
             outgoing,
             config_manager,
-            thread_state_manager,
         }
     }
 
