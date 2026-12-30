@@ -1,34 +1,22 @@
-#!/usr/bin/env python3
-"""End-to-end verification of all 4 reasoning modes against scripts/fake_llm_server.py.
-
-Exercises the real `codex` binary (`exec` + cold `exec resume --last`) across:
-1. OpenAI Responses API + encrypted reasoning (closed-source)
-2. OpenAI Responses API + unencrypted reasoning (open-source, incl. missing summary & type="text")
-3. Anthropic Messages API + encrypted/signed thinking (Claude: thinking+signature, empty signed thinking, redacted_thinking)
-4. Anthropic Messages API + unencrypted thinking (open-source: unsigned thinking replay + message_delta usage)
-
-For every mode, verifies:
-- Live server <-> client round-trip across tool-call steps and cold resume
-- HMAC cryptographic verification of replayed encrypted/signed/redacted reasoning
-- Rollout JSONL persistence of reasoning items and non-zero token accounting
-"""
-
 import argparse
 import copy
 import json
-import os
-from pathlib import Path
-import subprocess
-import sys
 import tempfile
-import threading
-import urllib.request
+import unittest
+from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-REPO_ROOT = SCRIPT_DIR.parent
-sys.path.insert(0, str(SCRIPT_DIR))
-
-import fake_llm_server as fake  # noqa: E402
+from scripts.fake_server.config import REPO_ROOT, render_codex_config
+from scripts.fake_server.reasoning import (
+    ANTHROPIC_REDACTED_PREFIX,
+    ANTHROPIC_SIGNATURE_PREFIX,
+    verify_openai_reasoning,
+)
+from scripts.fake_server.tests.support import (
+    fetch_json,
+    find_codex_binary,
+    run_codex,
+    running_server,
+)
 
 
 def build_test_models_catalog(repo_models_path: Path) -> dict:
@@ -89,58 +77,6 @@ def build_test_models_catalog(repo_models_path: Path) -> dict:
     return catalog
 
 
-def find_codex_binary(explicit: Path | None) -> Path:
-    if explicit is not None:
-        if not explicit.is_file():
-            raise FileNotFoundError(f"codex binary not found: {explicit}")
-        return explicit
-    exe = "codex.exe" if os.name == "nt" else "codex"
-    for candidate in (
-        REPO_ROOT / "target" / "debug" / exe,
-        REPO_ROOT / "target" / "release" / exe,
-    ):
-        if candidate.is_file():
-            return candidate
-    raise FileNotFoundError(
-        "No compiled codex binary found under target/debug or target/release. "
-        "Run `cargo build -p codex-cli --bin codex` first."
-    )
-
-
-def fetch_json(url: str, *, method: str = "GET") -> dict:
-    req = urllib.request.Request(url, method=method)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
-def run_codex(
-    codex_bin: Path,
-    codex_home: Path,
-    workdir: Path,
-    args: list[str],
-) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    env["CODEX_HOME"] = str(codex_home)
-    proc = subprocess.run(
-        [str(codex_bin), *args],
-        cwd=str(workdir),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"codex {' '.join(args)} failed (exit={proc.returncode})\n"
-            f"--- STDOUT ---\n{proc.stdout}\n"
-            f"--- STDERR ---\n{proc.stderr}"
-        )
-    return proc
-
-
 def load_rollout_reasoning_and_usage(
     codex_home: Path,
 ) -> tuple[list[dict], list[dict]]:
@@ -189,7 +125,7 @@ def verify_mode(
         (codex_home / "models.json").write_text(
             json.dumps(catalog, indent=2), encoding="utf-8", newline="\n"
         )
-        cfg = fake.render_codex_config(
+        cfg = render_codex_config(
             "127.0.0.1",
             port,
             model,
@@ -222,6 +158,7 @@ def verify_mode(
         for rec in usage_records:
             u = rec["usage"]
             assert u["input_tokens"] > 0, f"[{mode_name}] input_tokens must be > 0: {u}"
+            assert 0 < u["reasoning_output_tokens"] <= u["output_tokens"], u
             assert u["output_tokens"] > 0, (
                 f"[{mode_name}] output_tokens must be > 0: {u}"
             )
@@ -232,7 +169,7 @@ def verify_mode(
         if mode_name == "openai_encrypted":
             for item in reasoning_items:
                 enc = item.get("encrypted_content")
-                ok, _ = fake.verify_openai_reasoning(enc or "")
+                ok, _ = verify_openai_reasoning(enc or "")
                 assert ok, f"[{mode_name}] invalid persisted encrypted_content: {item}"
         elif mode_name == "openai_unencrypted":
             types_seen = {
@@ -251,15 +188,13 @@ def verify_mode(
             has_signed = any(
                 item.get("content")
                 and isinstance(item.get("encrypted_content"), str)
-                and item["encrypted_content"].startswith(
-                    fake.ANTHROPIC_SIGNATURE_PREFIX
-                )
+                and item["encrypted_content"].startswith(ANTHROPIC_SIGNATURE_PREFIX)
                 for item in reasoning_items
             )
             has_redacted = any(
                 item.get("content") is None
                 and isinstance(item.get("encrypted_content"), str)
-                and item["encrypted_content"].startswith(fake.ANTHROPIC_REDACTED_PREFIX)
+                and item["encrypted_content"].startswith(ANTHROPIC_REDACTED_PREFIX)
                 for item in reasoning_items
             )
             assert has_signed and has_redacted, (
@@ -332,32 +267,13 @@ def verify_mode(
         )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="End-to-end 4-mode reasoning verification using fake_llm_server.py and codex."
-    )
-    parser.add_argument(
-        "--codex-bin",
-        type=Path,
-        default=None,
-        help="Path to codex binary (default: auto-detect target/debug or target/release).",
-    )
-    args = parser.parse_args()
-
-    codex_bin = find_codex_binary(args.codex_bin)
+def run_modes(codex_bin: Path) -> None:
     catalog = build_test_models_catalog(
         REPO_ROOT / "crates" / "models-manager" / "models.json"
     )
 
-    config = fake.ServerConfig(host="127.0.0.1", port=0, reasoning_mode="auto")
-    auditor = fake.ConversationAuditor()
-    engine = fake.ScenarioEngine(config, auditor)
-    server = fake.FakeLlmHttpServer(("127.0.0.1", 0), config, auditor, engine)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    try:
+    with running_server() as server:
+        port = server.server_address[1]
         modes = [
             dict(
                 mode_name="openai_encrypted",
@@ -398,13 +314,18 @@ def main() -> int:
         ]
         for spec in modes:
             verify_mode(codex_bin, port, catalog, **spec)
-    finally:
-        server.shutdown()
-        server.server_close()
 
     print("\nALL 4 REASONING MODES PASSED END-TO-END!", flush=True)
-    return 0
+
+
+class ReasoningTests(unittest.TestCase):
+    def test_reasoning_and_cold_resume(self):
+        run_modes(find_codex_binary(None))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(
+        description="Run reasoning and cold resume checks."
+    )
+    parser.add_argument("--codex-bin", type=Path)
+    run_modes(find_codex_binary(parser.parse_args().codex_bin))
