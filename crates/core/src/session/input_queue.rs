@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio::sync::watch;
 use tokio_util::task::TaskTracker;
@@ -93,6 +95,9 @@ pub(crate) struct TurnInputQueue {
 /// Session-scoped pending input storage for steers and background task notifications.
 pub(crate) struct InputQueue {
     activity_tx: watch::Sender<InputQueueActivity>,
+    // A foreground interrupt ends a turn, but only session teardown, rewind or a
+    // hard abort should suppress delivery from detached tasks.
+    pub(super) background_blocked: AtomicBool,
     /// Cover the handoff between a task leaving its running registry and its
     /// report reaching the queue. Each producer holds a token across that gap.
     pub(crate) background_deliveries: TaskTracker,
@@ -108,6 +113,7 @@ impl InputQueue {
         background_deliveries.close();
         Self {
             activity_tx,
+            background_blocked: AtomicBool::new(false),
             background_deliveries,
             background_notifications: Mutex::new(VecDeque::new()),
             background_followup_output_schema: Mutex::new(None),
@@ -147,12 +153,19 @@ impl InputQueue {
             .send_replace(InputQueueActivity::BackgroundStopped);
     }
 
+    pub(crate) fn background_blocked(&self) -> bool {
+        self.background_blocked.load(Ordering::Acquire)
+    }
+
     pub(crate) async fn enqueue_background_notification(
         &self,
         mut notification: BackgroundTaskNotification,
         priority: NotificationPriority,
     ) {
         let mut queue = self.background_notifications.lock().await;
+        if self.background_blocked() {
+            return;
+        }
         // A slow or suspended model must not accumulate an unbounded stream.
         // Retain the first events and the most recent one, never evict terminal notices.
         if notification.monitor_event.is_some() {

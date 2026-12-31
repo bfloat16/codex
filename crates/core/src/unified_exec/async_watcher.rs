@@ -320,9 +320,7 @@ pub(crate) fn spawn_exit_watcher(params: ExitWatcherParams) {
                     .enqueue_background_notification(notification, NotificationPriority::Next)
                     .await;
                 drop(delivery);
-                if !session_ref.is_interrupted() {
-                    session_ref.maybe_start_turn_for_pending_work().await;
-                }
+                session_ref.maybe_start_turn_for_pending_work().await;
             }
             // Only remove once any queued notification has been drained into a
             // started turn; if a turn is currently finishing, `start_task` /

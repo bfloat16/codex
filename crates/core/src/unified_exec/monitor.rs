@@ -158,10 +158,6 @@ impl MonitorEvents {
             return Ok(false);
         }
         self.bytes = 0;
-        if session.is_interrupted() {
-            self.lines.clear();
-            return Ok(false);
-        }
         if !self.budget.consume(Instant::now())? {
             self.omitted = self.omitted.saturating_add(self.lines.len());
             self.lines.clear();
@@ -185,10 +181,7 @@ impl MonitorEvents {
 
     pub(crate) async fn finish(&mut self, session: &Arc<Session>) {
         // The terminal notification wakes the session after the final batch.
-        if self.enqueue_batch(session).await.is_ok()
-            && self.omitted > 0
-            && !session.is_interrupted()
-        {
+        if self.enqueue_batch(session).await.is_ok() && self.omitted > 0 {
             let notification = BackgroundTaskNotification::monitor_event(
                 &self.task_id,
                 &self.call_id,

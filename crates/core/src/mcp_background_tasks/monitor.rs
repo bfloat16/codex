@@ -193,7 +193,7 @@ async fn run_monitor(
     else {
         return;
     };
-    if registration.shutdown_token.is_cancelled() || session.is_interrupted() {
+    if registration.shutdown_token.is_cancelled() {
         emit_update(&session, snapshot);
         return;
     }

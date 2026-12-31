@@ -1,4 +1,5 @@
 mod compact;
+mod interrupt;
 mod lifecycle;
 mod regular;
 mod review;
@@ -24,6 +25,7 @@ use tracing::trace;
 use tracing::trace_span;
 use tracing::warn;
 
+use self::interrupt::AbortScope;
 use crate::codex_thread::BackgroundTerminalInfo;
 use crate::config::Config;
 use crate::context::ContextualUserFragment;
@@ -402,23 +404,22 @@ impl Session {
     /// session.
     ///
     /// The turn is created only when the session is idle and a background command or subagent
-    /// notification arrived for a non-interrupted session.
+    /// notification arrived while background delivery was enabled.
     pub(crate) async fn maybe_start_turn_for_pending_work_with_sub_id(
         self: &Arc<Self>,
         sub_id: String,
     ) {
-        let has_bg_trigger = !self.is_interrupted()
-            && self
-                .input_queue
-                .has_trigger_turn_background_notifications()
-                .await;
-        if !has_bg_trigger {
+        if !self
+            .input_queue
+            .has_trigger_turn_background_notifications()
+            .await
+        {
             return;
         }
 
         let turn_state = {
             let mut active_turn = self.active_turn.lock().await;
-            if active_turn.is_some() {
+            if active_turn.is_some() || self.input_queue.background_blocked() {
                 return;
             }
             let active_turn = active_turn.get_or_insert_with(ActiveTurn::default);
@@ -480,8 +481,13 @@ impl Session {
             aborted_turn = task.is_some();
             turn_context = task.as_ref().map(|task| Arc::clone(&task.turn_context));
             if let Some(task) = task {
-                self.handle_task_abort(task, reason.clone(), &active_turn.turn_state)
-                    .await;
+                self.handle_task_abort(
+                    task,
+                    reason.clone(),
+                    &active_turn.turn_state,
+                    AbortScope::All,
+                )
+                .await;
             }
             if aborted_turn {
                 active_turn_to_clear = Some(active_turn);
@@ -541,8 +547,13 @@ impl Session {
             aborted_turn = task.is_some();
             turn_context = task.as_ref().map(|task| Arc::clone(&task.turn_context));
             if let Some(task) = task {
-                self.handle_task_abort(task, TurnAbortReason::Interrupted, &active_turn.turn_state)
-                    .await;
+                self.handle_task_abort(
+                    task,
+                    TurnAbortReason::Interrupted,
+                    &active_turn.turn_state,
+                    AbortScope::All,
+                )
+                .await;
             }
             if aborted_turn {
                 active_turn_to_clear = Some(active_turn);
@@ -599,8 +610,13 @@ impl Session {
         let task = active_turn.task.take();
         let turn_context = task.as_ref().map(|task| Arc::clone(&task.turn_context));
         if let Some(task) = task {
-            self.handle_task_abort(task, reason.clone(), &active_turn.turn_state)
-                .await;
+            self.handle_task_abort(
+                task,
+                reason.clone(),
+                &active_turn.turn_state,
+                AbortScope::All,
+            )
+            .await;
         }
         if let Some(turn_context) = turn_context.as_deref() {
             self.emit_turn_abort_lifecycle(reason.clone(), turn_context.extension_data.as_ref())
@@ -1025,6 +1041,7 @@ impl Session {
         task: RunningTask,
         reason: TurnAbortReason,
         turn_state: &Mutex<TurnState>,
+        scope: AbortScope,
     ) {
         let sub_id = task.turn_context.sub_id.clone();
         if task.cancellation_token.is_cancelled() {
@@ -1059,12 +1076,19 @@ impl Session {
             .abort(Arc::clone(self), Arc::clone(&task.turn_context))
             .await;
 
-        // Stop both foreground and detached shells BEFORE clearing queued
-        // background notifications so racing exit watchers cannot leave stale
-        // notifications behind for the next user turn.
         if reason == TurnAbortReason::Interrupted {
-            self.close_unified_exec_processes().await;
-            self.input_queue.clear_background_notifications().await;
+            match scope {
+                AbortScope::Foreground => {
+                    self.services
+                        .unified_exec_manager
+                        .terminate_foreground_processes()
+                        .await
+                }
+                AbortScope::All => {
+                    self.close_unified_exec_processes().await;
+                    self.input_queue.clear_background_notifications().await;
+                }
+            }
         }
 
         if reason == TurnAbortReason::Interrupted

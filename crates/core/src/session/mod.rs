@@ -121,6 +121,7 @@ use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::ThreadSettingsSnapshot;
 use codex_protocol::protocol::ThreadSource;
+#[cfg(test)]
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnContextNetworkItem;
@@ -1179,6 +1180,9 @@ impl Session {
     }
 
     pub(crate) fn mark_interrupted(&self) {
+        self.input_queue
+            .background_blocked
+            .store(true, std::sync::atomic::Ordering::Release);
         self.agent_status.send_replace(AgentStatus::Interrupted);
     }
 
@@ -1756,6 +1760,13 @@ impl Session {
                     .turn_environments
                     .update_thread_config(&environment_config);
             }
+            state.refresh_reasoning_effort |= updates.refresh_reasoning_effort
+                || state
+                    .session_configuration
+                    .step_settings
+                    .collaboration_mode
+                    .model()
+                    != updated.step_settings.collaboration_mode.model();
             state.session_configuration = updated;
             if root_service_tier_changed {
                 self.services.agent_control.set_root_service_tier(
@@ -2248,6 +2259,11 @@ impl Session {
     async fn deliver_event_raw(&self, event: Event) {
         // Record the last known agent status.
         if let Some(status) = agent_status_from_event(&event.msg) {
+            if status == AgentStatus::Running {
+                self.input_queue
+                    .background_blocked
+                    .store(false, std::sync::atomic::Ordering::Release);
+            }
             self.agent_status.send_replace(status);
         }
         let _ = self.event_broadcast.send(event.clone());
@@ -4297,11 +4313,6 @@ impl Session {
             additional_details: Some(additional_details),
         });
         self.send_event(turn_context, event).await;
-    }
-
-    pub async fn interrupt_task(self: &Arc<Self>) {
-        info!("interrupt received: abort current task, if any");
-        self.abort_all_tasks(TurnAbortReason::Interrupted).await;
     }
 
     pub(crate) fn hooks(&self) -> Arc<Hooks> {

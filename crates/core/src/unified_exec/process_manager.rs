@@ -676,7 +676,7 @@ impl UnifiedExecProcessManager {
             completion.is_none() && request.timeout_action == TimeoutAction::AutoBackground;
         let user_background_requested = Arc::new(AtomicBool::new(false));
         let user_background_notify = Arc::new(Notify::new());
-        // Register before waiting so turn interruption can terminate every live process.
+        // Register before waiting so turn interruption can find live foreground processes.
         // A short-lived monitor still owns its buffered events and terminal notification.
         let process_started_alive =
             context.monitor.is_some() || (!process.has_exited() && process.exit_code().is_none());
@@ -2239,9 +2239,22 @@ impl UnifiedExecProcessManager {
     }
 
     pub(crate) async fn terminate_all_processes(&self) {
+        self.terminate_matching_processes(|_| true).await;
+    }
+
+    pub(crate) async fn terminate_foreground_processes(&self) {
+        self.terminate_matching_processes(|entry| !entry.backgrounded.load(Ordering::Acquire))
+            .await;
+    }
+
+    async fn terminate_matching_processes(&self, matches: impl Fn(&ProcessEntry) -> bool) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;
-            let ids = processes.processes.keys().copied().collect::<Vec<_>>();
+            let ids = processes
+                .processes
+                .iter()
+                .filter_map(|(&id, entry)| matches(entry).then_some(id))
+                .collect::<Vec<_>>();
             let mut entries = Vec::with_capacity(ids.len());
             for id in ids {
                 if let Some(entry) = processes.remove(id) {

@@ -23,7 +23,12 @@ pub(super) async fn update(
     submission_id: String,
     overrides: ThreadSettingsOverrides,
 ) {
-    let updates = match prepare_update_for_session(session, overrides).await {
+    let refresh_effort = overrides.effort.is_some()
+        || overrides
+            .collaboration_mode
+            .as_ref()
+            .is_some_and(|mode| mode.reasoning_effort().is_none());
+    let mut updates = match prepare_update_for_session(session, overrides).await {
         Ok(updates) => updates,
         Err(error) => {
             session
@@ -39,6 +44,7 @@ pub(super) async fn update(
             return;
         }
     };
+    updates.refresh_reasoning_effort = refresh_effort;
     if let Err(error) = apply_update(session, submission_id.clone(), updates).await {
         session
             .send_event_raw(Event {

@@ -52,11 +52,17 @@ impl Session {
     /// Establishes the selected effort in surviving history, independent of replayed settings.
     pub(crate) async fn record_reasoning_effort_override(&self, step_context: &StepContext) {
         let settings = &step_context.settings;
-        let Some(effort) = self.effort_for_configuration_update(settings) else {
-            return;
-        };
-        let should_skip = {
+        let effort = self.effort_for_configuration_update(settings);
+        let effort = {
             let mut state = self.state.lock().await;
+            // An in-flight step may still be sampling with the previous selection.
+            let selected = &state.session_configuration.step_settings.collaboration_mode;
+            let refresh = selected.model() == settings.selected_collaboration_mode().model()
+                && selected.settings.reasoning_effort.as_ref() == settings.reasoning_effort()
+                && std::mem::take(&mut state.refresh_reasoning_effort);
+            let Some(effort) = effort else {
+                return;
+            };
             let switched_model = matches!(
                 &state.reasoning_effort_pin,
                 ReasoningEffortPin::Active { model, .. } if model != &settings.model_info.slug
@@ -95,17 +101,19 @@ impl Session {
                 });
             // Recovery adds no user message. Reuse a matching trusted tail update even
             // before this runtime establishes its pin, rather than append adjacent updates.
-            latest_override.is_some_and(|(index, established)| index == 0 && established == &effort)
+            let already_set = latest_override
+                .is_some_and(|(index, established)| index == 0 && established == &effort)
                 || state
                     .reasoning_effort_pin
                     .get(&settings.model_info.slug)
                     .is_some_and(|pinned| {
                         latest_override.map_or(&pinned, |(_, established)| established) == &effort
-                    })
+                    });
+            if already_set && !refresh && !switched_model {
+                return;
+            }
+            effort
         };
-        if should_skip {
-            return;
-        }
 
         self.record_annotated_conversation_items(
             step_context.turn.as_ref(),

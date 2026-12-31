@@ -135,7 +135,7 @@ pub(crate) fn spawn_stall_watchdog(config: StallWatchdogConfig) {
             }
 
             notified_at_bytes = Some(current_bytes);
-            if !session_ref.is_interrupted() {
+            if !session_ref.input_queue.background_blocked() {
                 session_ref
                     .send_event(
                         turn_ref.as_ref(),
@@ -159,9 +159,7 @@ pub(crate) fn spawn_stall_watchdog(config: StallWatchdogConfig) {
                 .input_queue
                 .enqueue_background_notification(notification, NotificationPriority::Next)
                 .await;
-            if !session_ref.is_interrupted() {
-                session_ref.maybe_start_turn_for_pending_work().await;
-            }
+            session_ref.maybe_start_turn_for_pending_work().await;
         }
     });
 }

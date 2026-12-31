@@ -7,7 +7,7 @@ pub(crate) struct TurnAborted {
 }
 
 impl TurnAborted {
-    pub(crate) const INTERRUPTED_GUIDANCE: &'static str = "The user interrupted the previous turn on purpose. Running shell processes in this session were terminated. Aborted tools/commands may have partially executed; verify their effects before retrying.";
+    pub(crate) const INTERRUPTED_GUIDANCE: &'static str = "The user interrupted the previous turn on purpose. Background tasks may still be running and can report results. Aborted tools/commands may have partially executed; verify their effects before retrying.";
 
     pub(crate) fn new(guidance: impl Into<String>) -> Self {
         Self {

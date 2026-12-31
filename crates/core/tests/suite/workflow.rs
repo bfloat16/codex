@@ -515,3 +515,48 @@ async fn saved_workflow_requires_fresh_approval_on_each_invocation() -> anyhow::
     assert_eq!(thread.list_workflows().await.len(), 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn interrupt_keeps_workflow_running_and_its_result_wakes_the_agent() -> anyhow::Result<()> {
+    let server = responses::start_mock_server().await;
+    let test = workflow_test().build_with_auto_env(&server).await?;
+    let script = r#"export const meta = {name:'probe',description:'Inspect'};
+        await agent('read'); return 'probe complete'"#;
+    let id = launch_with_pending_agent(&server, &test, script).await?;
+    let pending = Mock::given(wiremock::matchers::path_regex(".*/responses$"))
+        .respond_with(
+            responses::sse_response(answer("busy", "late")).set_delay(Duration::from_secs(60)),
+        )
+        .up_to_n_times(1)
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let thread = &test.codex;
+    thread
+        .start_or_steer_turn(user_turn("Do more work"))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), pending.wait_until_satisfied()).await?;
+    thread.submit(Op::Interrupt).await?;
+    wait_for_event(thread, |event| matches!(event, EventMsg::TurnAborted(_))).await;
+    let live = thread.read_workflow(&id).await.unwrap();
+    assert_eq!(live.task.status, WorkflowStatus::Running);
+    assert_eq!(live.agents[0].status, WorkflowAgentStatus::Running);
+
+    // Release the workflow only after the foreground turn has ended.
+    let finish = responses::mount_sse_once(&server, answer("finish", "Received")).await;
+    thread
+        .control_workflow(&id, WorkflowAction::Skip { index: 0 })
+        .await
+        .map_err(anyhow::Error::msg)?;
+    wait_for_status(thread, WorkflowStatus::Completed).await;
+    wait_for_event(thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    let messages = finish.single_request().message_input_texts("user");
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|text| text.contains(&id) && text.contains("<result>probe complete</result>"))
+            .count(),
+        1
+    );
+    Ok(())
+}

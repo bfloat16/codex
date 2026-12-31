@@ -498,11 +498,6 @@ async fn run_background_loop(
         return;
     }
 
-    // Do not enqueue or auto-wake a parent session that has been interrupted or rewound.
-    if ctx.parent_session.is_interrupted() {
-        return;
-    }
-
     let notification = BackgroundTaskNotification::subagent(
         ctx.agent_id.to_string(),
         ctx.call_id,
