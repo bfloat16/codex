@@ -9,7 +9,10 @@ use std::collections::HashMap;
 use std::io::SeekFrom;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use codex_protocol::protocol::Event;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::McpTaskSnapshot;
 use codex_protocol::protocol::McpTaskStatus;
 use tokio::fs::File;
@@ -51,9 +54,9 @@ struct McpTaskEntry {
 }
 
 /// Session-scoped registry of in-flight and recently completed MCP tool calls.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct McpBackgroundTaskManager {
-    tasks: Mutex<HashMap<String, McpTaskEntry>>,
+    tasks: Arc<Mutex<HashMap<String, McpTaskEntry>>>,
 }
 
 impl McpTaskEntry {
@@ -101,6 +104,34 @@ impl McpTaskEntry {
 impl McpBackgroundTaskManager {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Observe progress at the owning MCP runtime. A child may have only a lifecycle
+    /// observer, with no frontend draining `CodexThread::next_event`.
+    pub(crate) fn event_sender(
+        &self,
+        frontend: async_channel::Sender<Event>,
+    ) -> async_channel::Sender<Event> {
+        let (tx, rx) = async_channel::bounded::<Event>(/*cap*/ 128);
+        let tasks = self.clone();
+        tokio::spawn(async move {
+            while let Ok(event) = rx.recv().await {
+                if let EventMsg::McpToolCallProgress(progress) = &event.msg {
+                    tasks
+                        .record_progress(
+                            &progress.call_id,
+                            progress.message.clone(),
+                            progress.progress,
+                            progress.total,
+                        )
+                        .await;
+                }
+                if frontend.send(event).await.is_err() {
+                    break;
+                }
+            }
+        });
+        tx
     }
 
     pub(crate) async fn running_background_count(&self) -> usize {

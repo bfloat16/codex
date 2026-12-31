@@ -904,7 +904,7 @@ impl ThreadManager {
         let mut request = ThreadSpawnRequest::new(
             options,
             Arc::clone(&parent.session.services.auth_manager),
-            parent.session.services.agent_control.clone(),
+            parent.session.services.agent_control.for_child_session(),
         );
         request.parent_thread_id = Some(parent_thread_id);
         request.forked_from_thread_id = forked_from_thread_id;

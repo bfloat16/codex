@@ -414,6 +414,13 @@ impl Session {
                 })
                 .collect(),
         );
+        let tx_event = if mcp_servers.is_empty() {
+            self.get_tx_event()
+        } else {
+            self.services
+                .mcp_background_tasks
+                .event_sender(self.get_tx_event())
+        };
         McpRuntimeInput {
             startup_policy: if matches!(desired.session_source, SessionSource::SubAgent(_)) {
                 McpStartupPolicy::LazyWhenCached
@@ -425,7 +432,7 @@ impl Session {
             ready_selected_capability_roots: ready_selected_capability_roots.to_vec(),
             mcp_servers,
             submit_id: desired.submit_id.clone(),
-            tx_event: Some(self.get_tx_event()),
+            tx_event: Some(tx_event),
             startup_cancellation_token: CancellationToken::new(),
             runtime_context,
             tool_catalog_cache: self.services.mcp_manager.tool_catalog_cache(),

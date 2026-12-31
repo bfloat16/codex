@@ -101,6 +101,8 @@ pub(crate) struct InputQueue {
     /// Cover the handoff between a task leaving its running registry and its
     /// report reaching the queue. Each producer holds a token across that gap.
     pub(crate) background_deliveries: TaskTracker,
+    /// Scoped tokens distinguish an intentional wait from a stalled child.
+    pub(crate) background_waiters: TaskTracker,
     background_notifications: Mutex<VecDeque<PendingBackgroundNotification>>,
     background_followup_output_schema: Mutex<Option<serde_json::Value>>,
 }
@@ -115,6 +117,7 @@ impl InputQueue {
             activity_tx,
             background_blocked: AtomicBool::new(false),
             background_deliveries,
+            background_waiters: TaskTracker::new(),
             background_notifications: Mutex::new(VecDeque::new()),
             background_followup_output_schema: Mutex::new(None),
         }

@@ -478,7 +478,7 @@ impl ExecCommandHandler {
                     let notice = if let Some(monitor) = &context.monitor {
                         monitor.started(&id.to_string())
                     } else {
-                        "This command is still running. Completion will be reported automatically. Do not start a second copy or poll the log. Read partial output only for requested progress or a required readiness signal.".to_string()
+                        "This command is still running. Completion will be reported automatically. If only waiting remains, call `yield` alone. Do not start a second copy or poll the log. Read partial output only for requested progress or a required readiness signal.".to_string()
                     };
                     response.raw_output = [notice.as_bytes(), b"\n", &response.raw_output].concat();
                     response.original_token_count = None;

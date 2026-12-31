@@ -44,6 +44,7 @@ use shlex::try_join as shlex_try_join;
 
 mod executable_identity;
 mod model_policy;
+mod read_only;
 
 pub(crate) use model_policy::AllowPrefixRules;
 
@@ -456,7 +457,37 @@ impl ExecPolicyManager {
                     reason: "file deletion is blocked in read-only mode".to_string(),
                 };
             }
-            if matches!(approval_policy, AskForApproval::Never) {
+            if cfg!(windows)
+                && command_platform == DangerousCommandPlatform::Windows
+                && windows_sandbox_level == WindowsSandboxLevel::Disabled
+                && (!sandbox_permissions.requests_sandbox_override()
+                    || matches!(approval_policy, AskForApproval::Never))
+                && codex_shell_command::bash::extract_bash_command(command).is_some()
+            {
+                // Use only the literal commands accepted by the shell parser. The display
+                // summary can discard redirections, pipeline stages, and other side effects.
+                if sandbox_permissions.requests_sandbox_override()
+                    || !permission_profile
+                        .file_system_sandbox_policy()
+                        .has_full_disk_read_access()
+                    || !commands.iter().all(|cmd| read_only::allows(cmd))
+                {
+                    return ExecApprovalRequirement::Forbidden {
+                        reason: "Only literal read-only commands are permitted in Git Bash without the Windows sandbox.".into(),
+                    };
+                }
+                if matches!(
+                    approval_policy,
+                    AskForApproval::Never | AskForApproval::OnRequest
+                ) && !evaluation.matched_rules.iter().any(|rule_match| {
+                    is_policy_match(rule_match) && rule_match.decision() == Decision::Prompt
+                }) {
+                    return ExecApprovalRequirement::Skip {
+                        bypass_sandbox: false,
+                        proposed_execpolicy_amendment: None,
+                    };
+                }
+            } else if matches!(approval_policy, AskForApproval::Never) {
                 let has_platform_sandbox = codex_sandboxing::get_platform_sandbox(
                     windows_sandbox_level != WindowsSandboxLevel::Disabled,
                 )

@@ -275,6 +275,18 @@ impl ToolOrchestrator {
             turn_ctx.managed_network_active()
         };
         let sandbox_preference = tool.sandbox_preference();
+        if cfg!(windows)
+            && !environment.environment.is_remote()
+            && sandbox_config.windows_sandbox_level
+                == codex_protocol::config_types::WindowsSandboxLevel::Disabled
+            && (managed_network_active
+                || owner_network_policy
+                || !file_system_sandbox_policy.has_full_disk_read_access())
+        {
+            return Err(ToolError::Rejected(
+                "The current network or filesystem restrictions require an enabled Windows sandbox.".into(),
+            ));
+        }
         let sandbox_requested = match sandbox_override {
             SandboxOverride::BypassSandboxFirstAttempt => false,
             SandboxOverride::NoOverride => sandbox_manager.should_sandbox(

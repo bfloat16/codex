@@ -297,7 +297,7 @@ impl AgentToolHandler {
                      agentId: {agent_id} (use `send_message` with `to: '{agent_id}'` to follow up)\n\
                      description: {description}{output_line}\n\
                      A `<task-notification>` will arrive on completion. If asked before then, say the agent is still running. \
-                     Avoid duplicating its work or editing the same files. If you need the result this turn and have no independent work, use `yield` if available."
+                     Leave the delegated work to this agent. When only its report is needed, stop and call `yield` alone to resume automatically."
                 );
                 Ok(boxed_tool_output(FunctionToolOutput::from_text(
                     text,

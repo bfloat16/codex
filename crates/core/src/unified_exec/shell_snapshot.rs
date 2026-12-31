@@ -26,8 +26,25 @@ use crate::exec_env::inject_permission_profile_env;
 use crate::exec_env::inject_session_env;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
+use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
 use crate::tools::sandboxing::executor_windows_sandbox_level;
+
+// Local snapshot capture goes through the executor, which requires a Windows
+// sandbox for restricted profiles. Keep those launches on the native shell path
+// when the user selected application-level checks. Remote executors own their policy.
+fn supports_shell_snapshot(environment: &TurnEnvironment) -> bool {
+    environment.shell_snapshot_v2_supported
+        && !(cfg!(windows)
+            && !environment.environment.is_remote()
+            && environment.config().windows_sandbox_level
+                == codex_protocol::config_types::WindowsSandboxLevel::Disabled
+            && SandboxManager::new().should_sandbox(
+                environment.permission_profile(),
+                SandboxablePreference::Auto,
+                /*has_managed_network_requirements*/ false,
+            ))
+}
 
 impl Session {
     pub(crate) fn prewarm_shell_snapshots(
@@ -71,7 +88,7 @@ impl Session {
                 // Remote starts cannot cancel an in-flight capture. Leave them, deferred
                 // environments, and managed networking on the normal lazy capture path.
                 if environment.environment.is_remote()
-                    || !environment.shell_snapshot_v2_supported
+                    || !supports_shell_snapshot(environment)
                     || !environment.config().allow_login_shell
                     || environment.config().network_policy.is_some()
                 {
@@ -178,7 +195,7 @@ pub(super) fn shell_snapshot_request(
     context: &UnifiedExecContext,
 ) -> Option<ShellSnapshotRequest> {
     if !context.session.features().enabled(Feature::ShellSnapshotV2)
-        || !request.turn_environment.shell_snapshot_v2_supported
+        || !supports_shell_snapshot(&request.turn_environment)
         || request.turn_environment.selection.cwd != *cwd
         || !matches!(request.shell_mode, UnifiedExecShellMode::Direct)
         || !matches!(

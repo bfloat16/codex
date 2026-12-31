@@ -1765,6 +1765,35 @@ async fn has_pending_background_work(
         return true;
     }
 
+    // A workflow can be active between child calls, with no running subagent to
+    // keep this headless client alive for its completion notification.
+    let mut cursor = None;
+    while let Ok(page) =
+        send_request_with_response::<codex_app_server_protocol::ThreadWorkflowListResponse>(
+            client,
+            ClientRequest::ThreadWorkflowList {
+                request_id: request_ids.next(),
+                params: codex_app_server_protocol::ThreadWorkflowListParams {
+                    thread_id: thread_id.to_string(),
+                    cursor,
+                    limit: None,
+                },
+            },
+            "thread/workflow/list",
+        )
+        .await
+    {
+        if page
+            .data
+            .iter()
+            .any(|task| task.status == codex_protocol::workflow::WorkflowStatus::Running)
+        {
+            return true;
+        }
+        let Some(next) = page.next_cursor else { break };
+        cursor = Some(next);
+    }
+
     let thread = send_request_with_response::<ThreadReadResponse>(
         client,
         ClientRequest::ThreadRead {

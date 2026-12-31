@@ -398,6 +398,9 @@ async fn run_background_loop(
             }
 
             _ = &mut stall_sleep => {
+                if !child_thread.session.input_queue.background_waiters.is_empty() {
+                    continue;
+                }
                 warn!(
                     agent_id = %ctx.agent_id,
                     stall_secs = stall_timeout.as_secs(),

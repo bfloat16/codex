@@ -37,7 +37,6 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::Event;
-use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::SessionConfiguredEvent;
@@ -599,19 +598,7 @@ impl CodexThread {
     }
 
     pub async fn next_event(&self) -> CodexResult<Event> {
-        let event = self.io.next_event().await?;
-        // Child threads and headless clients also consume MCP progress. Record it
-        // once here before projecting the event to any particular frontend.
-        if let EventMsg::McpToolCallProgress(progress) = &event.msg {
-            self.record_mcp_task_progress(
-                &progress.call_id,
-                progress.message.clone(),
-                progress.progress,
-                progress.total,
-            )
-            .await;
-        }
-        Ok(event)
+        self.io.next_event().await
     }
 
     /// Subscribes a non-stealing observer to all protocol events emitted by this thread.

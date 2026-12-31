@@ -41,7 +41,7 @@ impl ToolExecutor<ToolInvocation> for YieldHandler {
     fn spec(&self) -> ToolSpec {
         ToolSpec::Function(ResponsesApiTool {
             name: "yield".into(),
-            description: "Wait for a background agent, command, monitor or MCP report, or incoming input. Call alone, only when nothing else can be done and you need the result before replying. Returns immediately if nothing is running or input is queued. A checkpoint may return before completion; yield again only if still needed. Read the actual notification; waking up does not mean success.".into(),
+            description: "Pause this agent until a background command, subagent, workflow, MCP task, monitor, or new input wakes it. When only waiting remains, call this tool alone and stop. It returns immediately if input is queued or nothing is running. Read the notification and yield again if another required result is still pending.".into(),
             strict: false,
             defer_loading: None,
             parameters: JsonSchema::object(BTreeMap::new(), /*required*/ None, Some(false.into())),

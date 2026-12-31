@@ -67,7 +67,8 @@ pub enum SandboxablePreference {
 }
 
 pub fn get_platform_sandbox(windows_sandbox_enabled: bool) -> Option<SandboxType> {
-    if codex_mxc_sandbox::is_available() {
+    // MXC is an implementation of the Windows sandbox, not an independent opt-in.
+    if windows_sandbox_enabled && codex_mxc_sandbox::is_available() {
         return Some(SandboxType::Mxc);
     }
     get_legacy_platform_sandbox(windows_sandbox_enabled)
@@ -336,7 +337,9 @@ impl SandboxManager {
         has_managed_network_requirements: bool,
     ) -> SandboxType {
         #[cfg(windows)]
-        crate::windows_mxc::record_availability_once();
+        if windows_sandbox_level != WindowsSandboxLevel::Disabled {
+            crate::windows_mxc::record_availability_once();
+        }
 
         if self.should_sandbox(permission_profile, pref, has_managed_network_requirements) {
             get_platform_sandbox(windows_sandbox_level != WindowsSandboxLevel::Disabled)

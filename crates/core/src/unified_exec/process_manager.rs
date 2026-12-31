@@ -1882,6 +1882,17 @@ impl UnifiedExecProcessManager {
         let shell_environment_policy = request.turn_environment.shell_environment_policy();
         let local_policy_env = create_env(shell_environment_policy, /*thread_id*/ None);
         let mut env = local_policy_env.clone();
+        if cfg!(windows)
+            && !request.turn_environment.environment.is_remote()
+            && request.turn_environment.config().windows_sandbox_level
+                == codex_protocol::config_types::WindowsSandboxLevel::Disabled
+            && crate::file_deletion::is_strict_read_only_profile(
+                request.turn_environment.permission_profile(),
+            )
+        {
+            // `git status` should not opportunistically refresh the index on disk.
+            env.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
+        }
         env.insert(
             CODEX_THREAD_ID_ENV_VAR.to_string(),
             context.session.thread_id.to_string(),

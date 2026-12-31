@@ -96,7 +96,7 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
         properties.insert(
             "run_in_background".to_string(),
             JsonSchema::boolean(Some(
-                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Continue independent work or end your turn. If you need the result this turn and have no other work, use `yield` if available."
+                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Continue independent work. When only waiting for the result remains, stop and call `yield` alone. You will be woken automatically."
                     .to_string(),
             )),
         );

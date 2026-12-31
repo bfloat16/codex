@@ -75,7 +75,7 @@ async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
 }
 
 #[tokio::test]
-async fn checkpoint_and_cancellation_do_not_stop_the_underlying_task() {
+async fn long_wait_stays_parked_until_cancelled_without_stopping_the_task() {
     let (session, _) = make_session_and_context().await;
     let tasks = &session.services.mcp_background_tasks;
     let task = tasks
@@ -92,13 +92,12 @@ async fn checkpoint_and_cancellation_do_not_stop_the_underlying_task() {
     let wait = session.yield_for_background_work(&cancel);
     tokio::pin!(wait);
     assert!(futures::poll!(&mut wait).is_pending());
-    tokio::time::advance(WAIT_LIMIT).await;
-    assert!(wait.await.contains("checkpoint"));
-    let wait = session.yield_for_background_work(&cancel);
-    tokio::pin!(wait);
+    tokio::time::advance(std::time::Duration::from_secs(/*secs*/ 900)).await;
     assert!(futures::poll!(&mut wait).is_pending());
+    assert!(!session.input_queue.background_waiters.is_empty());
     cancel.cancel();
     assert_eq!(wait.await, "Wait interrupted.");
+    assert!(session.input_queue.background_waiters.is_empty());
     assert!(!task.abort_token.is_cancelled());
     assert_eq!(session.running_background_count().await, 1);
     let fresh = CancellationToken::new();
@@ -108,4 +107,69 @@ async fn checkpoint_and_cancellation_do_not_stop_the_underlying_task() {
     assert!(session.stop_mcp_task("task").await);
     assert!(wait.await.contains("stopped"));
     assert_eq!(session.running_background_count().await, 0);
+}
+
+#[tokio::test]
+async fn mcp_monitor_wakes_its_owner_before_the_frontend_reads_progress() {
+    use codex_protocol::protocol::Event;
+    use codex_protocol::protocol::EventMsg;
+    use codex_protocol::protocol::McpToolCallProgressEvent;
+    use std::sync::Arc;
+
+    let (session, _) = make_session_and_context().await;
+    let session = Arc::new(session);
+    *session.active_turn.lock().await = Some(ActiveTurn::default());
+    let tasks = &session.services.mcp_background_tasks;
+    tasks
+        .register_running(
+            "call".into(),
+            "server".into(),
+            "tool".into(),
+            /*arguments_preview*/ None,
+        )
+        .await;
+    session
+        .start_monitor("watch", "call", "build", /*timeout*/ None)
+        .await
+        .unwrap();
+    let (tx, rx) = async_channel::unbounded();
+    let sender = tasks.event_sender(tx);
+    let progress = McpToolCallProgressEvent {
+        call_id: "call".into(),
+        message: "ready".into(),
+        progress: Some(1.0),
+        total: Some(2.0),
+    };
+    sender
+        .send(Event {
+            id: String::new(),
+            msg: EventMsg::McpToolCallProgress(progress.clone()),
+        })
+        .await
+        .unwrap();
+    let cancel = CancellationToken::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(/*secs*/ 5),
+        session.yield_for_background_work(&cancel),
+    )
+    .await
+    .unwrap();
+    let expected = BackgroundTaskNotification::monitor_event(
+        "watch", "watch", "build", "ready", /*omitted*/ 0,
+    );
+    assert_eq!(
+        session
+            .input_queue
+            .get_pending_input(&session.active_turn)
+            .await
+            .0,
+        vec![TurnInput::ResponseItem(
+            ContextualUserFragment::into(expected).into()
+        )]
+    );
+    let EventMsg::McpToolCallProgress(forwarded) = rx.recv().await.unwrap().msg else {
+        panic!("expected MCP progress");
+    };
+    assert_eq!(forwarded, progress);
+    tasks.stop_all_tasks().await;
 }

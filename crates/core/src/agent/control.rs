@@ -181,7 +181,7 @@ impl AgentControl {
     /// Creates a child-scoped controller that shares session-wide concurrency/budget/identity
     /// state with the parent, while keeping an independent `tasks` map so a single child
     /// thread shutting down never terminates its parent's other sibling subagents.
-    fn for_child_session(&self) -> Self {
+    pub(crate) fn for_child_session(&self) -> Self {
         Self {
             manager: self.manager.clone(),
             thread_id_generator: Arc::clone(&self.thread_id_generator),

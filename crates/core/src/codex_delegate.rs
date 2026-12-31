@@ -112,7 +112,7 @@ pub(crate) async fn run_codex_thread_interactive(
             ThreadSource::Subagent
         }),
         originator: parent_ctx.originator.clone(),
-        agent_control: parent_session.services.agent_control.clone(),
+        agent_control: parent_session.services.agent_control.for_child_session(),
         dynamic_tools: Vec::new(),
         metrics_service_name: None,
         user_shell_override: None,

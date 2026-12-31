@@ -101,6 +101,21 @@ impl ProcessStore {
 }
 
 impl UnifiedExecProcessManager {
+    /// A watch or interactive terminal may intentionally outlive the work being reported.
+    pub(crate) async fn has_pending_commands(&self) -> bool {
+        self.process_store
+            .lock()
+            .await
+            .processes
+            .values()
+            .any(|entry| {
+                !entry.tty
+                    && entry.monitor_description.is_none()
+                    && entry.backgrounded.load(Ordering::Acquire)
+                    && !entry.notified.load(Ordering::Acquire)
+            })
+    }
+
     pub(crate) async fn running_background_count(&self) -> usize {
         self.process_store
             .lock()
