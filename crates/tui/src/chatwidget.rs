@@ -316,6 +316,9 @@ mod input_flow;
 mod input_restore;
 mod input_submission;
 mod interrupts;
+#[cfg(test)]
+#[path = "chatwidget/widget_tests.rs"]
+mod test_support;
 use self::interrupts::InterruptManager;
 mod keymap_picker;
 mod mcp_startup;

@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[derive(PartialEq)]
+enum ShortcutPurpose {
+    Cycle,
+    SaveForPlan,
+}
+
 impl ChatWidget {
     pub(super) fn handle_permission_shortcut(&mut self, key_event: KeyEvent) -> bool {
         let backtab =
@@ -27,7 +33,7 @@ impl ChatWidget {
             self.add_error_message(PARENT_OWNED_INPUT_MESSAGE.to_string());
             return true;
         }
-        let mut choices = self.permission_shortcut_choices();
+        let mut choices = self.permission_shortcut_choices(ShortcutPurpose::Cycle);
         if !forward {
             choices.reverse();
         }
@@ -52,7 +58,10 @@ impl ChatWidget {
         true
     }
 
-    fn permission_shortcut_choices(&self) -> Vec<(bool, PermissionProfileSelection)> {
+    fn permission_shortcut_choices(
+        &self,
+        purpose: ShortcutPurpose,
+    ) -> Vec<(bool, PermissionProfileSelection)> {
         let current_approval =
             AskForApproval::from(self.config.permissions.approval_policy.value());
         let active_profile = self.config.permissions.active_permission_profile();
@@ -98,17 +107,18 @@ impl ChatWidget {
                 {
                     continue;
                 }
-                let is_current = current_approval == approval
-                    && self.config.approvals_reviewer == reviewer
+                // Startup can pair Read Only with on-request approval. Cycling
+                // starts at the visible mode, but /plan must save only exact matches.
+                let matches_approval =
+                    current_approval == approval && self.config.approvals_reviewer == reviewer;
+                let is_current = (matches_approval
+                    || (purpose == ShortcutPurpose::Cycle && preset.id == "read-only"))
                     && active_profile.as_ref().map_or_else(
                         || {
-                            let mut preset_for_match = preset.clone();
-                            preset_for_match.approval = approval.to_core();
-                            Self::preset_matches_current(
-                                current_approval,
+                            Self::profile_matches_preset(
                                 self.config.permissions.permission_profile(),
                                 self.config.cwd.as_path(),
-                                &preset_for_match,
+                                &preset,
                             )
                         },
                         |active| active.id == preset.active_permission_profile.id,
@@ -135,7 +145,7 @@ impl ChatWidget {
     pub(super) fn current_permission_shortcut_selection(
         &self,
     ) -> Option<PermissionProfileSelection> {
-        self.permission_shortcut_choices()
+        self.permission_shortcut_choices(ShortcutPurpose::SaveForPlan)
             .into_iter()
             .find_map(|(is_current, selection)| is_current.then_some(selection))
     }
@@ -165,7 +175,7 @@ impl ChatWidget {
             self.cycle_collaboration_mode_preserving_model();
             return true;
         }
-        let choices = self.permission_shortcut_choices();
+        let choices = self.permission_shortcut_choices(ShortcutPurpose::Cycle);
         if self.active_mode_kind() == ModeKind::Plan {
             let entered_via_slash = std::mem::take(&mut self.entered_plan_via_slash);
             let stashed = self.pre_plan_permission_selection.take();
@@ -271,3 +281,7 @@ impl ChatWidget {
             .send(AppEvent::UpdateApprovalsReviewer(reviewer));
     }
 }
+
+#[cfg(test)]
+#[path = "permission_shortcuts_tests.rs"]
+mod tests;

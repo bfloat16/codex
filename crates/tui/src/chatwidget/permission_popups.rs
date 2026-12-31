@@ -376,11 +376,15 @@ impl ChatWidget {
         cwd: &std::path::Path,
         preset: &ApprovalPreset,
     ) -> bool {
-        let preset_approval = AskForApproval::from(preset.approval);
-        if current_approval != preset_approval {
-            return false;
-        }
+        current_approval == AskForApproval::from(preset.approval)
+            && Self::profile_matches_preset(current_permission_profile, cwd, preset)
+    }
 
+    pub(super) fn profile_matches_preset(
+        current_permission_profile: &PermissionProfile,
+        cwd: &std::path::Path,
+        preset: &ApprovalPreset,
+    ) -> bool {
         match preset.id {
             "full-access" => matches!(current_permission_profile, PermissionProfile::Disabled),
             "read-only" => {
