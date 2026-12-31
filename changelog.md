@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.2 (2026-12-31)
+
+### Bug 修复
+
+- **TUI `Esc` 中断与回滚竞态**
+  - `turn/interrupt` 仅作用于当前显示的 `turn_id`：不再在 `active_turn_interrupt_race` 时重试中断新唤醒的回合，不再在 `no active turn to interrupt` 时误调用 `ThreadBackgroundTerminalsClean` 清理后台终端，并在失败路径正确清理 `pending_interrupt_turn_id`。
+  - 输出前按 `Esc` 恢复草稿时，若存在运行中的后台工作，不再触发 `RollbackOutputFreeTurnForPromptRestore`（仅恢复可编辑草稿）；并在分发回滚请求前二次校验无活跃回合、无运行中后台工作且 `latest_turn_id` 仍匹配目标回合。
+  - 新增回归测试 `input_restore_tests.rs` 与配套快照。
+
+### 更新
+
+- 发行版号升级至 `1.1.2`。
+
 ## 1.1.1 (2026-12-31)
 
 ### Bug 修复
