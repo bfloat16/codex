@@ -1,5 +1,5 @@
 //! Compact startup diagnostics with full details retained in the transcript.
-//! Affected sources are unique; sign-in servers are a subset of MCP servers.
+//! Opt-in notices are separate from diagnostics. Sign-in servers are a subset of MCP servers.
 
 use super::*;
 use codex_app_server_protocol::McpServerStartupFailureReason;
@@ -8,9 +8,10 @@ use std::collections::BTreeSet;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StartupWarningsCell {
     pub(crate) messages: Vec<String>,
-    pub(crate) other_sources: BTreeSet<String>,
-    pub(crate) mcp_servers: BTreeSet<String>,
-    pub(crate) sign_in_servers: BTreeSet<String>,
+    notices: BTreeSet<&'static str>,
+    other_sources: BTreeSet<String>,
+    mcp_servers: BTreeSet<String>,
+    sign_in_servers: BTreeSet<String>,
     pub(crate) pending_header: bool,
     pub(crate) transcript_hint: Option<String>,
 }
@@ -20,6 +21,14 @@ impl StartupWarningsCell {
         Self {
             other_sources: messages.iter().cloned().collect(),
             messages,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn notice(message: String, summary: &'static str) -> Self {
+        Self {
+            messages: vec![message],
+            notices: BTreeSet::from([summary]),
             ..Self::default()
         }
     }
@@ -41,6 +50,22 @@ impl StartupWarningsCell {
             ..Self::default()
         }
     }
+
+    pub(crate) fn merge(&mut self, incoming: &Self) {
+        for message in &incoming.messages {
+            if !self.messages.contains(message) {
+                self.messages.push(message.clone());
+            }
+        }
+        self.notices.extend(&incoming.notices);
+        self.other_sources
+            .extend(incoming.other_sources.iter().cloned());
+        self.mcp_servers
+            .extend(incoming.mcp_servers.iter().cloned());
+        // The final MCP summary must retain the individual diagnostics' sign-in subset.
+        self.sign_in_servers
+            .extend(incoming.sign_in_servers.iter().cloned());
+    }
 }
 
 impl HistoryCell for StartupWarningsCell {
@@ -49,32 +74,39 @@ impl HistoryCell for StartupWarningsCell {
         if self.pending_header || self.messages.is_empty() || width == 0 {
             return Vec::new();
         }
+        let mut summaries: Vec<_> = self
+            .notices
+            .iter()
+            .map(|notice| format!("⚠ {notice}"))
+            .collect();
+        let count = self.other_sources.len();
+        if count > 0 {
+            let plural = if count == 1 { "" } else { "s" };
+            summaries.push(format!("⚠ {count} startup warning{plural}"));
+        }
         let mcp_count = self.mcp_servers.len();
-        let count = mcp_count + self.other_sources.len();
-        let sign_in_count = self.sign_in_servers.len();
-        let plural = if count == 1 { "" } else { "s" };
-        let source = if mcp_count == count { "MCP " } else { "" };
-        let mut summary = format!("⚠ {count} {source}startup issue{plural}");
-        let mut breakdown = Vec::new();
-        if mcp_count > 0 && mcp_count < count {
-            breakdown.push(format!("{mcp_count} MCP"));
+        if mcp_count > 0 {
+            let plural = if mcp_count == 1 { "" } else { "s" };
+            let mut summary = format!("⚠ {mcp_count} MCP startup issue{plural}");
+            let sign_in_count = self.sign_in_servers.len();
+            if sign_in_count > 0 {
+                let verb = if sign_in_count == 1 { "needs" } else { "need" };
+                summary.push_str(&format!(" ({sign_in_count} {verb} sign-in)"));
+            }
+            summaries.push(summary);
         }
-        if sign_in_count > 0 {
-            let verb = if sign_in_count == 1 { "needs" } else { "need" };
-            breakdown.push(format!("{sign_in_count} {verb} sign-in"));
-        }
-        if !breakdown.is_empty() {
-            summary.push_str(&format!(" ({})", breakdown.join("; ")));
-        }
-        if let Some(hint) = &self.transcript_hint {
+        if let (Some(summary), Some(hint)) = (summaries.last_mut(), &self.transcript_hint) {
             summary.push_str(&format!(" · {hint} for details"));
         }
-        vec![
-            crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
-                Line::from(summary.yellow().dim()),
-                width as usize,
-            ),
-        ]
+        summaries
+            .into_iter()
+            .map(|summary| {
+                crate::line_truncation::truncate_line_with_ellipsis_if_overflow(
+                    Line::from(summary.yellow().dim()),
+                    width as usize,
+                )
+            })
+            .collect()
     }
 
     fn transcript_lines(&self, width: u16) -> Vec<Line<'static>> {

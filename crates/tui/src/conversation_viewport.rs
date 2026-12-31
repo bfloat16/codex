@@ -4,8 +4,11 @@
 //! decides when the terminal is owned and how much space remains after the bottom pane is laid
 //! out. Compact, raw and expanded views share the same cells and live-tail lifecycle.
 
+use rows::RecentLayouts;
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ratatui::buffer::Buffer;
@@ -30,6 +33,10 @@ use crate::terminal_hyperlinks::HyperlinkParagraph;
 use crate::tui::MouseScrollDirection;
 
 mod file_changes;
+mod rows;
+#[cfg(test)]
+#[path = "conversation_viewport/scroll_tests.rs"]
+mod scroll_tests;
 mod tool_groups;
 #[cfg(test)]
 #[path = "conversation_viewport/tool_groups_tests.rs"]
@@ -39,6 +46,7 @@ pub(crate) use tool_groups::summary_text_style;
 
 pub(crate) struct ConversationViewport {
     content: PagerContent,
+    recent: Rc<RefCell<RecentLayouts>>,
     cells: Vec<Arc<dyn HistoryCell>>,
     render_mode: HistoryRenderMode,
     live_tail_key: Option<LiveTailKey>,
@@ -49,7 +57,8 @@ pub(crate) struct ConversationViewport {
     expanded_tool_group: Option<usize>,
     hovered_file_change: Option<usize>,
     expanded_file_changes: BTreeSet<usize>,
-    tool_render_states: Vec<ToolRenderState>,
+    // Sorted by cell index. Completed tools leave this list once their previews expire.
+    tool_render_states: Vec<(usize, ToolRenderState)>,
     live_preview_expiry: Option<std::time::Instant>,
 }
 
@@ -69,22 +78,12 @@ impl ConversationViewport {
         render_mode: HistoryRenderMode,
         keymap: PagerKeymap,
     ) -> Self {
-        let renderables = Self::render_cells(
-            &cells,
-            render_mode,
-            /*hovered_tool_group*/ None,
-            /*expanded_tool_group*/ None,
-            /*hovered_file_change*/ None,
-            /*expanded_file_changes*/ &BTreeSet::new(),
-        );
-        Self {
-            content: PagerContent::new(renderables, keymap),
-            tool_render_states: cells
-                .iter()
-                .map(|cell| cell.tool_render_state(std::time::Instant::now()))
-                .collect(),
+        let mut view = Self {
+            content: PagerContent::new(Vec::new(), keymap),
+            recent: Default::default(),
+            tool_render_states: Default::default(),
             live_preview_expiry: None,
-            cells,
+            cells: Vec::new(),
             render_mode,
             live_tail_key: None,
             live_display: None,
@@ -94,7 +93,9 @@ impl ConversationViewport {
             expanded_tool_group: None,
             hovered_file_change: None,
             expanded_file_changes: BTreeSet::new(),
-        }
+        };
+        view.replace_cells(cells);
+        view
     }
 
     pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer) {
@@ -177,8 +178,10 @@ impl ConversationViewport {
         if inserted_before_synthetic {
             self.shift_tool_group_state(self.cells.len(), /*inserted_count*/ 1);
         }
-        self.tool_render_states
-            .push(cell.tool_render_state(std::time::Instant::now()));
+        self.tool_render_states.extend(Self::tracked_tools(
+            self.cells.len(),
+            std::slice::from_ref(&cell),
+        ));
         self.cells.push(cell);
         let renderables = self.render_cell_range(rebuild_start..self.cells.len());
         self.content.replace_tail(rebuild_start, renderables);
@@ -202,9 +205,9 @@ impl ConversationViewport {
         let follow = self.content.is_following_bottom();
         self.remove_live_renderables();
         self.cells.truncate(start);
-        self.tool_render_states.truncate(start);
+        self.tool_render_states.retain(|(index, _)| *index < start);
         self.tool_render_states
-            .push(cell.tool_render_state(std::time::Instant::now()));
+            .extend(Self::tracked_tools(start, std::slice::from_ref(&cell)));
         self.cells.push(cell);
         self.content
             .replace_tail(start, self.render_cell_range(start..self.cells.len()));
@@ -225,19 +228,10 @@ impl ConversationViewport {
         self.hovered_file_change = None;
         self.expanded_file_changes.clear();
         self.cells = cells;
-        self.tool_render_states = self
-            .cells
-            .iter()
-            .map(|cell| cell.tool_render_state(std::time::Instant::now()))
-            .collect();
-        self.content.replace(Self::render_cells(
-            &self.cells,
-            self.render_mode,
-            self.hovered_tool_group,
-            self.expanded_tool_group,
-            self.hovered_file_change,
-            &self.expanded_file_changes,
-        ));
+        self.tool_render_states = Self::tracked_tools(/*start*/ 0, &self.cells).collect();
+        self.recent = Default::default();
+        self.content
+            .replace(self.render_cell_range(0..self.cells.len()));
         if follow_bottom {
             self.content.scroll_to_bottom();
         }
@@ -264,12 +258,12 @@ impl ConversationViewport {
         }
         self.shift_tool_group_state(index, inserted_count);
         self.shift_file_change_state(index, inserted_count);
-        self.tool_render_states.splice(
-            index..index,
-            cells
-                .iter()
-                .map(|cell| cell.tool_render_state(std::time::Instant::now())),
-        );
+        let split = self.tool_render_states.partition_point(|(i, _)| *i < index);
+        for (i, _) in &mut self.tool_render_states[split..] {
+            *i += inserted_count;
+        }
+        self.tool_render_states
+            .splice(split..split, Self::tracked_tools(index, &cells));
         self.cells.splice(index..index, cells);
         self.validate_tool_group_state();
         self.validate_file_change_state();
@@ -301,14 +295,9 @@ impl ConversationViewport {
         self.hovered_file_change = None;
         self.expanded_file_changes.clear();
         self.render_mode = render_mode;
-        self.content.replace_projection(Self::render_cells(
-            &self.cells,
-            self.render_mode,
-            self.hovered_tool_group,
-            self.expanded_tool_group,
-            self.hovered_file_change,
-            &self.expanded_file_changes,
-        ));
+        self.recent = Default::default();
+        self.content
+            .replace_projection(self.render_cell_range(0..self.cells.len()));
         if follow_bottom {
             self.content.scroll_to_bottom();
         }
@@ -333,7 +322,10 @@ impl ConversationViewport {
                 is_stream_continuation: active_key.is_stream_continuation,
                 animation_tick: active_key.animation_tick,
                 tool_group_accepting_content: tool_group_state.accepting_content,
-                tool_group_animation_tick: tool_group_state.animation_tick,
+                tool_group_animation_tick: match self.render_mode {
+                    HistoryRenderMode::Rich => tool_group_state.animation_tick,
+                    HistoryRenderMode::Raw | HistoryRenderMode::Transcript => None,
+                },
             }
         });
         if self.live_tail_key == next_key {
@@ -363,25 +355,6 @@ impl ConversationViewport {
         self.cells.len()
     }
 
-    fn render_cells(
-        cells: &[Arc<dyn HistoryCell>],
-        render_mode: HistoryRenderMode,
-        hovered_tool_group: Option<usize>,
-        expanded_tool_group: Option<usize>,
-        hovered_file_change: Option<usize>,
-        expanded_file_changes: &BTreeSet<usize>,
-    ) -> Vec<Box<dyn Renderable>> {
-        Self::render_cell_range_from(
-            cells,
-            render_mode,
-            0..cells.len(),
-            hovered_tool_group,
-            expanded_tool_group,
-            hovered_file_change,
-            expanded_file_changes,
-        )
-    }
-
     fn has_prior_cells(cells: &[Arc<dyn HistoryCell>], mode: HistoryRenderMode) -> bool {
         if mode == HistoryRenderMode::Raw {
             return cells
@@ -391,27 +364,25 @@ impl ConversationViewport {
         !cells.is_empty()
     }
 
-    fn cell_renderable(
-        cell: Arc<dyn HistoryCell>,
-        render_mode: HistoryRenderMode,
-        has_prior_cells: bool,
-        hovered_file_change: bool,
-        expanded_file_change: bool,
-    ) -> Box<dyn Renderable> {
-        if render_mode == HistoryRenderMode::Raw
+    fn cell_renderable(&self, index: usize) -> Box<dyn Renderable> {
+        let cell = &self.cells[index];
+        if self.render_mode == HistoryRenderMode::Raw
             && cell.as_any().is::<crate::history_cell::ReasoningCell>()
         {
             return Box::new(());
         }
-        let is_stream_continuation = cell.is_stream_continuation();
         let renderable: Box<dyn Renderable> = Box::new(ConversationCellRenderable {
-            cell,
-            render_mode,
+            cell: cell.clone(),
+            render_mode: self.render_mode,
             cached_height: Cell::new(None),
-            hovered_file_change,
-            expanded_file_change,
+            layout: Default::default(),
+            recent: self.recent.clone(),
+            hovered_file_change: self.hovered_file_change == Some(index),
+            expanded_file_change: self.expanded_file_changes.contains(&index),
         });
-        if has_prior_cells && !is_stream_continuation {
+        if !cell.is_stream_continuation()
+            && Self::has_prior_cells(&self.cells[..index], self.render_mode)
+        {
             Self::with_leading_spacing(renderable)
         } else {
             renderable
@@ -420,10 +391,11 @@ impl ConversationViewport {
 
     fn live_tail_renderable(
         lines: Vec<HyperlinkLine>,
+        width: u16,
         has_prior_cells: bool,
         is_stream_continuation: bool,
     ) -> Box<dyn Renderable> {
-        let renderable: Box<dyn Renderable> = Box::new(HyperlinkLinesRenderable { lines });
+        let renderable: Box<dyn Renderable> = Box::new(rows::CellLayout::new(width, lines));
         if has_prior_cells && !is_stream_continuation {
             Self::with_leading_spacing(renderable)
         } else {
@@ -448,18 +420,16 @@ impl ConversationViewport {
     }
 
     fn append_live_renderables(&mut self) {
-        let Some(display) = self.live_display.as_ref() else {
+        let (Some(display), Some(key)) = (&self.live_display, self.live_tail_key) else {
             return;
         };
         if self.render_mode != HistoryRenderMode::Rich {
             if !display.lines.is_empty() {
-                let is_stream_continuation = self
-                    .live_tail_key
-                    .is_some_and(|key| key.is_stream_continuation);
                 self.content.push(Self::live_tail_renderable(
                     display.lines.clone(),
+                    key.width,
                     Self::has_prior_cells(&self.cells, self.render_mode),
-                    is_stream_continuation,
+                    key.is_stream_continuation,
                 ));
                 self.live_renderable_count = 1;
             }
@@ -482,11 +452,9 @@ impl ConversationViewport {
         if !lines.is_empty() {
             self.content.push(Self::live_tail_renderable(
                 lines.clone(),
+                key.width,
                 !self.cells.is_empty() || self.live_renderable_count > 0,
-                display.tool.is_none()
-                    && self
-                        .live_tail_key
-                        .is_some_and(|key| key.is_stream_continuation),
+                display.tool.is_none() && key.is_stream_continuation,
             ));
             self.live_renderable_count = self.live_renderable_count.saturating_add(1);
         }
@@ -497,28 +465,21 @@ struct ConversationCellRenderable {
     cell: Arc<dyn HistoryCell>,
     render_mode: HistoryRenderMode,
     cached_height: Cell<Option<(u16, u16)>>,
+    layout: RefCell<std::rc::Weak<rows::CellLayout>>,
+    recent: Rc<RefCell<RecentLayouts>>,
     hovered_file_change: bool,
     expanded_file_change: bool,
 }
 
 impl Renderable for ConversationCellRenderable {
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        if self.render_file_change(area, buf, /*scroll_offset*/ 0) {
-            return;
-        }
-        let hyperlink_lines = self
-            .cell
-            .display_hyperlink_lines_for_mode(area.width, self.render_mode);
-        let block_style = match self.render_mode {
-            HistoryRenderMode::Rich | HistoryRenderMode::Transcript => {
-                self.cell.rich_block_style().unwrap_or_default()
-            }
-            HistoryRenderMode::Raw => Default::default(),
-        };
-        HyperlinkParagraph::new(&hyperlink_lines, block_style).render(area, buf);
+        self.render_scrolled(area, buf, /*scroll_offset*/ 0);
     }
 
     fn desired_height(&self, width: u16) -> u16 {
+        if width == 0 {
+            return 0;
+        }
         if let Some(height) = self.file_change_desired_height(width) {
             return height;
         }
@@ -527,7 +488,7 @@ impl Renderable for ConversationCellRenderable {
         {
             return height;
         }
-        let height = self.cell.desired_height_for_mode(width, self.render_mode);
+        let height = self.layout(width).height();
         if self.render_mode != HistoryRenderMode::Transcript
             || self.cell.has_stable_transcript_height()
         {
@@ -537,38 +498,17 @@ impl Renderable for ConversationCellRenderable {
     }
 
     fn render_scrolled(&self, area: Rect, buf: &mut Buffer, scroll_offset: u16) -> bool {
-        if self.render_file_change(area, buf, scroll_offset) {
+        if area.is_empty() || self.render_file_change(area, buf, scroll_offset) {
             return true;
         }
-        let hyperlink_lines = self
-            .cell
-            .display_hyperlink_lines_for_mode(area.width, self.render_mode);
-        let block_style = match self.render_mode {
+        let style = match self.render_mode {
             HistoryRenderMode::Rich | HistoryRenderMode::Transcript => {
                 self.cell.rich_block_style().unwrap_or_default()
             }
             HistoryRenderMode::Raw => Default::default(),
         };
-        HyperlinkParagraph::new(&hyperlink_lines, block_style)
-            .scroll(scroll_offset)
-            .render(area, buf);
+        self.layout(area.width)
+            .paint(area, buf, scroll_offset, style);
         true
-    }
-}
-
-struct HyperlinkLinesRenderable {
-    lines: Vec<HyperlinkLine>,
-}
-
-impl Renderable for HyperlinkLinesRenderable {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        HyperlinkParagraph::new(&self.lines, Default::default()).render(area, buf);
-    }
-
-    fn desired_height(&self, width: u16) -> u16 {
-        HyperlinkParagraph::new(&self.lines, Default::default())
-            .line_count(width)
-            .try_into()
-            .unwrap_or(/*default*/ 0)
     }
 }

@@ -246,8 +246,7 @@ impl ScreenTextSelection {
     }
 
     pub(super) fn capture_and_render(&mut self, area: Rect, buffer: &mut Buffer) {
-        let snapshot = ScreenSnapshot::capture(area, buffer);
-        self.snapshot = snapshot;
+        self.snapshot.capture(area, buffer);
         if self.completed
             && !self.pointer_down
             && self.completed_text.as_deref() != self.selected_text().as_deref()
@@ -414,43 +413,34 @@ fn selection_class(ch: char) -> SelectionClass {
 }
 
 impl ScreenSnapshot {
-    fn capture(area: Rect, buffer: &Buffer) -> Self {
-        let rows = (area.y..area.bottom())
-            .map(|y| {
-                let mut text = String::with_capacity(usize::from(area.width));
-                let mut column_ranges = Vec::with_capacity(usize::from(area.width));
-                let mut previous_range = 0..0;
-                let mut trailing_columns = 0usize;
-                for x in area.x..area.right() {
-                    let cell = &buffer[(x, y)];
-                    let range = if cell.diff_option == CellDiffOption::Skip || trailing_columns > 0
-                    {
-                        trailing_columns = trailing_columns.saturating_sub(1);
-                        previous_range.clone()
+    fn capture(&mut self, area: Rect, buffer: &Buffer) {
+        self.rows
+            .resize_with(usize::from(area.height), ScreenRow::default);
+        for (y, row) in (area.y..area.bottom()).zip(&mut self.rows) {
+            row.text.clear();
+            row.column_ranges.clear();
+            row.text.reserve(usize::from(area.width));
+            row.column_ranges.reserve(usize::from(area.width));
+            let mut previous_range = 0..0;
+            let mut trailing_columns = 0usize;
+            for x in area.x..area.right() {
+                let cell = &buffer[(x, y)];
+                if cell.diff_option == CellDiffOption::Skip || trailing_columns > 0 {
+                    trailing_columns = trailing_columns.saturating_sub(1);
+                } else {
+                    let start = row.text.len();
+                    let symbol = cell.symbol();
+                    if symbol.contains('\x1b') {
+                        row.text.push_str(&strip_osc8(symbol));
                     } else {
-                        let start = text.len();
-                        let symbol = cell.symbol();
-                        let visible_symbol = if symbol.contains('\x1b') {
-                            strip_osc8(symbol)
-                        } else {
-                            symbol.to_string()
-                        };
-                        text.push_str(&visible_symbol);
-                        trailing_columns = UnicodeWidthStr::width(visible_symbol.as_str())
-                            .max(1)
-                            .saturating_sub(1);
-                        start..text.len()
-                    };
-                    previous_range = range.clone();
-                    column_ranges.push(range);
+                        row.text.push_str(symbol);
+                    }
+                    trailing_columns = UnicodeWidthStr::width(&row.text[start..]).saturating_sub(1);
+                    previous_range = start..row.text.len();
                 }
-                ScreenRow {
-                    text,
-                    column_ranges,
-                }
-            })
-            .collect();
-        Self { rows }
+                row.column_ranges.push(previous_range.clone());
+            }
+        }
     }
 }
 

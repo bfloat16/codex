@@ -55,7 +55,7 @@ fn fill_line_backgrounds(
     buf: &mut Buffer,
     scroll_rows: usize,
 ) {
-    if area.is_empty() {
+    if area.is_empty() || lines.iter().all(|line| line.line.style.bg.is_none()) {
         return;
     }
     let backgrounds = lines.iter().flat_map(|line| {

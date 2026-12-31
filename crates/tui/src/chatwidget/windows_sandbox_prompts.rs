@@ -18,7 +18,7 @@ impl ChatWidget {
     #[cfg(any(target_os = "windows", test))]
     pub(super) fn elevated_windows_sandbox_setup_required(&self) -> bool {
         #[cfg(target_os = "windows")]
-        if crate::windows_sandbox::is_mxc_active() {
+        if crate::windows_sandbox::is_mxc_active(&self.config) {
             return false;
         }
         crate::windows_sandbox::level_from_config(&self.config) == WindowsSandboxLevel::Elevated
@@ -34,7 +34,7 @@ impl ChatWidget {
 
     #[cfg(target_os = "windows")]
     pub(crate) fn world_writable_warning_details(&self) -> Option<(Vec<String>, usize, bool)> {
-        if crate::windows_sandbox::is_mxc_active() {
+        if crate::windows_sandbox::is_mxc_active(&self.config) {
             return None;
         }
         if self
@@ -470,7 +470,7 @@ impl ChatWidget {
 
     #[cfg(target_os = "windows")]
     pub(crate) fn maybe_prompt_windows_sandbox_enable(&mut self, show_now: bool) {
-        if crate::windows_sandbox::is_mxc_active() {
+        if crate::windows_sandbox::is_mxc_active(&self.config) {
             return;
         }
         let windows_sandbox_level = crate::windows_sandbox::level_from_config(&self.config);

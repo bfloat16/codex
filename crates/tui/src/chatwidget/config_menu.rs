@@ -435,7 +435,7 @@ impl ChatWidget {
                 .is_some()
                 .then_some("Windows sandbox setup requires a local session.");
             let read_dir_disabled = remote.or_else(|| {
-                if crate::windows_sandbox::is_mxc_active() {
+                if crate::windows_sandbox::is_mxc_active(&self.config) {
                     Some("The MXC sandbox does not support adding read directories here.")
                 } else if crate::windows_sandbox::level_from_config(&self.config)
                     == codex_protocol::config_types::WindowsSandboxLevel::Disabled

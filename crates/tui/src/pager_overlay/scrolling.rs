@@ -3,6 +3,39 @@ use crate::render::renderable::Renderable;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+impl super::PagerView {
+    /// Extend the measured suffix without moving the visible rows. Static pagers always
+    /// have a complete layout.
+    pub(super) fn reveal_above(&mut self, rows: usize) {
+        let Some(width) = self.layout.width else {
+            return;
+        };
+        let layout = &mut self.layout;
+        let end = layout.deferred;
+        let mut added = 0;
+        while layout.deferred > 0 && added < rows {
+            layout.deferred -= 1;
+            let index = layout.deferred;
+            added += usize::from(self.renderables[index].desired_height(width));
+            // Store distances from the old boundary until the new origin is known.
+            layout.offsets[index] = added;
+        }
+        if added == 0 {
+            return;
+        }
+        for offset in &mut layout.offsets[layout.deferred..end] {
+            *offset = added - *offset;
+        }
+        for offset in &mut layout.offsets[end..] {
+            *offset += added;
+        }
+        self.scroll_offset = self.scroll_offset.saturating_add(added);
+        if let Some(height) = &mut self.last_rendered_height {
+            *height += added;
+        }
+    }
+}
+
 /// Render visible rows directly when supported, preserving the legacy scratch-buffer fallback.
 pub(super) fn render_offset_content(
     area: Rect,

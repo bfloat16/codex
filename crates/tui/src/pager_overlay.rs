@@ -106,6 +106,8 @@ struct PagerView {
 struct RenderableLayout {
     width: Option<u16>,
     offsets: Vec<usize>,
+    /// Hidden prefix of a bottom-anchored conversation. Its offsets are zero until revealed.
+    deferred: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -121,7 +123,7 @@ impl RenderableLayout {
             self.offsets.clear();
         }
         if self.offsets.is_empty() {
-            self.offsets.push(0);
+            self.offsets.resize(self.deferred + 1, 0);
         }
         self.offsets.truncate(renderables.len().saturating_add(1));
         let measured = self.offsets.len().saturating_sub(1);
@@ -137,6 +139,7 @@ impl RenderableLayout {
     }
 
     fn invalidate_from(&mut self, index: usize) {
+        self.deferred = self.deferred.min(index);
         self.offsets.truncate(index.saturating_add(1));
     }
 
@@ -186,10 +189,25 @@ impl PagerView {
         width: u16,
         scroll_adjustment: ScrollAdjustment,
     ) {
-        self.layout.update(&self.renderables, width);
         let index = index.min(self.renderables.len());
         let remove_count = remove_count.min(self.renderables.len().saturating_sub(index));
         let old_end = index.saturating_add(remove_count);
+        if self.scroll_offset == usize::MAX {
+            self.renderables.splice(index..old_end, renderables);
+            self.layout.invalidate_from(/*index*/ 0);
+            return;
+        }
+        self.layout.update(&self.renderables, width);
+        if index < self.layout.deferred && old_end <= self.layout.deferred {
+            // Older history can arrive in pages while the user reads a more recent message.
+            self.layout.deferred = self.layout.deferred - remove_count + renderables.len();
+            self.layout
+                .offsets
+                .splice(index..old_end, std::iter::repeat_n(0, renderables.len()));
+            self.renderables.splice(index..old_end, renderables);
+            return;
+        }
+        self.layout.deferred = self.layout.deferred.min(index);
         let old_top = self.layout.offsets[index];
         let old_bottom = self.layout.offsets[old_end];
         let old_height = old_bottom.saturating_sub(old_top);
@@ -209,11 +227,13 @@ impl PagerView {
             new_offsets,
         );
         let trailing_start = index.saturating_add(renderables.len()).saturating_add(1);
-        for trailing in &mut self.layout.offsets[trailing_start..] {
-            if new_height >= old_height {
-                *trailing = trailing.saturating_add(new_height - old_height);
-            } else {
-                *trailing = trailing.saturating_sub(old_height - new_height);
+        if new_height != old_height {
+            for trailing in &mut self.layout.offsets[trailing_start..] {
+                if new_height >= old_height {
+                    *trailing = trailing.saturating_add(new_height - old_height);
+                } else {
+                    *trailing = trailing.saturating_sub(old_height - new_height);
+                }
             }
         }
         self.renderables.splice(index..old_end, renderables);
@@ -291,7 +311,7 @@ impl PagerView {
         for (index, renderable) in self.renderables.iter().enumerate().skip(first_visible) {
             let top = self.layout.offsets[index];
             let bottom = self.layout.offsets[index.saturating_add(1)];
-            if bottom <= viewport_top {
+            if bottom <= viewport_top || bottom == top {
                 continue;
             }
             if top >= viewport_bottom {
@@ -400,6 +420,7 @@ impl PagerView {
                 self.scroll_up_rows(half_page);
             }
             e if self.keymap.jump_top.is_pressed(e) => {
+                self.reveal_above(usize::MAX);
                 self.scroll_offset = 0;
                 self.pending_rows_from_bottom = 0;
             }
@@ -431,6 +452,9 @@ impl PagerView {
         if self.scroll_offset == usize::MAX {
             self.pending_rows_from_bottom = self.pending_rows_from_bottom.saturating_add(rows);
         } else {
+            if rows > self.scroll_offset {
+                self.reveal_above(rows.max(self.last_content_height.unwrap_or_default()));
+            }
             self.scroll_offset = self.scroll_offset.saturating_sub(rows);
         }
     }
@@ -488,7 +512,18 @@ impl PagerView {
         let follow_bottom = self.is_scrolled_to_bottom();
         Clear.render(area, buf);
         self.update_last_content_height(area.height);
-        let content_height = self.content_height(area.width);
+        if self.scroll_offset == usize::MAX
+            && (self.layout.width != Some(area.width) || self.layout.offsets.len() <= 1)
+        {
+            self.layout.offsets.clear();
+            self.layout.deferred = self.renderables.len();
+        }
+        let height = self.content_height(area.width);
+        let required = usize::from(area.height).saturating_add(self.pending_rows_from_bottom);
+        if height < required && area.width > 0 {
+            self.reveal_above(required - height);
+        }
+        let content_height = self.layout.content_height();
         self.last_rendered_height = Some(content_height);
         if follow_bottom {
             self.scroll_to_bottom();
@@ -564,6 +599,10 @@ impl PagerContent {
     }
 
     pub(crate) fn replace(&mut self, renderables: Vec<Box<dyn Renderable>>) {
+        if !self.view.is_scrolled_to_bottom() {
+            // Restore the absolute offset before replacing the entire conversation.
+            self.view.reveal_above(usize::MAX);
+        }
         self.view.replace_renderables(renderables);
     }
 
@@ -585,9 +624,16 @@ impl PagerContent {
             .scroll_offset
             .saturating_sub(view.layout.offsets[index]);
         view.replace_renderables(renderables);
-        view.last_rendered_height = Some(view.content_height(width));
-        let offsets = &view.layout.offsets;
+        // The anchor identifies the first cell we need in the new projection. If it
+        // disappeared into a collapsed group, reveal the preceding group header too.
         index = index.min(view.renderables.len().saturating_sub(1));
+        view.layout.offsets.clear();
+        view.layout.deferred = index;
+        view.last_rendered_height = Some(view.content_height(width));
+        if view.layout.offsets.get(index + 1) == Some(&0) {
+            view.reveal_above(/*rows*/ 1);
+        }
+        let offsets = &view.layout.offsets;
         while index > 0 && offsets[index] == offsets[index + 1] {
             index -= 1;
         }

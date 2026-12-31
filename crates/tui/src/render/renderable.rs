@@ -490,8 +490,8 @@ impl<'a> Renderable for InsetRenderable<'a> {
     fn desired_height(&self, width: u16) -> u16 {
         self.child
             .desired_height(width - self.insets.left - self.insets.right)
-            + self.insets.top
-            + self.insets.bottom
+            .saturating_add(self.insets.top)
+            .saturating_add(self.insets.bottom)
     }
 
     /// Preserve clipped inset padding while forwarding only visible child rows.

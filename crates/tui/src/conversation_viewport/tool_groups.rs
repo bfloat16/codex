@@ -18,10 +18,10 @@ use ratatui::widgets::Widget;
 
 use super::ConversationViewport;
 use crate::chatwidget::ActiveToolDisplay;
-use crate::chatwidget::ActiveToolGroupState;
 use crate::history_cell::HistoryCell;
 use crate::history_cell::HistoryRenderMode;
 use crate::history_cell::ToolActivity;
+use crate::history_cell::ToolRenderState;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::motion::MotionMode;
 use crate::motion::ReducedMotionIndicator;
@@ -38,21 +38,6 @@ use crate::wrapping::word_wrap_line;
 const MIN_GROUPED_TOOL_CALLS: usize = 1;
 const SUMMARY_TEXT_ALPHA: f32 = 0.68;
 const HOVERED_SUMMARY_TEXT_ALPHA: f32 = 0.86;
-
-#[derive(Clone, Copy, Default)]
-struct ToolGroupTail<'a> {
-    tool: Option<&'a ActiveToolDisplay>,
-    state: ActiveToolGroupState,
-}
-
-#[derive(Clone, Copy)]
-struct CellRangeRenderState<'a> {
-    hovered_tool_group: Option<usize>,
-    expanded_tool_group: Option<usize>,
-    hovered_file_change: Option<usize>,
-    expanded_file_changes: &'a BTreeSet<usize>,
-    tail: ToolGroupTail<'a>,
-}
 
 impl ConversationViewport {
     pub(super) fn tool_run_start(&self, end: usize) -> usize {
@@ -77,19 +62,29 @@ impl ConversationViewport {
         end
     }
 
+    pub(super) fn tracked_tools(
+        start: usize,
+        cells: &[Arc<dyn HistoryCell>],
+    ) -> impl Iterator<Item = (usize, ToolRenderState)> {
+        let now = Instant::now();
+        cells.iter().enumerate().filter_map(move |(index, cell)| {
+            let state = cell.tool_render_state(now);
+            state.needs_tracking().then_some((start + index, state))
+        })
+    }
+
     pub(super) fn refresh_running_tool_groups(&mut self, width: u16) {
         let now = Instant::now();
         let mut groups = BTreeSet::new();
         let mut group_start = 0;
         let mut group_end = 0;
-        for (index, cell) in self.cells.iter().enumerate() {
+        let mut tracked = std::mem::take(&mut self.tool_render_states);
+        for (index, previous) in &mut tracked {
+            let index = *index;
+            let cell = &self.cells[index];
             let state = cell.tool_render_state(now);
-            let changed = self.tool_render_states.get(index) != Some(&state);
-            if index < self.tool_render_states.len() {
-                self.tool_render_states[index] = state;
-            } else {
-                self.tool_render_states.push(state);
-            }
+            let changed = *previous != state;
+            *previous = state;
             // Visit each affected group once, even if it has hundreds of shared entries.
             if index < group_end {
                 if changed {
@@ -110,18 +105,14 @@ impl ConversationViewport {
                     self.content.replace_range(
                         index,
                         /*remove_count*/ 1,
-                        vec![Self::cell_renderable(
-                            cell.clone(),
-                            self.render_mode,
-                            Self::has_prior_cells(&self.cells[..index], self.render_mode),
-                            /*hovered_file_change*/ false,
-                            /*expanded_file_change*/ false,
-                        )],
+                        vec![self.cell_renderable(index)],
                         width,
                     );
                 }
             }
         }
+        tracked.retain(|(_, state)| state.needs_tracking());
+        self.tool_render_states = tracked;
         let live_expiry = self
             .live_display
             .iter()
@@ -144,7 +135,10 @@ impl ConversationViewport {
 
     pub(crate) fn tool_refresh_delay(&self) -> Option<Duration> {
         let now = Instant::now();
-        let running = self.tool_render_states.iter().any(|state| state.running)
+        let running = self
+            .tool_render_states
+            .iter()
+            .any(|(_, state)| state.running)
             || self
                 .live_display
                 .iter()
@@ -155,7 +149,7 @@ impl ConversationViewport {
         }
         self.tool_render_states
             .iter()
-            .filter_map(|state| state.next_expiry)
+            .filter_map(|(_, state)| state.next_expiry)
             .chain(self.live_preview_expiry)
             .chain(
                 self.live_display
@@ -169,56 +163,17 @@ impl ConversationViewport {
     }
 
     pub(super) fn render_cell_range(&self, range: Range<usize>) -> Vec<Box<dyn Renderable>> {
-        let tail = (range.end == self.cells.len()).then_some(ToolGroupTail {
-            tool: self
-                .live_display
-                .as_ref()
-                .and_then(|display| display.tool.as_ref()),
-            state: self.live_tool_group_state,
-        });
-        Self::render_cell_range_with_tail(
-            &self.cells,
-            self.render_mode,
-            range,
-            CellRangeRenderState {
-                hovered_tool_group: self.hovered_tool_group,
-                expanded_tool_group: self.expanded_tool_group,
-                hovered_file_change: self.hovered_file_change,
-                expanded_file_changes: &self.expanded_file_changes,
-                tail: tail.unwrap_or_default(),
-            },
-        )
-    }
-
-    pub(super) fn render_cell_range_from(
-        cells: &[Arc<dyn HistoryCell>],
-        render_mode: HistoryRenderMode,
-        range: Range<usize>,
-        hovered_tool_group: Option<usize>,
-        expanded_tool_group: Option<usize>,
-        hovered_file_change: Option<usize>,
-        expanded_file_changes: &BTreeSet<usize>,
-    ) -> Vec<Box<dyn Renderable>> {
-        Self::render_cell_range_with_tail(
-            cells,
-            render_mode,
-            range,
-            CellRangeRenderState {
-                hovered_tool_group,
-                expanded_tool_group,
-                hovered_file_change,
-                expanded_file_changes,
-                tail: ToolGroupTail::default(),
-            },
-        )
-    }
-
-    fn render_cell_range_with_tail(
-        cells: &[Arc<dyn HistoryCell>],
-        render_mode: HistoryRenderMode,
-        range: Range<usize>,
-        state: CellRangeRenderState<'_>,
-    ) -> Vec<Box<dyn Renderable>> {
+        let cells = &self.cells;
+        let render_mode = self.render_mode;
+        let tail = self
+            .live_display
+            .as_ref()
+            .and_then(|display| display.tool.as_ref());
+        let state = if range.end == cells.len() {
+            self.live_tool_group_state
+        } else {
+            Default::default()
+        };
         let mut renderables = Vec::with_capacity(range.len());
         let mut index = range.start;
         while index < range.end {
@@ -234,7 +189,7 @@ impl ConversationViewport {
                     merged.merge(activity);
                     index += 1;
                 }
-                let live_tool = (index == cells.len()).then_some(state.tail.tool).flatten();
+                let live_tool = (index == cells.len()).then_some(tail).flatten();
                 if let Some(live_tool) = live_tool {
                     merged.merge(live_tool.activity);
                 }
@@ -250,12 +205,11 @@ impl ConversationViewport {
                         live_tool: live_tool.cloned(),
                         activity: merged,
                         running,
-                        show_previews: running
-                            || (index == cells.len() && state.tail.state.accepting_content),
-                        active_started_at: state.tail.state.started_at,
-                        animations_enabled: state.tail.state.animations_enabled,
-                        hovered: state.hovered_tool_group == Some(start),
-                        expanded: state.expanded_tool_group == Some(start),
+                        show_previews: running || (index == cells.len() && state.accepting_content),
+                        active_started_at: state.started_at,
+                        animations_enabled: state.animations_enabled,
+                        hovered: self.hovered_tool_group == Some(start),
+                        expanded: self.expanded_tool_group == Some(start),
                         top_padding: Self::tool_group_top_padding(cells, start),
                         layout: RefCell::new(None),
                     }) as Box<dyn Renderable>);
@@ -265,27 +219,11 @@ impl ConversationViewport {
                     );
                     continue;
                 }
-                for (cell_index, cell) in cells.iter().enumerate().take(index).skip(start) {
-                    renderables.push(Self::cell_renderable(
-                        cell.clone(),
-                        render_mode,
-                        /*has_prior_cells*/ cell_index > 0,
-                        /*hovered_file_change*/
-                        state.hovered_file_change == Some(cell_index),
-                        /*expanded_file_change*/
-                        state.expanded_file_changes.contains(&cell_index),
-                    ));
-                }
+                renderables.extend((start..index).map(|i| self.cell_renderable(i)));
                 continue;
             }
 
-            renderables.push(Self::cell_renderable(
-                cells[index].clone(),
-                render_mode,
-                Self::has_prior_cells(&cells[..index], render_mode),
-                /*hovered_file_change*/ state.hovered_file_change == Some(index),
-                /*expanded_file_change*/ state.expanded_file_changes.contains(&index),
-            ));
+            renderables.push(self.cell_renderable(index));
             index += 1;
         }
         renderables
@@ -357,16 +295,12 @@ impl ConversationViewport {
         }))
     }
 
-    /// Refresh the newest committed tool group even when a later non-tool cell ended it.
+    /// Only the trailing tool group can include the live tail.
     pub(super) fn refresh_latest_tool_group(&mut self, width: u16) {
-        let Some(last) = self
-            .cells
-            .iter()
-            .rposition(|cell| cell.tool_activity().is_some())
-        else {
+        if !self.trailing_cells_form_tool_group() {
             return;
-        };
-        let Some(range) = self.tool_group_at(last) else {
+        }
+        let Some(range) = self.tool_group_at(self.cells.len() - 1) else {
             return;
         };
         let renderables = self.render_cell_range(range.clone());

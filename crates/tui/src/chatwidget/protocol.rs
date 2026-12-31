@@ -1,3 +1,4 @@
+use super::warnings::WarningSource;
 use super::*;
 
 impl ChatWidget {
@@ -245,7 +246,9 @@ impl ChatWidget {
                     vec!["✓ ".green(), notification.message.into()].into(),
                 ]);
             }
-            ServerNotification::Warning(notification) => self.on_warning(notification.message),
+            ServerNotification::Warning(notification) => {
+                self.on_server_warning(notification.message, WarningSource::Session);
+            }
             ServerNotification::GuardianWarning(notification) => {
                 if !notification
                     .message
@@ -271,12 +274,7 @@ impl ChatWidget {
                     .details
                     .map(|details| format!("{}: {details}", notification.summary))
                     .unwrap_or(notification.summary);
-                if self.warning_display_state.startup_complete {
-                    self.on_warning(message);
-                } else if self.warning_display_state.should_display(&message) {
-                    self.add_to_history(history_cell::StartupWarningsCell::new(vec![message]));
-                    self.request_redraw();
-                }
+                self.on_server_warning(message, WarningSource::Config);
             }
             ServerNotification::McpServerStatusUpdated(notification) => {
                 self.on_mcp_server_status_updated(notification)

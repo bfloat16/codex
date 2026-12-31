@@ -17,21 +17,7 @@ impl App {
             .map(|index| self.transcript_cells.remove(index))
             .and_then(|cell| cell.as_any().downcast_ref::<StartupWarningsCell>().cloned())
             .unwrap_or_default();
-        for message in &incoming.messages {
-            if !warnings.messages.contains(message) {
-                warnings.messages.push(message.clone());
-            }
-        }
-        warnings
-            .other_sources
-            .extend(incoming.other_sources.iter().cloned());
-        warnings
-            .mcp_servers
-            .extend(incoming.mcp_servers.iter().cloned());
-        // The final MCP summary must retain the individual diagnostics' sign-in subset.
-        warnings
-            .sign_in_servers
-            .extend(incoming.sign_in_servers.iter().cloned());
+        warnings.merge(incoming);
         if warnings.messages.is_empty() {
             return;
         }

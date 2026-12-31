@@ -15,6 +15,14 @@ pub(crate) struct ToolRenderState {
     pub(crate) revision: u64,
     pub(crate) running: bool,
     pub(crate) next_expiry: Option<Instant>,
+    // An interrupted command can still receive a final result after it stops animating.
+    pub(crate) shared: bool,
+}
+
+impl ToolRenderState {
+    pub(crate) fn needs_tracking(self) -> bool {
+        self.running || self.next_expiry.is_some() || self.shared
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +106,7 @@ impl HistoryCell for LiveToolCell {
         let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         ToolRenderState {
             revision: state.revision,
+            shared: Arc::strong_count(&self.0) > 1,
             ..state.cell.tool_render_state(now)
         }
     }
@@ -123,6 +132,6 @@ impl HistoryCell for LiveToolCell {
     }
 
     fn has_stable_transcript_height(&self) -> bool {
-        false
+        Arc::strong_count(&self.0) == 1
     }
 }

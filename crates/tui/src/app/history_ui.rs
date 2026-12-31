@@ -68,9 +68,17 @@ impl App {
         let width = self
             .chat_widget
             .history_wrap_width(tui.terminal.last_known_screen_size.width);
-        let lines =
-            cell.display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode());
-        if cell.as_any().is::<history_cell::CompositeHistoryCell>()
+        let composite = cell.as_any().is::<history_cell::CompositeHistoryCell>();
+        // The viewport lays out history on demand. Only composite /status cards need a
+        // snapshot up front to support the asynchronous usage refresh.
+        let lines = if composite
+            || (!self.has_owned_screen() && self.initial_history_replay_buffer.is_none())
+        {
+            cell.display_hyperlink_lines_for_mode(width, self.chat_widget.history_render_mode())
+        } else {
+            Vec::new()
+        };
+        if composite
             && lines.first().is_some_and(|line| {
                 line.line.spans.len() == 1 && line.line.spans[0].content.as_ref() == "/status"
             })
