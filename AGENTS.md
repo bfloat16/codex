@@ -8,7 +8,7 @@ This is a personal, independent fork based on Codex `0.154.0`, focused on the `c
 
 - **Supported authentication**: OpenAI official OAuth (browser callback and `--device-auth`), OpenAI official API key, and custom `model_provider` configurations in `config.toml`.
 - **Intentionally removed (do not reintroduce)**:
-  - Bazel build files and GitHub Actions CI (`.github/`)
+  - Bazel build files
   - Code Mode / V8 (`rusty_v8`)
   - Plugins and plugin marketplaces
   - ChatGPT Apps / Connectors
@@ -18,6 +18,7 @@ This is a personal, independent fork based on Codex `0.154.0`, focused on the `c
   - `codex mcp-server` (`crates/mcp-server`; use `codex app-server` or `codex exec` instead)
   - External agent migration and TUI pets
 - **Fork-specific runtime conventions**:
+  - Fork release versions live in the root `VERSION` file (e.g. `1.1.3`) and `changelog.md`; `[workspace.package].version` in `Cargo.toml` is intentionally kept at a higher upstream version (`0.177.3`) so outbound requests advertise a version accepted by the latest models—do not sync it with `VERSION`.
   - Model catalogs are loaded locally from `model_catalog_json` or the bundled `crates/models-manager/models.json` (no remote OAuth model catalog refresh).
   - `model_provider` is resolved from user config (`config.toml`), not `-c model_provider=...` overrides; unknown `-c` keys are ignored.
   - Hook discovery is confined to `CODEX_HOME` (no project-local `.codex/hooks.json`).
