@@ -567,7 +567,7 @@ impl App {
     ) -> Result<bool> {
         match op {
             AppCommand::Interrupt => {
-                let mut turn_id = self
+                let turn_id = self
                     .active_turn_id_for_thread(thread_id)
                     .await
                     .unwrap_or_default();
@@ -584,88 +584,49 @@ impl App {
                     store.pending_interrupt_turn_id = Some(turn_id.clone());
                 }
                 let request_handle = app_server.request_handle();
-                let request_ids = [app_server.next_request_id(), app_server.next_request_id()];
-                let cleanup_request_id = app_server.next_request_id();
+                let request_id = app_server.next_request_id();
                 tokio::spawn(async move {
-                    for (attempt, request_id) in request_ids.into_iter().enumerate() {
-                        let result = request_handle
-                            .request_typed::<TurnInterruptResponse>(ClientRequest::TurnInterrupt {
-                                request_id,
-                                params: TurnInterruptParams {
-                                    thread_id: thread_id.to_string(),
-                                    turn_id: turn_id.clone(),
-                                },
-                            })
-                            .await;
-
-                        match result {
-                            Ok(_) => break,
-                            Err(error) => {
-                                if attempt == 0
-                                    && let Some(actual_turn_id) = active_turn_interrupt_race(&error)
-                                    && actual_turn_id != turn_id
-                                {
-                                    thread_event_store.lock().await.pending_interrupt_turn_id =
-                                        Some(actual_turn_id.clone());
-                                    turn_id = actual_turn_id;
-                                    continue;
-                                }
-                                // Completion can win the race with Esc while its notification
-                                // is still queued. Let that notification finish the UI normally.
-                                if matches!(&error, TypedRequestError::Server { method, source }
-                                    if method == "turn/interrupt"
-                                        && source.code == -32600
-                                        && source.message == "no active turn to interrupt")
-                                {
-                                    if let Err(error) = request_handle.request_typed::<codex_app_server_protocol::ThreadBackgroundTerminalsCleanResponse>(
-                                        ClientRequest::ThreadBackgroundTerminalsClean {
-                                            request_id: cleanup_request_id,
-                                            params: codex_app_server_protocol::ThreadBackgroundTerminalsCleanParams {
-                                                thread_id: thread_id.to_string(),
-                                            },
-                                        },
-                                    ).await {
-                                        tracing::warn!(%error, "failed to stop terminals after turn completion");
-                                    }
-                                    let mut store = thread_event_store.lock().await;
-                                    if store.pending_interrupt_turn_id.as_deref()
-                                        == Some(turn_id.as_str())
-                                    {
-                                        store.pending_interrupt_turn_id = None;
-                                    }
-                                    break;
-                                }
-                                {
-                                    let mut store = thread_event_store.lock().await;
-                                    if store.pending_interrupt_turn_id.as_deref()
-                                        == Some(turn_id.as_str())
-                                    {
-                                        store.pending_interrupt_turn_id = None;
-                                    }
-                                }
-                                tracing::warn!(error = %error, "turn/interrupt failed in TUI");
-                                let notification =
-                                    ServerNotification::Warning(WarningNotification {
-                                        thread_id: Some(thread_id.to_string()),
-                                        message: format!("Failed to interrupt turn: {error}"),
-                                    });
-                                let should_send = {
-                                    let mut store = thread_event_store.lock().await;
-                                    store.push_notification_ref(&notification);
-                                    store.active
-                                };
-                                if should_send
-                                    && let Err(error) = thread_event_tx
-                                        .send(ThreadBufferedEvent::Notification(Box::new(
-                                            notification,
-                                        )))
-                                        .await
-                                {
-                                    tracing::warn!(error = %error, "thread event channel closed");
-                                }
-                                break;
-                            }
+                    let Err(error) = request_handle
+                        .request_typed::<TurnInterruptResponse>(ClientRequest::TurnInterrupt {
+                            request_id,
+                            params: TurnInterruptParams {
+                                thread_id: thread_id.to_string(),
+                                turn_id: turn_id.clone(),
+                            },
+                        })
+                        .await
+                    else {
+                        return;
+                    };
+                    let (notification, should_send) = {
+                        let mut store = thread_event_store.lock().await;
+                        if store.pending_interrupt_turn_id.as_deref() == Some(turn_id.as_str()) {
+                            store.pending_interrupt_turn_id = None;
                         }
+                        // Esc targets only the displayed turn. It may already have completed,
+                        // and a background notification may have started a different turn.
+                        if active_turn_interrupt_race(&error).is_some()
+                            || matches!(&error, TypedRequestError::Server { method, source }
+                                if method == "turn/interrupt"
+                                    && source.code == -32600
+                                    && source.message == "no active turn to interrupt")
+                        {
+                            return;
+                        }
+                        tracing::warn!(error = %error, "turn/interrupt failed in TUI");
+                        let notification = ServerNotification::Warning(WarningNotification {
+                            thread_id: Some(thread_id.to_string()),
+                            message: format!("Failed to interrupt turn: {error}"),
+                        });
+                        store.push_notification_ref(&notification);
+                        (notification, store.active)
+                    };
+                    if should_send
+                        && let Err(error) = thread_event_tx
+                            .send(ThreadBufferedEvent::Notification(Box::new(notification)))
+                            .await
+                    {
+                        tracing::warn!(error = %error, "thread event channel closed");
                     }
                 });
                 Ok(true)

@@ -1,0 +1,8 @@
+---
+source: crates/tui/src/chatwidget/input_restore_tests.rs
+expression: rows
+---
+
+› second request
+
+  Read Only · 1 shell (shift+↓ to manage)                              100% context left

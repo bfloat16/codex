@@ -298,8 +298,12 @@ impl ChatWidget {
             (self.thread_id, output_free_turn_id, prompt_to_restore)
         {
             self.restore_user_message_to_composer(prompt);
-            self.app_event_tx
-                .send(AppEvent::RollbackOutputFreeTurnForPromptRestore { thread_id, turn_id });
+            // A conversation rewind tears down detached tasks and discards their
+            // notifications. With live work, restore just the editable draft.
+            if !self.has_running_background_work() {
+                self.app_event_tx
+                    .send(AppEvent::RollbackOutputFreeTurnForPromptRestore { thread_id, turn_id });
+            }
         }
         self.refresh_pending_input_preview();
         self.request_redraw();
@@ -585,3 +589,7 @@ impl ChatWidget {
         self.input_queue.suppress_queue_autosend = suppressed;
     }
 }
+
+#[cfg(test)]
+#[path = "input_restore_tests.rs"]
+mod tests;

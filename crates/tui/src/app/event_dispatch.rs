@@ -43,7 +43,17 @@ impl App {
 
         match event {
             AppEvent::RollbackOutputFreeTurnForPromptRestore { thread_id, turn_id } => {
-                if self.chat_widget.thread_id() == Some(thread_id) {
+                // A completion can wake the agent while this event is queued.
+                if self.chat_widget.thread_id() == Some(thread_id)
+                    && !self.chat_widget.is_user_turn_pending_or_running()
+                    && !self.chat_widget.has_running_background_work()
+                    && let Some(channel) = self.thread_event_channels.get(&thread_id)
+                    && {
+                        let store = channel.store.lock().await;
+                        store.active_turn_id().is_none()
+                            && store.latest_turn_id.as_deref() == Some(turn_id.as_str())
+                    }
+                {
                     let user_total = crate::app_backtrack::user_count(&self.transcript_cells);
                     match app_server
                         .thread_rewind(
