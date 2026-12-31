@@ -428,6 +428,7 @@ fn parent_owned_command_is_allowed(command: SlashCommand, args: &str) -> bool {
                 | SlashCommand::DebugConfig
                 | SlashCommand::Ps
                 | SlashCommand::Tasks
+                | SlashCommand::Workflows
                 | SlashCommand::Stop
                 | SlashCommand::Mcp
                 | SlashCommand::Rollout
@@ -531,6 +532,8 @@ pub(crate) struct ChatComposer {
     token_activity_command_enabled: bool,
     service_tier_commands_enabled: bool,
     service_tier_commands: Vec<ServiceTierCommand>,
+    pub(super) ultracode: bool,
+    pub(super) saved_workflows: Vec<String>,
     mentions_v2_enabled: bool,
     goal_command_enabled: bool,
     persistent_command_description: Option<&'static str>,
@@ -591,6 +594,7 @@ impl ChatComposer {
             self.draft.is_bash_mode,
             self.builtin_command_flags(),
             &self.service_tier_commands,
+            &self.saved_workflows,
         )
     }
 
@@ -694,6 +698,8 @@ impl ChatComposer {
             token_activity_command_enabled: false,
             service_tier_commands_enabled: false,
             service_tier_commands: Vec::new(),
+            ultracode: false,
+            saved_workflows: Vec::new(),
             mentions_v2_enabled: false,
             goal_command_enabled: false,
             persistent_command_description: None,
@@ -1468,11 +1474,24 @@ impl ChatComposer {
         self.draft.textarea.vim_mode_indicator_span()
     }
 
-    fn mode_indicator_line(&self, show_cycle_hint: bool) -> Option<Line<'static>> {
-        let mut spans: Vec<Span<'static>> = Vec::new();
+    fn append_mode_indicators(&self, spans: &mut Vec<Span<'static>>) {
+        if self.ultracode {
+            if !spans.is_empty() {
+                spans.push(" | ".dim());
+            }
+            spans.push("Ultracode".cyan().bold());
+        }
         if let Some(vim_mode) = self.vim_mode_indicator_span() {
+            if !spans.is_empty() {
+                spans.push(" | ".dim());
+            }
             spans.push(vim_mode);
         }
+    }
+
+    fn mode_indicator_line(&self, show_cycle_hint: bool) -> Option<Line<'static>> {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        self.append_mode_indicators(&mut spans);
         if let Some(indicators) = status_line_right_indicator_line(
             self.footer.collaboration_mode_indicator,
             self.footer.goal_status_indicator.as_ref(),
@@ -1493,9 +1512,7 @@ impl ChatComposer {
 
     fn two_line_right_indicator_line(&self) -> Option<Line<'static>> {
         let mut spans: Vec<Span<'static>> = Vec::new();
-        if let Some(vim_mode) = self.vim_mode_indicator_span() {
-            spans.push(vim_mode);
-        }
+        self.append_mode_indicators(&mut spans);
         if let Some(indicators) = status_line_right_indicator_line(
             /*collaboration_mode_indicator*/ None,
             self.footer.goal_status_indicator.as_ref(),
@@ -1519,10 +1536,7 @@ impl ChatComposer {
                 self.footer.context_window_used_tokens,
             )
         };
-        if let Some(vim_mode) = self.vim_mode_indicator_span() {
-            line.spans.push(" | ".dim());
-            line.spans.push(vim_mode);
-        }
+        self.append_mode_indicators(&mut line.spans);
         line
     }
 
@@ -3351,6 +3365,19 @@ impl ChatComposer {
                         text_elements,
                         action: QueuedInputAction::Literal,
                         pending_pastes: original_pending_pastes,
+                    },
+                    true,
+                )
+            } else if !original_input.starts_with(' ')
+                && parse_slash_name(&text)
+                    .is_some_and(|(name, _, _)| self.slash_input().is_saved_workflow(name))
+            {
+                (
+                    InputResult::Queued {
+                        text,
+                        text_elements,
+                        action: QueuedInputAction::ParseSlash,
+                        pending_pastes: Vec::new(),
                     },
                     true,
                 )

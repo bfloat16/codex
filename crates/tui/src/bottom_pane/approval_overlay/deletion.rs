@@ -295,6 +295,7 @@ impl ApprovalOverlay {
     }
 
     pub(super) fn note_approval_input(&mut self) -> bool {
+        self.countdown = None;
         if self.deletion_deadline.take().is_none() {
             return false;
         }

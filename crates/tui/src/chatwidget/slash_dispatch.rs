@@ -332,6 +332,8 @@ impl ChatWidget {
             SlashCommand::Persistent => {
                 self.toggle_persistent_mode();
             }
+            SlashCommand::Ultracode => self.dispatch_ultracode(cmd, ""),
+            SlashCommand::Effort => self.dispatch_effort(""),
             SlashCommand::Side | SlashCommand::Btw => {
                 self.request_empty_side_conversation(cmd);
             }
@@ -341,6 +343,11 @@ impl ChatWidget {
             SlashCommand::Tasks => {
                 self.app_event_tx.send(AppEvent::OpenTasksView {
                     initial_tab: crate::bottom_pane::TasksViewTab::All,
+                });
+            }
+            SlashCommand::Workflows => {
+                self.app_event_tx.send(AppEvent::OpenTasksView {
+                    initial_tab: crate::bottom_pane::TasksViewTab::Workflows,
                 });
             }
             SlashCommand::AutoReview => {
@@ -594,6 +601,8 @@ impl ChatWidget {
         let source = prepared.source;
         let trimmed = prepared.args.trim();
         match cmd {
+            SlashCommand::Ultracode => self.dispatch_ultracode(cmd, trimmed),
+            SlashCommand::Effort => self.dispatch_effort(trimmed),
             SlashCommand::Export if trimmed.is_empty() => self.show_transcript_export_popup(),
             SlashCommand::Export => {
                 self.set_queue_autosend_suppressed(/*suppressed*/ true);
@@ -914,6 +923,32 @@ impl ChatWidget {
         let Some(command) =
             find_slash_command(name, self.builtin_command_flags(), &service_tier_commands)
         else {
+            if self
+                .saved_workflows()
+                .iter()
+                .any(|workflow| workflow == name)
+            {
+                let mut prompt = format!("Invoke the workflow tool with name \"{name}\".");
+                let mut elements =
+                    Self::slash_command_args_elements(rest, rest_offset, &text_elements);
+                if !rest.is_empty() {
+                    prompt.push_str(" Pass the following input as args:\n");
+                    for elem in &mut elements {
+                        elem.byte_range.start += prompt.len();
+                        elem.byte_range.end += prompt.len();
+                    }
+                    prompt.push_str(rest);
+                }
+                self.submit_user_message(UserMessage {
+                    text: prompt,
+                    text_elements: elements,
+                    local_images,
+                    local_audio,
+                    remote_image_urls,
+                    mention_bindings,
+                });
+                return QueueDrain::Stop;
+            }
             self.add_info_message(
                 format!(
                     r#"Unrecognized command '/{name}'. Type "/" for a list of supported commands."#
@@ -1004,6 +1039,30 @@ impl ChatWidget {
         }
     }
 
+    pub(super) fn dispatch_ultracode(&mut self, cmd: SlashCommand, args: &str) {
+        if !self.ultracode_available() {
+            self.add_error_message(
+                "Ultracode requires workflows, multi-agent support and background tasks.".into(),
+            );
+            return;
+        }
+        let enabled = match args.to_ascii_lowercase().as_str() {
+            "" => None,
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => {
+                let command = if cmd == SlashCommand::Effort {
+                    "/effort ultracode"
+                } else {
+                    "/ultracode"
+                };
+                self.add_error_message(format!("Usage: {command} [on|off]"));
+                return;
+            }
+        };
+        self.app_event_tx.send(AppEvent::SetUltracode { enabled });
+    }
+
     fn ensure_usage_command_available(&mut self) -> bool {
         if self.has_codex_backend_auth {
             return true;
@@ -1024,6 +1083,9 @@ impl ChatWidget {
             | SlashCommand::DebugConfig
             | SlashCommand::Ps
             | SlashCommand::Tasks
+            | SlashCommand::Workflows
+            | SlashCommand::Ultracode
+            | SlashCommand::Effort
             | SlashCommand::Stop
             | SlashCommand::Mcp
             | SlashCommand::Rollout

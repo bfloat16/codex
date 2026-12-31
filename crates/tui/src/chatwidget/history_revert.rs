@@ -39,6 +39,8 @@ impl ChatWidget {
         self.subagent_tasks.clear();
         self.foreground_mcp_calls.clear();
         self.mcp_tasks.clear();
+        self.workflows.clear();
+        self.workflow_revision += 1;
         self.sync_background_tasks_footer_state();
         self.app_event_tx
             .send(crate::app_event::AppEvent::RefreshSubagents);

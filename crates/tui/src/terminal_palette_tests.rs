@@ -194,6 +194,7 @@ fn full_screen_menus_share_terminal_background_and_margins() {
             error: None,
             output_file: None,
         }],
+        vec![],
         TasksViewTab::All,
     );
     capture(&pane);

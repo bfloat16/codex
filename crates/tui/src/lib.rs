@@ -1460,6 +1460,7 @@ async fn run_ratatui_app(
 
         let alt_screen_behavior =
             determine_alt_screen_behavior(no_alt_screen, local_settings.tui.alternate_screen);
+        tui.no_alt_screen = no_alt_screen;
         tui.set_alt_screen_enabled(
             /*enabled*/ alt_screen_behavior != AltScreenBehavior::Disabled,
         );

@@ -510,6 +510,7 @@ pub struct Tui {
     pending_clear_for_replay: bool,
     screen_size: ScreenSizePolicy,
     screen_session: ScreenSession,
+    pub(crate) no_alt_screen: bool,
     #[cfg(unix)]
     suspend_context: SuspendContext,
     // True when terminal/tab is focused; updated internally from crossterm events
@@ -562,6 +563,7 @@ impl Tui {
             pending_clear_for_replay: false,
             screen_size: ScreenSizePolicy::default(),
             screen_session: ScreenSession::new(),
+            no_alt_screen: false,
             #[cfg(unix)]
             suspend_context: SuspendContext::new(),
             terminal_focused: Arc::new(AtomicBool::new(true)),

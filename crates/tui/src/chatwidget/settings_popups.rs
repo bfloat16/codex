@@ -4,8 +4,82 @@
 //! orchestration module without changing their event wiring.
 
 use super::*;
+use crate::bottom_pane::EffortSlider;
+use crate::bottom_pane::EffortSliderParams;
+use crate::model_catalog::LUNA_RESERVE_MODEL;
+
+#[cfg(test)]
+#[path = "workflow_settings_tests.rs"]
+mod workflow_settings_tests;
 
 impl ChatWidget {
+    pub(super) fn ultracode_available(&self) -> bool {
+        self.config.workflows.enabled
+            && self.config.agents_enabled
+            && self.config.features.enabled(Feature::Collab)
+            && !crate::bottom_pane::is_background_tasks_disabled()
+    }
+
+    pub(crate) fn sync_ultracode(&mut self, session_override: Option<bool>) {
+        let workflows = &self.config.workflows;
+        self.bottom_pane.set_ultracode(
+            self.ultracode_available() && session_override.unwrap_or(workflows.ultracode),
+        );
+    }
+
+    pub(super) fn dispatch_effort(&mut self, args: &str) {
+        let mut words = args.splitn(2, char::is_whitespace);
+        if words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("ultracode"))
+        {
+            self.dispatch_ultracode(
+                SlashCommand::Effort,
+                words.next().unwrap_or_default().trim(),
+            );
+            return;
+        }
+        let model = self.current_model().to_string();
+        let preset = self
+            .model_catalog
+            .try_list_models()
+            .ok()
+            .and_then(|models| models.into_iter().find(|preset| preset.model == model));
+        let mut current = self.effective_reasoning_effort();
+        let mut levels = Vec::new();
+        if let Some(preset) = preset {
+            levels = preset.supported_reasoning_efforts;
+            if !levels
+                .iter()
+                .any(|level| Some(&level.effort) == current.as_ref())
+            {
+                current = Some(preset.default_reasoning_effort);
+            }
+        }
+        let mode = if self.collaboration_modes_enabled() && model != LUNA_RESERVE_MODEL {
+            self.active_mode_kind()
+        } else {
+            ModeKind::Default
+        };
+        let params = EffortSliderParams {
+            model,
+            levels,
+            current,
+            mode,
+            ultra_warning: self.ultra_reasoning_concurrency_warning(&ReasoningEffortConfig::Ultra),
+            ultracode: self
+                .ultracode_available()
+                .then(|| self.bottom_pane.ultracode()),
+            app_event_tx: self.app_event_tx.clone(),
+        };
+        if args.is_empty() {
+            self.bottom_pane
+                .show_view(Box::new(EffortSlider::new(params)));
+        } else if let Err(message) = params.apply_level(args) {
+            self.add_error_message(message);
+        }
+    }
+
     pub(super) fn open_theme_picker(&mut self) {
         let codex_home = codex_utils_home_dir::find_codex_home().ok();
         let params = crate::theme_picker::build_theme_picker_params(

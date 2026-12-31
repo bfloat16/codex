@@ -1189,7 +1189,11 @@ impl App {
                 self.sync_active_thread_reasoning_setting(app_server, effort)
                     .await;
             }
-            AppEvent::UpdateModel(model) => {
+            AppEvent::PersistReasoningEffort(effort) => {
+                self.persist_reasoning_effort(app_server.request_handle(), effort)
+                    .await;
+            }
+            AppEvent::UpdateModel(ref model) | AppEvent::SelectModel(ref model) => {
                 if self
                     .active_thread_model_setting_update_params(model.clone())
                     .is_some_and(|params| params.permissions.is_some())
@@ -1200,11 +1204,32 @@ impl App {
                 let model_changed = self.chat_widget.current_model() != model
                     || self.chat_widget.current_collaboration_mode().model() != model;
                 if model_changed {
-                    self.chat_widget.set_model(&model);
-                    self.sync_active_thread_model_setting(app_server, model, /*effort*/ None)
-                        .await;
+                    self.chat_widget.set_model(model);
+                    self.sync_active_thread_model_setting(
+                        app_server,
+                        model.clone(),
+                        /*effort*/ None,
+                    )
+                    .await;
                     self.sync_active_thread_service_tier_to_cached_session()
                         .await;
+                }
+                if matches!(event, AppEvent::SelectModel(_))
+                    && let Err(err) = self
+                        .persist_model_defaults(
+                            app_server.request_handle(),
+                            vec![crate::config_update::replace_config_value(
+                                "model",
+                                serde_json::json!(model),
+                            )],
+                            "default model",
+                        )
+                        .await
+                {
+                    let error = format_config_error(&err);
+                    tracing::error!(error = %error, "failed to persist model selection");
+                    self.chat_widget
+                        .add_error_message(format!("Failed to save default model: {error}"));
                 }
             }
             AppEvent::UpdateModelProvider(model_provider) => {
@@ -1276,12 +1301,6 @@ impl App {
                         .await;
                 }
             }
-            AppEvent::OpenReasoningPopup { model } => {
-                self.chat_widget.open_reasoning_popup(model);
-            }
-            AppEvent::OpenAdvancedReasoningPopup { model } => {
-                self.chat_widget.open_advanced_reasoning_popup(model);
-            }
             AppEvent::ApplyAdvancedReasoning { model, effort } => {
                 if self
                     .active_thread_model_setting_update_params(model.clone())
@@ -1311,27 +1330,15 @@ impl App {
                 self.sync_active_thread_service_tier_to_cached_session()
                     .await;
 
-                if let Some(default_effort) = default_effort.as_ref()
-                    && let Err(err) = self
-                        .persist_model_defaults(
-                            app_server.request_handle(),
-                            crate::config_update::build_model_selection_edits(
-                                model.as_str(),
-                                Some(default_effort),
-                            ),
-                            "default model and reasoning effort",
-                        )
-                        .await
-                {
-                    let error = format_config_error(&err);
-                    tracing::error!(error = %error, "failed to persist conversation model");
-                    self.chat_widget
-                        .add_error_message(format!("Failed to save default model: {error}"));
+                if default_effort.is_some() {
+                    self.persist_reasoning_effort(app_server.request_handle(), default_effort)
+                        .await;
                 }
             }
             AppEvent::OpenPlanReasoningScopePrompt { model, effort } => {
-                self.chat_widget
-                    .open_plan_reasoning_scope_prompt(model, effort);
+                if self.chat_widget.current_model() == model {
+                    self.chat_widget.open_plan_reasoning_scope_prompt(effort);
+                }
             }
             AppEvent::OpenAllModelsPopup => {
                 self.chat_widget.open_all_models_popup();
@@ -1876,6 +1883,18 @@ impl App {
                             serde_json::json!(enabled),
                         )
                     }
+                    ConfigSettingUpdate::ApprovalBell(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.approval_bell",
+                            serde_json::json!(enabled),
+                        )
+                    }
+                    ConfigSettingUpdate::ApprovalNativeNotifications(enabled) => {
+                        crate::config_update::replace_config_value(
+                            "tui.approval_native_notifications",
+                            serde_json::json!(enabled),
+                        )
+                    }
                     ConfigSettingUpdate::AutoRecap(enabled) => {
                         crate::config_update::replace_config_value(
                             "tui.auto_recap",
@@ -1926,6 +1945,19 @@ impl App {
                                 self.local_settings.tui.show_tooltips = *enabled;
                                 self.config.show_tooltips = *enabled;
                             }
+                            ConfigSettingUpdate::ApprovalBell(enabled) => {
+                                self.local_settings.tui.notification_settings.approval_bell =
+                                    *enabled;
+                                self.config.tui_notifications.approval_bell = *enabled;
+                            }
+                            ConfigSettingUpdate::ApprovalNativeNotifications(enabled) => {
+                                self.local_settings
+                                    .tui
+                                    .notification_settings
+                                    .approval_native_notifications = *enabled;
+                                self.config.tui_notifications.approval_native_notifications =
+                                    *enabled;
+                            }
                             ConfigSettingUpdate::AutoRecap(enabled) => {
                                 self.local_settings.tui.auto_recap = *enabled;
                                 self.config.tui_auto_recap = *enabled;
@@ -1941,6 +1973,11 @@ impl App {
                             ConfigSettingUpdate::AlternateScreen(mode) => {
                                 self.local_settings.tui.alternate_screen = *mode;
                                 self.config.tui_alternate_screen = *mode;
+                                if let Err(err) = self.apply_screen_mode(tui, *mode) {
+                                    self.chat_widget.add_error_message(format!(
+                                        "Saved display mode, but could not switch the terminal: {err}"
+                                    ));
+                                }
                             }
                         }
                         self.chat_widget.apply_config_setting_update(&update);
@@ -2277,10 +2314,42 @@ impl App {
                 self.chat_widget.show_agents_view(cached, Vec::new());
                 self.app_event_tx.send(AppEvent::RefreshSubagents);
             }
+            AppEvent::SetUltracode { enabled } => {
+                if let Some(thread_id) = self
+                    .current_displayed_thread_id()
+                    .or(self.primary_thread_id)
+                {
+                    let default = self.chat_widget.config_ref().workflows.ultracode;
+                    let current = app_server
+                        .ultracode_overrides
+                        .entry(thread_id)
+                        .or_insert(default);
+                    let enabled = enabled.unwrap_or(!*current);
+                    *current = enabled;
+                    self.chat_widget.sync_ultracode(Some(enabled));
+                    let state = if enabled { "on" } else { "off" };
+                    self.chat_widget.add_info_message(
+                        format!("Ultracode is {state} for this session starting next turn."),
+                        /*hint*/ None,
+                    );
+                } else {
+                    self.chat_widget.add_error_message(
+                        "Wait for the thread to start before switching Ultracode.".into(),
+                    );
+                }
+            }
+            AppEvent::OpenWorkflow { id } => {
+                self.chat_widget.show_workflow(id);
+            }
             AppEvent::OpenTasksView { initial_tab } => {
                 self.chat_widget.show_tasks_view(initial_tab);
                 self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
             }
+            AppEvent::ReadWorkflow { .. }
+            | AppEvent::ControlWorkflow { .. }
+            | AppEvent::WorkflowRead { .. }
+            | AppEvent::WorkflowControlled { .. }
+            | AppEvent::WorkflowsLoaded { .. } => self.handle_workflow_event(app_server, event),
             AppEvent::RefreshBackgroundTasks | AppEvent::RefreshBackgroundTerminals => {
                 let terminals_only = matches!(event, AppEvent::RefreshBackgroundTerminals);
                 if !terminals_only {
@@ -2321,6 +2390,7 @@ impl App {
                     if terminals_only {
                         return Ok(AppRunControl::Continue);
                     }
+                    self.list_workflows(app_server, thread_id);
                     let mcp_req_id = app_server.next_request_id();
                     let tx_mcp = self.app_event_tx.clone();
                     tokio::spawn(async move {
@@ -2338,7 +2408,7 @@ impl App {
                         {
                             Ok(Ok(resp)) => Ok(resp.tasks),
                             Ok(Err(err)) => Err(err.to_string()),
-                            Err(_) => Err("Timed out listing MCP tasks".to_string()),
+                            Err(_) => Err("Timed out listing background tasks".to_string()),
                         };
                         tx_mcp.send(AppEvent::McpTasksLoaded { thread_id, result });
                     });
@@ -2533,7 +2603,7 @@ impl App {
                     {
                         Ok(Ok(resp)) => Ok(resp),
                         Ok(Err(err)) => Err(err.to_string()),
-                        Err(_) => Err("Timed out reading MCP task detail".to_string()),
+                        Err(_) => Err("Timed out reading task detail".to_string()),
                     };
                     app_event_tx.send(AppEvent::McpTaskDetailLoaded {
                         thread_id,
@@ -2593,7 +2663,7 @@ impl App {
                         {
                             Ok(Ok(resp)) => Ok(resp.stopped),
                             Ok(Err(err)) => Err(err.to_string()),
-                            Err(_) => Err("Timed out stopping MCP task".to_string()),
+                            Err(_) => Err("Timed out stopping task".to_string()),
                         };
                         app_event_tx.send(AppEvent::McpTaskStopped {
                             thread_id,
@@ -2621,14 +2691,14 @@ impl App {
                     }
                     Ok(false) => {
                         self.chat_widget.add_info_message(
-                            format!("MCP task {task_id} is no longer running."),
+                            format!("Task {task_id} is no longer running."),
                             /*hint*/ None,
                         );
                         self.app_event_tx.send(AppEvent::RefreshBackgroundTasks);
                     }
                     Err(err) => {
                         self.chat_widget
-                            .add_error_message(format!("Failed to stop MCP task {task_id}: {err}"));
+                            .add_error_message(format!("Failed to stop task {task_id}: {err}"));
                     }
                 }
             }

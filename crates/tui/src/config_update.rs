@@ -69,11 +69,8 @@ fn trusted_project_edit(project_path: &Path) -> ConfigEdit {
     )
 }
 
-pub(crate) fn build_model_selection_edits(
-    model: &str,
-    effort: Option<impl ToString>,
-) -> Vec<ConfigEdit> {
-    let effort_edit = effort.map_or_else(
+pub(crate) fn build_reasoning_effort_edit(effort: Option<impl ToString>) -> ConfigEdit {
+    effort.map_or_else(
         || clear_config_value("model_reasoning_effort"),
         |effort| {
             replace_config_value(
@@ -81,10 +78,16 @@ pub(crate) fn build_model_selection_edits(
                 serde_json::json!(effort.to_string()),
             )
         },
-    );
+    )
+}
+
+pub(crate) fn build_model_selection_edits(
+    model: &str,
+    effort: Option<impl ToString>,
+) -> Vec<ConfigEdit> {
     vec![
         replace_config_value("model", serde_json::json!(model)),
-        effort_edit,
+        build_reasoning_effort_edit(effort),
     ]
 }
 

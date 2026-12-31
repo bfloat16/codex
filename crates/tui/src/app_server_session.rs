@@ -291,6 +291,7 @@ pub(crate) struct AppServerBootstrap {
 
 pub(crate) struct AppServerSession {
     client: AppServerClient,
+    pub(crate) ultracode_overrides: HashMap<ThreadId, bool>,
     next_request_id: i64,
     history_pagination: HashMap<ThreadId, history::ThreadHistoryPagination>,
     task_tool_threads: HashSet<ThreadId>,
@@ -382,6 +383,7 @@ impl AppServerSession {
     pub(crate) fn new(client: AppServerClient, thread_params_mode: ThreadParamsMode) -> Self {
         Self {
             client,
+            ultracode_overrides: HashMap::new(),
             next_request_id: 1,
             history_pagination: HashMap::new(),
             task_tool_threads: HashSet::new(),
@@ -1231,7 +1233,9 @@ impl AppServerSession {
                     client_user_message_id: Some(client_user_message_id),
                     input: items,
                     tool_output: None,
-                    responsesapi_client_metadata: None,
+                    responsesapi_client_metadata: self.ultracode_overrides.get(&thread_id).map(
+                        |enabled| HashMap::from([("ultracode".to_string(), enabled.to_string())]),
+                    ),
                     additional_context: None,
                     environments,
                     cwd: turn_cwd,

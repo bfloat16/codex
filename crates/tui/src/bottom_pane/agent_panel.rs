@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use codex_app_server_protocol::SubagentTask;
 use codex_app_server_protocol::SubagentTaskStatus;
+use codex_protocol::workflow::WorkflowSnapshot;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
@@ -30,13 +31,15 @@ use crate::ui_consts::LIVE_PREFIX_COLS;
 use crate::width::display_width;
 
 const MAX_ROWS: usize = 5;
+mod background;
 pub(super) const KEEP_FINISHED_MS: i64 = 30_000;
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 enum Focus {
     #[default]
     Composer,
     Tasks,
+    Workflow(String),
     Main,
     Agent(String),
 }
@@ -62,14 +65,15 @@ pub(super) struct AgentPanel {
     viewed_agent_id: Option<String>,
     retained_until: HashMap<String, i64>,
     tasks: super::BackgroundTasksFooterState,
+    workflows: Vec<WorkflowSnapshot>,
     dismissed: HashSet<String>,
     now_ms: i64,
-    hit_rows: RefCell<Vec<(Rect, Option<String>)>>,
-    hovered_row: Option<(Rect, Option<String>)>,
+    hit_rows: RefCell<Vec<(Rect, Focus)>>,
+    hovered_row: Option<(Rect, Focus)>,
 }
 
 impl AgentPanel {
-    fn hit_at(&self, position: Position) -> Option<(Rect, Option<String>)> {
+    fn hit_at(&self, position: Position) -> Option<(Rect, Focus)> {
         self.hit_rows
             .borrow()
             .iter()
@@ -79,18 +83,18 @@ impl AgentPanel {
 
     pub(super) fn set_other_tasks(&mut self, tasks: super::BackgroundTasksFooterState) {
         self.tasks = tasks;
-        if !self.has_other_tasks() && self.focus == Focus::Tasks {
-            self.focus = Focus::Main;
+        if !self.show_tasks() && self.focus == Focus::Tasks {
+            self.blur();
         }
     }
 
-    fn has_other_tasks(&self) -> bool {
-        self.tasks.total_background_count() > self.tasks.background_agent_count
+    fn show_tasks(&self) -> bool {
+        self.tasks.total_background_count() > self.tasks.background_workflow_count
             || self.tasks.has_recent_tasks()
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.workflows.is_empty()
     }
 
     pub(super) fn focused(&self) -> bool {
@@ -108,6 +112,15 @@ impl AgentPanel {
             .retain(|agent_id, &mut until| until > now_ms && tasks.contains_key(agent_id));
         self.rows.clear();
         for task in tasks.values() {
+            // Workflow steps are addressed as wf-<run UUID>-<index> by the driver.
+            // They are inspected from the workflow's phase view.
+            if let Some((run, index)) = task.tool_call_id.rsplit_once('-')
+                && let Some(uuid) = run.strip_prefix("wf-")
+                && uuid::Uuid::parse_str(uuid).is_ok()
+                && index.parse::<u32>().is_ok()
+            {
+                continue;
+            }
             // Completed, failed, and stopped subagents stay briefly so the user can inspect
             // or clear them (and remain pinned indefinitely while currently viewed).
             if self.dismissed.contains(&task.tool_call_id) {
@@ -153,13 +166,15 @@ impl AgentPanel {
                 })
         });
         self.retained_until.retain(|_, &mut until| until > now_ms);
-        if self.rows.is_empty() {
+        if self.is_empty() {
             self.hovered_row = None;
             self.blur();
         } else if let Focus::Agent(call) = &self.focus
             && !self.rows.iter().any(|r| &r.call_id == call)
         {
-            self.focus = Focus::Main;
+            self.blur();
+        } else if self.rows.is_empty() && self.focus == Focus::Main {
+            self.blur();
         }
     }
 
@@ -168,6 +183,7 @@ impl AgentPanel {
         match self.focus {
             Focus::Composer => return None,
             Focus::Tasks => keys.push("Enter view tasks"),
+            Focus::Workflow(_) => keys.push("Enter view workflow"),
             Focus::Main => {
                 if self.viewed_agent_id.is_some() {
                     keys.push("Enter view");
@@ -215,7 +231,7 @@ impl AgentPanel {
     fn selected(&self) -> Option<usize> {
         match &self.focus {
             Focus::Agent(call) => self.rows.iter().position(|row| &row.call_id == call),
-            Focus::Main | Focus::Tasks | Focus::Composer => None,
+            Focus::Main | Focus::Tasks | Focus::Workflow(_) | Focus::Composer => None,
         }
     }
 }
@@ -274,17 +290,33 @@ impl BottomPane {
         if self.has_active_view() || self.composer.popup_active() {
             return;
         }
+        let hit = self.composer.agent_panel.hit_at(position);
+        self.activate_panel_target(hit.map(|(_, target)| target), tasks);
+    }
+
+    fn activate_panel_target(
+        &mut self,
+        target: Option<Focus>,
+        tasks: &HashMap<String, SubagentTask>,
+    ) {
         let panel = &mut self.composer.agent_panel;
-        let hit = panel.hit_at(position);
         panel.blur();
-        match hit {
-            Some((_, None)) => {
+        match target {
+            Some(Focus::Tasks) if panel.show_tasks() => {
+                self.app_event_tx.send(AppEvent::OpenTasksView {
+                    initial_tab: super::TasksViewTab::All,
+                });
+            }
+            Some(Focus::Workflow(id)) if panel.workflows.iter().any(|w| w.id == id) => {
+                self.app_event_tx.send(AppEvent::OpenWorkflow { id });
+            }
+            Some(Focus::Main) => {
                 if panel.viewed_agent_id.is_some() {
                     self.app_event_tx
                         .send(AppEvent::SelectAgentPanelTarget { agent_id: None });
                 }
             }
-            Some((_, Some(call_id))) => {
+            Some(Focus::Agent(call_id)) => {
                 if let Some(row) = panel.rows.iter().find(|row| row.call_id == call_id)
                     && let Some(task) = tasks.get(&row.agent_id)
                     && task.tool_call_id == call_id
@@ -295,7 +327,7 @@ impl BottomPane {
                     });
                 }
             }
-            None => {}
+            Some(Focus::Composer | Focus::Tasks | Focus::Workflow(_)) | None => {}
         }
     }
 
@@ -315,7 +347,7 @@ impl BottomPane {
         {
             return true;
         }
-        if self.composer.agent_panel.rows.is_empty() {
+        if self.composer.agent_panel.is_empty() {
             return false;
         }
         if !self.composer.agent_panel_navigation_available() {
@@ -327,56 +359,19 @@ impl BottomPane {
         if !panel.focused() && !down {
             return false;
         }
-        let selected = panel.selected();
         if down || key_hint::ctrl(KeyCode::Char('n')).is_press(key) {
-            if !panel.focused() && panel.has_other_tasks() {
-                panel.focus = Focus::Tasks;
-            } else if !panel.focused() || panel.focus == Focus::Tasks {
-                panel.focus = Focus::Main;
-            } else if let Some(next) = panel.rows.get(selected.map_or(0, |i| i + 1)) {
-                panel.focus = Focus::Agent(next.call_id.clone());
-            }
+            panel.move_focus(1);
         } else if key_hint::plain(KeyCode::Up).is_press(key)
             || key_hint::ctrl(KeyCode::Char('p')).is_press(key)
         {
-            panel.focus = match selected {
-                None if panel.focus == Focus::Main && panel.has_other_tasks() => Focus::Tasks,
-                None => Focus::Composer,
-                Some(0) => Focus::Main,
-                Some(i) => Focus::Agent(panel.rows[i - 1].call_id.clone()),
-            };
+            panel.move_focus(-1);
         } else if key.code == KeyCode::Esc {
             panel.blur();
         } else if key_hint::plain(KeyCode::Enter).is_press(key) {
-            if panel.focus == Focus::Tasks {
-                panel.blur();
-                self.app_event_tx.send(AppEvent::OpenTasksView {
-                    initial_tab: super::TasksViewTab::All,
-                });
-            } else if panel.focus == Focus::Main {
-                let switch_to_main = panel.viewed_agent_id.is_some();
-                panel.blur();
-                if switch_to_main {
-                    self.app_event_tx
-                        .send(AppEvent::SelectAgentPanelTarget { agent_id: None });
-                }
-            } else if let Some(i) = selected
-                && let Some(task) = tasks.get(&panel.rows[i].agent_id)
-            {
-                let already_viewed =
-                    panel.viewed_agent_id.as_deref() == Some(task.agent_id.as_str());
-                let agent_id = task.agent_id.clone();
-                panel.blur();
-                if !already_viewed {
-                    self.app_event_tx.send(AppEvent::SelectAgentPanelTarget {
-                        agent_id: Some(agent_id),
-                    });
-                }
-            } else {
-                panel.blur();
-            }
+            let target = panel.focus.clone();
+            self.activate_panel_target(Some(target), tasks);
         } else if key_hint::plain(KeyCode::Char('x')).is_press(key) {
-            if let Some(i) = selected
+            if let Some(i) = panel.selected()
                 && key.kind == KeyEventKind::Press
             {
                 let row = &panel.rows[i];
@@ -425,11 +420,15 @@ impl Renderable for AgentPanelView<'_> {
             return 0;
         }
         let rows = self.panel.rows.len();
-        (usize::from(self.separator) + 1 + rows.min(MAX_ROWS) + usize::from(rows > MAX_ROWS)) as u16
+        (usize::from(self.separator)
+            + self.panel.background_height()
+            + usize::from(rows > 0)
+            + rows.min(MAX_ROWS)
+            + usize::from(rows > MAX_ROWS)) as u16
     }
 
     fn render(&self, mut area: Rect, buf: &mut Buffer) {
-        let gap = usize::from(self.separator && area.height >= 3);
+        let gap = usize::from(self.separator && area.height >= 2);
         let panel = self.panel;
         let mut hits = panel.hit_rows.borrow_mut();
         hits.clear();
@@ -446,16 +445,22 @@ impl Renderable for AgentPanelView<'_> {
         let width = usize::from(area.width);
         let mut lines = Vec::<Line>::new();
         let height = usize::from(area.height);
-        let header = usize::from(height >= 2 || panel.focus == Focus::Main);
-        let overflow = height - gap > 3 && panel.rows.len() > (height - header - gap).min(MAX_ROWS);
-        let count = (height - header - gap - usize::from(overflow)).min(MAX_ROWS);
+        if gap > 0 {
+            lines.push(Line::default());
+        }
+        panel.render_background(area, &mut lines, &mut hits);
+        let remaining = height - lines.len();
+        let header = usize::from(
+            !panel.rows.is_empty()
+                && remaining > 0
+                && (remaining >= 2 || panel.focus == Focus::Main),
+        );
+        let overflow = remaining > 3 && panel.rows.len() > (remaining - header).min(MAX_ROWS);
+        let count = (remaining - header - usize::from(overflow)).min(MAX_ROWS);
         // Enter returns focus to the composer. Keep the viewed run on screen even then.
         let start = (selected.or(viewed).unwrap_or_default() + 1).saturating_sub(count.max(1));
         let end = (start + count).min(panel.rows.len());
         let prefix = |selected| if selected { "❯ ".cyan() } else { "  ".into() };
-        if gap > 0 {
-            lines.push(Line::default());
-        }
         if header > 0 {
             let main_rect = Rect::new(
                 area.x,
@@ -463,7 +468,7 @@ impl Renderable for AgentPanelView<'_> {
                 area.width,
                 /*height*/ 1,
             );
-            let hit = (main_rect, None);
+            let hit = (main_rect, Focus::Main);
             let main_viewed = panel.viewed_agent_id.is_none();
             let main_selected = panel.focus == Focus::Main;
             let bullet = if main_viewed { "●" } else { "○" };
@@ -503,7 +508,7 @@ impl Renderable for AgentPanelView<'_> {
                 area.width,
                 /*height*/ 1,
             );
-            let hit = (rect, Some(row.call_id.clone()));
+            let hit = (rect, Focus::Agent(row.call_id.clone()));
             let active = selected == Some(i);
             let viewed = viewed == Some(i);
             let mut line = Line::from(prefix(active));
@@ -584,7 +589,10 @@ impl Renderable for AgentPanelView<'_> {
         }
         let hovered = panel.hovered_row.as_ref().filter(|hit| hits.contains(hit));
         for (rect, line) in area.rows().zip(lines) {
-            let highlight = hovered.is_some_and(|(hit, _)| *hit == rect);
+            let highlight = hovered.is_some_and(|(hit, _)| *hit == rect)
+                || hits
+                    .iter()
+                    .any(|(hit, target)| *hit == rect && target == &panel.focus);
             if highlight {
                 let mut style = crate::style::user_message_style();
                 if matches!(style.bg, None | Some(Color::Reset)) {

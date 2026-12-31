@@ -31,6 +31,7 @@ const COMMAND_COLUMN_WIDTH: ColumnWidthConfig = ColumnWidthConfig::new(
 pub(crate) enum CommandItem {
     Builtin(SlashCommand),
     ServiceTier(ServiceTierCommand),
+    Workflow(String),
 }
 
 pub(crate) struct CommandPopup {
@@ -73,6 +74,7 @@ impl CommandPopup {
     pub(crate) fn new(
         flags: CommandPopupFlags,
         service_tier_commands: Vec<ServiceTierCommand>,
+        saved_workflows: &[String],
     ) -> Self {
         // Keep built-in availability in sync with the composer.
         let commands = commands_for_input(flags.into(), &service_tier_commands)
@@ -83,6 +85,18 @@ impl CommandPopup {
                 }
                 SlashCommandItem::ServiceTier(command) => Some(CommandItem::ServiceTier(command)),
             })
+            .chain(
+                saved_workflows
+                    .iter()
+                    .filter(|name| {
+                        !flags.service_tier_commands_enabled
+                            || !service_tier_commands
+                                .iter()
+                                .any(|tier| tier.name.eq_ignore_ascii_case(name))
+                    })
+                    .cloned()
+                    .map(CommandItem::Workflow),
+            )
             .collect();
         Self {
             command_filter: String::new(),
@@ -258,6 +272,7 @@ impl CommandItem {
         match self {
             Self::Builtin(cmd) => cmd.command(),
             Self::ServiceTier(command) => &command.name,
+            Self::Workflow(name) => name,
         }
     }
 
@@ -265,6 +280,7 @@ impl CommandItem {
         match self {
             Self::Builtin(cmd) => cmd.description(),
             Self::ServiceTier(command) => &command.description,
+            Self::Workflow(_) => "run saved workflow",
         }
     }
 }

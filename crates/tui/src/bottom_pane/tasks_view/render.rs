@@ -5,6 +5,8 @@ use codex_app_server_protocol::McpTaskStatus;
 use codex_app_server_protocol::SubagentTask;
 use codex_app_server_protocol::SubagentTaskStatus;
 use codex_app_server_protocol::ThreadBackgroundTerminal;
+use codex_protocol::workflow::WorkflowSnapshot;
+use codex_protocol::workflow::WorkflowStatus;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
@@ -29,6 +31,7 @@ use crate::text_formatting::collapse_inline;
 use crate::width::display_width;
 
 mod detail;
+mod workflow;
 
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
 
@@ -41,6 +44,7 @@ pub(super) fn render(view: &TasksView, area: Rect, buf: &mut Buffer) {
     let lines = match &view.screen {
         TasksViewScreen::List => build_list_lines(view, width, height),
         TasksViewScreen::Detail(detail) => detail::build_detail_lines(view, detail, width, height),
+        TasksViewScreen::Workflow(browser) => workflow::lines(view, browser, width, height),
     }
     .into_iter()
     .map(|line| truncate_line_with_ellipsis_if_overflow(line, width))
@@ -51,6 +55,7 @@ pub(super) fn render(view: &TasksView, area: Rect, buf: &mut Buffer) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
     Running,
+    Paused,
     Completed,
     Failed,
     Stopped,
@@ -67,6 +72,7 @@ impl Status {
     fn spans(self) -> (Span<'static>, Span<'static>) {
         match self {
             Self::Running => ("▶ ".cyan(), "running".cyan()),
+            Self::Paused => ("Ⅱ ".magenta(), "paused".magenta()),
             Self::Completed => ("✓ ".green(), "completed".green()),
             Self::Failed => ("✗ ".red(), "failed".red()),
             Self::Stopped => ("■ ".dim(), "stopped".dim()),
@@ -154,6 +160,7 @@ impl Summary {
             McpTaskStatus::Failed => Status::Failed,
             McpTaskStatus::Killed => Status::Stopped,
         };
+        let section = Section::mcp(task);
         let mut metadata = Vec::new();
         if status == Status::Running {
             if let Some(progress) = task
@@ -167,14 +174,38 @@ impl Summary {
             }
         }
         Self {
-            section: Section::mcp(task),
-            label: if Section::mcp(task) == Section::Monitors {
+            section,
+            label: if section == Section::Monitors {
                 collapse_inline(&task.tool)
             } else {
                 format!("{}/{}", task.server, task.tool)
             },
             status,
             elapsed: status.elapsed(task.started_at_ms, task.ended_at_ms),
+            metadata,
+        }
+    }
+
+    fn workflow(task: &WorkflowSnapshot) -> Self {
+        let status = match task.status {
+            WorkflowStatus::Running => Status::Running,
+            WorkflowStatus::Paused => Status::Paused,
+            WorkflowStatus::Completed => Status::Completed,
+            WorkflowStatus::Stopped => Status::Stopped,
+            WorkflowStatus::Failed => Status::Failed,
+        };
+        let mut metadata = vec![format!("{}/{} finished", task.finished, task.total)];
+        if !task.description.is_empty() {
+            metadata.push(collapse_inline(&task.description));
+        }
+        Self {
+            section: Section::Workflows,
+            label: collapse_inline(&task.name),
+            status,
+            elapsed: status.elapsed(
+                task.started_at.saturating_mul(1000),
+                task.ended_at.map(|end| end.saturating_mul(1000)),
+            ),
             metadata,
         }
     }
@@ -289,6 +320,14 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
                 .iter()
                 .find(|t| t.task_id == *id)
                 .map(Summary::mcp),
+            TaskRowId::Workflow(id) => {
+                let task = view.workflows.iter().find(|t| t.id == *id)?;
+                let mut summary = Summary::workflow(task);
+                if !super::workflow_active(task) && view.active_tab == TasksViewTab::All {
+                    summary.label = format!("Workflow · {}", summary.label);
+                }
+                Some(summary)
+            }
             TaskRowId::Agent(id) => view
                 .agents
                 .iter()
@@ -297,7 +336,8 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
         })
         .collect();
     let active = view.running_row_ids().len();
-    let shells_only = active == ids.len()
+    let shells_only = view.active_tab != TasksViewTab::Workflows
+        && active == ids.len()
         && view
             .shells
             .iter()
@@ -311,7 +351,7 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
     let mut positions = Vec::new();
     let mut section = None;
     for (index, row) in rows.iter().enumerate() {
-        let group = if row.status == Status::Running {
+        let group = if matches!(row.status, Status::Running | Status::Paused) {
             row.section
         } else {
             Section::Completed
@@ -323,6 +363,8 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
             let heading = match group {
                 Section::Shells => "  Shells",
                 Section::Monitors => "  Monitors",
+                Section::Workflows if view.active_tab == TasksViewTab::Workflows => "  Active",
+                Section::Workflows => "  Workflows",
                 Section::Mcp => "  MCP tasks",
                 Section::Agents => "  Background agents",
                 Section::Completed => "  Completed",
@@ -343,12 +385,27 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
         let message = match view.active_tab {
             TasksViewTab::All => "  No tasks currently running",
             TasksViewTab::Shells => "  No shells currently running",
+            TasksViewTab::Workflows => "  No workflows yet",
         };
         body.push(Line::from(message.dim()));
     }
-    let mut title = vec!["Background".bold()];
+    let mut title = vec![if view.active_tab == TasksViewTab::Workflows {
+        "Workflows".bold()
+    } else {
+        "Background".bold()
+    }];
     if !ids.is_empty() {
-        title.push(format!("  {active} running").dim());
+        let label = if view.active_tab != TasksViewTab::Shells
+            && view
+                .workflows
+                .iter()
+                .any(|t| t.status == WorkflowStatus::Paused)
+        {
+            "active"
+        } else {
+            "running"
+        };
+        title.push(format!("  {active} {label}").dim());
         if ids.len() > rows.len() || body.len() > budget {
             title.push(format!(" · {}/{}", start + selected + 1, ids.len()).dim());
         }
@@ -358,7 +415,13 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
         lines.push(Line::from(title));
     }
     if title_rows > 1 {
-        lines.push(Line::default());
+        lines.push(
+            view.workflow_error
+                .as_ref()
+                .filter(|_| view.active_tab != TasksViewTab::Shells)
+                .map(|e| Line::from(e.clone().red()))
+                .unwrap_or_default(),
+        );
     }
     // Section headings and gaps consume space, but never count as page steps.
     let focus = positions.get(selected).copied().unwrap_or_default();

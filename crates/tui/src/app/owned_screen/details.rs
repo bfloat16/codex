@@ -20,6 +20,34 @@ impl DetailMode {
 }
 
 impl App {
+    pub(in crate::app) fn apply_screen_mode(
+        &mut self,
+        tui: &mut tui::Tui,
+        mode: codex_config::types::AltScreenMode,
+    ) -> Result<()> {
+        let behavior = crate::determine_alt_screen_behavior(tui.no_alt_screen, mode);
+        tui.set_alt_screen_enabled(behavior != AltScreenBehavior::Disabled);
+        if behavior == AltScreenBehavior::Owned {
+            if let Some(screen) = &mut self.owned_screen {
+                // A temporary transcript already owns the terminal. Promote it in place.
+                if screen.details == DetailMode::Temporary {
+                    screen.details = DetailMode::Expanded;
+                }
+            } else {
+                tui.enter_owned_alt_screen()?;
+                let mut screen = OwnedScreen::new(&self.chat_widget, self.keymap.pager.clone());
+                screen.viewport.replace_cells(self.transcript_cells.clone());
+                self.owned_screen = Some(screen);
+                self.sync_owned_screen_render_mode();
+            }
+        } else if self.owned_screen.take().is_some() {
+            let result = tui.leave_alt_screen();
+            self.schedule_immediate_resize_reflow(tui);
+            result?;
+        }
+        Ok(())
+    }
+
     pub(in crate::app) fn handle_detail_key(
         &mut self,
         tui: &mut tui::Tui,

@@ -62,6 +62,7 @@ impl ThreadEventStore {
                         | ServerNotification::McpServerStatusUpdated(_)
                         | ServerNotification::SubagentTaskUpdated(_)
                         | ServerNotification::McpTaskUpdated(_)
+                        | ServerNotification::WorkflowUpdated(_)
                 ) || missing_tool(event)
             }
             ThreadBufferedEvent::HistoryEntryResponse(_) => false,

@@ -1,0 +1,11 @@
+---
+source: crates/tui/src/chatwidget/workflow_settings_tests.rs
+expression: preview
+---
+  Effort  test-model
+
+       Faster                         Smarter
+       ───────────────────▲──────────────────      Ultracode
+       low    medium    high    deep    ultra      Workflows disabled
+
+  ← → adjust · Enter apply · s session only · Esc cancel

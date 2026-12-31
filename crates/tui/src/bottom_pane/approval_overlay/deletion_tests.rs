@@ -98,6 +98,32 @@ fn unattended_deletion_declines_only_the_expired_request_and_advances_the_queue(
 }
 
 #[test]
+fn alert_is_consumed_once_and_advances_only_with_the_approval() {
+    use crate::notifications::ApprovalAlert;
+    let (mut overlay, _rx) = overlay();
+    let Some(ApprovalAlert::Deletion(first, mut cancelled)) = overlay.take_approval_alert() else {
+        panic!("missing deletion alert");
+    };
+    overlay.enqueue_request(deletion("next"));
+    assert!(overlay.take_approval_alert().is_none());
+    overlay.pre_draw_tick(first);
+    assert!(matches!(
+        cancelled.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    ));
+    let Some(ApprovalAlert::Deletion(second, mut cancelled)) = overlay.take_approval_alert() else {
+        panic!("missing next alert");
+    };
+    assert_eq!(second, first + RESPONSE_WINDOW);
+    overlay.handle_key_event(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(matches!(
+        cancelled.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    ));
+    assert!(overlay.take_approval_alert().is_none());
+}
+
+#[test]
 fn navigation_stops_the_countdown_and_preserves_manual_approval() {
     let (mut overlay, mut rx) = overlay();
     let deadline = overlay.deletion_deadline.expect("deadline");

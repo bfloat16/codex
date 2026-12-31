@@ -38,6 +38,7 @@ impl ChatWidget {
                 | ServerNotification::SubagentTaskUpdated(_)
                 | ServerNotification::SubagentToolCallProgress(_)
                 | ServerNotification::McpTaskUpdated(_)
+                | ServerNotification::WorkflowUpdated(_)
                 | ServerNotification::McpToolCallProgress(_)
         );
         if !is_resume_initial_replay && !is_retry_error && !is_request_progress {
@@ -285,6 +286,9 @@ impl ChatWidget {
             }
             ServerNotification::McpTaskUpdated(notification) => {
                 self.on_mcp_task_updated(notification);
+            }
+            ServerNotification::WorkflowUpdated(notification) => {
+                self.on_workflow_updated(notification.task);
             }
             ServerNotification::SubagentToolCallProgress(notification) => {
                 self.on_subagent_tool_call_progress(notification);

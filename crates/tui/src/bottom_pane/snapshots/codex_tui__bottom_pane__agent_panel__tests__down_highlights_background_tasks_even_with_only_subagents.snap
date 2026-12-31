@@ -1,0 +1,12 @@
+---
+source: crates/tui/src/bottom_pane/agent_panel_tests.rs
+expression: text
+---
+
+› Ask
+
+  ↑↓ select · Enter view tasks · Esc collapse
+
+❯ Background tasks · 1 active
+  ● main
+  ○ run-1  Inspect                                                3s

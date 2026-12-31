@@ -162,6 +162,11 @@ pub(crate) trait BottomPaneView: Renderable {
         false
     }
 
+    /// Return the attention request once, after this view is first displayed.
+    fn take_approval_alert(&mut self) -> Option<crate::notifications::ApprovalAlert> {
+        None
+    }
+
     /// Return the next time-based redraw this view needs while it is active.
     fn next_frame_delay(&self) -> Option<std::time::Duration> {
         None

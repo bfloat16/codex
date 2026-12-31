@@ -36,9 +36,12 @@ pub enum SlashCommand {
     Plan,
     Goal,
     Persistent,
+    Ultracode,
+    Effort,
     Agents,
     #[strum(to_string = "tasks", serialize = "bashes")]
     Tasks,
+    Workflows,
     Side,
     Btw,
     Copy,
@@ -107,8 +110,13 @@ impl SlashCommand {
             SlashCommand::Plan => "switch to Plan mode",
             SlashCommand::Goal => "set or view the goal for a long-running task",
             SlashCommand::Persistent => "enable persistent mode",
+            SlashCommand::Ultracode => "toggle Ultracode for this session",
+            SlashCommand::Effort => "adjust reasoning effort or toggle Ultracode",
             SlashCommand::Agents => "view and manage running subagents and agent roles",
-            SlashCommand::Tasks => "view and manage background shells, agents, and MCP tasks",
+            SlashCommand::Tasks => {
+                "view and manage background shells, agents, workflows, and MCP tasks"
+            }
+            SlashCommand::Workflows => "inspect workflow progress, agents, logs, and results",
             SlashCommand::Side | SlashCommand::Btw => {
                 "start a side conversation in an ephemeral fork"
             }
@@ -137,6 +145,8 @@ impl SlashCommand {
                 | SlashCommand::Fork
                 | SlashCommand::Plan
                 | SlashCommand::Goal
+                | SlashCommand::Ultracode
+                | SlashCommand::Effort
                 | SlashCommand::Ide
                 | SlashCommand::Mcp
                 | SlashCommand::Export
@@ -158,6 +168,7 @@ impl SlashCommand {
             SlashCommand::Copy
                 | SlashCommand::Agents
                 | SlashCommand::Tasks
+                | SlashCommand::Workflows
                 | SlashCommand::Export
                 | SlashCommand::Raw
                 | SlashCommand::Diff
@@ -206,6 +217,8 @@ impl SlashCommand {
             | SlashCommand::Stop
             | SlashCommand::Goal
             | SlashCommand::Persistent
+            | SlashCommand::Ultracode
+            | SlashCommand::Effort
             | SlashCommand::Mcp
             | SlashCommand::AutoReview
             | SlashCommand::Ide
@@ -216,7 +229,7 @@ impl SlashCommand {
             SlashCommand::Rollout => true,
             SlashCommand::TestApproval => true,
             SlashCommand::Agents => true,
-            SlashCommand::Tasks => true,
+            SlashCommand::Tasks | SlashCommand::Workflows => true,
         }
     }
 

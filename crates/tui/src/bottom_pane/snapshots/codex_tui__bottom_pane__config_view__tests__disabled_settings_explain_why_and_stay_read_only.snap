@@ -1,0 +1,22 @@
+---
+source: crates/tui/src/bottom_pane/config_view_tests.rs
+expression: "render_view(&view, 72, 18)"
+---
+"                                                                        "
+"  Settings  Status   Config   Usage   Stats                             "
+"                                                                        "
+"  ⌕ Search settings…                                                    "
+"                                                                        "
+"    Auto-compact context  gpt-5.4: default (245K) ›                     "
+"    Animations            on                                            "
+"  › Alternate screen      auto                                          "
+"    Theme                 default ›                                     "
+"    Model                 gpt-5.4 ›                                     "
+"    Effort                high ›                                        "
+"    Personality           unsupported                                   "
+"                                                                        "
+"                                                                        "
+"                                                                        "
+"  Disabled by --no-alt-screen.                                          "
+"  ↑/↓ navigate · / search · Esc close                                   "
+"                                                                        "

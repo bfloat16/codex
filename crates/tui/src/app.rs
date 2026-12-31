@@ -211,6 +211,7 @@ mod thread_session_state;
 mod thread_settings;
 mod thread_title;
 mod transcript_export;
+mod workflow;
 mod working_directory;
 
 use self::app_server_requests::PendingAppServerRequests;
@@ -746,6 +747,11 @@ impl App {
                 | TuiEvent::FocusLost
         ) {
             self.expire_pending_key_chord();
+            let ultracode = self
+                .current_displayed_thread_id()
+                .or(self.primary_thread_id)
+                .and_then(|id| app_server.ultracode_overrides.get(&id).copied());
+            self.chat_widget.sync_ultracode(ultracode);
             self.handle_draw_pre_render(tui, screen_size)?;
         }
 
@@ -846,7 +852,6 @@ impl App {
                         self.rebuild_transcript_after_backtrack(tui, screen_size.into())?;
                         self.backtrack_render_pending = false;
                     }
-                    self.chat_widget.maybe_post_pending_notification(tui);
                     if self
                         .chat_widget
                         .handle_paste_burst_tick(tui.frame_requester())
@@ -858,6 +863,7 @@ impl App {
                     let had_active_view = self.chat_widget.has_active_view();
                     self.chat_widget.pre_draw_tick();
                     let _rendered_area = self.render_chat_widget_frame(tui, screen_size)?;
+                    self.chat_widget.maybe_post_pending_notification(tui);
                     if !had_active_view
                         && self.chat_widget.has_active_view()
                         && self.startup_protected_input_boundary

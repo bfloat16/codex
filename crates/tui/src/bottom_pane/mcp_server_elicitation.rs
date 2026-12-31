@@ -705,6 +705,7 @@ fn parse_single_select_field(
 }
 
 pub(crate) struct McpServerElicitationOverlay {
+    alert_pending: bool,
     app_event_tx: AppEventSender,
     request: McpServerElicitationFormRequest,
     queue: VecDeque<McpServerElicitationFormRequest>,
@@ -738,6 +739,7 @@ impl McpServerElicitationOverlay {
         composer.set_keymap_bindings(&keymap);
         composer.set_footer_hint_override(Some(Vec::new()));
         let mut overlay = Self {
+            alert_pending: false,
             app_event_tx,
             request,
             queue: VecDeque::new(),
@@ -755,6 +757,7 @@ impl McpServerElicitationOverlay {
     }
 
     fn reset_for_request(&mut self) {
+        self.alert_pending = true;
         self.answers = self
             .request
             .fields
@@ -1642,6 +1645,10 @@ impl BottomPaneView for McpServerElicitationOverlay {
                 answer.answer_committed = false;
             }
         }
+    }
+
+    fn take_approval_alert(&mut self) -> Option<crate::notifications::ApprovalAlert> {
+        std::mem::take(&mut self.alert_pending).then_some(crate::notifications::ApprovalAlert::Mcp)
     }
 
     fn terminal_title_requires_action(&self) -> bool {

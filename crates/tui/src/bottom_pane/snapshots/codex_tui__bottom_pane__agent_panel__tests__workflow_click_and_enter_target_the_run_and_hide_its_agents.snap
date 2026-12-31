@@ -1,0 +1,18 @@
+---
+source: crates/tui/src/bottom_pane/agent_panel_tests.rs
+expression: "format!(\"Running\\n{idle}\\nSelected\\n{focused}\")"
+---
+Running
+
+› Ask
+
+  ↓ to manage                                        100% context left
+
+  Workflow running · fake-review · 1/2 · Checking tests
+Selected
+
+› Ask
+
+  ↑↓ select · Enter view workflow · Esc collapse
+
+❯ Workflow running · fake-review · 1/2 · Checking tests

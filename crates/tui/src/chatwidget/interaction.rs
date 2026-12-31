@@ -13,6 +13,9 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_key_event(&mut self, key_event: KeyEvent) {
+        if key_event.code == KeyCode::Char('/') && self.composer_is_empty() {
+            self.refresh_saved_workflows();
+        }
         if self.bottom_pane.handle_agent_stop_key(
             key_event,
             &self.subagent_tasks,
@@ -528,6 +531,9 @@ impl ChatWidget {
     pub(crate) fn handle_paste(&mut self, text: String) {
         if self.external_writer_view {
             return;
+        }
+        if text.starts_with('/') && self.composer_is_empty() {
+            self.refresh_saved_workflows();
         }
         self.bottom_pane.handle_paste(text);
     }

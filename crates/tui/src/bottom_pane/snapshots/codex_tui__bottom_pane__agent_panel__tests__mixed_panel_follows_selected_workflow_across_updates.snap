@@ -1,0 +1,14 @@
+---
+source: crates/tui/src/bottom_pane/agent_panel_tests.rs
+expression: text
+---
+
+› Ask
+
+  ↑↓ select · Enter view workflow · Esc collapse
+
+  Background tasks · 4 active
+  Workflow running · fake-review · 1/2 · Checking tests
+❯ Workflow running · second-review · 1/2 · Checking tests
+  ● main
+  ○ run-1  Inspect                                        3s

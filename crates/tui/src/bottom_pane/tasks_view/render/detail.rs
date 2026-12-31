@@ -178,11 +178,12 @@ pub(super) fn build_detail_lines(
         } => {
             let Some(task) = view.mcp_tasks.iter().find(|t| t.task_id == *task_id) else {
                 return full_screen::with_footer(
-                    vec![Line::from("MCP task unavailable".red())],
+                    vec![Line::from("Task unavailable".red())],
                     shortcuts(view, None, width, height),
                     height,
                 );
             };
+            let summary = Summary::mcp(task);
             info.push(Line::from(vec!["Task ID  ".dim(), task_id.clone().into()]));
             if let Some(args) = task
                 .arguments_preview
@@ -206,7 +207,6 @@ pub(super) fn build_detail_lines(
                 output
             };
             let body = output_body(&mut info, output, *loading, *total_bytes, *truncated, error);
-            let summary = Summary::mcp(task);
             let kind = if summary.section == Section::Monitors {
                 "Monitor"
             } else {

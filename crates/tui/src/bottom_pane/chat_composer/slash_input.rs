@@ -48,6 +48,7 @@ pub(super) struct SlashInput<'a> {
     is_bash_mode: bool,
     command_flags: BuiltinCommandFlags,
     service_tier_commands: &'a [ServiceTierCommand],
+    saved_workflows: &'a [String],
 }
 
 impl<'a> SlashInput<'a> {
@@ -56,12 +57,18 @@ impl<'a> SlashInput<'a> {
         is_bash_mode: bool,
         command_flags: BuiltinCommandFlags,
         service_tier_commands: &'a [ServiceTierCommand],
+        saved_workflows: &'a [String],
     ) -> Self {
         Self {
             enabled,
             is_bash_mode,
             command_flags,
             service_tier_commands,
+            saved_workflows: if command_flags.side_conversation_active {
+                &[]
+            } else {
+                saved_workflows
+            },
         }
     }
 
@@ -79,7 +86,7 @@ impl<'a> SlashInput<'a> {
         if input_starts_with_space || name.contains('/') {
             return SubmissionValidation::Valid;
         }
-        if self.command(name).is_some() {
+        if self.command(name).is_some() || self.is_saved_workflow(name) {
             SubmissionValidation::Valid
         } else {
             SubmissionValidation::UnknownCommand(name.to_string())
@@ -151,7 +158,11 @@ impl<'a> SlashInput<'a> {
         if !has_space_after {
             return None;
         }
-        self.command(name).is_some().then_some(0..element_end)
+        (self.command(name).is_some() || self.is_saved_workflow(name)).then_some(0..element_end)
+    }
+
+    pub(super) fn is_saved_workflow(&self, name: &str) -> bool {
+        self.enabled && self.saved_workflows.iter().any(|workflow| workflow == name)
     }
 
     pub(super) fn is_editing_command_name(&self, first_line: &str, cursor: usize) -> bool {
@@ -166,6 +177,11 @@ impl<'a> SlashInput<'a> {
         }
 
         has_slash_command_prefix(name, self.command_flags, self.service_tier_commands)
+            || self.saved_workflows.iter().any(|workflow| {
+                workflow
+                    .get(..name.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(name))
+            })
     }
 
     pub(super) fn command_popup(&self, filter_text: &str) -> CommandPopup {
@@ -182,6 +198,7 @@ impl<'a> SlashInput<'a> {
                 side_conversation_active: self.command_flags.side_conversation_active,
             },
             self.service_tier_commands.to_vec(),
+            self.saved_workflows,
         );
         command_popup.on_composer_text_change(filter_text.to_string());
         command_popup
@@ -368,18 +385,23 @@ impl ChatComposer {
                                     |(_, args, _)| parent_owned_command_is_allowed(*cmd, args),
                                 )
                             }
-                            CommandItem::ServiceTier(_) => false,
+                            CommandItem::ServiceTier(_) | CommandItem::Workflow(_) => false,
                         };
                         if !command_is_allowed {
                             return (InputResult::ParentOwnedInputBlocked, true);
                         }
                     }
-                    if self
-                        .complete_selected_slash_command_preserving_existing_draft_tail_as_inline_args(
-                            &sel,
-                        )
-                        && let Some(result) = self.try_dispatch_slash_command_with_args()
-                    {
+                    let completed = self
+                        .complete_selected_slash_command_preserving_existing_draft_tail_as_inline_args(&sel);
+                    if let CommandItem::Workflow(name) = &sel {
+                        if !completed {
+                            self.draft
+                                .textarea
+                                .set_text_clearing_elements(&format!("/{name}"));
+                        }
+                        return self.handle_submission(/*should_queue*/ true);
+                    }
+                    if completed && let Some(result) = self.try_dispatch_slash_command_with_args() {
                         return (result, true);
                     }
 
@@ -392,6 +414,7 @@ impl ChatComposer {
                             CommandItem::ServiceTier(command) => {
                                 InputResult::ServiceTierCommand(command)
                             }
+                            CommandItem::Workflow(_) => unreachable!("handled above"),
                         },
                         true,
                     );
@@ -407,10 +430,9 @@ impl ChatComposer {
         &mut self,
         selected_cmd: &CommandItem,
     ) -> bool {
-        let CommandItem::Builtin(cmd) = selected_cmd else {
-            return false;
-        };
-        if !cmd.supports_inline_args() {
+        if matches!(selected_cmd, CommandItem::ServiceTier(_))
+            || matches!(selected_cmd, CommandItem::Builtin(cmd) if !cmd.supports_inline_args())
+        {
             return false;
         }
 
@@ -430,15 +452,16 @@ impl ChatComposer {
         if rest_after_token_is_empty && (cursor <= 1 || cursor >= command_token_end) {
             return false;
         }
-        let replace_end =
-            if cursor <= 1 || (typed_command_name == cmd.command() && rest_after_token_is_empty) {
-                command_token_end
-            } else {
-                cursor
-            };
+        let replace_end = if cursor <= 1
+            || (typed_command_name == selected_cmd.command() && rest_after_token_is_empty)
+        {
+            command_token_end
+        } else {
+            cursor
+        };
         let tail = &text[replace_end..];
         let tail_starts_with_whitespace = tail.chars().next().is_some_and(char::is_whitespace);
-        let selected_command_text = format!("/{}", cmd.command());
+        let selected_command_text = format!("/{}", selected_cmd.command());
         let replacement = if tail_starts_with_whitespace {
             selected_command_text
         } else {

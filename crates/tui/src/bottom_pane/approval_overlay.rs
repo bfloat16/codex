@@ -175,6 +175,8 @@ impl ApprovalRequest {
 
 /// Modal overlay asking the user to approve or deny one or more requests.
 pub(crate) struct ApprovalOverlay {
+    alert_pending: bool,
+    countdown: Option<tokio::sync::oneshot::Sender<()>>,
     current_request: Option<ApprovalRequest>,
     queue: Vec<ApprovalRequest>,
     app_event_tx: AppEventSender,
@@ -200,6 +202,8 @@ impl ApprovalOverlay {
         list_keymap: ListKeymap,
     ) -> Self {
         let mut view = Self {
+            alert_pending: false,
+            countdown: None,
             current_request: None,
             queue: Vec::new(),
             app_event_tx: app_event_tx.clone(),
@@ -240,6 +244,8 @@ impl ApprovalOverlay {
     }
 
     fn set_current(&mut self, request: ApprovalRequest, now: Instant) {
+        self.alert_pending = true;
+        self.countdown = None;
         self.current_complete = false;
         let header = build_header(&request);
         let (options, mut params) = Self::build_options(
@@ -664,6 +670,24 @@ impl BottomPaneView for ApprovalOverlay {
 
     fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
         self.dismiss_resolved_request(request)
+    }
+
+    fn take_approval_alert(&mut self) -> Option<crate::notifications::ApprovalAlert> {
+        use crate::notifications::ApprovalAlert;
+        if !std::mem::take(&mut self.alert_pending) || self.done {
+            return None;
+        }
+        if let Some(deadline) = self.deletion_deadline {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            self.countdown = Some(tx);
+            return Some(ApprovalAlert::Deletion(deadline, rx));
+        }
+        Some(match self.current_request.as_ref()? {
+            ApprovalRequest::Exec(_) => ApprovalAlert::Command,
+            ApprovalRequest::ApplyPatch(_) => ApprovalAlert::Files,
+            ApprovalRequest::Permissions(_) => ApprovalAlert::Permissions,
+            ApprovalRequest::McpElicitation(_) => ApprovalAlert::Mcp,
+        })
     }
 
     fn terminal_title_requires_action(&self) -> bool {

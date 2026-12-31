@@ -86,6 +86,7 @@ impl ConfigView {
     }
 
     fn hints(&self, width: usize, height: usize) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
         let keys = match self.focus {
             Focus::Tabs => {
                 let action = if self.tab() == ConfigTab::Config {
@@ -104,20 +105,26 @@ impl ConfigView {
                 vec![("↑", "switch tabs"), ("↓", "navigate"), ("Esc", escape)]
             }
             Focus::List => {
-                let action = match self.selected_item_index().map(|i| &self.items[i].kind) {
-                    Some(ConfigItemKind::Bool(_)) => ("Space", "toggle"),
-                    Some(ConfigItemKind::Enum { .. }) => ("←/→", "adjust"),
-                    _ => ("Enter", "open"),
-                };
-                vec![
-                    ("↑/↓", "navigate"),
-                    action,
-                    ("/", "search"),
-                    ("Esc", "close"),
-                ]
+                let mut keys = vec![("↑/↓", "navigate")];
+                if let Some(index) = self.selected_item_index() {
+                    let item = &self.items[index];
+                    if let Some(reason) = item.disabled_reason {
+                        lines = word_wrap_lines([Line::from(reason.dim())], width);
+                    } else {
+                        keys.push(match item.kind {
+                            ConfigItemKind::Bool(_) => ("Space", "toggle"),
+                            ConfigItemKind::Enum { .. } => ("←/→", "adjust"),
+                            _ => ("Enter", "open"),
+                        });
+                    }
+                }
+                keys.extend([("/", "search"), ("Esc", "close")]);
+                keys
             }
         };
-        full_screen::shortcuts(keys, "Esc", width, height)
+        let remaining = height.saturating_sub(lines.len());
+        lines.extend(full_screen::shortcuts(keys, "Esc", width, remaining));
+        lines
     }
 
     fn setting_lines(&self, width: usize, height: usize) -> Vec<Line<'static>> {
@@ -171,17 +178,22 @@ impl ConfigView {
             };
             let mut label = Line::from(format!("{pointer}{}", item.label));
             let mut value = Line::from(item.display_value());
-            match item.kind {
-                ConfigItemKind::Enum { .. } if active => {
-                    value.spans.insert(0, "‹ ".dim());
-                    value.push_span(" ›".dim());
+            if item.disabled_reason.is_some() {
+                label = label.dim();
+                value = value.dim();
+            } else {
+                match item.kind {
+                    ConfigItemKind::Enum { .. } if active => {
+                        value.spans.insert(0, "‹ ".dim());
+                        value.push_span(" ›".dim());
+                    }
+                    ConfigItemKind::Bool(_) | ConfigItemKind::Enum { .. } => {}
+                    _ => value.push_span(" ›".dim()),
                 }
-                ConfigItemKind::Bool(_) | ConfigItemKind::Enum { .. } => {}
-                _ => value.push_span(" ›".dim()),
-            }
-            if active {
-                label = label.cyan();
-                value = value.cyan();
+                if active {
+                    label = label.cyan();
+                    value = value.cyan();
+                }
             }
             if stacked {
                 lines.push(truncate_line_with_ellipsis_if_overflow(label, width));

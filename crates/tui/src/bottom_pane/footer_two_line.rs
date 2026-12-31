@@ -46,6 +46,7 @@ pub(crate) struct BackgroundTasksFooterState {
     pub(crate) background_agent_count: usize,
     /// Live background MCP tool call tasks running in this session.
     pub(crate) background_mcp_count: usize,
+    pub(crate) background_workflow_count: usize,
     /// Terminal and MCP monitors have their own label and are counted only here.
     pub(crate) background_monitor_count: usize,
     pub(crate) latest_task_end_ms: Option<i64>,
@@ -60,6 +61,7 @@ impl BackgroundTasksFooterState {
         self.background_terminal_count
             + self.background_agent_count
             + self.background_mcp_count
+            + self.background_workflow_count
             + self.background_monitor_count
     }
 
@@ -363,7 +365,7 @@ fn render_action_row_candidate(
 
     let bg = props.background_tasks;
     let count = bg.total_background_count();
-    if bg.agent_panel_visible && count == bg.background_agent_count {
+    if bg.agent_panel_visible {
         if options.show_manage_hint {
             segments.push(vec!["↓ to manage".dim()]);
         }
@@ -374,6 +376,8 @@ fn render_action_row_candidate(
             "1 monitor".to_string()
         } else if bg.background_agent_count == 1 {
             "1 background agent".to_string()
+        } else if bg.background_workflow_count == 1 {
+            "1 workflow".to_string()
         } else if bg.background_mcp_count == 1 {
             "1 MCP task".to_string()
         } else {

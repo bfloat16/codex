@@ -143,6 +143,7 @@ impl ChatWidget {
             status_account_display,
             remote_connection: None,
             local_worktree_operations: true,
+            no_alt_screen: false,
             token_info: None,
             token_usage_pending: false,
             rate_limit_snapshots_by_limit_id: BTreeMap::new(),
@@ -177,6 +178,8 @@ impl ChatWidget {
             subagent_tasks: HashMap::new(),
             foreground_subagent_calls: HashSet::new(),
             mcp_tasks: HashMap::new(),
+            workflows: HashMap::new(),
+            workflow_revision: 0,
             foreground_mcp_calls: HashSet::new(),
             pending_background_request: None,
             suppressed_exec_calls: HashSet::new(),
@@ -276,6 +279,7 @@ impl ChatWidget {
             .bottom_pane
             .set_collaboration_modes_enabled(/*enabled*/ true);
         widget.sync_service_tier_commands();
+        widget.sync_ultracode(/*session_override*/ None);
         widget.sync_personality_command_enabled();
         widget.sync_worktrees_enabled();
         widget.sync_goal_command_enabled();

@@ -5,6 +5,7 @@
 //! - **Monitors**: follow terminal, WebSocket or MCP activity and reopen recent output.
 //! - **Local Agents** (`local_agent` / subagents): inspect live recent tool activity + scrollable transcript, and stop individually (`x`).
 //! - **MCP Tasks** (`mcp_task`): inspect live server progress, arguments, and scrollable output/error, and cancel individually (`x`).
+//! - **Workflows** (`/workflows`): follow phases, agents, and logs, inspect the result, or stop the run.
 
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -17,6 +18,9 @@ use codex_app_server_protocol::SubagentTask;
 use codex_app_server_protocol::SubagentTaskStatus;
 use codex_app_server_protocol::SubagentTranscriptEntry;
 use codex_app_server_protocol::ThreadBackgroundTerminal;
+use codex_protocol::workflow::WorkflowAction;
+use codex_protocol::workflow::WorkflowSnapshot;
+use codex_protocol::workflow::WorkflowStatus;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use ratatui::buffer::Buffer;
@@ -31,6 +35,10 @@ use crate::render::renderable::Renderable;
 
 mod navigation;
 mod render;
+#[cfg(test)]
+#[path = "tasks_view_tests.rs"]
+mod tests;
+mod workflow;
 
 /// Stable view ID used to live-refresh an open `/tasks` view on background task notifications.
 pub(crate) const TASKS_VIEW_ID: &str = "tasks";
@@ -38,16 +46,25 @@ pub(crate) const TASKS_VIEW_ID: &str = "tasks";
 pub(crate) const MAX_RECENT_COMPLETED_PER_KIND: usize = 5;
 pub(crate) const MONITOR_SERVER: &str = "codex-monitor";
 
+pub(crate) fn workflow_active(task: &WorkflowSnapshot) -> bool {
+    matches!(
+        task.status,
+        WorkflowStatus::Running | WorkflowStatus::Paused
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TasksViewTab {
     All,
     Shells,
+    Workflows,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Section {
     Shells,
     Monitors,
+    Workflows,
     Mcp,
     Agents,
     Completed,
@@ -76,6 +93,7 @@ pub(super) enum TaskRowId {
     Shell(String),
     Agent(String),
     Mcp(String),
+    Workflow(String),
 }
 
 #[derive(Clone, Debug)]
@@ -112,12 +130,15 @@ pub(super) enum TaskDetailScreen {
 pub(super) enum TasksViewScreen {
     List,
     Detail(TaskDetailScreen),
+    Workflow(Box<workflow::Browser>),
 }
 
 pub(crate) struct TasksView {
     pub(super) shells: Vec<ThreadBackgroundTerminal>,
     pub(super) agents: Vec<SubagentTask>,
     pub(super) mcp_tasks: Vec<McpTask>,
+    workflows: Vec<WorkflowSnapshot>,
+    pub(crate) workflow_error: Option<String>,
     pub(super) active_tab: TasksViewTab,
     pub(super) screen: TasksViewScreen,
     skipped_list_on_mount: bool,
@@ -138,6 +159,7 @@ impl TasksView {
         shells: Vec<ThreadBackgroundTerminal>,
         agents: Vec<SubagentTask>,
         mcp_tasks: Vec<McpTask>,
+        workflows: Vec<WorkflowSnapshot>,
         initial_tab: TasksViewTab,
         app_event_tx: AppEventSender,
     ) -> Self {
@@ -145,6 +167,8 @@ impl TasksView {
             shells,
             agents,
             mcp_tasks,
+            workflows,
+            workflow_error: None,
             active_tab: initial_tab,
             screen: TasksViewScreen::List,
             skipped_list_on_mount: false,
@@ -161,7 +185,7 @@ impl TasksView {
         };
         view.clamp_selection(/*preserve*/ None);
 
-        if initial_tab == TasksViewTab::All
+        if initial_tab != TasksViewTab::Shells
             && let [only] = view.visible_row_ids().as_slice()
             && view.running_row_ids().contains(only)
         {
@@ -426,11 +450,23 @@ impl TasksView {
     fn running_row_ids(&self) -> Vec<TaskRowId> {
         let mut rows = Vec::new();
         for shell in &self.shells {
-            if shell.is_backgrounded != Some(false) && shell.ended_at_ms.is_none() {
+            if self.active_tab != TasksViewTab::Workflows
+                && shell.is_backgrounded != Some(false)
+                && shell.ended_at_ms.is_none()
+            {
                 rows.push((
                     Section::terminal(shell),
                     Reverse(shell.started_at_ms),
                     TaskRowId::Shell(shell.process_id.clone()),
+                ));
+            }
+        }
+        if self.active_tab != TasksViewTab::Shells {
+            for task in self.workflows.iter().filter(|task| workflow_active(task)) {
+                rows.push((
+                    Section::Workflows,
+                    Reverse(Some(task.started_at.saturating_mul(1000))),
+                    TaskRowId::Workflow(task.id.clone()),
                 ));
             }
         }
@@ -461,30 +497,50 @@ impl TasksView {
     pub(super) fn visible_row_ids(&self) -> Vec<TaskRowId> {
         let mut ids = self.running_row_ids();
         let mut completed = Vec::new();
+        let limit = if self.active_tab == TasksViewTab::Workflows {
+            self.workflows.len()
+        } else {
+            MAX_RECENT_COMPLETED_PER_KIND
+        };
         let mut append_recent = |mut tasks: Vec<(i64, TaskRowId)>| {
             tasks.sort_by_key(|(time, _)| Reverse(*time));
-            completed.extend(tasks.into_iter().take(MAX_RECENT_COMPLETED_PER_KIND));
+            completed.extend(tasks.into_iter().take(limit));
         };
-        append_recent(
-            self.shells
-                .iter()
-                .filter(|t| t.is_backgrounded != Some(false))
-                .filter_map(|t| Some((t.ended_at_ms?, TaskRowId::Shell(t.process_id.clone()))))
-                .collect(),
-        );
-        if self.active_tab == TasksViewTab::All {
+        if self.active_tab != TasksViewTab::Workflows {
             append_recent(
-                self.mcp_tasks
+                self.shells
                     .iter()
-                    .filter(|t| t.is_backgrounded && t.status != McpTaskStatus::Running)
+                    .filter(|t| t.is_backgrounded != Some(false))
+                    .filter_map(|t| Some((t.ended_at_ms?, TaskRowId::Shell(t.process_id.clone()))))
+                    .collect(),
+            );
+        }
+        let completed_tasks = |t: &McpTask| {
+            (
+                t.ended_at_ms.unwrap_or(t.started_at_ms),
+                TaskRowId::Mcp(t.task_id.clone()),
+            )
+        };
+        let finished = self
+            .mcp_tasks
+            .iter()
+            .filter(|t| t.is_backgrounded && t.status != McpTaskStatus::Running);
+        if self.active_tab != TasksViewTab::Shells {
+            append_recent(
+                self.workflows
+                    .iter()
+                    .filter(|t| !workflow_active(t))
                     .map(|t| {
                         (
-                            t.ended_at_ms.unwrap_or(t.started_at_ms),
-                            TaskRowId::Mcp(t.task_id.clone()),
+                            t.ended_at.unwrap_or(t.started_at).saturating_mul(1000),
+                            TaskRowId::Workflow(t.id.clone()),
                         )
                     })
                     .collect(),
             );
+        }
+        if self.active_tab == TasksViewTab::All {
+            append_recent(finished.map(completed_tasks).collect());
             append_recent(
                 self.agents
                     .iter()
@@ -530,6 +586,7 @@ impl TasksView {
         self.scroll.ensure_visible(len, self.page_size.get());
         // A list response can supply history after we opened the sole cached task.
         let reveal_history = self.skipped_list_on_mount
+            && !matches!(self.screen, TasksViewScreen::Workflow(_))
             && !self.transcript_mode
             && len > 1
             && len > self.running_row_ids().len();
@@ -540,11 +597,23 @@ impl TasksView {
         }
     }
 
+    pub(crate) fn open_workflow(&mut self, id: String) {
+        let target = TaskRowId::Workflow(id);
+        self.skipped_list_on_mount = true;
+        if self.detail_id().as_ref() != Some(&target) {
+            self.open_detail_for(target);
+        }
+    }
+
     fn open_detail_for(&mut self, id: TaskRowId) {
         self.last_detail_max_scroll.set(0);
         self.final_read = self.running_row_ids().contains(&id);
         self.last_read = Instant::now();
         match id {
+            TaskRowId::Workflow(id) => {
+                self.screen = TasksViewScreen::Workflow(Box::new(workflow::Browser::new(id)));
+                self.refresh_current_detail();
+            }
             TaskRowId::Shell(process_id) => {
                 self.screen = TasksViewScreen::Detail(TaskDetailScreen::Shell {
                     process_id: process_id.clone(),
@@ -602,6 +671,19 @@ impl TasksView {
                 }
                 TaskRowId::Agent(agent_id) => AppEvent::StopSubagent { agent_id },
                 TaskRowId::Mcp(task_id) => AppEvent::StopMcpTask { task_id },
+                TaskRowId::Workflow(id) => {
+                    if !self
+                        .workflows
+                        .iter()
+                        .any(|t| t.id == id && t.status == WorkflowStatus::Running)
+                    {
+                        return;
+                    }
+                    AppEvent::ControlWorkflow {
+                        id,
+                        action: WorkflowAction::Stop,
+                    }
+                }
             });
         }
     }
@@ -609,6 +691,7 @@ impl TasksView {
     fn detail_id(&self) -> Option<TaskRowId> {
         match &self.screen {
             TasksViewScreen::List => None,
+            TasksViewScreen::Workflow(browser) => Some(TaskRowId::Workflow(browser.id.clone())),
             TasksViewScreen::Detail(TaskDetailScreen::Shell { process_id, .. }) => {
                 Some(TaskRowId::Shell(process_id.clone()))
             }
@@ -623,6 +706,7 @@ impl TasksView {
 
     fn refresh_current_detail(&mut self) {
         match &mut self.screen {
+            TasksViewScreen::Workflow(browser) => browser.refresh(&self.app_event_tx),
             TasksViewScreen::Detail(TaskDetailScreen::Shell {
                 process_id,
                 loading,

@@ -21,7 +21,9 @@ use crate::bottom_pane::MONITOR_SERVER;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
+use crate::bottom_pane::workflow_active;
 use crate::render::renderable::ColumnRenderable;
+use codex_protocol::workflow::WorkflowStatus;
 
 pub(crate) const BACKGROUND_EXIT_VIEW_ID: &str = "background_exit_confirmation";
 const MAX_BACKGROUND_EXIT_ITEMS: usize = 5;
@@ -328,6 +330,24 @@ impl ChatWidget {
                     TaskNoticePersistence::PersistInTranscript,
                 )
             }
+            ServerNotification::WorkflowUpdated(update) => {
+                let task = &update.task;
+                if !self.workflows.get(&task.id).is_some_and(workflow_active) {
+                    return;
+                }
+                let result = match task.status {
+                    WorkflowStatus::Running | WorkflowStatus::Paused => return,
+                    WorkflowStatus::Completed => "✓ Workflow completed".green(),
+                    WorkflowStatus::Failed => "✗ Workflow failed".red(),
+                    WorkflowStatus::Stopped => "■ Workflow stopped".dim(),
+                };
+                (
+                    task.name.clone(),
+                    result,
+                    None,
+                    TaskNoticePersistence::FooterOnly,
+                )
+            }
             ServerNotification::McpTaskUpdated(update) => {
                 let task = &update.task;
                 if !task.is_backgrounded
@@ -405,6 +425,7 @@ impl ChatWidget {
             .values()
             .any(|task| task.status == SubagentTaskStatus::Running)
             || self.active_background_terminals().next().is_some()
+            || self.workflows.values().any(workflow_active)
             || self
                 .mcp_tasks
                 .values()
@@ -465,6 +486,18 @@ impl ChatWidget {
             running_items.push(label);
         }
 
+        let mut workflows: Vec<_> = self
+            .workflows
+            .values()
+            .filter(|t| workflow_active(t))
+            .collect();
+        workflows.sort_by_key(|t| (t.started_at, t.id.as_str()));
+        for task in workflows {
+            running_items.push(format!(
+                "Workflow: {}",
+                crate::text_formatting::collapse_inline(&task.name)
+            ));
+        }
         let mut mcp_tasks: Vec<&McpTask> = self
             .mcp_tasks
             .values()

@@ -114,8 +114,12 @@ pub(crate) use tasks_view::MAX_RECENT_COMPLETED_PER_KIND;
 pub(crate) use tasks_view::MONITOR_SERVER;
 pub(crate) use tasks_view::TasksView;
 pub(crate) use tasks_view::TasksViewTab;
+pub(crate) use tasks_view::workflow_active;
 mod bottom_pane_view;
 mod effort_ignition;
+mod effort_slider;
+pub(crate) use effort_slider::EffortSlider;
+pub(crate) use effort_slider::EffortSliderParams;
 mod footer_two_line;
 pub(crate) use footer_two_line::BackgroundTasksFooterState;
 pub(crate) use footer_two_line::PermissionModeBadge;
@@ -506,6 +510,18 @@ impl BottomPane {
         self.request_redraw();
     }
 
+    pub(crate) fn set_saved_workflows(&mut self, names: Vec<String>) {
+        self.composer.saved_workflows = names;
+    }
+
+    pub(crate) fn set_ultracode(&mut self, enabled: bool) {
+        self.composer.ultracode = enabled;
+    }
+
+    pub(crate) fn ultracode(&self) -> bool {
+        self.composer.ultracode
+    }
+
     pub fn set_service_tier_commands_enabled(&mut self, enabled: bool) {
         self.composer.set_service_tier_commands_enabled(enabled);
         self.request_redraw();
@@ -865,6 +881,10 @@ impl BottomPane {
     pub(crate) fn insert_str(&mut self, text: &str) {
         self.composer.insert_str(text);
         self.request_redraw();
+    }
+
+    pub(crate) fn take_approval_alert(&mut self) -> Option<crate::notifications::ApprovalAlert> {
+        self.view_stack.last_mut()?.take_approval_alert()
     }
 
     pub(crate) fn pre_draw_tick(&mut self) {
@@ -1591,12 +1611,14 @@ impl BottomPane {
         shells: Vec<codex_app_server_protocol::ThreadBackgroundTerminal>,
         agents: Vec<codex_app_server_protocol::SubagentTask>,
         mcp_tasks: Vec<codex_app_server_protocol::McpTask>,
+        workflows: Vec<codex_protocol::workflow::WorkflowSnapshot>,
         initial_tab: TasksViewTab,
     ) {
         if let Some(view) = self.tasks_view_mut() {
             view.apply_shells(shells);
             view.apply_agents(agents);
             view.apply_mcp_tasks(mcp_tasks);
+            view.apply_workflows(workflows);
             view.select_tab(initial_tab);
             self.request_redraw();
             return;
@@ -1605,6 +1627,7 @@ impl BottomPane {
             shells,
             agents,
             mcp_tasks,
+            workflows,
             initial_tab,
             self.app_event_tx.clone(),
         );
@@ -1734,7 +1757,7 @@ impl BottomPane {
         }
     }
 
-    fn tasks_view_mut(&mut self) -> Option<&mut TasksView> {
+    pub(crate) fn tasks_view_mut(&mut self) -> Option<&mut TasksView> {
         self.view_stack.iter_mut().rev().find_map(|view| {
             view.as_any_mut()
                 .and_then(|any| any.downcast_mut::<TasksView>())

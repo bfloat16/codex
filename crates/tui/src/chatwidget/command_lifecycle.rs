@@ -225,11 +225,13 @@ impl ChatWidget {
     }
 
     pub(super) fn sync_background_tasks_footer_state(&mut self) {
+        self.bottom_pane.sync_panel_workflows(&self.workflows);
         self.bottom_pane.sync_agent_panel(&self.subagent_tasks);
         let mut background_terminal_count = 0;
         let mut background_monitor_count = 0;
         let mut background_agent_count = 0;
         let mut background_mcp_count = 0;
+        let mut background_workflow_count = 0;
         let mut latest_task_end_ms = self
             .recent_terminals
             .first()
@@ -261,6 +263,14 @@ impl ChatWidget {
                 background_mcp_count += 1;
             }
         }
+        for task in self.workflows.values() {
+            if crate::bottom_pane::workflow_active(task) {
+                background_workflow_count += 1;
+            } else {
+                latest_task_end_ms =
+                    latest_task_end_ms.max(task.ended_at.map(|end| end.saturating_mul(1000)));
+            }
+        }
         let background_hint_at = if !self.can_background_foreground_command() {
             None
         } else if !self.foreground_subagent_calls.is_empty()
@@ -275,6 +285,7 @@ impl ChatWidget {
                 background_terminal_count,
                 background_agent_count,
                 background_mcp_count,
+                background_workflow_count,
                 background_monitor_count,
                 latest_task_end_ms,
                 background_hint_at,

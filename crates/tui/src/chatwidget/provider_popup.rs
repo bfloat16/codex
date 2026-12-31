@@ -3,15 +3,7 @@
 use super::*;
 
 impl ChatWidget {
-    pub(crate) fn open_provider_popup(&mut self) {
-        if !self.is_session_configured() {
-            self.add_info_message(
-                "Provider selection is disabled until startup completes.".to_string(),
-                /*hint*/ None,
-            );
-            return;
-        }
-
+    pub(super) fn selectable_provider_ids(&self) -> Vec<String> {
         let mut provider_ids = self
             .config
             .config_layer_stack
@@ -40,7 +32,19 @@ impl ChatWidget {
             provider_ids.push("openai".to_string());
         }
         provider_ids.sort();
+        provider_ids
+    }
 
+    pub(crate) fn open_provider_popup(&mut self) {
+        if !self.is_session_configured() {
+            self.add_info_message(
+                "Provider selection is disabled until startup completes.".to_string(),
+                /*hint*/ None,
+            );
+            return;
+        }
+
+        let provider_ids = self.selectable_provider_ids();
         if provider_ids.is_empty() {
             self.add_info_message(
                 "No model providers are configured in config.toml.".to_string(),

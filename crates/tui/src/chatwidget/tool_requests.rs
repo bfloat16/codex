@@ -285,9 +285,6 @@ impl ChatWidget {
 
     pub(crate) fn handle_exec_approval_now(&mut self, ev: ExecApprovalRequestEvent) {
         self.flush_answer_stream_with_separator();
-        let command = shlex::try_join(ev.command.iter().map(String::as_str))
-            .unwrap_or_else(|_| ev.command.join(" "));
-        self.notify(Notification::ExecApprovalRequested { command });
 
         let available_decisions = ev.effective_available_decisions();
         let request = ApprovalRequest::Exec(ExecApprovalRequest {
@@ -310,7 +307,6 @@ impl ChatWidget {
     pub(crate) fn handle_apply_patch_approval_now(&mut self, ev: ApplyPatchApprovalRequestEvent) {
         self.flush_answer_stream_with_separator();
 
-        let changed_paths = ev.changes.keys().cloned().collect();
         let request = ApprovalRequest::ApplyPatch(ApplyPatchApprovalRequest {
             thread_id: self.thread_id.unwrap_or_default(),
             thread_label: None,
@@ -322,10 +318,6 @@ impl ChatWidget {
         self.bottom_pane
             .push_approval_request(request, &self.config.features);
         self.request_redraw();
-        self.notify(Notification::EditApprovalRequested {
-            cwd: self.config.cwd.to_path_buf(),
-            changes: changed_paths,
-        });
     }
 
     pub(crate) fn handle_elicitation_request_now(
@@ -334,10 +326,6 @@ impl ChatWidget {
         params: McpServerElicitationRequestParams,
     ) {
         self.flush_answer_stream_with_separator();
-
-        self.notify(Notification::ElicitationRequested {
-            server_name: params.server_name.clone(),
-        });
 
         let thread_id = ThreadId::from_string(&params.thread_id)
             .unwrap_or_else(|_| self.thread_id.unwrap_or_default());
@@ -419,7 +407,9 @@ impl ChatWidget {
             (1, None) => "Question requested".to_string(),
             (count, _) => format!("{count} questions requested"),
         };
-        self.notify(Notification::PlanModePrompt { title });
+        if !crate::notifications::is_workflow_approval(&ev) {
+            self.notify(Notification::PlanModePrompt { title });
+        }
         self.bottom_pane.push_user_input_request(ev);
         self.request_redraw();
     }

@@ -4,6 +4,22 @@ use crate::bottom_pane::background_controls;
 
 impl TasksView {
     pub(super) fn navigate(&mut self, key: KeyEvent) {
+        if let TasksViewScreen::Workflow(browser) = &mut self.screen {
+            if browser.save.is_some() {
+                browser.edit_name(key, &self.app_event_tx);
+                return;
+            }
+            if let Some(code) = background_controls::browser_key(key) {
+                if code == KeyCode::Char('q') {
+                    self.complete = true;
+                } else if let Some(task) = self.workflows.iter().find(|t| t.id == browser.id)
+                    && !browser.navigate(code, task, &self.app_event_tx)
+                {
+                    self.leave_detail();
+                }
+            }
+            return;
+        }
         let Some(code) = background_controls::browser_key(key) else {
             return;
         };
@@ -33,6 +49,7 @@ impl TasksView {
                 }
             }
             _ => match &mut self.screen {
+                TasksViewScreen::Workflow(_) => unreachable!(),
                 TasksViewScreen::List => {
                     let len = self.visible_row_ids().len();
                     match code {
@@ -80,11 +97,12 @@ impl TasksView {
     // Read the final tail even when an in-flight request raced completion.
     // Live shells already stream deltas, so skip their periodic reads.
     pub(super) fn refresh_live_detail(&mut self, now: Instant) {
-        let TasksViewScreen::Detail(
+        let (TasksViewScreen::Detail(
             TaskDetailScreen::Shell { loading: false, .. }
             | TaskDetailScreen::Agent { loading: false, .. }
             | TaskDetailScreen::Mcp { loading: false, .. },
-        ) = &self.screen
+        )
+        | TasksViewScreen::Workflow(_)) = &self.screen
         else {
             return;
         };

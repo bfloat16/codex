@@ -23,6 +23,9 @@ impl ChatWidget {
         self.session_network_proxy = session.network_proxy.clone();
         let previous_thread_id = self.thread_id;
         self.thread_id = Some(session.thread_id);
+        if let Some(view) = self.bottom_pane.active_config_mut() {
+            view.refresh_pending = true;
+        }
         if previous_thread_id != self.thread_id {
             self.initial_thread_model = None;
             self.pre_plan_permission_selection = None;
@@ -130,6 +133,7 @@ impl ChatWidget {
         self.refresh_model_display();
         self.refresh_status_surfaces();
         self.sync_service_tier_commands();
+        self.refresh_saved_workflows();
         self.sync_personality_command_enabled();
         self.sync_worktrees_enabled();
         self.sync_goal_command_enabled();

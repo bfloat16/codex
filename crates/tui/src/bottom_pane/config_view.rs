@@ -7,6 +7,8 @@
 mod render;
 
 use codex_config::types::AltScreenMode;
+use codex_config::types::Notifications;
+use codex_config::types::TuiNotificationSettings;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -31,11 +33,14 @@ pub(crate) enum ConfigSettingId {
     Animations,
     VimMode,
     ShowTooltips,
+    ApprovalBell,
+    ApprovalNativeNotifications,
     AutoRecap,
     AutoResumeOnUsageLimit,
     StatusLineColors,
     AlternateScreen,
     Model,
+    Effort,
     Provider,
     Permissions,
     Personality,
@@ -56,6 +61,8 @@ pub(crate) enum ConfigSettingUpdate {
     Animations(bool),
     VimModeDefault(bool),
     ShowTooltips(bool),
+    ApprovalBell(bool),
+    ApprovalNativeNotifications(bool),
     AutoRecap(bool),
     AutoResumeOnUsageLimit(bool),
     StatusLineColors(bool),
@@ -84,10 +91,39 @@ pub(crate) struct ConfigSettingItem {
     pub(crate) id: ConfigSettingId,
     pub(crate) label: &'static str,
     pub(crate) keywords: &'static str,
+    /// Unavailable rows stay searchable and focusable so the footer can explain why.
+    pub(crate) disabled_reason: Option<&'static str>,
     pub(crate) kind: ConfigItemKind,
 }
 
 impl ConfigSettingItem {
+    pub(crate) fn approval_notifications(settings: &TuiNotificationSettings) -> [Self; 2] {
+        let enabled = match &settings.notifications {
+            Notifications::Enabled(enabled) => *enabled,
+            Notifications::Custom(events) => {
+                events.iter().any(|event| event == "approval-requested")
+            }
+        };
+        let disabled_reason =
+            (!enabled).then_some("Approval alerts are disabled by tui.notifications.");
+        [
+            Self {
+                id: ConfigSettingId::ApprovalBell,
+                label: "Approval bell",
+                keywords: "approval_bell terminal sound beep notifications",
+                disabled_reason,
+                kind: ConfigItemKind::Bool(settings.approval_bell),
+            },
+            Self {
+                id: ConfigSettingId::ApprovalNativeNotifications,
+                label: "Native approval notifications",
+                keywords: "approval_native_notifications desktop alerts",
+                disabled_reason,
+                kind: ConfigItemKind::Bool(settings.approval_native_notifications),
+            },
+        ]
+    }
+
     fn display_value(&self) -> String {
         match &self.kind {
             ConfigItemKind::Bool(value) => if *value { "on" } else { "off" }.to_string(),
@@ -215,6 +251,14 @@ impl ConfigView {
         self.refresh_pending = false;
         self.keymap = keymap;
         if self.items != items {
+            #[cfg(target_os = "windows")]
+            if let Some(prompt) = &self.text_prompt
+                && !items
+                    .iter()
+                    .any(|item| item.id == prompt.item_id && item.disabled_reason.is_none())
+            {
+                self.text_prompt = None;
+            }
             let selected = self.selected_item_index().map(|i| self.items[i].id);
             self.items = items;
             self.refilter();
@@ -249,10 +293,14 @@ impl ConfigView {
         let Some(item_idx) = self.selected_item_index() else {
             return;
         };
-        let item_id = self.items[item_idx].id;
+        let item = &mut self.items[item_idx];
+        if item.disabled_reason.is_some() {
+            return;
+        }
+        let item_id = item.id;
         #[cfg(target_os = "windows")]
-        let item_label = self.items[item_idx].label;
-        match &mut self.items[item_idx].kind {
+        let item_label = item.label;
+        match &mut item.kind {
             ConfigItemKind::Bool(value) => {
                 *value = !*value;
                 if let Some(update) = setting_update_for_bool(item_id, *value) {
@@ -348,6 +396,10 @@ fn setting_update_for_bool(id: ConfigSettingId, value: bool) -> Option<ConfigSet
         ConfigSettingId::Animations => Some(ConfigSettingUpdate::Animations(value)),
         ConfigSettingId::VimMode => Some(ConfigSettingUpdate::VimModeDefault(value)),
         ConfigSettingId::ShowTooltips => Some(ConfigSettingUpdate::ShowTooltips(value)),
+        ConfigSettingId::ApprovalBell => Some(ConfigSettingUpdate::ApprovalBell(value)),
+        ConfigSettingId::ApprovalNativeNotifications => {
+            Some(ConfigSettingUpdate::ApprovalNativeNotifications(value))
+        }
         ConfigSettingId::AutoRecap => Some(ConfigSettingUpdate::AutoRecap(value)),
         ConfigSettingId::AutoResumeOnUsageLimit => {
             Some(ConfigSettingUpdate::AutoResumeOnUsageLimit(value))

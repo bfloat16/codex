@@ -224,6 +224,7 @@ fn is_allowed_chatgpt_auth_host(host: &str) -> bool {
 }
 
 pub(crate) struct AppLinkView {
+    alert_pending: bool,
     app_id: String,
     title: String,
     description: Option<String>,
@@ -260,6 +261,7 @@ impl AppLinkView {
             elicitation_target,
         } = params;
         Self {
+            alert_pending: elicitation_target.is_some(),
             app_id,
             title,
             description,
@@ -776,6 +778,10 @@ impl BottomPaneView for AppLinkView {
 
         self.complete = true;
         true
+    }
+
+    fn take_approval_alert(&mut self) -> Option<crate::notifications::ApprovalAlert> {
+        std::mem::take(&mut self.alert_pending).then_some(crate::notifications::ApprovalAlert::Mcp)
     }
 
     fn terminal_title_requires_action(&self) -> bool {

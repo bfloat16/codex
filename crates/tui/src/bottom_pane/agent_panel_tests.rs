@@ -27,10 +27,15 @@ fn draw(pane: &BottomPane, width: u16) -> (Buffer, String) {
     (buf, text)
 }
 
-#[test]
-fn switching_agents_preserves_footer_alignment_and_visible_selection() {
-    let (tx, mut rx) = unbounded_channel();
-    let mut pane = BottomPane::new(BottomPaneParams {
+fn panel_fixture(
+    count: usize,
+) -> (
+    BottomPane,
+    tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+    HashMap<String, SubagentTask>,
+) {
+    let (tx, rx) = unbounded_channel();
+    let pane = BottomPane::new(BottomPaneParams {
         app_event_tx: AppEventSender::new(tx),
         frame_requester: FrameRequester::test_dummy(),
         has_input_focus: true,
@@ -40,7 +45,7 @@ fn switching_agents_preserves_footer_alignment_and_visible_selection() {
         animations_enabled: false,
         skills: None,
     });
-    let tasks = (1..=6)
+    let tasks = (1..=count)
         .map(|i| {
             let task = SubagentTask {
                 agent_id: format!("agent-{i}"),
@@ -67,6 +72,12 @@ fn switching_agents_preserves_footer_alignment_and_visible_selection() {
             (task.agent_id.clone(), task)
         })
         .collect();
+    (pane, rx, tasks)
+}
+
+#[test]
+fn switching_agents_preserves_footer_alignment_and_visible_selection() {
+    let (mut pane, mut rx, tasks) = panel_fixture(/*count*/ 6);
     pane.composer.agent_panel.sync(&tasks, /*now_ms*/ 3000);
     pane.set_status_line_enabled(/*enabled*/ true);
     pane.set_status_line(Some("model · 1M".into()));
@@ -99,4 +110,92 @@ fn switching_agents_preserves_footer_alignment_and_visible_selection() {
     insta::assert_snapshot!(format!(
         "Keyboard focus\n{focused}\nAfter Enter\n{viewed}\nNarrow after click\n{narrow}"
     ));
+}
+
+fn workflow(id: &str) -> WorkflowSnapshot {
+    WorkflowSnapshot {
+        id: id.into(),
+        name: "fake-review".into(),
+        description: "Review the changes".into(),
+        status: codex_protocol::workflow::WorkflowStatus::Running,
+        started_at: 1,
+        ended_at: None,
+        finished: 1,
+        total: 2,
+        message: "Checking tests".into(),
+    }
+}
+
+#[test]
+fn down_highlights_background_tasks_even_with_only_subagents() {
+    let (mut pane, mut rx, tasks) = panel_fixture(/*count*/ 1);
+    pane.composer.agent_panel.sync(&tasks, /*now_ms*/ 3000);
+    pane.set_background_tasks_footer_state(super::super::BackgroundTasksFooterState {
+        background_agent_count: 1,
+        ..Default::default()
+    });
+    let (idle, _) = draw(&pane, /*width*/ 70);
+    assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    let (focused, text) = draw(&pane, /*width*/ 70);
+    let y = focused.area.bottom() - 3;
+    let pos = (30, y);
+    assert_ne!(
+        (idle[pos].bg, idle[pos].modifier),
+        (focused[pos].bg, focused[pos].modifier)
+    );
+    assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::OpenTasksView {
+            initial_tab: super::super::TasksViewTab::All
+        })
+    ));
+    insta::assert_snapshot!(text);
+}
+
+#[test]
+fn workflow_click_and_enter_target_the_run_and_hide_its_agents() {
+    let (mut pane, mut rx, mut tasks) = panel_fixture(/*count*/ 1);
+    let run = workflow("wf-832f66d3-621f-4fd8-974f-b70cf5f445ab");
+    let child = tasks.get_mut("agent-1").unwrap();
+    child.tool_call_id = format!("{}-0", run.id);
+    child.is_backgrounded = false;
+    pane.sync_panel_workflows(&HashMap::from([(run.id.clone(), run.clone())]));
+    pane.sync_agent_panel(&tasks);
+    pane.set_background_tasks_footer_state(super::super::BackgroundTasksFooterState {
+        background_workflow_count: 1,
+        ..Default::default()
+    });
+    let (buf, idle) = draw(&pane, /*width*/ 72);
+    pane.handle_agent_panel_click(Position::new(/*x*/ 6, buf.area.bottom() - 1), &tasks);
+    assert!(matches!(rx.try_recv(),Ok(AppEvent::OpenWorkflow {id}) if id==run.id));
+    assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    let (_, focused) = draw(&pane, /*width*/ 72);
+    assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(matches!(rx.try_recv(),Ok(AppEvent::OpenWorkflow {id}) if id==run.id));
+    insta::assert_snapshot!(format!("Running\n{idle}\nSelected\n{focused}"));
+}
+
+#[test]
+fn mixed_panel_follows_selected_workflow_across_updates() {
+    let (mut pane, mut rx, tasks) = panel_fixture(/*count*/ 1);
+    let mut runs = HashMap::from([("a".into(), workflow("a")), ("b".into(), workflow("b"))]);
+    runs.get_mut("b").unwrap().name = "second-review".into();
+    pane.sync_panel_workflows(&runs);
+    pane.composer.agent_panel.sync(&tasks, /*now_ms*/ 3000);
+    pane.set_background_tasks_footer_state(super::super::BackgroundTasksFooterState {
+        background_agent_count: 1,
+        background_terminal_count: 1,
+        background_workflow_count: 2,
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    }
+    let (_, text) = draw(&pane, /*width*/ 62);
+    runs.remove("a");
+    pane.sync_panel_workflows(&runs);
+    assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(matches!(rx.try_recv(),Ok(AppEvent::OpenWorkflow {id}) if id=="b"));
+    insta::assert_snapshot!(text);
 }

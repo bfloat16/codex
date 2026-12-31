@@ -213,14 +213,45 @@ pub(crate) enum RecapTrigger {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, IntoStaticStr)]
 pub(crate) enum AppEvent {
+    /// A bare `/ultracode` toggles the session setting.
+    SetUltracode {
+        enabled: Option<bool>,
+    },
     /// Open the `/agents` view showing running subagents and available agent roles.
     OpenAgentsView,
-    /// Open the unified `/tasks` view showing background shells, subagents, and MCP tasks.
+    /// Open the unified `/tasks` view or its filtered shell and workflow lists.
     OpenTasksView {
         initial_tab: crate::bottom_pane::TasksViewTab,
     },
-    /// Refresh all background tasks (shells, subagents, and MCP tasks) for the open `/tasks` view.
+    OpenWorkflow {
+        id: String,
+    },
+    /// Refresh background shells, subagents, workflows and MCP tasks.
     RefreshBackgroundTasks,
+    WorkflowsLoaded {
+        thread_id: ThreadId,
+        revision: u64,
+        result: Result<Vec<codex_protocol::workflow::WorkflowSnapshot>, String>,
+    },
+    ReadWorkflow {
+        id: String,
+        request: Uuid,
+    },
+    WorkflowRead {
+        thread_id: ThreadId,
+        request: Uuid,
+        result: Result<codex_protocol::workflow::WorkflowDetail, String>,
+    },
+    ControlWorkflow {
+        id: String,
+        action: codex_protocol::workflow::WorkflowAction,
+    },
+    WorkflowControlled {
+        thread_id: ThreadId,
+        id: String,
+        action: codex_protocol::workflow::WorkflowAction,
+        result: Result<String, String>,
+    },
     /// Fetch terminal metadata after a foreground handoff, even while the picker is closed.
     RefreshBackgroundTerminals,
     /// Deliver the loaded background terminals snapshot to the open `/tasks` view.
@@ -788,8 +819,14 @@ pub(crate) enum AppEvent {
     /// Update the current reasoning effort in the running app and widget.
     UpdateReasoningEffort(Option<ReasoningEffort>),
 
+    /// Save or clear the default reasoning effort without changing the default model.
+    PersistReasoningEffort(Option<ReasoningEffort>),
+
     /// Update the current model slug in the running app and widget.
     UpdateModel(String),
+
+    /// Switch models and save only the model slug, preserving reasoning settings.
+    SelectModel(String),
 
     /// Update the model provider used for the next and subsequent turns.
     UpdateModelProvider(String),
@@ -846,16 +883,6 @@ pub(crate) enum AppEvent {
     PermissionProfilesLoaded {
         request_id: uuid::Uuid,
         result: Result<crate::permission_discovery::PermissionDiscovery, String>,
-    },
-
-    /// Open the reasoning selection popup after picking a model.
-    OpenReasoningPopup {
-        model: ModelPreset,
-    },
-
-    /// Open the explicit Max/Ultra reasoning selection popup for a model.
-    OpenAdvancedReasoningPopup {
-        model: ModelPreset,
     },
 
     /// Apply an advanced reasoning effort to the active conversation without changing defaults.

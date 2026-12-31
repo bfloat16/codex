@@ -263,7 +263,6 @@ use crate::bottom_pane::custom_prompt_view::CustomPromptView;
 use crate::bottom_pane::popup_consts::standard_popup_hint_line;
 use crate::clipboard_paste::paste_image_to_temp_png;
 use crate::collaboration_modes;
-use crate::diff_render::display_path_for;
 use crate::exec_cell::CommandOutput;
 use crate::exec_cell::ExecCell;
 use crate::exec_cell::new_active_exec_command;
@@ -300,6 +299,7 @@ mod background_tasks;
 mod command_lifecycle;
 mod constructor;
 mod exec_state;
+mod workflow;
 use self::exec_state::RunningCommand;
 use self::exec_state::UnifiedExecProcessSummary;
 use self::exec_state::command_execution_command_and_parsed;
@@ -365,6 +365,7 @@ mod replay;
 mod review;
 mod review_popups;
 use self::review::ReviewState;
+mod saved_workflows;
 mod service_tiers;
 mod settings;
 mod settings_popups;
@@ -534,6 +535,7 @@ pub(crate) struct ChatWidget {
     status_account_display: Option<StatusAccountDisplay>,
     pub(crate) remote_connection: Option<RemoteConnectionStatus>,
     pub(crate) local_worktree_operations: bool,
+    pub(crate) no_alt_screen: bool,
     token_info: Option<TokenUsageInfo>,
     token_usage_pending: bool,
     // Status and polling use account usage reads; response streams may identify meters differently.
@@ -572,6 +574,8 @@ pub(crate) struct ChatWidget {
     subagent_tasks: HashMap<String, codex_app_server_protocol::SubagentTask>,
     foreground_subagent_calls: HashSet<String>,
     mcp_tasks: HashMap<String, codex_app_server_protocol::McpTask>,
+    workflows: HashMap<String, codex_protocol::workflow::WorkflowSnapshot>,
+    workflow_revision: u64,
     foreground_mcp_calls: HashSet<String>,
     pending_background_request: Option<background_tasks::BackgroundRequest>,
     suppressed_exec_calls: HashSet<String>,
@@ -983,8 +987,13 @@ impl ChatWidget {
         let shells = self.cached_background_terminals();
         let agents = self.cached_subagent_tasks();
         let mcp_tasks = self.cached_mcp_tasks();
-        self.bottom_pane
-            .show_tasks_view(shells, agents, mcp_tasks, initial_tab);
+        self.bottom_pane.show_tasks_view(
+            shells,
+            agents,
+            mcp_tasks,
+            self.workflows.values().cloned().collect(),
+            initial_tab,
+        );
         self.request_redraw();
     }
 

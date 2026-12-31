@@ -37,6 +37,7 @@ use state::build_response;
 use state::has_submit_tab;
 
 pub(crate) struct AskUserQuestionOverlay {
+    alert_pending: bool,
     app_event_tx: AppEventSender,
     request: ToolRequestUserInputParams,
     queue: VecDeque<ToolRequestUserInputParams>,
@@ -55,6 +56,7 @@ impl AskUserQuestionOverlay {
         keymap: RuntimeKeymap,
     ) -> Self {
         let mut overlay = Self {
+            alert_pending: false,
             app_event_tx,
             request,
             queue: VecDeque::new(),
@@ -70,6 +72,7 @@ impl AskUserQuestionOverlay {
     }
 
     fn reset_for_request(&mut self) {
+        self.alert_pending = crate::notifications::is_workflow_approval(&self.request);
         self.states = self
             .request
             .questions
@@ -209,6 +212,11 @@ impl BottomPaneView for AskUserQuestionOverlay {
         let prev_len = self.queue.len();
         self.queue.retain(|queued| queued.item_id != *call_id);
         self.queue.len() != prev_len
+    }
+
+    fn take_approval_alert(&mut self) -> Option<crate::notifications::ApprovalAlert> {
+        std::mem::take(&mut self.alert_pending)
+            .then_some(crate::notifications::ApprovalAlert::Workflow)
     }
 
     fn terminal_title_requires_action(&self) -> bool {

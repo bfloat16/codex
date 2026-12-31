@@ -1,0 +1,36 @@
+---
+source: crates/tui/src/chatwidget/workflow_settings_tests.rs
+expression: "format!(\"{enabled}\\n{picker}\\n{compact}\\n{disabled}\\n{commands}\")"
+---
+
+› Ask
+
+  model
+  ← for agents                                                   Ultracode
+  Effort  test-model
+
+         Faster                         Smarter
+         ──────────▲───────────────────────────      Ultracode  on
+         low    medium    high    deep    ultra      tab to toggle
+           Use workflows for substantive requests in this session.
+
+  ← → adjust · Enter apply · s session only · Esc cancel
+  Effort  test-model
+
+           ← medium →
+
+         Ultracode  off
+          tab to toggle
+
+  ← → adjust · Enter apply
+  s session only · Esc cancel
+
+› Ask
+
+  model
+  ← for agents
+
+› /audit
+
+  /audit-deps   run saved workflow
+  /audit-tests  run saved workflow
