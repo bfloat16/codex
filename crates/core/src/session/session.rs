@@ -1480,6 +1480,7 @@ impl Session {
                 mcp_runtime,
                 mcp_handler_cache: Default::default(),
                 mcp_background_tasks: crate::mcp_background_tasks::McpBackgroundTaskManager::new(),
+                workflows: Default::default(),
                 unified_exec_manager: UnifiedExecProcessManager::new(
                     config.background_terminal_max_timeout,
                 ),

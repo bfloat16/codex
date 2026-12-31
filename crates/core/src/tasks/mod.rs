@@ -845,6 +845,7 @@ impl Session {
         let has_pending_bg = matches!(event, EventMsg::TurnComplete(_))
             && (!self.list_background_terminals().await.is_empty()
                 || self.services.agent_control.has_running_agents().await
+                || self.services.workflows.running().await > 0
                 || self
                     .services
                     .mcp_background_tasks
@@ -912,6 +913,7 @@ impl Session {
             .terminate_all_processes()
             .await;
         self.services.mcp_background_tasks.stop_all_tasks().await;
+        self.services.workflows.shutdown().await;
     }
 
     pub(crate) async fn list_background_terminals(&self) -> Vec<BackgroundTerminalInfo> {

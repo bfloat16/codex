@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::OnceLock;
+use std::sync::atomic::AtomicI64;
+use std::sync::atomic::Ordering;
 
 pub(crate) struct RolloutBudgetReminder {
     pub(crate) remaining_tokens: i64,
@@ -17,6 +19,7 @@ pub(crate) struct RolloutBudgetReminder {
 #[derive(Default)]
 pub(crate) struct RolloutBudget {
     state: OnceLock<Mutex<RolloutBudgetState>>,
+    output_tokens: AtomicI64,
 }
 
 struct RolloutBudgetState {
@@ -32,6 +35,26 @@ struct ThreadBudgetDelivery {
 }
 
 impl RolloutBudget {
+    pub(crate) fn output_tokens(&self) -> i64 {
+        self.output_tokens.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn workflow_usage(&self, target: Option<(u64, i64)>) -> (Option<i64>, i64) {
+        if let Some((limit, start)) = target {
+            return (
+                Some(i64::try_from(limit).unwrap_or(i64::MAX)),
+                self.output_tokens().saturating_sub(start),
+            );
+        }
+        match self.lock() {
+            Some(state) => (
+                Some(state.config.limit_tokens),
+                state.weighted_tokens_used.ceil() as i64,
+            ),
+            None => (None, self.output_tokens.load(Ordering::Relaxed)),
+        }
+    }
+
     pub(crate) fn configure(&self, config: RolloutBudgetConfig) {
         self.state.get_or_init(|| {
             Mutex::new(RolloutBudgetState {
@@ -44,6 +67,8 @@ impl RolloutBudget {
 
     /// Returns true once the configured budget is exhausted, including on later calls.
     pub(crate) fn record_usage(&self, usage: &TokenUsage) -> CodexResult<bool> {
+        self.output_tokens
+            .fetch_add(usage.output_tokens.max(0), Ordering::Relaxed);
         let Some(mut state) = self.lock() else {
             return Ok(false);
         };

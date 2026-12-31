@@ -122,6 +122,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::SubagentToolCallProgress(_)
         | ServerNotification::SubagentTaskUpdated(_)
         | ServerNotification::McpTaskUpdated(_)
+        | ServerNotification::WorkflowUpdated(_)
         | ServerNotification::AccountLoginCompleted(_) => notification,
     }
 }

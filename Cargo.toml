@@ -70,6 +70,7 @@ members = [
     "crates/tools",
     "crates/websocket-client",
     "crates/windows-sandbox-service",
+    "crates/workflows",
     "crates/worktree",
     "crates/utils/absolute-path",
     "crates/utils/audio",
@@ -215,6 +216,7 @@ codex-utils-pty = { path = "crates/utils/pty" }
 codex-utils-redacted-string = { path = "crates/utils/redacted-string" }
 codex-utils-rustls-provider = { path = "crates/utils/rustls-provider" }
 codex-utils-sandbox-summary = { path = "crates/utils/sandbox-summary" }
+codex-workflows = { path = "crates/workflows" }
 codex-worktree = { path = "crates/worktree" }
 codex-utils-sleep-inhibitor = { path = "crates/utils/sleep-inhibitor" }
 codex-utils-stream-parser = { path = "crates/utils/stream-parser" }
@@ -327,6 +329,8 @@ rcgen = { version = "0.14.7", default-features = false, features = [
 ] }
 regex = "1.12.3"
 regex-lite = "0.1.8"
+rquickjs = "0.15.0"
+json5 = "1"
 reqwest = { version = "0.12", default-features = false, features = [
     "charset",
     "cookies",

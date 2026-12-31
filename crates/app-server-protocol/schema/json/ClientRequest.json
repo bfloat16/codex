@@ -4230,6 +4230,65 @@
       ],
       "type": "object"
     },
+    "ThreadWorkflowControlParams": {
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/WorkflowAction"
+        },
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "id",
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "ThreadWorkflowListParams": {
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "type": "object"
+    },
+    "ThreadWorkflowReadParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "threadId"
+      ],
+      "type": "object"
+    },
     "TurnEnvironmentParams": {
       "properties": {
         "cwd": {
@@ -4692,6 +4751,130 @@
         "mode"
       ],
       "type": "object"
+    },
+    "WorkflowAction": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "pause"
+              ],
+              "title": "PauseWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "PauseWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "resume"
+              ],
+              "title": "ResumeWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "ResumeWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "stop"
+              ],
+              "title": "StopWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "StopWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "skip"
+              ],
+              "title": "SkipWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "type"
+          ],
+          "title": "SkipWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "restart"
+              ],
+              "title": "RestartWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "type"
+          ],
+          "title": "RestartWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "overwrite": {
+              "type": "boolean"
+            },
+            "project": {
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "save"
+              ],
+              "title": "SaveWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "overwrite",
+            "project",
+            "type"
+          ],
+          "title": "SaveWorkflowAction",
+          "type": "object"
+        }
+      ]
     }
   },
   "description": "Request from the client to the server.",
@@ -5247,6 +5430,78 @@
         "params"
       ],
       "title": "Thread/mcpTask/stopRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/workflow/list"
+          ],
+          "title": "Thread/workflow/listRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadWorkflowListParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/workflow/listRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/workflow/read"
+          ],
+          "title": "Thread/workflow/readRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadWorkflowReadParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/workflow/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/workflow/control"
+          ],
+          "title": "Thread/workflow/controlRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadWorkflowControlParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/workflow/controlRequest",
       "type": "object"
     },
     {

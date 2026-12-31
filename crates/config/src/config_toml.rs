@@ -407,6 +407,9 @@ pub struct ConfigToml {
     /// Agent-related settings (thread limits, etc.).
     pub agents: Option<AgentsToml>,
 
+    /// Background workflow execution and automatic activation.
+    pub workflows: Option<crate::types::WorkflowsConfig>,
+
     /// Goal-related settings.
     pub goals: Option<GoalsToml>,
 

@@ -2,6 +2,8 @@ use super::*;
 use crate::config_toml::ConfigToml;
 use crate::diagnostics::TextPosition;
 use crate::diagnostics::TextRange;
+use crate::types::WorkflowSize;
+use crate::types::WorkflowsConfig;
 use pretty_assertions::assert_eq;
 use std::path::PathBuf;
 
@@ -85,6 +87,34 @@ foo = true"#;
             },
             "unknown configuration field `features.foo`",
         )
+    );
+}
+
+#[test]
+fn workflow_policy_preserves_defaults_for_omitted_settings() {
+    let config: ConfigToml = toml::from_str(
+        r#"
+[workflows]
+keyword_trigger = false
+size = "unrestricted"
+named_only = true
+allow = ["review", "verify"]
+deny = ["verify"]
+require_approval = true
+"#,
+    )
+    .expect("valid workflow settings");
+    assert_eq!(
+        config.workflows,
+        Some(WorkflowsConfig {
+            keyword_trigger: false,
+            size: WorkflowSize::Unrestricted,
+            named_only: true,
+            allow: vec!["review".to_string(), "verify".to_string()],
+            deny: vec!["verify".to_string()],
+            require_approval: true,
+            ..Default::default()
+        })
     );
 }
 

@@ -18,6 +18,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(270);
 impl Session {
     async fn running_background_count(&self) -> usize {
         self.services.agent_control.running_background_count().await
+            + self.services.workflows.running().await
             + self
                 .services
                 .unified_exec_manager

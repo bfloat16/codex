@@ -5,6 +5,7 @@ mod lifecycle;
 pub(crate) mod role;
 pub(crate) mod status;
 pub(crate) mod task;
+mod workflow;
 pub(crate) mod worktree;
 
 pub(crate) use codex_protocol::protocol::AgentStatus;
@@ -21,6 +22,7 @@ pub use role::list_available_agents;
 pub(crate) use status::agent_status_from_event;
 pub(crate) use task::SubagentRunOutcome;
 pub(crate) use task::preview_text;
+pub(crate) use workflow::run_workflow_agent;
 
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;

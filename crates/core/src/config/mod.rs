@@ -156,6 +156,7 @@ mod resolved_permission_profile;
 #[path = "../../test/config/schema.rs"]
 mod schema;
 mod token_budget_startup;
+pub(crate) mod workflows;
 pub use auth_keyring::bootstrap_auth_config;
 pub use auth_keyring::resolve_bootstrap_auth_keyring_backend_kind;
 pub use codex_agent_roles::AgentRoleConfig;
@@ -164,6 +165,8 @@ pub use codex_config::Constrained;
 pub use codex_config::ConstraintError;
 pub use codex_config::ConstraintResult;
 pub use codex_config::LoaderOverrides;
+pub use codex_config::types::WorkflowSize;
+pub use codex_config::types::WorkflowsConfig;
 pub use codex_network_proxy::NetworkProxyAuditMetadata;
 use codex_sandboxing::compatibility_sandbox_policy_for_permission_profile;
 pub use codex_sandboxing::system_bwrap_warning;
@@ -824,6 +827,9 @@ pub struct Config {
 
     /// Whether multi-agent tools are enabled through `[agents]`.
     pub agents_enabled: bool,
+
+    /// Background workflow execution and automatic activation.
+    pub workflows: WorkflowsConfig,
 
     /// User-configured maximum number of spawned agent threads per session.
     pub agent_max_threads: Option<usize>,
@@ -3574,6 +3580,7 @@ impl Config {
                 .collect(),
             tool_output_token_limit: cfg.tool_output_token_limit,
             agents_enabled,
+            workflows: cfg.workflows.unwrap_or_default(),
             agent_max_threads,
             agent_default_subagent_model,
             agent_default_subagent_reasoning_effort,

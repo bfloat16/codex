@@ -188,6 +188,7 @@ fn format_activity_from_turn_item(item: &TurnItem) -> Option<String> {
 /// Live runtime entry for a tracked subagent in `AgentControl`.
 pub(crate) struct SubagentTaskEntry {
     pub(crate) snapshot: Mutex<SubagentTaskSnapshot>,
+    pub(super) can_background: bool,
     pub(crate) background_notify: Arc<Notify>,
     pub(crate) abort_token: CancellationToken,
     pub(crate) notified: AtomicBool,
@@ -198,9 +199,11 @@ impl SubagentTaskEntry {
     pub(crate) fn new(
         snapshot: SubagentTaskSnapshot,
         worktree: Option<SubagentWorktree>,
+        can_background: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             snapshot: Mutex::new(snapshot),
+            can_background,
             background_notify: Arc::new(Notify::new()),
             abort_token: CancellationToken::new(),
             notified: AtomicBool::new(false),

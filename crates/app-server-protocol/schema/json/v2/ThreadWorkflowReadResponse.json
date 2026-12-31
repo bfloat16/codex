@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "WorkflowAgent": {
+      "properties": {
+        "activity": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "elapsedMs": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "index": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/WorkflowAgentStatus"
+        },
+        "threadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activity",
+        "elapsedMs",
+        "index",
+        "label",
+        "phase",
+        "prompt",
+        "status",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "WorkflowAgentStatus": {
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "skipped"
+      ],
+      "type": "string"
+    },
+    "WorkflowDetail": {
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/definitions/WorkflowAgent"
+          },
+          "type": "array"
+        },
+        "logs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/definitions/WorkflowSnapshot"
+        }
+      },
+      "required": [
+        "agents",
+        "logs",
+        "phases",
+        "script",
+        "task"
+      ],
+      "type": "object"
+    },
+    "WorkflowSnapshot": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "endedAt": {
+          "description": "Unix timestamp in seconds, if the workflow has ended.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "finished": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "startedAt": {
+          "description": "Unix timestamp in seconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/WorkflowStatus"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "description",
+        "finished",
+        "id",
+        "message",
+        "name",
+        "startedAt",
+        "status",
+        "total"
+      ],
+      "type": "object"
+    },
+    "WorkflowStatus": {
+      "enum": [
+        "running",
+        "paused",
+        "completed",
+        "failed",
+        "stopped"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "detail": {
+      "$ref": "#/definitions/WorkflowDetail"
+    }
+  },
+  "required": [
+    "detail"
+  ],
+  "title": "ThreadWorkflowReadResponse",
+  "type": "object"
+}

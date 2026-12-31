@@ -4917,6 +4917,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         mcp_runtime,
         mcp_handler_cache: Default::default(),
         mcp_background_tasks: crate::mcp_background_tasks::McpBackgroundTaskManager::new(),
+        workflows: Default::default(),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
         ),
@@ -7174,6 +7175,7 @@ where
         mcp_runtime,
         mcp_handler_cache: Default::default(),
         mcp_background_tasks: crate::mcp_background_tasks::McpBackgroundTaskManager::new(),
+        workflows: Default::default(),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
         ),

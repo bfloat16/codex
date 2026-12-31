@@ -661,6 +661,35 @@ pub(crate) async fn run_hooks_and_record_inputs(
                 persist_context,
             )
             .await;
+            if let TurnInput::UserInput { content, .. } = input_item
+                && !content.is_empty()
+                && crate::tools::spec_plan::workflows_enabled(turn_context)
+            {
+                let metadata = &turn_context.turn_metadata_state;
+                let directives = crate::config::workflows::WorkflowDirectives::resolve(
+                    &turn_context.config.workflows,
+                    metadata.ultracode_override(),
+                    content,
+                );
+                if let Some(target) = directives.token_target {
+                    metadata.set_workflow_token_target(
+                        target,
+                        sess.services.agent_control.rollout_budget().output_tokens(),
+                    );
+                }
+                if !directives.ultracode {
+                    continue;
+                }
+                let reminder = crate::context::InternalModelContextFragment::new(
+                    crate::context::InternalContextSource::from_static("ultracode"),
+                    "Ultracode is enabled for this user request only. For substantive work, run a workflow by default. Scope the task, divide independent work across agents, challenge findings and verify completeness before synthesis. Handle conversation and trivial edits directly. Respect user limits, workflow policy and the shared budget.",
+                );
+                sess.record_conversation_items(
+                    turn_context,
+                    &[ContextualUserFragment::into(reminder)],
+                )
+                .await;
+            }
         }
     }
     blocked_input && !accepted_user_input

@@ -190,7 +190,11 @@ fn progress_tracker_deduplicates_item_and_legacy_begin_events_and_caps_recent_ac
 #[test]
 fn task_entry_background_and_terminal_transitions() {
     let agent_id = ThreadId::new();
-    let entry = SubagentTaskEntry::new(base_snapshot(agent_id), /*worktree*/ None);
+    let entry = SubagentTaskEntry::new(
+        base_snapshot(agent_id),
+        /*worktree*/ None,
+        /*can_background*/ true,
+    );
 
     let bg = entry
         .mark_backgrounded()

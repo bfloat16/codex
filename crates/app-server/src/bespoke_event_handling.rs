@@ -815,7 +815,8 @@ pub(crate) async fn apply_bespoke_event_handling(
         | EventMsg::AgentReasoningSectionBreak(_)
         | EventMsg::SubagentToolCallProgress(_)
         | EventMsg::SubagentTaskUpdated(_)
-        | EventMsg::McpTaskUpdated(_)) => {
+        | EventMsg::McpTaskUpdated(_)
+        | EventMsg::WorkflowUpdated(_)) => {
             let notification = item_event_to_server_notification(
                 msg,
                 &conversation_id.to_string(),

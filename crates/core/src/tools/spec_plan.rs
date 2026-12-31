@@ -520,6 +520,13 @@ fn collab_tools_enabled(turn_context: &TurnContext) -> bool {
         )
 }
 
+pub(crate) fn workflows_enabled(turn_context: &TurnContext) -> bool {
+    turn_context.config.workflows.enabled
+        && !turn_context.session_source.is_non_root_agent()
+        && !is_background_tasks_disabled()
+        && collab_tools_enabled(turn_context)
+}
+
 fn required_child_management_tool_names(turn_context: &TurnContext) -> Vec<ToolName> {
     if !collab_tools_enabled(turn_context) {
         return Vec::new();
@@ -935,6 +942,12 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
         registry.add(YieldHandler::default());
     }
 
+    if workflows_enabled(turn_context) {
+        registry.add_with_exposure(
+            crate::tools::handlers::WorkflowHandler(turn_context.config.workflows.size),
+            ToolExposure::Direct,
+        );
+    }
     if collab_tools_enabled(turn_context) {
         let available_agents = list_available_agents(&turn_context.config);
         registry.add_with_exposure(

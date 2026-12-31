@@ -29,12 +29,14 @@ use codex_protocol::protocol::SubagentToolCallProgressEvent;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::request_user_input::RequestUserInputResponse;
+use codex_protocol::turn_input::TurnInputSubmission;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -75,17 +77,22 @@ fn is_env_truthy(var: &str) -> bool {
 /// Holds the active concurrency count for a single running subagent and decrements on drop.
 pub(crate) struct ActiveSubagentGuard {
     active_count: Arc<AtomicUsize>,
+    slot_released: Arc<Notify>,
 }
 
 impl ActiveSubagentGuard {
-    pub(crate) fn new(active_count: Arc<AtomicUsize>) -> Self {
-        Self { active_count }
+    pub(crate) fn new(active_count: Arc<AtomicUsize>, slot_released: Arc<Notify>) -> Self {
+        Self {
+            active_count,
+            slot_released,
+        }
     }
 }
 
 impl Drop for ActiveSubagentGuard {
     fn drop(&mut self) {
         self.active_count.fetch_sub(1, Ordering::AcqRel);
+        self.slot_released.notify_one();
     }
 }
 
@@ -111,13 +118,15 @@ enum ChildTurnOutcome {
 
 /// Runs a subagent in the foreground, racing completion against `Ctrl+B` backgrounding
 /// and parent cancellation.
-pub(crate) async fn run_foreground(
+pub(super) async fn run_foreground(
     child_thread: Arc<CodexThread>,
     mut event_rx: tokio::sync::broadcast::Receiver<codex_protocol::protocol::Event>,
-    ctx: LifecycleContext,
+    mut ctx: LifecycleContext,
     parent_cancel: CancellationToken,
+    workflow_schema: Option<serde_json::Value>,
 ) -> SubagentRunOutcome {
     let mut tracker = SubagentProgressTracker::default();
+    let mut retried = false;
     let auto_bg_sleep = auto_background_duration().map(tokio::time::sleep);
     tokio::pin!(auto_bg_sleep);
 
@@ -125,7 +134,7 @@ pub(crate) async fn run_foreground(
     let abort_token = ctx.entry.abort_token.clone();
 
     let outcome = loop {
-        tokio::select! {
+        let terminal = tokio::select! {
             biased;
 
             _ = parent_cancel.cancelled() => {
@@ -138,7 +147,7 @@ pub(crate) async fn run_foreground(
                 break None;
             }
 
-            _ = bg_notify.notified(), if !is_background_tasks_disabled() => {
+            _ = bg_notify.notified(), if ctx.entry.can_background && !is_background_tasks_disabled() => {
                 // Hand off the live child thread directly into a detached background loop.
                 return handoff_to_background(child_thread, event_rx, ctx, tracker).await;
             }
@@ -149,7 +158,7 @@ pub(crate) async fn run_foreground(
                 } else {
                     std::future::pending::<()>().await;
                 }
-            } => {
+            }, if ctx.entry.can_background => {
                 return handoff_to_background(child_thread, event_rx, ctx, tracker).await;
             }
 
@@ -171,13 +180,11 @@ pub(crate) async fn run_foreground(
                             .await;
                             emit_task_updated(&ctx.parent_session, &ctx.parent_turn, updated).await;
                         }
-                        if let Some(terminal) = terminal_outcome_from_event(
+                        terminal_outcome_from_event(
                             &ev.msg,
                             &tracker,
                             ctx.expected_turn_id.as_deref(),
-                        ) {
-                            break Some(terminal);
-                        }
+                        )
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                         tracing::debug!(
@@ -185,27 +192,70 @@ pub(crate) async fn run_foreground(
                             skipped,
                             "foreground subagent observer lagged; checking agent status"
                         );
-                        if let Some(terminal) =
-                            terminal_outcome_from_status(child_thread.agent_status().await, &tracker)
-                        {
-                            break Some(terminal);
-                        }
+                        terminal_outcome_from_status(child_thread.agent_status().await, &tracker)
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        break Some(
+                        Some(
                             terminal_outcome_from_status(child_thread.agent_status().await, &tracker)
                                 .unwrap_or_else(|| {
                                     ChildTurnOutcome::Failed(
                                         "subagent event stream ended unexpectedly".to_string(),
                                     )
                                 }),
-                        );
+                        )
                     }
                 }
             }
+        };
+        let Some(terminal) = terminal else {
+            continue;
+        };
+        if let (Some(schema), ChildTurnOutcome::Completed(text)) = (&workflow_schema, &terminal)
+            && let Err(error) = super::workflow::validate_output(schema, text)
+        {
+            if parent_cancel.is_cancelled() || abort_token.is_cancelled() {
+                break None;
+            }
+            if retried || event_rx.is_closed() {
+                break Some(ChildTurnOutcome::Failed(error));
+            }
+            // Keep the same child, tracker, worktree and concurrency slot for one correction.
+            retried = true;
+            let input = super::workflow::correction_request(schema.clone());
+            match child_thread.start_or_steer_turn(input).await {
+                Ok(TurnInputSubmission::Started { turn_id })
+                | Ok(TurnInputSubmission::Steered { turn_id }) => {
+                    ctx.expected_turn_id = Some(turn_id);
+                    tracker.last_assistant_text = None;
+                    continue;
+                }
+                Ok(TurnInputSubmission::NotSubmitted { reason }) => {
+                    break Some(ChildTurnOutcome::Failed(format!(
+                        "workflow correction rejected: {reason:?}"
+                    )));
+                }
+                Err(err) => {
+                    break Some(ChildTurnOutcome::Failed(format!(
+                        "workflow correction failed: {err}"
+                    )));
+                }
+            }
         }
+        break Some(terminal);
     };
 
+    if !ctx.entry.can_background && outcome.is_none() {
+        // Cancellation takes priority in select!, so some usage events may still be queued.
+        for _ in 0..event_rx.len() {
+            match event_rx.try_recv() {
+                Ok(event) => {
+                    tracker.observe_event(&event.msg);
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    }
     let duration_ms = elapsed_ms(ctx.started_at);
     let retained_worktree = match ctx.entry.take_worktree() {
         Some(worktree) => worktree.cleanup_if_unchanged().await,

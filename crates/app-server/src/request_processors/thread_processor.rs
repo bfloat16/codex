@@ -23,6 +23,7 @@ use codex_thread_store::PersistContext;
 use std::ops::ControlFlow;
 
 mod rewind;
+mod workflow;
 
 pub(super) const THREAD_LIST_DEFAULT_LIMIT: usize = 25;
 pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;

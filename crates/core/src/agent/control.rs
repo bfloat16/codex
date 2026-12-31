@@ -63,12 +63,21 @@ use std::sync::Weak;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+use tokio::sync::Notify;
 use tokio::sync::RwLock;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 const MAX_TRANSCRIPT_ENTRIES: usize = 40;
 const MAX_TRANSCRIPT_ENTRY_CHARS: usize = 2_000;
+
+pub(super) enum AgentRunMode {
+    Tool,
+    Workflow {
+        schema: Option<serde_json::Value>,
+        disallowed_tools: Vec<String>,
+    },
+}
 
 /// Parameters for launching a subagent via the `agent` tool.
 pub(crate) struct SpawnSubagentParams {
@@ -128,6 +137,8 @@ pub(crate) struct AgentControl {
     agent_locks: Arc<RwLock<HashMap<ThreadId, Arc<Semaphore>>>>,
     root_service_tier: Arc<StdRwLock<Option<String>>>,
     active_count: Arc<AtomicUsize>,
+    workflow_queue: Arc<Semaphore>,
+    slot_released: Arc<Notify>,
     max_threads_override: Arc<StdRwLock<Option<usize>>>,
 }
 
@@ -161,6 +172,8 @@ impl AgentControl {
             agent_locks: Arc::new(RwLock::new(HashMap::new())),
             root_service_tier: Arc::new(StdRwLock::new(None)),
             active_count: Arc::new(AtomicUsize::new(0)),
+            workflow_queue: Arc::new(Semaphore::new(/*permits*/ 1)),
+            slot_released: Arc::new(Notify::new()),
             max_threads_override: Arc::new(StdRwLock::new(None)),
         }
     }
@@ -179,6 +192,8 @@ impl AgentControl {
             agent_locks: Arc::new(RwLock::new(HashMap::new())),
             root_service_tier: Arc::clone(&self.root_service_tier),
             active_count: Arc::clone(&self.active_count),
+            workflow_queue: Arc::clone(&self.workflow_queue),
+            slot_released: Arc::clone(&self.slot_released),
             max_threads_override: Arc::clone(&self.max_threads_override),
         }
     }
@@ -292,6 +307,24 @@ impl AgentControl {
         params: SpawnSubagentParams,
         parent_cancel: CancellationToken,
     ) -> Result<SubagentRunOutcome, String> {
+        self.run_agent_with_mode(
+            parent_session,
+            parent_turn,
+            params,
+            parent_cancel,
+            AgentRunMode::Tool,
+        )
+        .await
+    }
+
+    pub(super) async fn run_agent_with_mode(
+        &self,
+        parent_session: Arc<Session>,
+        parent_turn: Arc<TurnContext>,
+        params: SpawnSubagentParams,
+        parent_cancel: CancellationToken,
+        mode: AgentRunMode,
+    ) -> Result<SubagentRunOutcome, String> {
         let state = self.upgrade().map_err(|err| err.to_string())?;
 
         // Check nesting depth limit.
@@ -306,12 +339,51 @@ impl AgentControl {
         // Acquire concurrency slot respecting `agents.max_concurrent_threads_per_session`
         // and the session default (`DEFAULT_AGENT_MAX_THREADS`).
         let max_threads = self.effective_max_threads(parent_turn.config.agent_max_threads);
-        let guard = self.try_acquire_slot(max_threads)?;
+        let can_background = matches!(mode, AgentRunMode::Tool);
+        let guard = match &mode {
+            AgentRunMode::Tool => self.try_acquire_slot(max_threads)?,
+            AgentRunMode::Workflow { .. } => {
+                // Only the head of the FIFO waits for releases. Its successor always
+                // rechecks capacity, even if the head was cancelled as a slot opened.
+                let wait_for_slot = async {
+                    let _head = self
+                        .workflow_queue
+                        .acquire()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    loop {
+                        if let Ok(guard) = self.try_acquire_slot(max_threads) {
+                            break Ok::<_, String>(guard);
+                        }
+                        self.slot_released.notified().await;
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    _ = parent_cancel.cancelled() => return Err("workflow agent cancelled".to_string()),
+                    guard = wait_for_slot => guard?,
+                }
+            }
+        };
 
         // Build child config from parent turn runtime state + role overrides + model overrides.
         let mut child_config = build_child_base_config(&parent_turn)?;
         let requested_role = params.subagent_type.as_deref().unwrap_or(DEFAULT_ROLE_NAME);
         let definition = apply_role_to_config(&mut child_config, Some(requested_role)).await?;
+        let workflow_schema = match mode {
+            AgentRunMode::Tool => None,
+            AgentRunMode::Workflow {
+                schema,
+                disallowed_tools,
+            } => {
+                super::workflow::configure_child(
+                    &mut child_config,
+                    schema.as_ref(),
+                    disallowed_tools,
+                )?;
+                schema
+            }
+        };
 
         apply_requested_model_overrides(
             &parent_session,
@@ -323,10 +395,15 @@ impl AgentControl {
         .await?;
         apply_service_tier(&parent_session, self.root_service_tier(), &mut child_config).await;
 
+        if !can_background && parent_cancel.is_cancelled() {
+            return Err("workflow agent cancelled".to_string());
+        }
+
         // Effective isolation & background flags.
         let effective_isolation = params.isolation.or(definition.isolation);
-        let should_run_async =
-            (params.run_in_background || definition.background) && !is_background_tasks_disabled();
+        let should_run_async = can_background
+            && (params.run_in_background || definition.background)
+            && !is_background_tasks_disabled();
 
         // Optional isolated git worktree.
         let worktree = if matches!(effective_isolation, Some(AgentIsolationMode::Worktree)) {
@@ -476,7 +553,7 @@ impl AgentControl {
             output_file: output_file.clone(),
         };
 
-        let entry = SubagentTaskEntry::new(snapshot.clone(), worktree);
+        let entry = SubagentTaskEntry::new(snapshot.clone(), worktree, can_background);
         self.tasks
             .write()
             .await
@@ -492,10 +569,24 @@ impl AgentControl {
             text: params.prompt,
             text_elements: Vec::new(),
         }];
-        let expected_turn_id = match child_thread
-            .start_or_steer_turn(TurnInputRequest::user_input(initial_input))
-            .await
-        {
+        let mut input = TurnInputRequest::user_input(initial_input);
+        input.start.final_output_json_schema = workflow_schema.clone();
+        if !can_background && (parent_cancel.is_cancelled() || entry.abort_token.is_cancelled()) {
+            let _ = child_thread.submit(Op::Shutdown).await;
+            if let Some(wt) = entry.take_worktree() {
+                let _ = wt.cleanup_if_unchanged().await;
+            }
+            let updated = entry.mark_terminal(
+                SubagentTaskStatus::Killed,
+                /*result_text*/ None,
+                /*error*/ None,
+                /*retained_worktree*/ None,
+                &Default::default(),
+            );
+            emit_task_updated(&parent_session, &parent_turn, updated).await;
+            return Err("workflow agent cancelled".to_string());
+        }
+        let expected_turn_id = match child_thread.start_or_steer_turn(input).await {
             Ok(TurnInputSubmission::Started { turn_id })
             | Ok(TurnInputSubmission::Steered { turn_id }) => Some(turn_id),
             Ok(TurnInputSubmission::NotSubmitted { reason }) => {
@@ -551,7 +642,14 @@ impl AgentControl {
                 output_file,
             })
         } else {
-            Ok(run_foreground(child_thread, event_rx, lifecycle_ctx, parent_cancel).await)
+            Ok(run_foreground(
+                child_thread,
+                event_rx,
+                lifecycle_ctx,
+                parent_cancel,
+                workflow_schema,
+            )
+            .await)
         }
     }
 
@@ -783,7 +881,11 @@ impl AgentControl {
             output_file: output_file.clone(),
         };
 
-        let new_entry = SubagentTaskEntry::new(snapshot.clone(), /*worktree*/ None);
+        let new_entry = SubagentTaskEntry::new(
+            snapshot.clone(),
+            /*worktree*/ None,
+            /*can_background*/ true,
+        );
         self.tasks
             .write()
             .await
@@ -876,7 +978,10 @@ impl AgentControl {
         let mut count = 0usize;
         for entry in entries {
             let snap = entry.snapshot();
-            if snap.status == SubagentTaskStatus::Running && !snap.is_backgrounded {
+            if entry.can_background
+                && snap.status == SubagentTaskStatus::Running
+                && !snap.is_backgrounded
+            {
                 entry.background_notify.notify_one();
                 count += 1;
             }
@@ -1111,7 +1216,10 @@ impl AgentControl {
                 .compare_exchange(current, current + 1, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
             {
-                return Ok(ActiveSubagentGuard::new(Arc::clone(&self.active_count)));
+                return Ok(ActiveSubagentGuard::new(
+                    Arc::clone(&self.active_count),
+                    Arc::clone(&self.slot_released),
+                ));
             }
         }
     }

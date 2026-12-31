@@ -79,6 +79,7 @@ pub mod mcp_background_tasks;
 mod mcp_skill_dependencies;
 mod mcp_tool_exposure;
 mod network_policy_decision;
+mod workflow;
 pub use mcp::McpManager;
 mod original_image_detail;
 pub use codex_mcp::SandboxState;

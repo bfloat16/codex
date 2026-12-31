@@ -50,6 +50,7 @@ use crate::session::turn_context::TurnEnvironment;
 pub use agent::AgentToolHandler;
 pub use agent::SendMessageToolHandler;
 pub use agent::TaskStopToolHandler;
+pub(crate) mod workflow;
 pub use apply_patch::ApplyPatchHandler;
 pub use ask_user_question::AskUserQuestionHandler;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -76,6 +77,7 @@ pub use view_audio::ViewAudioHandler;
 pub use view_image::ViewImageHandler;
 pub(crate) use wait_for_environment::WaitForEnvironmentHandler;
 pub use wait_for_environment::WaitForEnvironmentToolConfig;
+pub(crate) use workflow::WorkflowHandler;
 pub(crate) use yield_work::YieldHandler;
 
 pub(crate) fn parse_arguments<T>(arguments: &str) -> Result<T, FunctionCallError>

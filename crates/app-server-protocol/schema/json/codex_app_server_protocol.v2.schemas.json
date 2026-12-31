@@ -1634,6 +1634,78 @@
             },
             "method": {
               "enum": [
+                "thread/workflow/list"
+              ],
+              "title": "Thread/workflow/listRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadWorkflowListParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/workflow/listRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
+                "thread/workflow/read"
+              ],
+              "title": "Thread/workflow/readRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadWorkflowReadParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/workflow/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
+                "thread/workflow/control"
+              ],
+              "title": "Thread/workflow/controlRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadWorkflowControlParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/workflow/controlRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/rewind"
               ],
               "title": "Thread/rewindRequestMethod",
@@ -12718,6 +12790,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/workflow/updated"
+              ],
+              "title": "Thread/workflow/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/WorkflowUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/workflow/updatedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "item/subagentToolCall/progress"
               ],
               "title": "Item/subagentToolCall/progressNotificationMethod",
@@ -18022,6 +18114,119 @@
       ],
       "type": "object"
     },
+    "ThreadWorkflowControlParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/WorkflowAction"
+        },
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "id",
+        "threadId"
+      ],
+      "title": "ThreadWorkflowControlParams",
+      "type": "object"
+    },
+    "ThreadWorkflowControlResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "title": "ThreadWorkflowControlResponse",
+      "type": "object"
+    },
+    "ThreadWorkflowListParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "title": "ThreadWorkflowListParams",
+      "type": "object"
+    },
+    "ThreadWorkflowListResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/WorkflowSnapshot"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "title": "ThreadWorkflowListResponse",
+      "type": "object"
+    },
+    "ThreadWorkflowReadParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "threadId"
+      ],
+      "title": "ThreadWorkflowReadParams",
+      "type": "object"
+    },
+    "ThreadWorkflowReadResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "detail": {
+          "$ref": "#/definitions/WorkflowDetail"
+        }
+      },
+      "required": [
+        "detail"
+      ],
+      "title": "ThreadWorkflowReadResponse",
+      "type": "object"
+    },
     "TokenUsageBreakdown": {
       "properties": {
         "cacheWriteInputTokens": {
@@ -19177,6 +19382,322 @@
         "samplePaths"
       ],
       "title": "WindowsWorldWritableWarningNotification",
+      "type": "object"
+    },
+    "WorkflowAction": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "pause"
+              ],
+              "title": "PauseWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "PauseWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "resume"
+              ],
+              "title": "ResumeWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "ResumeWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "stop"
+              ],
+              "title": "StopWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "StopWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "skip"
+              ],
+              "title": "SkipWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "type"
+          ],
+          "title": "SkipWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "restart"
+              ],
+              "title": "RestartWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "type"
+          ],
+          "title": "RestartWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "overwrite": {
+              "type": "boolean"
+            },
+            "project": {
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "save"
+              ],
+              "title": "SaveWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "overwrite",
+            "project",
+            "type"
+          ],
+          "title": "SaveWorkflowAction",
+          "type": "object"
+        }
+      ]
+    },
+    "WorkflowAgent": {
+      "properties": {
+        "activity": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "elapsedMs": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "index": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/WorkflowAgentStatus"
+        },
+        "threadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activity",
+        "elapsedMs",
+        "index",
+        "label",
+        "phase",
+        "prompt",
+        "status",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "WorkflowAgentStatus": {
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "skipped"
+      ],
+      "type": "string"
+    },
+    "WorkflowDetail": {
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/definitions/WorkflowAgent"
+          },
+          "type": "array"
+        },
+        "logs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "phases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "script": {
+          "type": "string"
+        },
+        "task": {
+          "$ref": "#/definitions/WorkflowSnapshot"
+        }
+      },
+      "required": [
+        "agents",
+        "logs",
+        "phases",
+        "script",
+        "task"
+      ],
+      "type": "object"
+    },
+    "WorkflowSnapshot": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "endedAt": {
+          "description": "Unix timestamp in seconds, if the workflow has ended.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "finished": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "startedAt": {
+          "description": "Unix timestamp in seconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/definitions/WorkflowStatus"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "description",
+        "finished",
+        "id",
+        "message",
+        "name",
+        "startedAt",
+        "status",
+        "total"
+      ],
+      "type": "object"
+    },
+    "WorkflowStatus": {
+      "enum": [
+        "running",
+        "paused",
+        "completed",
+        "failed",
+        "stopped"
+      ],
+      "type": "string"
+    },
+    "WorkflowUpdatedNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "task": {
+          "$ref": "#/definitions/WorkflowSnapshot"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "threadId"
+      ],
+      "title": "WorkflowUpdatedNotification",
       "type": "object"
     },
     "WorkspaceMessage": {

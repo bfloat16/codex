@@ -1,0 +1,147 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "WorkflowAction": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "pause"
+              ],
+              "title": "PauseWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "PauseWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "resume"
+              ],
+              "title": "ResumeWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "ResumeWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "stop"
+              ],
+              "title": "StopWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "StopWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "skip"
+              ],
+              "title": "SkipWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "type"
+          ],
+          "title": "SkipWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "restart"
+              ],
+              "title": "RestartWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "index",
+            "type"
+          ],
+          "title": "RestartWorkflowAction",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "overwrite": {
+              "type": "boolean"
+            },
+            "project": {
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "save"
+              ],
+              "title": "SaveWorkflowActionType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "overwrite",
+            "project",
+            "type"
+          ],
+          "title": "SaveWorkflowAction",
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "properties": {
+    "action": {
+      "$ref": "#/definitions/WorkflowAction"
+    },
+    "id": {
+      "type": "string"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "id",
+    "threadId"
+  ],
+  "title": "ThreadWorkflowControlParams",
+  "type": "object"
+}

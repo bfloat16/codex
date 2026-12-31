@@ -180,6 +180,7 @@ pub fn should_persist_event_msg(ev: &EventMsg, history_mode: ThreadHistoryMode) 
         | EventMsg::SubagentToolCallProgress(_)
         | EventMsg::SubagentTaskUpdated(_)
         | EventMsg::McpToolCallProgress(_)
-        | EventMsg::McpTaskUpdated(_) => false,
+        | EventMsg::McpTaskUpdated(_)
+        | EventMsg::WorkflowUpdated(_) => false,
     }
 }

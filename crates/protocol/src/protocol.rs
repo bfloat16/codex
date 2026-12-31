@@ -1103,6 +1103,8 @@ pub enum EventMsg {
     McpToolCallProgress(McpToolCallProgressEvent),
     /// Live state update for a tracked MCP tool call task (foreground or background).
     McpTaskUpdated(McpTaskUpdatedEvent),
+    /// Live state update for a workflow owned by this thread.
+    WorkflowUpdated(crate::workflow::WorkflowSnapshot),
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS, EnumIter)]

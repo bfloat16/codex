@@ -704,6 +704,21 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadMcpTaskStopResponse,
     },
+    ThreadWorkflowList => "thread/workflow/list" {
+        params: v2::ThreadWorkflowListParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadWorkflowListResponse,
+    },
+    ThreadWorkflowRead => "thread/workflow/read" {
+        params: v2::ThreadWorkflowReadParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadWorkflowReadResponse,
+    },
+    ThreadWorkflowControl => "thread/workflow/control" {
+        params: v2::ThreadWorkflowControlParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadWorkflowControlResponse,
+    },
     ThreadRewind => "thread/rewind" {
         params: v2::ThreadRewindParams,
         serialization: thread_id(params.thread_id),
@@ -1663,6 +1678,7 @@ server_notification_definitions! {
     ServerRequestResolved => "serverRequest/resolved" (v2::ServerRequestResolvedNotification),
     McpToolCallProgress => "item/mcpToolCall/progress" (v2::McpToolCallProgressNotification),
     McpTaskUpdated => "thread/mcpTask/updated" (v2::McpTaskUpdatedNotification),
+    WorkflowUpdated => "thread/workflow/updated" (v2::WorkflowUpdatedNotification),
     SubagentToolCallProgress => "item/subagentToolCall/progress" (v2::SubagentToolCallProgressNotification),
     SubagentTaskUpdated => "thread/subagent/updated" (v2::SubagentTaskUpdatedNotification),
     McpServerOauthLoginCompleted => "mcpServer/oauthLogin/completed" (v2::McpServerOauthLoginCompletedNotification),

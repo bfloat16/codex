@@ -1099,6 +1099,15 @@ impl MessageProcessor {
             ClientRequest::ThreadMcpTaskStop { params, .. } => {
                 self.thread_processor.thread_mcp_task_stop(params).await
             }
+            ClientRequest::ThreadWorkflowList { params, .. } => {
+                self.thread_processor.thread_workflow_list(params).await
+            }
+            ClientRequest::ThreadWorkflowRead { params, .. } => {
+                self.thread_processor.thread_workflow_read(params).await
+            }
+            ClientRequest::ThreadWorkflowControl { params, .. } => {
+                self.thread_processor.thread_workflow_control(params).await
+            }
             ClientRequest::ThreadRewind { params, .. } => {
                 self.thread_processor
                     .thread_rewind(request_id.clone(), params)

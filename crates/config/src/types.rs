@@ -50,6 +50,53 @@ const fn default_enabled() -> bool {
     true
 }
 
+/// Default scale for workflow execution.
+#[derive(Serialize, Deserialize, Debug, Default, Copy, Clone, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkflowSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    Unrestricted,
+}
+
+/// Access policy and default behavior for background multi-agent workflows.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkflowsConfig {
+    /// Expose workflows when multi-agent tools are available.
+    pub enabled: bool,
+    /// Recognize the standalone ultracode keyword in user messages.
+    pub keyword_trigger: bool,
+    /// Use workflows by default for substantive requests.
+    pub ultracode: bool,
+    pub size: WorkflowSize,
+    /// Only allow saved workflows addressed by name.
+    pub named_only: bool,
+    /// Restrict allowed workflow names when nonempty.
+    pub allow: Vec<String>,
+    /// Block these workflow names even when explicitly allowed.
+    pub deny: Vec<String>,
+    /// Require approval before starting a workflow.
+    pub require_approval: bool,
+}
+
+impl Default for WorkflowsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            keyword_trigger: true,
+            ultracode: false,
+            size: WorkflowSize::default(),
+            named_only: false,
+            allow: Vec::new(),
+            deny: Vec::new(),
+            require_approval: false,
+        }
+    }
+}
+
 /// Preferred layout for the resume/fork session picker.
 #[derive(Serialize, Deserialize, Debug, Default, Copy, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -546,23 +593,41 @@ impl fmt::Display for NotificationCondition {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[serde(default)]
 #[schemars(deny_unknown_fields)]
 pub struct TuiNotificationSettings {
     /// Enable desktop notifications from the TUI.
     /// Defaults to `true`.
-    #[serde(default, rename = "notifications")]
     pub notifications: Notifications,
+
+    /// Ring the terminal bell for enabled approval requests. Defaults to `true`.
+    pub approval_bell: bool,
+
+    /// Show native desktop notifications for enabled approval requests. Defaults to `true`.
+    pub approval_native_notifications: bool,
 
     /// Notification method to use for terminal notifications.
     /// Defaults to `auto`.
-    #[serde(default, rename = "notification_method")]
+    #[serde(rename = "notification_method")]
     pub method: NotificationMethod,
 
     /// Controls whether TUI notifications are delivered only when the terminal is unfocused or
     /// regardless of focus. Defaults to `unfocused`.
-    #[serde(default, rename = "notification_condition")]
+    #[serde(rename = "notification_condition")]
     pub condition: NotificationCondition,
+}
+
+impl Default for TuiNotificationSettings {
+    fn default() -> Self {
+        Self {
+            notifications: Notifications::default(),
+            approval_bell: true,
+            approval_native_notifications: true,
+            method: NotificationMethod::default(),
+            condition: NotificationCondition::default(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]

@@ -3450,6 +3450,16 @@
           "description": "Enable animations (welcome screen, shimmer effects, spinners). Defaults to `true`.",
           "type": "boolean"
         },
+        "approval_bell": {
+          "default": true,
+          "description": "Ring the terminal bell for enabled approval requests. Defaults to `true`.",
+          "type": "boolean"
+        },
+        "approval_native_notifications": {
+          "default": true,
+          "description": "Show native desktop notifications for enabled approval requests. Defaults to `true`.",
+          "type": "boolean"
+        },
         "auto_recap": {
           "default": true,
           "description": "Generate automatic conversation recaps when the terminal is unfocused. Defaults to `true`. Disabling this leaves `/recap` available on demand.",
@@ -5396,6 +5406,72 @@
         }
       ]
     },
+    "WorkflowSize": {
+      "description": "Default scale for workflow execution.",
+      "enum": [
+        "small",
+        "medium",
+        "large",
+        "unrestricted"
+      ],
+      "type": "string"
+    },
+    "WorkflowsConfig": {
+      "additionalProperties": false,
+      "description": "Access policy and default behavior for background multi-agent workflows.",
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Restrict allowed workflow names when nonempty.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deny": {
+          "default": [],
+          "description": "Block these workflow names even when explicitly allowed.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Expose workflows when multi-agent tools are available.",
+          "type": "boolean"
+        },
+        "keyword_trigger": {
+          "default": true,
+          "description": "Recognize the standalone ultracode keyword in user messages.",
+          "type": "boolean"
+        },
+        "named_only": {
+          "default": false,
+          "description": "Only allow saved workflows addressed by name.",
+          "type": "boolean"
+        },
+        "require_approval": {
+          "default": false,
+          "description": "Require approval before starting a workflow.",
+          "type": "boolean"
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkflowSize"
+            }
+          ],
+          "default": "medium"
+        },
+        "ultracode": {
+          "default": false,
+          "description": "Use workflows by default for substantive requests.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "WorkspaceRootsToml": {
       "type": "object"
     }
@@ -6351,6 +6427,14 @@
       ],
       "default": null,
       "description": "Windows-specific configuration."
+    },
+    "workflows": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/WorkflowsConfig"
+        }
+      ],
+      "description": "Background workflow execution and automatic activation."
     }
   },
   "title": "ConfigToml",

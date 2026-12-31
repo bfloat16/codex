@@ -125,6 +125,7 @@ pub(crate) struct TurnMetadataState {
     subagent_kind: Option<String>,
     thread_source: Option<ThreadSource>,
     turn_trigger: OnceLock<String>,
+    workflow_token_target: OnceLock<(u64, i64)>,
     turn_id: String,
     // TODO(anp): Derive this cached tag from TurnEnvironment::sandbox_context
     // so metadata reflects the selected environment's backend.
@@ -211,6 +212,7 @@ impl TurnMetadataState {
             subagent_kind: subagent_metadata_kind(session_source),
             thread_source,
             turn_trigger: OnceLock::new(),
+            workflow_token_target: OnceLock::new(),
             turn_id,
             sandbox_tags,
             auto_review_enabled,
@@ -349,6 +351,23 @@ impl TurnMetadataState {
             filter_extra_metadata(responses_api_metadata);
     }
 
+    pub(crate) fn ultracode_override(&self) -> Option<bool> {
+        self.responsesapi_client_metadata
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get("ultracode")
+            .and_then(|value| value.parse().ok())
+    }
+
+    pub(crate) fn set_workflow_token_target(&self, target: u64, baseline: i64) {
+        // Keep the same target across subsequent inputs and workflow launches in this turn.
+        let _ = self.workflow_token_target.set((target, baseline));
+    }
+
+    pub(crate) fn workflow_token_target(&self) -> Option<(u64, i64)> {
+        self.workflow_token_target.get().copied()
+    }
+
     pub(crate) fn workspace_kind(&self) -> Option<String> {
         self.responsesapi_client_metadata
             .read()
@@ -377,6 +396,7 @@ impl TurnMetadataState {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        extra.remove("ultracode");
         // Extract Guardian's internal parent before filtering configured metadata keys.
         // Ordinary app-server client metadata stays in `extra`.
         let parent_response_id =

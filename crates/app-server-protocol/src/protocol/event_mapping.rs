@@ -19,6 +19,7 @@ use crate::protocol::v2::SubagentTaskUpdatedNotification;
 use crate::protocol::v2::SubagentToolCallProgressNotification;
 use crate::protocol::v2::TerminalInteractionNotification;
 use crate::protocol::v2::ThreadItem;
+use crate::protocol::v2::WorkflowUpdatedNotification;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem as CoreDynamicToolCallOutputContentItem;
 use codex_protocol::protocol::EventMsg;
 
@@ -106,6 +107,9 @@ pub fn item_event_to_server_notification(
                 thread_id,
                 task: event.task.into(),
             })
+        }
+        EventMsg::WorkflowUpdated(task) => {
+            ServerNotification::WorkflowUpdated(WorkflowUpdatedNotification { thread_id, task })
         }
         EventMsg::AgentMessageContentDelta(event) => {
             let codex_protocol::protocol::AgentMessageContentDeltaEvent { item_id, delta, .. } =
