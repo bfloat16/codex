@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.4 (2026-12-31)
+
+### 优化与重构
+
+- 发行版号升级至 `1.0.4`。
+- 统一全屏设置与任务浏览器菜单的边距、终端背景色和底部快捷键换行/截断逻辑（新增 `bottom_pane/full_screen.rs`），对齐 `ConfigView`、`AgentsView`、`TasksView`、`AutoCompactConfigView`、`ExperimentalFeaturesView`、`StatusLineSetupView`、`TerminalTitleSetupView`、`ListSelectionView`、`MultiSelectPicker` 及 `stop_notice` 与光标定位。
+
+### Bug 修复
+
+- 修复展开工具组在边缘空行和局部滚动时的背景渲染，保持消息间空隙为终端背景色并保留分隔符与超链接元数据。
+- 修复点击展开工具组顶部留白区域仍触发折叠的问题。
+
 ## 1.0.3 (2026-12-31)
 
 ### 更新
