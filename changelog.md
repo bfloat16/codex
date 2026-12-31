@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.3 (2026-12-31)
+
+### Bug 修复
+
+- **TUI `Shift+Tab` 权限模式切换**
+  - 启动时若处于 `Read Only` + `on-request` 组合，首次 `Shift+Tab` 现能从当前可见的 `Read Only` 模式正确推进到下一模式；同时保留 `/plan` 保存模式时的严格精确匹配（通过 `ShortcutPurpose::{Cycle, SaveForPlan}` 区分）。
+  - 提取 `permission_popups::profile_matches_preset` 与共享测试辅助模块 `chatwidget/widget_tests.rs`，并新增回归测试 `permission_shortcuts_tests.rs`。
+
+### 更新
+
+- 发行版号升级至 `1.1.3`。
+
 ## 1.1.2 (2026-12-31)
 
 ### Bug 修复
