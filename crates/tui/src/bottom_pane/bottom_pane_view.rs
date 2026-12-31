@@ -5,6 +5,8 @@ use crate::keymap::KeymapContextSet;
 use crate::render::renderable::Renderable;
 use codex_app_server_protocol::ToolRequestUserInputParams;
 use crossterm::event::KeyEvent;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use std::time::Instant;
 
 use super::CancellationEvent;
@@ -18,6 +20,12 @@ pub(crate) enum ViewCompletion {
 
 /// Trait implemented by every view that can be shown in the bottom pane.
 pub(crate) trait BottomPaneView: Renderable {
+    /// Render inside the shared full-screen margins. Pickers that also run
+    /// inline can omit their popup decoration here.
+    fn render_full_screen(&self, area: Rect, buf: &mut Buffer) {
+        self.render(area, buf);
+    }
+
     /// Handle a key event while the view is active. A redraw is always
     /// scheduled after this call.
     fn handle_key_event(&mut self, _key_event: KeyEvent) {}

@@ -5,6 +5,8 @@
 //! - `0`: disable auto-compaction for that model
 //! - cleared (`None`): inherit global `model_auto_compact_token_limit` or catalog default
 
+use std::cell::Cell;
+
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -13,17 +15,14 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
+use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
-use crate::key_hint;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::render::Insets;
-use crate::render::RectExt as _;
-use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
 use crate::status::format_tokens_compact;
 use crate::style::accent_style;
@@ -31,9 +30,9 @@ use crate::width::display_width;
 
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
+use super::full_screen;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
-use super::selection_popup_common::render_menu_surface;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelAutoCompactEntry {
@@ -105,6 +104,7 @@ pub(crate) struct AutoCompactConfigView {
     search_query: String,
     search_focused: bool,
     state: ScrollState,
+    page_size: Cell<usize>,
     editor: Option<ModelEditorState>,
     complete: bool,
     app_event_tx: AppEventSender,
@@ -130,6 +130,7 @@ impl AutoCompactConfigView {
             search_query: String::new(),
             search_focused: false,
             state,
+            page_size: Cell::new(MAX_POPUP_ROWS),
             editor: None,
             complete: false,
             app_event_tx,
@@ -156,7 +157,7 @@ impl AutoCompactConfigView {
                 .and_then(|prev| self.filtered_indices.iter().position(|&i| i == prev))
                 .unwrap_or(0);
             self.state.selected_idx = Some(next_idx);
-            let visible = MAX_POPUP_ROWS.min(self.filtered_indices.len());
+            let visible = self.page_size.get().min(self.filtered_indices.len());
             self.state
                 .ensure_visible(self.filtered_indices.len(), visible);
         }
@@ -299,8 +300,8 @@ impl AutoCompactConfigView {
         }
     }
 
-    fn header(&self) -> ColumnRenderable<'static> {
-        let mut header = ColumnRenderable::new();
+    fn header(&self) -> Vec<Line<'static>> {
+        let mut header = Vec::new();
         if let Some(editor) = &self.editor {
             let entry = &self.entries[editor.entry_idx];
             header.push(Line::from(vec![
@@ -329,7 +330,7 @@ impl AutoCompactConfigView {
         header
     }
 
-    fn build_lines(&self, width: u16) -> Vec<Line<'static>> {
+    fn build_lines(&self, width: u16, height: usize) -> Vec<Line<'static>> {
         let width_usize = usize::from(width);
         let mut lines = Vec::new();
 
@@ -350,15 +351,8 @@ impl AutoCompactConfigView {
                 if let Some(error) = editor.custom_error {
                     lines.push(Line::from(error.red()));
                 }
-                lines.push(Line::from(""));
-                lines.push(Line::from(vec![
-                    "Enter".cyan(),
-                    " save".dim(),
-                    " · ".dim(),
-                    key_hint::plain(KeyCode::Esc).into(),
-                    " back".dim(),
-                ]));
-                return lines;
+                let skip = lines.len().saturating_sub(height);
+                return lines.into_iter().skip(skip).collect();
             }
 
             let entry = &self.entries[editor.entry_idx];
@@ -366,7 +360,8 @@ impl AutoCompactConfigView {
                 .effective_default_limit(self.global_limit)
                 .map(|limit| format!("inherit ({})", format_tokens_compact(limit)))
                 .unwrap_or_else(|| "inherit global / catalog".to_string());
-            for (idx, choice) in editor.choices.iter().enumerate() {
+            let start = (editor.selected_choice + 1).saturating_sub(height);
+            for (idx, choice) in editor.choices.iter().enumerate().skip(start).take(height) {
                 let is_selected = idx == editor.selected_choice;
                 let pointer = if is_selected { "› " } else { "  " };
                 let (label, detail) = match choice {
@@ -401,14 +396,6 @@ impl AutoCompactConfigView {
                 };
                 lines.push(truncate_line_with_ellipsis_if_overflow(row, width_usize));
             }
-            lines.push(Line::from(""));
-            lines.push(Line::from(vec![
-                "Space/Enter".cyan(),
-                " select".dim(),
-                " · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " back".dim(),
-            ]));
             return lines;
         }
 
@@ -427,12 +414,15 @@ impl AutoCompactConfigView {
                 },
             ])
         };
-        lines.push(truncate_line_with_ellipsis_if_overflow(
-            search_line,
-            width_usize,
-        ));
-        lines.push(Line::from(""));
-
+        if height >= 2 || self.search_focused {
+            lines.push(truncate_line_with_ellipsis_if_overflow(
+                search_line,
+                width_usize,
+            ));
+            if height >= 4 {
+                lines.push(Line::default());
+            }
+        }
         let total = self.filtered_indices.len();
         if total == 0 {
             lines.push(Line::from(
@@ -441,12 +431,21 @@ impl AutoCompactConfigView {
                     .italic(),
             ));
         } else {
-            let visible_cap = MAX_POPUP_ROWS.min(total);
-            let scroll_top = self.state.scroll_top.min(total.saturating_sub(visible_cap));
+            let space = height.saturating_sub(lines.len());
+            let overflow = total > space && space >= 4;
+            let visible_cap = space.saturating_sub(2 * usize::from(overflow)).min(total);
+            self.page_size.set(visible_cap.max(1));
+            let mut state = self.state;
+            state.ensure_visible(total, visible_cap);
+            let scroll_top = state.scroll_top.min(total.saturating_sub(visible_cap));
             let label_col_width = width_usize.saturating_sub(24).clamp(18, 40);
 
-            if scroll_top > 0 {
-                lines.push(Line::from(format!("↑ {scroll_top} more above").dim()));
+            if overflow {
+                lines.push(if scroll_top > 0 {
+                    format!("  ↑ {scroll_top} more").dim().into()
+                } else {
+                    Line::default()
+                });
             }
             for (offset, &entry_idx) in self.filtered_indices[scroll_top..scroll_top + visible_cap]
                 .iter()
@@ -476,22 +475,11 @@ impl AutoCompactConfigView {
                 lines.push(truncate_line_with_ellipsis_if_overflow(row, width_usize));
             }
             let remaining_below = total.saturating_sub(scroll_top + visible_cap);
-            if remaining_below > 0 {
-                lines.push(Line::from(format!("↓ {remaining_below} more below").dim()));
+            if overflow && remaining_below > 0 {
+                lines.push(Line::from(format!("  ↓ {remaining_below} more").dim()));
             }
         }
 
-        lines.push(Line::from(""));
-        lines.push(Line::from(vec![
-            "Enter".cyan(),
-            " configure".dim(),
-            " · ".dim(),
-            "/".cyan(),
-            " filter".dim(),
-            " · ".dim(),
-            key_hint::plain(KeyCode::Esc).into(),
-            " back to /config".dim(),
-        ]));
         lines
     }
 }
@@ -584,7 +572,8 @@ impl BottomPaneView for AutoCompactConfigView {
                     let len = self.filtered_indices.len();
                     if len > 0 {
                         self.state.move_up_wrap(len);
-                        self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+                        self.state
+                            .ensure_visible(len, self.page_size.get().min(len));
                     }
                     return;
                 }
@@ -592,7 +581,8 @@ impl BottomPaneView for AutoCompactConfigView {
                     let len = self.filtered_indices.len();
                     if len > 0 {
                         self.state.move_down_wrap(len);
-                        self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+                        self.state
+                            .ensure_visible(len, self.page_size.get().min(len));
                     }
                     return;
                 }
@@ -602,22 +592,24 @@ impl BottomPaneView for AutoCompactConfigView {
                 }
                 Some(ListAction::PageUp) => {
                     let len = self.filtered_indices.len();
-                    self.state.page_up_clamped(len, MAX_POPUP_ROWS.min(len));
+                    self.state
+                        .page_up_clamped(len, self.page_size.get().min(len));
                     return;
                 }
                 Some(ListAction::PageDown) => {
                     let len = self.filtered_indices.len();
-                    self.state.page_down_clamped(len, MAX_POPUP_ROWS.min(len));
+                    self.state
+                        .page_down_clamped(len, self.page_size.get().min(len));
                     return;
                 }
                 Some(ListAction::JumpTop) => {
                     let len = self.filtered_indices.len();
-                    self.state.jump_top(len, MAX_POPUP_ROWS.min(len));
+                    self.state.jump_top(len, self.page_size.get().min(len));
                     return;
                 }
                 Some(ListAction::JumpBottom) => {
                     let len = self.filtered_indices.len();
-                    self.state.jump_bottom(len, MAX_POPUP_ROWS.min(len));
+                    self.state.jump_bottom(len, self.page_size.get().min(len));
                     return;
                 }
                 Some(ListAction::MoveLeft)
@@ -635,7 +627,8 @@ impl BottomPaneView for AutoCompactConfigView {
                 let len = self.filtered_indices.len();
                 if len > 0 {
                     self.state.move_up_wrap(len);
-                    self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+                    self.state
+                        .ensure_visible(len, self.page_size.get().min(len));
                 }
             }
             KeyEvent {
@@ -646,7 +639,8 @@ impl BottomPaneView for AutoCompactConfigView {
                 let len = self.filtered_indices.len();
                 if len > 0 {
                     self.state.move_down_wrap(len);
-                    self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+                    self.state
+                        .ensure_visible(len, self.page_size.get().min(len));
                 }
             }
             KeyEvent {
@@ -703,46 +697,35 @@ impl BottomPaneView for AutoCompactConfigView {
 }
 
 impl Renderable for AutoCompactConfigView {
-    fn desired_height(&self, width: u16) -> u16 {
-        let inner_width = width.saturating_sub(4).max(1);
-        let header_height = self.header().desired_height(inner_width);
-        let body_height = self.build_lines(inner_width).len() as u16;
-        header_height.saturating_add(body_height).saturating_add(3)
+    fn desired_height(&self, _width: u16) -> u16 {
+        u16::MAX
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        if area.height == 0 || area.width == 0 {
+        if area.is_empty() {
             return;
         }
-        let content_area = render_menu_surface(area, buf);
-        let inner = content_area.inset(Insets::vh(/*vertical*/ 0, /*horizontal*/ 1));
-        if inner.height == 0 || inner.width == 0 {
-            return;
-        }
-
-        let header = self.header();
-        let header_height = header.desired_height(inner.width).min(inner.height);
-        let header_rect = Rect {
-            height: header_height,
-            ..inner
+        let height = usize::from(area.height);
+        let keys = match &self.editor {
+            Some(editor) if editor.custom_input.is_some() => {
+                vec![("Enter", "save"), ("Esc", "back")]
+            }
+            Some(_) => vec![("Space/Enter", "select"), ("Esc", "back")],
+            None => vec![("Enter", "configure"), ("/", "filter"), ("Esc", "back")],
         };
-        header.render(header_rect, buf);
-
-        let body_y = inner.y.saturating_add(header_height).saturating_add(1);
-        let body_height = inner.bottom().saturating_sub(body_y);
-        if body_height == 0 {
-            return;
+        let footer = full_screen::shortcuts(keys, "Esc", usize::from(area.width), height);
+        let available = full_screen::body_height(height, footer.len());
+        let mut lines = self
+            .header()
+            .into_iter()
+            .take(available.saturating_sub(2))
+            .map(|line| truncate_line_with_ellipsis_if_overflow(line, usize::from(area.width)))
+            .collect::<Vec<_>>();
+        if available >= 5 {
+            lines.push(Line::default());
         }
-        let lines = self.build_lines(inner.width);
-        for (idx, line) in lines.into_iter().take(usize::from(body_height)).enumerate() {
-            let row_rect = Rect {
-                x: inner.x,
-                y: body_y.saturating_add(idx as u16),
-                width: inner.width,
-                height: 1,
-            };
-            line.render(row_rect, buf);
-        }
+        lines.extend(self.build_lines(area.width, available.saturating_sub(lines.len())));
+        Paragraph::new(full_screen::with_footer(lines, footer, height)).render(area, buf);
     }
 }
 

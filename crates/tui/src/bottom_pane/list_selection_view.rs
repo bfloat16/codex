@@ -12,7 +12,7 @@ use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
-use super::selection_popup_common::render_menu_surface;
+use super::full_screen::MenuSurface;
 use super::selection_popup_common::wrap_styled_line;
 use crate::app_event_sender::AppEventSender;
 use crate::clipboard_paste::normalize_pasted_search_query;
@@ -965,6 +965,10 @@ impl ListSelectionView {
 }
 
 impl BottomPaneView for ListSelectionView {
+    fn render_full_screen(&self, area: Rect, buf: &mut Buffer) {
+        self.render_menu(area, buf, MenuSurface::FullScreen);
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
@@ -1190,29 +1194,33 @@ impl Renderable for ListSelectionView {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.render_menu(area, buf, MenuSurface::Popup);
+    }
+}
+
+impl ListSelectionView {
+    fn render_menu(&self, area: Rect, buf: &mut Buffer, surface: MenuSurface) {
         if area.height == 0 || area.width == 0 {
             return;
         }
 
-        let note_width = area.width.saturating_sub(2);
+        let note_width = area.width.saturating_sub(surface.gutter());
         let note_lines = self
             .footer_note
             .as_ref()
             .map(|note| wrap_styled_line(note, note_width));
         let note_height = note_lines.as_ref().map_or(0, |lines| lines.len() as u16);
-        let footer_rows = note_height + u16::from(self.active_footer_hint().is_some());
-        let [content_area, footer_area] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(footer_rows)]).areas(area);
-
-        let outer_content_area = content_area;
-        // Paint the shared menu surface and then layout inside the returned inset.
-        let content_area = render_menu_surface(outer_content_area, buf);
-
-        let inner_width = popup_content_width(outer_content_area.width);
+        let hints = self
+            .active_footer_hint()
+            .map(|hint| surface.hints(hint, area))
+            .unwrap_or_default();
+        let footer_rows = note_height.saturating_add(hints.len() as u16);
+        let (outer_content_area, content_area, footer_area) = surface.split(area, buf, footer_rows);
+        let inner_width = content_area.width;
         let side_w = self.side_layout_width(inner_width);
 
         // When side-by-side is active, shrink the list to make room.
-        let full_rows_width = Self::rows_width(outer_content_area.width);
+        let full_rows_width = inner_width.saturating_add(surface.gutter());
         let effective_rows_width = if let Some(sw) = side_w {
             full_rows_width.saturating_sub(SIDE_CONTENT_GAP + sw)
         } else {
@@ -1302,7 +1310,7 @@ impl Renderable for ListSelectionView {
                 x: if rows.is_empty() {
                     list_area.x
                 } else {
-                    list_area.x.saturating_sub(2)
+                    list_area.x.saturating_sub(surface.gutter())
                 },
                 y: list_area.y,
                 width: effective_rows_width.max(1),
@@ -1382,21 +1390,11 @@ impl Renderable for ListSelectionView {
         if footer_area.height > 0 {
             let [note_area, hint_area] = Layout::vertical([
                 Constraint::Length(note_height),
-                Constraint::Length(if self.active_footer_hint().is_some() {
-                    1
-                } else {
-                    0
-                }),
+                Constraint::Length(hints.len() as u16),
             ])
             .areas(footer_area);
 
             if let Some(lines) = note_lines {
-                let note_area = Rect {
-                    x: note_area.x + 2,
-                    y: note_area.y,
-                    width: note_area.width.saturating_sub(2),
-                    height: note_area.height,
-                };
                 for (idx, line) in lines.iter().enumerate() {
                     if idx as u16 >= note_area.height {
                         break;
@@ -1411,15 +1409,7 @@ impl Renderable for ListSelectionView {
                 }
             }
 
-            if let Some(hint) = self.active_footer_hint() {
-                let hint_area = Rect {
-                    x: hint_area.x + 2,
-                    y: hint_area.y,
-                    width: hint_area.width.saturating_sub(2),
-                    height: hint_area.height,
-                };
-                hint.clone().dim().render(hint_area, buf);
-            }
+            Paragraph::new(hints).dim().render(hint_area, buf);
         }
     }
 }

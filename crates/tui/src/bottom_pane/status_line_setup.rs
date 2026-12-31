@@ -396,6 +396,10 @@ impl StatusLineSetupView {
 }
 
 impl BottomPaneView for StatusLineSetupView {
+    fn render_full_screen(&self, area: Rect, buf: &mut Buffer) {
+        self.picker.render_full_screen(area, buf);
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }

@@ -3,7 +3,7 @@
 use super::AgentsView;
 use super::AgentsViewScreen;
 use super::AgentsViewTab;
-use crate::bottom_pane::selection_popup_common::menu_surface_inset;
+use crate::bottom_pane::full_screen;
 use crate::bottom_pane::subagent_render::build_subagent_detail_sections;
 use crate::bottom_pane::subagent_render::render_subagent_row;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
@@ -19,30 +19,59 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
-const MAX_VIEW_HEIGHT: u16 = 22;
-// Menu surface consumes 2 vertical rows of padding, leaving at most 20 content rows.
-const MAX_CONTENT_ROWS: usize = (MAX_VIEW_HEIGHT as usize).saturating_sub(2);
-
-pub(super) fn desired_height(view: &AgentsView, width: u16) -> u16 {
-    let lines = build_lines(view, width.saturating_sub(4) as usize, MAX_CONTENT_ROWS);
-    // +2 for menu surface vertical padding
-    (lines.len() as u16).saturating_add(2).min(MAX_VIEW_HEIGHT)
-}
 
 pub(super) fn render(view: &AgentsView, area: Rect, buf: &mut Buffer) {
-    if area.height == 0 || area.width == 0 {
+    if area.is_empty() {
         return;
     }
-    let content_area = menu_surface_inset(area);
-    if content_area.height == 0 || content_area.width == 0 {
-        return;
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    let mut keys = Vec::new();
+    match &view.screen {
+        AgentsViewScreen::List => {
+            keys.push(("←→/Tab", "switch"));
+            match view.active_tab {
+                AgentsViewTab::Running => {
+                    if let Some(task) = view
+                        .running_scroll
+                        .selected_idx
+                        .and_then(|i| view.visible_running_rows().get(i).copied())
+                    {
+                        keys.extend([("Enter", "view"), ("f", "transcript")]);
+                        if task.status == SubagentTaskStatus::Running {
+                            keys.push(("x", "stop"));
+                        }
+                    }
+                    keys.push(("r", "refresh"));
+                }
+                AgentsViewTab::Library if !view.available_agents.is_empty() => {
+                    keys.push(("Enter", "details"))
+                }
+                AgentsViewTab::Library => {}
+            }
+            keys.push(("Esc", "close"));
+        }
+        AgentsViewScreen::TaskDetail { agent_id, .. } => {
+            keys.push(("↑/↓", "scroll"));
+            if view
+                .tasks
+                .iter()
+                .any(|t| t.agent_id == *agent_id && t.status == SubagentTaskStatus::Running)
+            {
+                keys.push(("x", "stop"));
+            }
+            keys.extend([("r", "refresh"), ("←/Esc", "back"), ("q", "close")]);
+        }
+        AgentsViewScreen::RoleDetail { .. } => keys.extend([("←/Esc", "back"), ("q", "close")]),
     }
-    let lines = build_lines(
-        view,
-        content_area.width as usize,
-        content_area.height as usize,
-    );
-    Paragraph::new(lines).render(content_area, buf);
+    let escape = if matches!(view.screen, AgentsViewScreen::List) {
+        "Esc"
+    } else {
+        "←/Esc"
+    };
+    let footer = full_screen::shortcuts(keys, escape, width, height);
+    let lines = build_lines(view, width, full_screen::body_height(height, footer.len()));
+    Paragraph::new(full_screen::with_footer(lines, footer, height)).render(area, buf);
 }
 
 fn build_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec<Line<'static>> {
@@ -72,7 +101,8 @@ fn build_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec<Line
 
 fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec<Line<'static>> {
     let running_total = view.total_running_count();
-    let page = max_rows.saturating_sub(4).max(1);
+    let title_rows = usize::from(max_rows >= 2) + usize::from(max_rows >= 3);
+    let page = max_rows.saturating_sub(title_rows).max(1);
     view.page_size.set(page);
     let running_tab_label = if running_total > 0 {
         format!("Running ({running_total})")
@@ -102,9 +132,9 @@ fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec
         truncate_line_with_ellipsis_if_overflow(
             Line::from(vec![
                 "Agents".bold(),
-                "  ".into(),
+                " ".into(),
                 running_span,
-                "  ".into(),
+                " ".into(),
                 library_span,
             ]),
             max_width,
@@ -112,6 +142,7 @@ fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec
         Line::from(""),
     ];
 
+    lines.truncate(title_rows);
     match view.active_tab {
         AgentsViewTab::Running => {
             let rows = view.visible_running_rows();
@@ -140,7 +171,7 @@ fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec
                 {
                     if task.status != SubagentTaskStatus::Running
                         && !printed_completed_header
-                        && max_rows >= page + 6
+                        && max_rows >= page + title_rows + 2
                     {
                         printed_completed_header = true;
                         if idx > visible_start {
@@ -150,25 +181,13 @@ fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec
                     }
                     let is_selected = idx == selected;
                     let prefix = if is_selected {
-                        "❯ ".bold().patch_style(accent_style())
+                        "› ".bold().patch_style(accent_style())
                     } else {
                         "  ".into()
                     };
                     lines.push(render_subagent_row(task, prefix, is_selected, max_width));
                 }
             }
-            lines.push(Line::from(""));
-            let selected = view.running_scroll.selected_idx.and_then(|i| rows.get(i));
-            let mut hints = vec!["←→/Tab switch"];
-            if let Some(agent) = selected {
-                hints.push("Enter view");
-                hints.push("f transcript");
-                if agent.status == SubagentTaskStatus::Running {
-                    hints.push("x stop");
-                }
-            }
-            hints.extend(["r refresh", "Esc close"]);
-            lines.push(Line::from(hints.join(" · ").dim()));
         }
         AgentsViewTab::Library => {
             if view.available_agents.is_empty() {
@@ -188,7 +207,7 @@ fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec
                     .take(visible_end - visible_start)
                 {
                     let is_selected = idx == selected;
-                    let prefix = if is_selected { "❯ " } else { "  " };
+                    let prefix = if is_selected { "› " } else { "  " };
                     let running_n = view.running_count_for_role(&role.agent_type);
                     let source_tag = if role.is_built_in {
                         "built-in"
@@ -225,18 +244,6 @@ fn build_list_lines(view: &AgentsView, max_width: usize, max_rows: usize) -> Vec
                     ));
                 }
             }
-            lines.push(Line::from(""));
-            lines.push(truncate_line_with_ellipsis_if_overflow(
-                Line::from(vec![
-                    "←→/Tab".bold(),
-                    " switch · ".dim(),
-                    "Enter".bold(),
-                    " details · ".dim(),
-                    "Esc".bold(),
-                    " close".dim(),
-                ]),
-                max_width,
-            ));
         }
     }
 
@@ -256,44 +263,20 @@ fn build_task_detail_lines(
 ) -> Vec<Line<'static>> {
     let Some(task) = view.tasks.iter().find(|t| t.agent_id == agent_id) else {
         view.last_detail_max_scroll.set(0);
-        return vec![
-            Line::from("Subagent not found.".red()),
-            Line::from("Press Esc to go back.".dim()),
-        ];
+        return vec![Line::from("Subagent not found.".red())];
     };
 
     let (mut lines, body) =
         build_subagent_detail_sections(task, loading, transcript, error, max_width);
 
-    // Reserve 2 rows for the blank separator + keyboard hint footer so the footer is never clipped.
-    let footer_rows = 2usize;
-    lines.truncate(max_rows.saturating_sub(footer_rows + 1));
-    let body_budget = max_rows
-        .saturating_sub(lines.len().saturating_add(footer_rows))
-        .max(1);
+    lines.truncate(max_rows.saturating_sub(1));
+    let body_budget = max_rows.saturating_sub(lines.len()).max(1);
     view.page_size.set(body_budget);
     let max_scroll = body.len().saturating_sub(body_budget);
     view.last_detail_max_scroll.set(max_scroll);
     let offset = scroll.min(max_scroll);
     lines.extend(body.into_iter().skip(offset).take(body_budget));
 
-    lines.push(Line::from(""));
-    let mut hints = vec!["↑/↓".bold(), " scroll · ".dim()];
-    if task.status == SubagentTaskStatus::Running {
-        hints.extend(["x".bold(), " stop · ".dim()]);
-    }
-    hints.extend([
-        "r".bold(),
-        " refresh · ".dim(),
-        "←/Esc".bold(),
-        " back · ".dim(),
-        "q".bold(),
-        " close".dim(),
-    ]);
-    lines.push(truncate_line_with_ellipsis_if_overflow(
-        Line::from(hints),
-        max_width,
-    ));
     lines
 }
 
@@ -307,10 +290,7 @@ fn build_role_detail_lines(
         .iter()
         .find(|r| r.agent_type == agent_type)
     else {
-        return vec![
-            Line::from("Agent role not found.".red()),
-            Line::from("Press Esc to go back.".dim()),
-        ];
+        return vec![Line::from("Agent role not found.".red())];
     };
 
     let source = if role.is_built_in {
@@ -356,12 +336,5 @@ fn build_role_detail_lines(
             Line::from(vec!["Isolation: ".dim(), isolation.to_string().into()]),
             max_width,
         ),
-        Line::from(""),
-        Line::from(vec![
-            "←/Esc".bold(),
-            " back · ".dim(),
-            "q".bold(),
-            " close".dim(),
-        ]),
     ]
 }

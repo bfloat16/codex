@@ -52,15 +52,16 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
+use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
 use super::selection_popup_common::GenericDisplayRow;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+use crate::bottom_pane::full_screen::MenuSurface;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
-use crate::bottom_pane::selection_popup_common::render_menu_surface;
 use crate::bottom_pane::selection_popup_common::render_rows_single_line;
 use crate::key_hint;
 use crate::key_hint::KeyBindingListExt;
@@ -69,8 +70,8 @@ use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
 use crate::keymap::RuntimeKeymap;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::Renderable;
+use crate::wrapping::word_wrap_lines;
 
 /// Placeholder text shown in the search input when empty.
 const SEARCH_PLACEHOLDER: &str = "Type to search";
@@ -170,8 +171,8 @@ pub(crate) struct MultiSelectPicker {
     /// Channel for sending application events.
     app_event_tx: AppEventSender,
 
-    /// Header widget displaying title and subtitle.
-    header: Box<dyn Renderable>,
+    /// Title and optional subtitle, wrapped to the current settings page width.
+    header: Vec<Line<'static>>,
 
     /// Footer line showing keyboard hints.
     footer_hint: Line<'static>,
@@ -287,11 +288,6 @@ impl MultiSelectPicker {
             .map_or(MAX_POPUP_ROWS, Cell::get)
             .min(len)
             .max(1)
-    }
-
-    /// Calculates the width available for row content (accounts for borders).
-    fn rows_width(total_width: u16) -> u16 {
-        total_width.saturating_sub(2)
     }
 
     /// Calculates the height needed for the row list area.
@@ -524,6 +520,10 @@ impl MultiSelectPicker {
 }
 
 impl BottomPaneView for MultiSelectPicker {
+    fn render_full_screen(&self, area: Rect, buf: &mut Buffer) {
+        self.render_menu(area, buf, MenuSurface::FullScreen);
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
@@ -603,49 +603,66 @@ impl BottomPaneView for MultiSelectPicker {
 }
 
 impl Renderable for MultiSelectPicker {
-    fn desired_height(&self, width: u16) -> u16 {
+    fn desired_height(&self, _width: u16) -> u16 {
         let rows = self.build_rows();
         let rows_height = self.rows_height(&rows);
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
 
-        let mut height = self.header.desired_height(width.saturating_sub(4));
+        let mut height = self.header.len() as u16;
         height = height.saturating_add(rows_height).saturating_add(3);
         height = height.saturating_add(2);
         height.saturating_add(1 + preview_height)
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.render_menu(area, buf, MenuSurface::Popup);
+    }
+}
+
+impl MultiSelectPicker {
+    fn render_menu(&self, area: Rect, buf: &mut Buffer, surface: MenuSurface) {
         if area.height == 0 || area.width == 0 {
             return;
         }
 
-        // Reserve the footer line for the key-hint row.
+        let hints = surface.hints(&self.footer_hint, area);
         let preview_height = if self.preview_line.is_some() { 1 } else { 0 };
-        let footer_height = 1 + preview_height;
-        let [content_area, footer_area] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(footer_height)]).areas(area);
+        let footer_height = hints.len() as u16 + preview_height;
+        let (_, inner_area, footer_area) = surface.split(area, buf, footer_height);
 
-        let inner_area = render_menu_surface(content_area, buf);
-
-        let header_height = self.header.desired_height(inner_area.width);
+        let page = surface == MenuSurface::FullScreen;
+        let header = if page {
+            word_wrap_lines(&self.header, usize::from(inner_area.width.max(1)))
+        } else {
+            self.header.clone()
+        };
+        let header_height = header.len() as u16;
         let mut rows = self.build_rows();
-        let rows_width = Self::rows_width(content_area.width);
-        let list_constraint = if self.page_rows.is_some() {
+        let rows_width = inner_area.width.saturating_add(surface.gutter());
+        let list_constraint = if page || self.page_rows.is_some() {
             Constraint::Fill(1)
         } else {
             Constraint::Length(self.rows_height(&rows))
         };
+        let search_rows = if page {
+            u16::from(inner_area.height > 1)
+        } else {
+            2
+        };
+        let gap = u16::from(!page || inner_area.height >= header_height + 4);
         let [header_area, _, search_area, list_area] = Layout::vertical([
-            Constraint::Max(header_height),
-            Constraint::Max(1),
-            Constraint::Length(2),
+            Constraint::Max(
+                header_height.min(inner_area.height.saturating_sub(search_rows + gap + 1)),
+            ),
+            Constraint::Max(gap),
+            Constraint::Length(search_rows),
             list_constraint,
         ])
         .areas(inner_area);
 
-        self.header.render(header_area, buf);
+        Paragraph::new(header).render(header_area, buf);
 
-        // Render the search prompt as two lines to mimic the composer.
+        // Inline popups mimic the composer. Settings use a single search row.
         if search_area.height >= 2 {
             let [placeholder_area, input_area] =
                 Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(search_area);
@@ -665,7 +682,7 @@ impl Renderable for MultiSelectPicker {
             } else {
                 self.search_query.clone().into()
             };
-            Line::from(query_span).render(search_area, buf);
+            Line::from(vec!["⌕ ".dim(), query_span]).render(search_area, buf);
         }
 
         if let Some(page_rows) = &self.page_rows {
@@ -679,7 +696,7 @@ impl Renderable for MultiSelectPicker {
         }
         if list_area.height > 0 {
             let render_area = Rect {
-                x: list_area.x.saturating_sub(2),
+                x: list_area.x.saturating_sub(surface.gutter()),
                 y: list_area.y,
                 width: rows_width.max(1),
                 height: list_area.height,
@@ -696,14 +713,8 @@ impl Renderable for MultiSelectPicker {
 
         let hint_area = if let Some(preview_line) = &self.preview_line {
             let [preview_area, hint_area] =
-                Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(footer_area);
-            let preview_area = Rect {
-                x: preview_area.x + 2,
-                y: preview_area.y,
-                width: preview_area.width.saturating_sub(2),
-                height: preview_area.height,
-            };
-            let max_preview_width = preview_area.width.saturating_sub(2) as usize;
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(footer_area);
+            let max_preview_width = preview_area.width.saturating_sub(surface.gutter()) as usize;
             let preview_line =
                 truncate_line_with_ellipsis_if_overflow(preview_line.clone(), max_preview_width);
             preview_line.render(preview_area, buf);
@@ -711,13 +722,7 @@ impl Renderable for MultiSelectPicker {
         } else {
             footer_area
         };
-        let hint_area = Rect {
-            x: hint_area.x + 2,
-            y: hint_area.y,
-            width: hint_area.width.saturating_sub(2),
-            height: hint_area.height,
-        };
-        self.footer_hint.clone().dim().render(hint_area, buf);
+        Paragraph::new(hints).dim().render(hint_area, buf);
     }
 }
 
@@ -834,8 +839,7 @@ impl MultiSelectPickerBuilder {
     /// Initializes the filter to show all items and generates the initial
     /// preview line if a preview callback was set.
     pub fn build(self) -> MultiSelectPicker {
-        let mut header = ColumnRenderable::new();
-        header.push(Line::from(self.title.bold()));
+        let mut header = vec![Line::from(self.title.bold())];
 
         if let Some(subtitle) = self.subtitle {
             header.push(Line::from(subtitle.dim()));
@@ -880,7 +884,7 @@ impl MultiSelectPickerBuilder {
             page_rows: None,
             complete: false,
             app_event_tx: self.app_event_tx,
-            header: Box::new(header),
+            header,
             footer_hint: Line::from(instructions),
             ordering_enabled: self.ordering_enabled,
             keymap: self.keymap,

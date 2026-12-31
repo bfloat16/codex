@@ -18,11 +18,10 @@ use super::TaskRowId;
 use super::TasksView;
 use super::TasksViewScreen;
 use super::TasksViewTab;
-use crate::bottom_pane::selection_popup_common::menu_surface_inset;
+use crate::bottom_pane::full_screen;
 use crate::history_cell::format_compact_duration_ms;
 use crate::history_cell::format_compact_tokens;
 use crate::line_truncation::fit_line_with_flexible_middle;
-use crate::line_truncation::line_width;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::line_truncation::truncate_str_to_width;
 use crate::style::accent_style;
@@ -34,7 +33,6 @@ mod detail;
 pub(super) const MAX_VISIBLE_ROWS: usize = 10;
 
 pub(super) fn render(view: &TasksView, area: Rect, buf: &mut Buffer) {
-    let area = menu_surface_inset(area);
     if area.is_empty() {
         return;
     }
@@ -237,9 +235,9 @@ fn shortcuts(
     let mut keys = Vec::new();
     if let Some(task) = selected {
         if list {
-            keys.extend([("↑↓", "select"), ("Enter", "view")]);
+            keys.extend([("↑/↓", "select"), ("Enter", "view")]);
         } else {
-            keys.push(("↑↓", "scroll"));
+            keys.push(("↑/↓", "scroll"));
         }
         if !view.transcript_mode && task.section == Section::Agents {
             keys.push(("f", "transcript"));
@@ -262,38 +260,7 @@ fn shortcuts(
         keys.push(("q", "close"));
     }
 
-    // Keep each shortcut together, reserving space for Esc on the final line.
-    let max_lines = height.saturating_sub(3).clamp(1, 3);
-    let mut lines = Vec::new();
-    let mut line = Line::default();
-    let mut escape_pending = true;
-    for (key, action) in keys {
-        let cost = display_width(key) + 1 + action.len();
-        if !line.spans.is_empty()
-            && line_width(&line) + 3 + cost > width
-            && lines.len() + 1 < max_lines
-        {
-            lines.push(std::mem::take(&mut line));
-        }
-        if key == escape.0 {
-            escape_pending = false;
-        }
-        let reserve = if lines.len() + 1 == max_lines && escape_pending {
-            4 + escape.0.len() + escape.1.len()
-        } else {
-            0
-        };
-        let gap = if line.spans.is_empty() { 0 } else { 3 };
-        if line_width(&line) + gap + cost + reserve > width && key != escape.0 {
-            continue;
-        }
-        if gap > 0 {
-            line.spans.push(" · ".dim());
-        }
-        line.spans.extend([key.bold(), format!(" {action}").dim()]);
-    }
-    lines.push(line);
-    lines
+    full_screen::shortcuts(keys, escape.0, width, height)
 }
 
 fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'static>> {
@@ -337,7 +304,9 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
             .all(|shell| shell.monitor_description.is_none())
         && active == view.shells.len();
     let footer = shortcuts(view, rows.get(selected), width, height);
-    let budget = height.saturating_sub(footer.len() + 1).max(1);
+    let remaining = full_screen::body_height(height, footer.len());
+    let title_rows = usize::from(remaining >= 2) + usize::from(remaining >= 3);
+    let budget = remaining - title_rows;
     let mut body = Vec::new();
     let mut positions = Vec::new();
     let mut section = None;
@@ -385,10 +354,10 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
         }
     }
     let mut lines = Vec::new();
-    if height >= 3 {
+    if title_rows > 0 {
         lines.push(Line::from(title));
     }
-    if body.len() < budget {
+    if title_rows > 1 {
         lines.push(Line::default());
     }
     // Section headings and gaps consume space, but never count as page steps.
@@ -400,10 +369,5 @@ fn build_list_lines(view: &TasksView, width: usize, height: usize) -> Vec<Line<'
     let end = visible.clone().next_back().map_or(1, |pos| pos + 1);
     view.page_size.set(visible.count().max(1));
     lines.extend(body.into_iter().take(end).skip(offset));
-    if lines.len() + footer.len() < height {
-        lines.push(Line::default());
-    }
-    lines.extend(footer);
-    lines.truncate(height);
-    lines
+    full_screen::with_footer(lines, footer, height)
 }

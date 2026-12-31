@@ -37,11 +37,15 @@ fn sample_entries() -> Vec<ModelAutoCompactEntry> {
     ]
 }
 
-fn render_view(view: &AutoCompactConfigView, width: u16) -> String {
-    let height = view.desired_height(width);
+fn render_view(view: &AutoCompactConfigView, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal
-        .draw(|frame| view.render(frame.area(), frame.buffer_mut()))
+        .draw(|frame| {
+            view.render(
+                crate::bottom_pane::full_screen::inset(frame.area()),
+                frame.buffer_mut(),
+            )
+        })
         .expect("draw");
     terminal.backend().to_string()
 }
@@ -67,10 +71,21 @@ fn renders_per_model_list_and_editor_snapshots() {
         AppEventSender::new(tx_raw),
         crate::keymap::RuntimeKeymap::defaults().list,
     );
-    insta::assert_snapshot!("model_list", render_view(&view, /*width*/ 74));
+    insta::assert_snapshot!(
+        "model_list",
+        render_view(&view, /*width*/ 74, /*height*/ 16)
+    );
 
     view.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    insta::assert_snapshot!("model_editor", render_view(&view, /*width*/ 74));
+    insta::assert_snapshot!(
+        "model_editor",
+        render_view(&view, /*width*/ 74, /*height*/ 16)
+    );
+    view.handle_key_event(KeyCode::Up.into());
+    insta::assert_snapshot!(
+        "compact_editor",
+        render_view(&view, /*width*/ 32, /*height*/ 8)
+    );
 }
 
 #[test]

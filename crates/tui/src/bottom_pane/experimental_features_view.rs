@@ -20,6 +20,7 @@ use ratatui::layout::Layout;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
+use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
 
 use crate::app_event::AppEvent;
@@ -33,11 +34,11 @@ use crate::render::renderable::Renderable;
 
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
+use super::full_screen::MenuSurface;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height;
-use super::selection_popup_common::render_menu_surface;
 use super::selection_popup_common::render_rows;
 
 pub(crate) struct ExperimentalFeatureItem {
@@ -257,6 +258,10 @@ impl ExperimentalFeaturesView {
 }
 
 impl BottomPaneView for ExperimentalFeaturesView {
+    fn render_full_screen(&self, area: Rect, buf: &mut Buffer) {
+        self.render_menu(area, buf, MenuSurface::FullScreen);
+    }
+
     fn pre_draw_tick(&mut self, _now: Instant) -> bool {
         if let Some(receiver) = self.write_rx.as_mut() {
             let result = match receiver.try_recv() {
@@ -395,21 +400,26 @@ impl BottomPaneView for ExperimentalFeaturesView {
     }
 }
 
-impl Renderable for ExperimentalFeaturesView {
-    fn render(&self, area: Rect, buf: &mut Buffer) {
+impl ExperimentalFeaturesView {
+    fn render_menu(&self, area: Rect, buf: &mut Buffer, surface: MenuSurface) {
         if area.height == 0 || area.width == 0 {
             return;
         }
 
-        let [content_area, footer_area] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(area);
-
-        let inner_area = render_menu_surface(content_area, buf);
+        let hint = if self.write_rx.is_some() {
+            Line::from("Saving… Closing this popup will not cancel the write.")
+        } else if !self.unconfirmed.is_empty() {
+            Line::from("Selections retained. Save to retry, or cancel to close.")
+        } else {
+            self.footer_hint.clone()
+        };
+        let hints = surface.hints(&hint, area);
+        let (_, inner_area, hint_area) = surface.split(area, buf, hints.len() as u16);
 
         let header = self.header(inner_area.width);
         let header_height = header.desired_height(inner_area.width);
         let rows = self.build_rows();
-        let rows_width = Self::rows_width(content_area.width);
+        let rows_width = inner_area.width.saturating_add(surface.gutter());
         let rows_height = measure_rows_height(
             &rows,
             &self.state,
@@ -427,7 +437,7 @@ impl Renderable for ExperimentalFeaturesView {
 
         if list_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none()) {
             let render_area = Rect {
-                x: list_area.x.saturating_sub(2),
+                x: list_area.x.saturating_sub(surface.gutter()),
                 y: list_area.y,
                 width: rows_width.max(1),
                 height: list_area.height,
@@ -442,20 +452,13 @@ impl Renderable for ExperimentalFeaturesView {
             );
         }
 
-        let hint_area = Rect {
-            x: footer_area.x + 2,
-            y: footer_area.y,
-            width: footer_area.width.saturating_sub(2),
-            height: footer_area.height,
-        };
-        let hint = if self.write_rx.is_some() {
-            Line::from("Saving… Closing this popup will not cancel the write.")
-        } else if !self.unconfirmed.is_empty() {
-            Line::from("Selections retained. Save to retry, or cancel to close.")
-        } else {
-            self.footer_hint.clone()
-        };
-        hint.dim().render(hint_area, buf);
+        Paragraph::new(hints).dim().render(hint_area, buf);
+    }
+}
+
+impl Renderable for ExperimentalFeaturesView {
+    fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.render_menu(area, buf, MenuSurface::Popup);
     }
 
     fn desired_height(&self, width: u16) -> u16 {

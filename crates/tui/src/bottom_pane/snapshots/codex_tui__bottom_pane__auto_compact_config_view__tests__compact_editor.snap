@@ -1,0 +1,12 @@
+---
+source: crates/tui/src/bottom_pane/auto_compact_config_view_tests.rs
+expression: "render_view(&view, 32, 8)"
+---
+"  Auto-compact context · gpt-…  "
+"  Context window: 272K · Curr…  "
+"                                "
+"    245K (90%)    245000 toke…  "
+"  › Custom token limit… type …  "
+"                                "
+"  Space/Enter select            "
+"  Esc back                      "

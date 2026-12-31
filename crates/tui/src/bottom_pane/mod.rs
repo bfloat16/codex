@@ -68,6 +68,7 @@ mod ask_user_question;
 mod auto_compact_config_view;
 mod background_controls;
 mod config_view;
+mod full_screen;
 mod hook_status;
 mod mcp_server_elicitation;
 mod multi_select_picker;
@@ -2233,8 +2234,14 @@ impl Renderable for ChatComposerRightReserveRenderable<'_> {
 
 impl Renderable for BottomPane {
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.as_renderable().render(area, buf);
-        self.render_stop_notice(area, buf);
+        if let Some(inner) = self.full_screen_area(area)
+            && let Some(view) = self.active_view()
+        {
+            view.render_full_screen(inner, buf);
+            self.render_stop_notice(inner, buf);
+        } else {
+            self.as_renderable().render(area, buf);
+        }
     }
     fn desired_height(&self, width: u16) -> u16 {
         if self.has_full_screen_view() {
@@ -2243,10 +2250,12 @@ impl Renderable for BottomPane {
         self.as_renderable().desired_height(width)
     }
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
+        let area = self.full_screen_area(area).unwrap_or(area);
         self.as_renderable().cursor_pos(area)
     }
 
     fn cursor_style(&self, area: Rect) -> crossterm::cursor::SetCursorStyle {
+        let area = self.full_screen_area(area).unwrap_or(area);
         self.as_renderable().cursor_style(area)
     }
 }

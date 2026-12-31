@@ -13,9 +13,8 @@ use super::ConfigTab;
 use super::ConfigView;
 use super::Focus;
 use super::TABS;
+use crate::bottom_pane::full_screen;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
-use crate::render::Insets;
-use crate::render::RectExt as _;
 use crate::render::renderable::Renderable;
 use crate::width::display_width;
 use crate::wrapping::word_wrap_lines;
@@ -86,26 +85,39 @@ impl ConfigView {
         .into()
     }
 
-    fn hints(&self) -> &'static str {
-        match self.focus {
-            Focus::Tabs if self.tab() == ConfigTab::Config => {
-                "←/→ or Tab switch · ↓ navigate · Esc close"
+    fn hints(&self, width: usize, height: usize) -> Vec<Line<'static>> {
+        let keys = match self.focus {
+            Focus::Tabs => {
+                let action = if self.tab() == ConfigTab::Config {
+                    ("↓", "navigate")
+                } else {
+                    ("↑/↓", "scroll")
+                };
+                vec![("←/→ or Tab", "switch"), action, ("Esc", "close")]
             }
-            Focus::Tabs => "←/→ or Tab switch · ↑/↓ scroll · Esc close",
-            Focus::Search if self.search.text().is_empty() => {
-                "↑ switch tabs · ↓ navigate · Esc go back"
+            Focus::Search => {
+                let escape = if self.search.text().is_empty() {
+                    "go back"
+                } else {
+                    "clear"
+                };
+                vec![("↑", "switch tabs"), ("↓", "navigate"), ("Esc", escape)]
             }
-            Focus::Search => "↑ switch tabs · ↓ navigate · Esc clear",
-            Focus::List => match self.selected_item_index().map(|i| &self.items[i].kind) {
-                Some(ConfigItemKind::Bool(_)) => {
-                    "↑/↓ navigate · Space toggle · / search · Esc close"
-                }
-                Some(ConfigItemKind::Enum { .. }) => {
-                    "↑/↓ navigate · ←/→ adjust · / search · Esc close"
-                }
-                _ => "↑/↓ navigate · Enter open · / search · Esc close",
-            },
-        }
+            Focus::List => {
+                let action = match self.selected_item_index().map(|i| &self.items[i].kind) {
+                    Some(ConfigItemKind::Bool(_)) => ("Space", "toggle"),
+                    Some(ConfigItemKind::Enum { .. }) => ("←/→", "adjust"),
+                    _ => ("Enter", "open"),
+                };
+                vec![
+                    ("↑/↓", "navigate"),
+                    action,
+                    ("/", "search"),
+                    ("Esc", "close"),
+                ]
+            }
+        };
+        full_screen::shortcuts(keys, "Esc", width, height)
     }
 
     fn setting_lines(&self, width: usize, height: usize) -> Vec<Line<'static>> {
@@ -149,7 +161,7 @@ impl ConfigView {
             let item = &self.items[index];
             let active = self.focus == Focus::List && state.selected_idx == Some(pos);
             let pointer = if active {
-                "❯ "
+                "› "
             } else if !overflow && pos == top && top > 0 {
                 "↑ "
             } else if !overflow && pos + 1 == top + rows && pos + 1 < total {
@@ -194,14 +206,10 @@ impl Renderable for ConfigView {
         u16::MAX
     }
 
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        if area.is_empty() {
+    fn render(&self, inner: Rect, buf: &mut Buffer) {
+        if inner.is_empty() {
             return;
         }
-        let inner = area.inset(Insets::vh(
-            /*vertical*/ u16::from(area.height >= 12),
-            /*horizontal*/ u16::from(area.width >= 20) * 2,
-        ));
         let width = usize::from(inner.width);
         let height = usize::from(inner.height);
         #[cfg(target_os = "windows")]
@@ -215,9 +223,14 @@ impl Renderable for ConfigView {
             if let Some(error) = prompt.error {
                 lines.push(error.red().into());
             }
-            lines.push(Line::default());
-            lines.push("Enter apply · Esc go back".dim().into());
-            Widget::render(Paragraph::new(word_wrap_lines(&lines, width)), inner, buf);
+            let footer = full_screen::shortcuts(
+                vec![("Enter", "apply"), ("Esc", "go back")],
+                "Esc",
+                width,
+                height,
+            );
+            let lines = full_screen::with_footer(word_wrap_lines(&lines, width), footer, height);
+            Widget::render(Paragraph::new(lines), inner, buf);
             return;
         }
         let mut lines = self.header(width);
@@ -233,13 +246,10 @@ impl Renderable for ConfigView {
                 lines.push(Line::default());
             }
         }
-        let hints = word_wrap_lines(&[Line::from(self.hints().dim())], width)
-            .into_iter()
-            .map(|line| Line::from(line.to_string().trim_start_matches("· ").to_owned().dim()))
-            .collect::<Vec<_>>();
         let remaining = height.saturating_sub(lines.len());
-        let footer = hints.len().min(remaining.saturating_sub(2));
-        let body = remaining.saturating_sub(footer + usize::from(remaining > footer + 2));
+        let mut hints = self.hints(width, remaining);
+        hints.truncate(remaining.saturating_sub(2));
+        let body = full_screen::body_height(height, hints.len()).saturating_sub(lines.len());
         if self.tab() == ConfigTab::Config {
             lines.extend(self.setting_lines(width, body));
         } else {
@@ -249,8 +259,7 @@ impl Renderable for ConfigView {
                 .set(self.offset.get().min(info.len().saturating_sub(body)));
             lines.extend(info.into_iter().skip(self.offset.get()).take(body));
         }
-        lines.resize(height - footer, Line::default());
-        lines.extend(hints.into_iter().take(footer));
+        let lines = full_screen::with_footer(lines, hints, height);
         Widget::render(Paragraph::new(lines), inner, buf);
     }
 }

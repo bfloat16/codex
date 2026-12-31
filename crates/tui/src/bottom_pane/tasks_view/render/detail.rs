@@ -8,6 +8,7 @@ use super::Status;
 use super::Summary;
 use super::TasksView;
 use super::shortcuts;
+use crate::bottom_pane::full_screen;
 use crate::bottom_pane::subagent_render::transcript_lines;
 use crate::bottom_pane::tasks_view::TaskDetailScreen;
 use crate::line_truncation::fit_line_with_flexible_middle;
@@ -44,10 +45,11 @@ pub(super) fn build_detail_lines(
             scroll,
         } => {
             let Some(agent) = view.agents.iter().find(|task| task.agent_id == *agent_id) else {
-                return vec![
-                    Line::from("Agent unavailable".red()),
-                    Line::from("Esc back".dim()),
-                ];
+                return full_screen::with_footer(
+                    vec![Line::from("Agent unavailable".red())],
+                    shortcuts(view, None, width, height),
+                    height,
+                );
             };
             let summary = Summary::agent(agent);
             let mut body = Vec::new();
@@ -175,10 +177,11 @@ pub(super) fn build_detail_lines(
             scroll,
         } => {
             let Some(task) = view.mcp_tasks.iter().find(|t| t.task_id == *task_id) else {
-                return vec![
-                    Line::from("MCP task unavailable".red()),
-                    Line::from("Esc back".dim()),
-                ];
+                return full_screen::with_footer(
+                    vec![Line::from("MCP task unavailable".red())],
+                    shortcuts(view, None, width, height),
+                    height,
+                );
             };
             info.push(Line::from(vec!["Task ID  ".dim(), task_id.clone().into()]));
             if let Some(args) = task
@@ -232,7 +235,7 @@ pub(super) fn build_detail_lines(
         Line::from(status),
     ];
     lines.extend(info);
-    let budget = height.saturating_sub(footer.len());
+    let budget = full_screen::body_height(height, footer.len());
     lines.truncate(budget.saturating_sub(1));
     let count = match &body {
         Body::Lines(rows) => rows.len(),
@@ -256,12 +259,7 @@ pub(super) fn build_detail_lines(
                 .map(|s| Line::from(vec!["│ ".dim(), s.to_string().into()])),
         ),
     }
-    if lines.len() < budget {
-        lines.push(Line::default());
-    }
-    lines.extend(footer);
-    lines.truncate(height);
-    lines
+    full_screen::with_footer(lines, footer, height)
 }
 
 fn output_body<'a>(

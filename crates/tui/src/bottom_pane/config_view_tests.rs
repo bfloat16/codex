@@ -48,7 +48,12 @@ fn sample_items() -> Vec<ConfigSettingItem> {
 fn render_view(view: &ConfigView, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal
-        .draw(|frame| view.render(frame.area(), frame.buffer_mut()))
+        .draw(|frame| {
+            view.render(
+                crate::bottom_pane::full_screen::inset(frame.area()),
+                frame.buffer_mut(),
+            )
+        })
         .expect("draw");
     terminal.backend().to_string()
 }

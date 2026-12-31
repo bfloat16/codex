@@ -1,0 +1,69 @@
+---
+source: crates/tui/src/terminal_palette_tests.rs
+expression: snapshot
+---
+|                                              |
+|  Select model                                |
+|                                              |
+|  › 1. Example                                |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|  Enter select · Esc back                     |
+|                                              |
+|                                              |
+|  Configure Status Line                       |
+|  Select which items to display in the        |
+|  status line.                                |
+|                                              |
+|  ⌕ Type to search                            |
+|  › [ ] Use theme colors     Apply colors f…  |
+|    ───────────────────────                   |
+|                                              |
+|  gpt-5.2-codex                               |
+|  Press space to toggle; ←/→ to move; enter   |
+|  to confirm and close; esc to close          |
+|                                              |
+|                                              |
+|  Background  0 running                       |
+|                                              |
+|    Completed                                 |
+|  › ✓ docs/lookup · completed · 1.0s          |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|  ↑/↓ select · Enter view · r refresh         |
+|  Esc/q close                                 |
+|                                              |
+|                                              |
+|  docs/lookup · MCP task                      |
+|  completed · 1.0s                            |
+|  Task ID  example                            |
+|                                              |
+|  Output                                      |
+|  │ Done                                      |
+|                                              |
+|                                              |
+|                                              |
+|  ↑/↓ scroll · r refresh                      |
+|  Esc back · q close                          |
+|                                              |
+|                                              |
+|  Agents  Running   Library (0)               |
+|                                              |
+|    No agent roles configured.                |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|                                              |
+|  ←→/Tab switch · Esc close                   |
+|                                              |

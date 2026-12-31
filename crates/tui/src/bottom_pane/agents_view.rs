@@ -415,8 +415,8 @@ impl BottomPaneView for AgentsView {
 }
 
 impl Renderable for AgentsView {
-    fn desired_height(&self, width: u16) -> u16 {
-        render::desired_height(self, width)
+    fn desired_height(&self, _width: u16) -> u16 {
+        u16::MAX
     }
     fn render(&self, area: Rect, buf: &mut Buffer) {
         render::render(self, area, buf);
