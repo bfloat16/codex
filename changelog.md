@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 (2026-12-31)
+
+### 更新
+
+- **Workflows 与 Ultracode**
+  - 新增独立的 `codex-workflows` QuickJS 运行时 crate（64 MiB 内存 / 512 KiB 栈 / 3s 超时 / 事件与子代理数量上限、仅编译校验、防符号链接与 reparse point 的脚本读写与原子保存）。
+  - 新增 `workflow` 工具、`ultracode` 开关与关键词/token 目标（`+<N>k`）指令解析、嵌套调用策略校验（`allow` / `deny` / `named_only`）、以及按次确认且带阶段/脚本安全预览的审批流程（`require_approval`）。
+  - 支持工作流暂停/恢复（复用已完成子代理结果）、单步重启/跳过、停止（中断运行中子代理并上报结果）以及结果回传；新增 `thread/workflow/{list,read,control}` RPC 与 `workflow/updated` 通知，同步更新 JSON/TS schema 与 `config.schema.json`。
+- **TUI 交互与桌面通知**
+  - `AgentPanel` 与 `/tasks` 支持混合展示并筛选/分组 workflow 与子代理，支持 workflow 详情树、脚本预览、保存冲突提示与实时更新；切换详情视图同步适配 workflow 运行节点。
+  - 新增努力度滑块（`effort_slider.rs`），重构模型弹窗与 `ultracode` 底部入口及已保存 workflow 补全。
+  - `/config` 对受限/禁用设置项改为只读并说明原因。
+  - 新增跨平台原生系统桌面通知（Windows Toast / macOS `osascript` / Linux `notify-send`），支持审批倒计时、失焦过滤与环境隔离，避免在通知正文或脚本中注入敏感信息。
+- **测试与脚本**
+  - `scripts/fake_server` 新增 `ultracode` 场景及配套的 CLI/协议测试和文档说明。
+- **发布流程**
+  - 发行版号升级至 `1.1.0`。
+
 ## 1.0.4 (2026-12-31)
 
 ### 优化与重构
