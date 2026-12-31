@@ -13,11 +13,16 @@ from scripts.fake_server.scenarios.background import (
 )
 from scripts.fake_server.scenarios.context import ScenarioContext, Writer
 from scripts.fake_server.scenarios.conversation import run_echo, run_plan, run_reasoning
-from scripts.fake_server.scenarios.files import run_edit, run_help
+from scripts.fake_server.scenarios.files import run_approval, run_edit, run_help
 from scripts.fake_server.scenarios.streaming import (
     run_slow_stream,
     run_stream_drop,
     run_stream_incomplete,
+)
+from scripts.fake_server.scenarios.ultracode import (
+    review_agent,
+    run_ultracode,
+    ultracode_enabled,
 )
 
 FIXED_FLOW_SCENARIOS = [
@@ -53,6 +58,7 @@ class ScenarioEngine(ScenarioContext):
             "edit1": "edit",
             "edit2": "edit2",
             "patch": "edit",
+            "approval": "approval",
             "bg-timeout": "bg-timeout",
             "timeout": "bg-timeout",
             "long": "bg-timeout",
@@ -62,6 +68,7 @@ class ScenarioEngine(ScenarioContext):
             "subagents": "subagent",
             "agents": "subagent",
             "subagent-kill": "subagent-kill",
+            "ultracode": "ultracode",
             "slow": "slow",
             "interrupt": "slow",
             "stream-drop": "stream-drop",
@@ -80,6 +87,8 @@ class ScenarioEngine(ScenarioContext):
         }
         if first in explicit_aliases:
             return explicit_aliases[first], tokens[1:]
+        if ultracode_enabled(parsed):
+            return "ultracode", []
 
         # Also support Chinese / descriptive prompt keywords naturally.
         if "打断" in lower or "中断" in lower or "流式" in lower:
@@ -102,6 +111,9 @@ class ScenarioEngine(ScenarioContext):
     def handle_subagent(self, parsed: ParsedRequest, sse: Writer) -> None:
         tag = parsed.subagent_tag or "fg"
         sse.start()
+        if tag.startswith("review-"):
+            review_agent(tag, parsed.latest_prompt, sse)
+            return
         if tag == "fg":
             if not parsed.current_turn_calls:
                 sse.send_reasoning(
@@ -209,6 +221,8 @@ class ScenarioEngine(ScenarioContext):
             sse.send_completed()
         elif scenario == "help":
             run_help(self, parsed, audit, turn_marker, sse)
+        elif scenario == "approval":
+            run_approval(self, parsed, extra_args, sse)
         elif scenario == "edit":
             run_edit(self, parsed, audit, turn_marker, sse, version=1)
         elif scenario == "edit2":
@@ -217,6 +231,8 @@ class ScenarioEngine(ScenarioContext):
             run_bg_timeout(self, parsed, audit, turn_marker, sse)
         elif scenario == "bg-yield":
             run_bg_yield(self, parsed, sse)
+        elif scenario == "ultracode":
+            run_ultracode(self, parsed, extra_args, sse)
         elif scenario == "bg-kill":
             run_bg_kill(self, parsed, audit, turn_marker, sse)
         elif scenario == "subagent":

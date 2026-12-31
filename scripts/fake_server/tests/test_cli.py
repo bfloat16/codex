@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.fake_server.config import render_codex_config
+from scripts.fake_server.scenarios.ultracode import ultracode_enabled
 from scripts.fake_server.tests.support import (
     find_codex_binary,
     run_codex,
@@ -23,6 +24,68 @@ class CliTests(unittest.TestCase):
         self.work = Path(tmp.name) / "work"
         self.home.mkdir()
         self.work.mkdir()
+
+    def test_ultracode_runs_review_and_delivers_one_report(self):
+        for style, prompt in (
+            ("openai_style", "ultracode"),
+            ("anthropic_style", "ultracode"),
+            ("openai_style", "ultracode slow"),
+            ("openai_style", "Review the changes"),
+            ("openai_style", "ultracode kill"),
+        ):
+            with (
+                self.subTest(style=style, prompt=prompt),
+                running_server() as server,
+                patch.object(
+                    server.engine, "handle_main", wraps=server.engine.handle_main
+                ) as main,
+                patch.object(
+                    server.engine,
+                    "handle_subagent",
+                    wraps=server.engine.handle_subagent,
+                ) as child,
+            ):
+                cfg = render_codex_config(
+                    *server.server_address, "custom-model", api_style=style
+                )
+                if prompt == "Review the changes":
+                    cfg += "\n[workflows]\nultracode = true\n"
+                (self.home / "config.toml").write_text(cfg, encoding="utf-8")
+                proc = run_codex(
+                    self.binary,
+                    self.home,
+                    self.work,
+                    ["exec", "--json", "--skip-git-repo-check", prompt],
+                )
+                first, *_, last = [call.args[0] for call in main.call_args_list]
+                self.assertTrue(ultracode_enabled(first))
+                self.assertEqual(last.latest_prompt, prompt)
+                self.assertEqual(proc.stdout.count('"turn.started"'), 1)
+                self.assertIn("Ultracode report received", proc.stdout)
+                calls = last.current_turn_calls
+                (notice,) = last.current_turn_notifications
+                self.assertIn(f"<tool-use-id>{calls[0].call_id}</tool-use-id>", notice)
+                self.assertIn("<task-id>wf-", notice)
+                names = [c.name for c in calls]
+                if prompt == "ultracode kill":
+                    self.assertEqual(names[:2], ["workflow", "task_stop"])
+                    self.assertIn("<status>killed</status>", notice)
+                else:
+                    self.assertIn(names, [["workflow", "yield"], ["workflow"]])
+                    suffix = ""
+                    if prompt == "ultracode slow":
+                        suffix = "-slow"
+                        self.assertEqual(names, ["workflow", "yield"])
+                    self.assertCountEqual(
+                        [call.args[0].subagent_tag for call in child.call_args_list],
+                        [
+                            f"review-parser{suffix}",
+                            f"review-tests{suffix}",
+                            "review-verify",
+                        ],
+                    )
+                    self.assertIn("<status>completed</status>", notice)
+                    self.assertIn("<result>Verified parser and tests</result>", notice)
 
     def test_terminal_errors_are_not_retried(self):
         with running_server() as server:

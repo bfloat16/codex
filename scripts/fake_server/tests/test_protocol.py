@@ -2,6 +2,7 @@ import json
 import unittest
 from contextlib import ExitStack
 from http.client import HTTPConnection
+from unittest.mock import patch
 
 from scripts.fake_server.reasoning import (
     verify_anthropic_thinking_signature,
@@ -241,6 +242,80 @@ class ProtocolTests(unittest.TestCase):
         )
         for content in (messages["content"], response["output"][0]["content"]):
             self.assertEqual(json.loads(content[0]["text"]), {"n": 0, "label": "ok"})
+
+    def test_approval_requests_only_the_file_it_created(self):
+        for prompt in ("approval", "approval slow"):
+            with (
+                self.subTest(prompt=prompt),
+                patch("scripts.fake_server.scenarios.files.sleep") as delay,
+            ):
+                items = [{"type": "message", "role": "user", "content": prompt}]
+                body = {
+                    "model": "gpt-5",
+                    "stream": True,
+                    "input": items,
+                    "tools": [{"type": "custom", "name": "apply_patch"}],
+                }
+                (create,) = self.post("responses", body)[-1]["response"]["output"]
+                filename = (
+                    create["input"].splitlines()[1].removeprefix("*** Add File: ")
+                )
+                self.assertRegex(filename, r"^fake_approval_[0-9a-f]{10}\.txt$")
+                items.extend(
+                    [
+                        create,
+                        {
+                            "type": "custom_tool_call_output",
+                            "call_id": create["call_id"],
+                            "output": f"Success. Updated the following files:\nA {filename}\n",
+                        },
+                    ]
+                )
+                delete = self.post("responses", body)[-1]["response"]["output"][-1]
+                self.assertEqual(
+                    delete["input"],
+                    f"*** Begin Patch\n*** Delete File: {filename}\n*** End Patch\n",
+                )
+                if prompt == "approval slow":
+                    delay.assert_called_once_with(5)
+                else:
+                    delay.assert_not_called()
+                items.extend(
+                    [
+                        delete,
+                        {
+                            "type": "custom_tool_call_output",
+                            "call_id": delete["call_id"],
+                            "output": "Deletion declined",
+                        },
+                    ]
+                )
+                (reply,) = self.post("responses", body)[-1]["response"]["output"]
+                self.assertIn("Deletion declined", reply["content"][0]["text"])
+
+    def test_failed_approval_setup_does_not_request_deletion(self):
+        items = [{"type": "message", "role": "user", "content": "approval slow"}]
+        body = {
+            "model": "gpt-5",
+            "stream": True,
+            "input": items,
+            "tools": [{"type": "custom", "name": "apply_patch"}],
+        }
+        (create,) = self.post("responses", body)[-1]["response"]["output"]
+        items.extend(
+            [
+                create,
+                {
+                    "type": "custom_tool_call_output",
+                    "call_id": create["call_id"],
+                    "output": "Write failed",
+                },
+            ]
+        )
+        with patch("scripts.fake_server.scenarios.files.sleep") as delay:
+            (reply,) = self.post("responses", body)[-1]["response"]["output"]
+            delay.assert_not_called()
+        self.assertIn("Write failed", reply["content"][0]["text"])
 
     def test_responses_stream(self):
         for prompt, tool, kind, key in (

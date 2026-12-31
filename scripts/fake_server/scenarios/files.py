@@ -1,3 +1,6 @@
+import re
+from time import sleep
+
 from scripts.fake_server.audit import AuditReport
 from scripts.fake_server.common import make_id
 from scripts.fake_server.requests import ParsedRequest
@@ -48,13 +51,65 @@ def run_help(
         "   - Turn 5: `slow`       -> slow 30-chunk stream (press Esc mid-stream, then Esc+Esc to rewind!)\n"
         "   - Turn 6: `edit2`      -> apply_patch updates fake_rewind_demo.txt (v2) + shell check\n\n"
         "2) Explicit Trigger Keywords (type at any turn, including after rewind):\n"
+        "   `approval [slow]` (create a test file, then request deletion immediately or after 5 seconds),\n"
         "   `help`, `edit`, `edit2`, `bg-timeout`, `bg-kill`, `bg-yield [agent]`, `subagent`, `subagent-kill`,\n"
+        "   `ultracode [slow|kill]` (parallel review and verification),\n"
         "   `slow [chunks] [delay_s]`, `stream-drop`, `stream-drop-once`, `stream-incomplete`,\n"
         "   `plan`, `reasoning`, `mcp-test`, `echo <text>`\n\n"
         f"Detected tools: {', '.join(parsed.tools.tool_names) or '(none)'}\n"
         f"{audit.format_inline_block()}"
     )
     sse.send_assistant_text(text)
+    sse.send_completed()
+
+
+def run_approval(
+    context: ScenarioContext, parsed: ParsedRequest, args: list[str], sse: Writer
+) -> None:
+    sse.start()
+    calls = parsed.current_turn_calls
+    if (
+        not parsed.tools.apply_patch_kind
+        or "apply_patch" not in parsed.tools.tool_names
+    ):
+        sse.send_assistant_text("Approval test requires the apply_patch tool.")
+    elif not calls:
+        call_id = make_id("call-approval-add")
+        filename = f"fake_approval_{call_id.rsplit('_', 1)[1]}.txt"
+        patch = (
+            f"*** Begin Patch\n*** Add File: {filename}\n"
+            "+Temporary Codex approval test file.\n*** End Patch\n"
+        )
+        context.auditor.record_emitted_marker(
+            parsed.session_key, parsed.turn_index, call_id
+        )
+        _send_apply_patch(context, parsed, sse, call_id, patch)
+    else:
+        first = calls[0]
+        match = re.fullmatch(r"call-approval-add_([a-f0-9]{10})", first.call_id)
+        output = parsed.current_turn_outputs.get(first.call_id, "")
+        if first.name != "apply_patch" or not match:
+            sse.send_assistant_text("No matching approval test file was created.")
+        elif len(calls) == 1:
+            # Never accept a deletion path from user text or tool output.
+            filename = f"fake_approval_{match[1]}.txt"
+            if f"A {filename}" not in output.splitlines():
+                sse.send_assistant_text(
+                    f"File creation was not confirmed. {output[:500]}"
+                )
+            else:
+                if args == ["slow"]:
+                    sse.send_reasoning(
+                        "Requesting deletion in 5 seconds. Switch windows now."
+                    )
+                    sleep(5)
+                patch = f"*** Begin Patch\n*** Delete File: {filename}\n*** End Patch\n"
+                _send_apply_patch(
+                    context, parsed, sse, make_id("call-approval-delete"), patch
+                )
+        else:
+            result = parsed.current_turn_outputs.get(calls[-1].call_id, "(no result)")
+            sse.send_assistant_text(f"Deletion request finished.\n{result[:500]}")
     sse.send_completed()
 
 
