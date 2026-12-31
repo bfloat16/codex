@@ -2,10 +2,24 @@
 
 use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::openai_models::ModelPreset;
+use codex_protocol::openai_models::ReasoningEffort;
 use std::convert::Infallible;
 
 pub(crate) const LUNA_RESERVE_MODEL: &str = "gpt-reserve";
 pub(crate) const LUNA_MODEL: &str = "gpt-5.6-luna";
+
+/// Keep model switching and the effort slider on the same advertised level.
+pub(crate) fn effort_for_model(
+    preset: &ModelPreset,
+    current: Option<ReasoningEffort>,
+) -> Option<ReasoningEffort> {
+    let levels = &preset.supported_reasoning_efforts;
+    current
+        .into_iter()
+        .chain(std::iter::once(preset.default_reasoning_effort.clone()))
+        .find(|effort| levels.iter().any(|level| level.effort == *effort))
+        .or_else(|| levels.first().map(|level| level.effort.clone()))
+}
 
 pub(crate) fn supports_persistent(model: &ModelPreset) -> bool {
     model.show_in_picker

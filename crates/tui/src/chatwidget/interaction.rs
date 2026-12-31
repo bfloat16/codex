@@ -189,17 +189,6 @@ impl ChatWidget {
             return;
         }
 
-        if self.chat_keymap.interrupt_turn.is_pressed(key_event)
-            && !self.bottom_pane.is_task_running()
-            && self.has_running_terminals()
-            && self.bottom_pane.no_modal_or_popup_active()
-            && !self.should_handle_vim_insert_escape(key_event)
-        {
-            self.clean_background_terminals();
-            self.request_redraw();
-            return;
-        }
-
         let had_modal_or_popup = !self.bottom_pane.no_modal_or_popup_active();
         if !had_modal_or_popup
             && key_event.kind == KeyEventKind::Press

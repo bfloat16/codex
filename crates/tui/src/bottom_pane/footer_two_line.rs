@@ -11,7 +11,6 @@
 
 use std::time::Instant;
 
-use crossterm::event::KeyCode;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::text::Span;
@@ -19,7 +18,6 @@ use ratatui::text::Span;
 use super::footer::CollaborationModeIndicator;
 use super::footer::FooterMode;
 use super::footer::FooterProps;
-use crate::key_hint;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 
 const MODE_CYCLE_HINT: &str = "shift+tab to cycle";
@@ -191,7 +189,6 @@ pub(crate) fn uses_two_line_footer(props: &FooterProps) -> bool {
 struct ActionRowOptions {
     show_cycle_hint: bool,
     show_manage_hint: bool,
-    show_stop_hint: bool,
     show_agents_hint: bool,
     show_shortcuts_hint: bool,
     queue_mode: QueueHintMode,
@@ -249,7 +246,6 @@ pub(crate) fn build_action_row_left(
         ActionRowOptions {
             show_cycle_hint: false,
             show_manage_hint: false,
-            show_stop_hint: false,
             show_agents_hint: false,
             show_shortcuts_hint: false,
             queue_mode: QueueHintMode::None,
@@ -300,7 +296,6 @@ fn try_fit_action_row(
         ActionRowOptions {
             show_cycle_hint: allow_cycle_hint,
             show_manage_hint: true,
-            show_stop_hint: true,
             show_agents_hint: allow_agents_hint,
             show_shortcuts_hint: allow_shortcuts_hint,
             queue_mode: base_queue_mode,
@@ -308,7 +303,6 @@ fn try_fit_action_row(
         ActionRowOptions {
             show_cycle_hint: false,
             show_manage_hint: true,
-            show_stop_hint: true,
             show_agents_hint: allow_agents_hint,
             show_shortcuts_hint: allow_shortcuts_hint,
             queue_mode: base_queue_mode,
@@ -316,7 +310,6 @@ fn try_fit_action_row(
         ActionRowOptions {
             show_cycle_hint: false,
             show_manage_hint: false,
-            show_stop_hint: true,
             show_agents_hint: allow_agents_hint,
             show_shortcuts_hint: false,
             queue_mode: if params.show_queue_hint {
@@ -328,7 +321,6 @@ fn try_fit_action_row(
         ActionRowOptions {
             show_cycle_hint: false,
             show_manage_hint: false,
-            show_stop_hint: false,
             show_agents_hint: false,
             show_shortcuts_hint: false,
             queue_mode: if params.show_queue_hint {
@@ -393,10 +385,6 @@ fn render_action_row_candidate(
             task.push(format!(" ({key} to manage)").dim());
         }
         segments.push(task);
-        if options.show_stop_hint && !props.is_task_running && bg.background_terminal_count == count
-        {
-            segments.push(vec![key_hint::plain(KeyCode::Esc).into(), " to stop".dim()]);
-        }
     }
 
     match options.queue_mode {

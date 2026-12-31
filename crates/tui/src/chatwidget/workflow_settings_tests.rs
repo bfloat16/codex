@@ -118,6 +118,18 @@ fn ultracode_footer_picker_and_saved_workflow_completion() {
     pane.handle_key_event(KeyCode::Enter.into());
     assert!(matches!(
         rx.try_recv(),
+        Ok(AppEvent::UpdateReasoningEffort(Some(
+            ReasoningEffortConfig::Medium
+        )))
+    ));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::PersistReasoningEffort(Some(
+            ReasoningEffortConfig::Medium
+        )))
+    ));
+    assert!(matches!(
+        rx.try_recv(),
         Ok(AppEvent::SetUltracode {
             enabled: Some(false)
         })
@@ -142,6 +154,38 @@ fn ultracode_footer_picker_and_saved_workflow_completion() {
     insta::assert_snapshot!(format!(
         "{enabled}\n{picker}\n{compact}\n{disabled}\n{commands}"
     ));
+}
+
+#[test]
+fn effort_slider_reapplies_session_effort_and_handles_missing_levels() {
+    let (tx, mut rx) = unbounded_channel();
+    let tx = AppEventSender::new(tx);
+    let mut pane = test_pane(tx.clone());
+    let mut params = slider_params(tx.clone());
+    params.levels.truncate(1);
+    params.current = Some(ReasoningEffortConfig::Low);
+    pane.show_view(Box::new(EffortSlider::new(params)));
+    pane.handle_key_event(KeyCode::Char('s').into());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::UpdateReasoningEffort(Some(
+            ReasoningEffortConfig::Low
+        )))
+    ));
+    assert!(rx.is_empty());
+
+    let mut params = slider_params(tx);
+    params.levels.clear();
+    pane.show_view(Box::new(EffortSlider::new(params)));
+    pane.handle_key_event(KeyCode::Tab.into());
+    pane.handle_key_event(KeyCode::Enter.into());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SetUltracode {
+            enabled: Some(false)
+        })
+    ));
+    assert!(rx.is_empty());
 }
 
 #[test]

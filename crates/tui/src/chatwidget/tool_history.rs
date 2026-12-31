@@ -48,11 +48,11 @@ impl ChatWidget {
         Box::new(shared)
     }
 
-    pub(super) fn finalize_retained_tools(&mut self) {
+    pub(super) fn finalize_retained_tools(&mut self, background_shells: &HashSet<String>) {
         for shared in self.transcript.running_tool_cells.values() {
             let mut cell = shared.lock();
             if let Some(exec) = cell.as_any_mut().downcast_mut::<ExecCell>() {
-                exec.mark_failed();
+                exec.mark_failed_except(background_shells);
             } else if let Some(mcp) = cell.as_any_mut().downcast_mut::<McpToolCallCell>() {
                 mcp.mark_failed();
             } else if let Some(search) = cell.as_any_mut().downcast_mut::<WebSearchCell>() {
@@ -70,12 +70,14 @@ impl ChatWidget {
             }
         }
         self.transcript.running_tool_cells.retain(|id, shared| {
-            if self.interrupted_unified_exec_calls.contains(id) {
+            if self.interrupted_unified_exec_calls.contains(id) || background_shells.contains(id) {
                 return true;
             }
-            shared
-                .lock()
-                .as_any()
+            let cell = shared.lock();
+            if let Some(subagent) = cell.as_any().downcast_ref::<history_cell::SubagentCell>() {
+                return subagent.has_running_entries();
+            }
+            cell.as_any()
                 .downcast_ref::<McpToolCallCell>()
                 .is_some_and(|mcp| mcp.is_backgrounded() && mcp.tool_group_preview_is_active())
         });

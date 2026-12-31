@@ -77,3 +77,38 @@ fn quick_and_named_models_accept_immediately_even_with_advanced_efforts() {
         assert!(rx.is_empty());
     }
 }
+
+#[test]
+fn switching_models_resolves_effort_against_the_target_levels() {
+    use crate::model_catalog::effort_for_model;
+    use ReasoningEffortConfig as Effort;
+
+    let mut target = ModelPreset::from(model_info_from_slug("target"));
+    target.default_reasoning_effort = Effort::Medium;
+    target.supported_reasoning_efforts = [Effort::Low, Effort::Medium]
+        .into_iter()
+        .map(|effort| ReasoningEffortPreset {
+            effort,
+            description: String::new(),
+        })
+        .collect();
+    assert_eq!(
+        effort_for_model(&target, Some(Effort::Low)),
+        Some(Effort::Low)
+    );
+    assert_eq!(
+        effort_for_model(&target, Some(Effort::Persistent)),
+        Some(Effort::Medium)
+    );
+    assert_eq!(
+        effort_for_model(&target, /*current*/ None),
+        Some(Effort::Medium)
+    );
+    target.supported_reasoning_efforts.truncate(1);
+    assert_eq!(
+        effort_for_model(&target, Some(Effort::Medium)),
+        Some(Effort::Low)
+    );
+    target.supported_reasoning_efforts.clear();
+    assert_eq!(effort_for_model(&target, Some(Effort::Low)), None);
+}

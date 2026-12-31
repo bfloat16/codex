@@ -48,13 +48,8 @@ impl ChatWidget {
         let mut current = self.effective_reasoning_effort();
         let mut levels = Vec::new();
         if let Some(preset) = preset {
+            current = crate::model_catalog::effort_for_model(&preset, current);
             levels = preset.supported_reasoning_efforts;
-            if !levels
-                .iter()
-                .any(|level| Some(&level.effort) == current.as_ref())
-            {
-                current = Some(preset.default_reasoning_effort);
-            }
         }
         let mode = if self.collaboration_modes_enabled() && model != LUNA_RESERVE_MODEL {
             self.active_mode_kind()

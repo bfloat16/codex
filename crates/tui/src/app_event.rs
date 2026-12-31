@@ -825,7 +825,7 @@ pub(crate) enum AppEvent {
     /// Update the current model slug in the running app and widget.
     UpdateModel(String),
 
-    /// Switch models and save only the model slug, preserving reasoning settings.
+    /// Switch models, refresh the active effort and save the model slug.
     SelectModel(String),
 
     /// Update the model provider used for the next and subsequent turns.
@@ -1013,6 +1013,9 @@ pub(crate) enum AppEvent {
 
     /// Update the Plan-mode-specific reasoning effort in memory.
     UpdatePlanModeReasoningEffort(Option<ReasoningEffort>),
+
+    /// Apply both Plan and default efforts in a single thread settings update.
+    UpdateAllModesReasoningEffort(Option<ReasoningEffort>),
 
     /// Persist the acknowledgement flag for the world-writable directories warning.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]

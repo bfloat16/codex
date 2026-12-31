@@ -237,11 +237,16 @@ impl ChatWidget {
     pub(super) fn on_interrupted_turn(&mut self, reason: TurnAbortReason) {
         self.transcript.reasoning = Default::default();
         if reason == TurnAbortReason::Interrupted {
-            self.interrupted_unified_exec_calls.extend(
-                self.unified_exec_processes
-                    .iter()
-                    .map(|process| process.terminal.item_id.clone()),
-            );
+            self.unified_exec_processes.retain(|process| {
+                let id = &process.terminal.item_id;
+                if self.foreground_unified_exec_calls.contains_key(id)
+                    || process.terminal.is_backgrounded == Some(false)
+                {
+                    self.interrupted_unified_exec_calls.insert(id.clone());
+                    return false;
+                }
+                true
+            });
         }
         let output_free_turn_id = (reason == TurnAbortReason::Interrupted
             && !self.current_turn_has_model_output())
@@ -253,11 +258,6 @@ impl ChatWidget {
             .and_then(|_| self.last_submitted_prompt.clone());
         // Finalize, log a gentle prompt, and clear running state.
         self.finalize_turn();
-        if reason == TurnAbortReason::Interrupted {
-            self.unified_exec_processes.clear();
-        }
-        self.foreground_unified_exec_calls.clear();
-        self.sync_background_tasks_footer_state();
         let send_pending_steers_immediately =
             self.input_queue.submit_pending_steers_after_interrupt;
         self.input_queue.submit_pending_steers_after_interrupt = false;

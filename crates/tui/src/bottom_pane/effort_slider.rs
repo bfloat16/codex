@@ -99,7 +99,6 @@ enum Scope {
 
 pub(crate) struct EffortSlider {
     params: EffortSliderParams,
-    initial: usize,
     selected: usize,
     ultracode: Option<bool>,
     completion: Option<ViewCompletion>,
@@ -107,14 +106,13 @@ pub(crate) struct EffortSlider {
 
 impl EffortSlider {
     pub(crate) fn new(params: EffortSliderParams) -> Self {
-        let initial = params
+        let selected = params
             .levels
             .iter()
             .position(|level| Some(&level.effort) == params.current.as_ref())
             .unwrap_or_default();
         Self {
-            initial,
-            selected: initial,
+            selected,
             ultracode: params.ultracode,
             params,
             completion: None,
@@ -247,14 +245,13 @@ impl BottomPaneView for EffortSlider {
             KeyCode::Right if self.selected + 1 < levels.len() => self.selected += 1,
             KeyCode::Tab => self.ultracode = self.ultracode.map(|enabled| !enabled),
             KeyCode::Enter | KeyCode::Char('s') => {
-                if self.selected != self.initial {
+                if let Some(level) = levels.get(self.selected) {
                     let scope = if key_event.code == KeyCode::Enter {
                         Scope::Default
                     } else {
                         Scope::Session
                     };
-                    self.params
-                        .apply_effort(Some(&levels[self.selected].effort), scope);
+                    self.params.apply_effort(Some(&level.effort), scope);
                 }
                 if self.ultracode != self.params.ultracode {
                     self.params.app_event_tx.send(AppEvent::SetUltracode {

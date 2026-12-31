@@ -1205,12 +1205,8 @@ impl App {
                     || self.chat_widget.current_collaboration_mode().model() != model;
                 if model_changed {
                     self.chat_widget.set_model(model);
-                    self.sync_active_thread_model_setting(
-                        app_server,
-                        model.clone(),
-                        /*effort*/ None,
-                    )
-                    .await;
+                    self.sync_active_thread_model_setting(app_server, model.clone())
+                        .await;
                     self.sync_active_thread_service_tier_to_cached_session()
                         .await;
                 }
@@ -1314,12 +1310,8 @@ impl App {
                 let default_effort =
                     self.on_apply_advanced_reasoning(model.as_str(), effort.clone());
                 if model_changed {
-                    self.sync_active_thread_model_setting(
-                        app_server,
-                        model.clone(),
-                        Some(effort.clone()),
-                    )
-                    .await;
+                    self.sync_active_thread_model_setting(app_server, model.clone())
+                        .await;
                 } else if let Some(mut params) =
                     self.active_thread_reasoning_setting_update_params(Some(effort.clone()))
                 {
@@ -2221,8 +2213,12 @@ impl App {
             AppEvent::UpdateRateLimitSwitchPromptHidden(hidden) => {
                 self.chat_widget.set_rate_limit_switch_prompt_hidden(hidden);
             }
-            AppEvent::UpdatePlanModeReasoningEffort(effort) => {
-                self.on_update_plan_mode_reasoning_effort(effort);
+            AppEvent::UpdatePlanModeReasoningEffort(ref effort)
+            | AppEvent::UpdateAllModesReasoningEffort(ref effort) => {
+                if matches!(event, AppEvent::UpdateAllModesReasoningEffort(_)) {
+                    self.on_update_reasoning_effort(effort.clone());
+                }
+                self.on_update_plan_mode_reasoning_effort(effort.clone());
                 self.sync_active_thread_plan_mode_reasoning_setting(app_server)
                     .await;
             }

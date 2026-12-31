@@ -23,12 +23,10 @@ impl App {
         &mut self,
         app_server: &mut AppServerSession,
         model: String,
-        effort: Option<codex_protocol::openai_models::ReasoningEffort>,
     ) {
-        let Some(mut params) = self.active_thread_model_setting_update_params(model) else {
+        let Some(params) = self.active_thread_model_setting_update_params(model) else {
             return;
         };
-        params.effort = effort;
         let defaulted_to_auto_review = params.approvals_reviewer
             == Some(AppServerApprovalsReviewer::AutoReview)
             && (self.chat_widget.config_ref().approvals_reviewer != ApprovalsReviewer::AutoReview
@@ -99,6 +97,7 @@ impl App {
         let mut params = ThreadSettingsUpdateParams {
             thread_id: thread_id.to_string(),
             model: Some(model),
+            effort: self.chat_widget.current_reasoning_effort(),
             collaboration_mode: Some(self.chat_widget.effective_collaboration_mode()),
             ..ThreadSettingsUpdateParams::default()
         };
@@ -194,6 +193,7 @@ impl App {
         };
         let params = ThreadSettingsUpdateParams {
             thread_id: thread_id.to_string(),
+            effort: self.chat_widget.current_reasoning_effort(),
             collaboration_mode: Some(self.chat_widget.effective_collaboration_mode()),
             ..ThreadSettingsUpdateParams::default()
         };

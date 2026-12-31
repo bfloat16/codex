@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -146,9 +147,9 @@ impl ExecCell {
         !self.is_exploring_cell() && self.calls.iter().all(|c| c.duration.is_some())
     }
 
-    pub(crate) fn mark_failed(&mut self) {
+    pub(crate) fn mark_failed_except(&mut self, background_shells: &HashSet<String>) {
         for call in self.calls.iter_mut() {
-            if call.duration.is_none() {
+            if call.duration.is_none() && !background_shells.contains(&call.call_id) {
                 let elapsed = call
                     .start_time
                     .map(|st| st.elapsed())

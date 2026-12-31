@@ -331,7 +331,7 @@ impl ChatWidget {
         ) && self.enqueue_rejected_steer()
     }
 
-    /// Finalize any active exec as failed and stop/clear agent-turn UI state.
+    /// Finalize unfinished foreground tools and clear agent-turn UI state.
     ///
     /// This does not clear MCP startup tracking, because MCP startup can overlap with turn cleanup
     /// and should continue to drive the bottom-pane running indicator while it is in progress.
@@ -346,9 +346,12 @@ impl ChatWidget {
         // Drop preview-only stream tail content on any termination path before
         // failed-cell finalization, so transient tail cells are never persisted.
         self.clear_active_stream_tail();
-        // Ensure any spinner is replaced by a red ✗ and flushed into history.
-        self.finalize_active_cell_as_failed();
-        self.finalize_retained_tools();
+        let background_shells = self
+            .active_background_terminals()
+            .map(|shell| shell.item_id.clone())
+            .collect::<HashSet<_>>();
+        self.finalize_active_cell_as_failed(&background_shells);
+        self.finalize_retained_tools(&background_shells);
         // Turn-scoped hook rows are transient live state; once the turn is over,
         // do not leave an orphaned running row behind if no matching completion
         // event arrived before cancellation.

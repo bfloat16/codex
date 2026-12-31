@@ -324,11 +324,11 @@ impl SubagentCell {
             .collect()
     }
 
-    /// Turn cleanup interrupts unfinished calls. Explicit tool failures arrive via `upsert_entry`.
+    /// Background calls deliver their own terminal status after the foreground turn ends.
     pub(crate) fn mark_failed(&mut self) {
         let now = Instant::now();
         for entry in &mut self.entries {
-            if entry.is_running() {
+            if entry.is_running() && !entry.is_background {
                 entry.status = SubagentToolCallStatus::Killed;
                 entry.completed_at = Some(now);
             }

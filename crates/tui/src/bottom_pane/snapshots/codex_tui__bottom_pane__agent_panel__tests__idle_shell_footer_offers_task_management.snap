@@ -1,0 +1,8 @@
+---
+source: crates/tui/src/bottom_pane/agent_panel_tests.rs
+expression: text
+---
+
+› Ask
+
+  1 shell (↓ to manage)                            100% context left

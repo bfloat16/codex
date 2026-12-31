@@ -127,6 +127,17 @@ fn workflow(id: &str) -> WorkflowSnapshot {
 }
 
 #[test]
+fn idle_shell_footer_offers_task_management() {
+    let (mut pane, _rx, _tasks) = panel_fixture(/*count*/ 0);
+    pane.set_background_tasks_footer_state(super::super::BackgroundTasksFooterState {
+        background_terminal_count: 1,
+        ..Default::default()
+    });
+    let (_, text) = draw(&pane, /*width*/ 70);
+    insta::assert_snapshot!(text);
+}
+
+#[test]
 fn down_highlights_background_tasks_even_with_only_subagents() {
     let (mut pane, mut rx, tasks) = panel_fixture(/*count*/ 1);
     pane.composer.agent_panel.sync(&tasks, /*now_ms*/ 3000);

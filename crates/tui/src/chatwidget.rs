@@ -1415,12 +1415,12 @@ impl ChatWidget {
         self.transcript.bump_active_cell_revision();
     }
 
-    /// Mark the active cell as failed (✗) and flush it into history.
-    fn finalize_active_cell_as_failed(&mut self) {
+    /// Mark interrupted foreground calls as failed and flush the cell into history.
+    fn finalize_active_cell_as_failed(&mut self, background_shells: &HashSet<String>) {
         if let Some(mut cell) = self.transcript.take_active_cell() {
             // Insert finalized cell into history and keep grouping consistent.
             if let Some(exec) = cell.as_any_mut().downcast_mut::<ExecCell>() {
-                exec.mark_failed();
+                exec.mark_failed_except(background_shells);
             } else if let Some(tool) = cell.as_any_mut().downcast_mut::<McpToolCallCell>() {
                 tool.mark_failed();
             } else if let Some(search) = cell.as_any_mut().downcast_mut::<WebSearchCell>() {

@@ -245,17 +245,31 @@ impl ChatWidget {
         self.local_settings.tui.theme = theme;
     }
 
-    /// Set the model in the widget's config copy and stored collaboration mode.
+    /// Resolve the stored and active efforts independently to preserve Plan overrides.
     pub(crate) fn set_model(&mut self, model: &str) {
+        let preset = self
+            .model_catalog
+            .models
+            .iter()
+            .find(|preset| preset.model == model);
+        let effort = preset.map(|preset| {
+            crate::model_catalog::effort_for_model(
+                preset,
+                self.current_collaboration_mode.reasoning_effort(),
+            )
+        });
         self.current_collaboration_mode = self.current_collaboration_mode.with_updates(
             Some(model.to_string()),
-            /*effort*/ None,
+            effort,
             /*developer_instructions*/ None,
         );
         if self.collaboration_modes_enabled()
             && let Some(mask) = self.active_collaboration_mask.as_mut()
         {
             mask.model = Some(model.to_string());
+            if let (Some(preset), Some(effort)) = (preset, &mut mask.reasoning_effort) {
+                *effort = crate::model_catalog::effort_for_model(preset, effort.take());
+            }
         }
         self.refresh_effective_service_tier();
         self.refresh_model_dependent_surfaces();
