@@ -630,6 +630,23 @@ impl ToolActivityGroupRenderable {
                 lines.extend(reasoning.tool_group_detail_lines(width));
             }
         }
+        // Detail renderers can supply their own outer blank lines. Normalize
+        // only the edges, keeping separators and hyperlink metadata intact.
+        let blank = |line: &HyperlinkLine| {
+            line.line
+                .spans
+                .iter()
+                .all(|span| span.content.trim().is_empty())
+        };
+        while lines.last().is_some_and(blank) {
+            lines.pop();
+        }
+        if lines.is_empty() {
+            lines = plain_hyperlink_lines(self.summary_lines(width));
+        }
+        let first = lines.iter().take_while(|line| blank(line)).count();
+        lines.splice(..first, [HyperlinkLine::from("")]);
+        lines.push(HyperlinkLine::from(""));
         lines
     }
 
@@ -675,22 +692,12 @@ impl Renderable for ToolActivityGroupRenderable {
 
     fn render_scrolled(&self, area: Rect, buf: &mut Buffer, scroll_offset: u16) -> bool {
         Clear.render(area, buf);
-        if self.expanded {
-            buf.set_style(area, crate::style::user_message_style());
-        }
         if scroll_offset >= self.desired_height(area.width) {
             return true;
         }
         let top_padding = self.top_padding;
         let visible_padding = top_padding.saturating_sub(scroll_offset);
         let content_scroll = scroll_offset.saturating_sub(top_padding);
-        let content_area = Rect::new(
-            area.x,
-            area.y.saturating_add(visible_padding),
-            area.width,
-            area.height.saturating_sub(visible_padding),
-        );
-        self.update_layout(area.width);
         let style = if self.expanded {
             crate::style::user_message_style()
         } else {
@@ -703,8 +710,16 @@ impl Renderable for ToolActivityGroupRenderable {
             .unwrap_or_default();
         let start = usize::from(content_scroll).min(lines.len());
         let end = start
-            .saturating_add(usize::from(content_area.height))
+            .saturating_add(usize::from(area.height.saturating_sub(visible_padding)))
             .min(lines.len());
+        // Leave the gap between messages on the terminal background, even
+        // when scrolling exposes only part of this group.
+        let content_area = Rect::new(
+            area.x,
+            area.y.saturating_add(visible_padding),
+            area.width,
+            (end - start) as u16,
+        );
         HyperlinkParagraph::new(&lines[start..end], style).render(content_area, buf);
         true
     }

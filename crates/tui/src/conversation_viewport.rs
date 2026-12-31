@@ -159,15 +159,9 @@ impl ConversationViewport {
     fn tool_group_hit(&mut self, area: Rect, position: Position) -> Option<usize> {
         let (index, row) = self.content.renderable_at_position(area, position)?;
         if self.synthetic_live_tool_group_index() == Some(index) {
-            if self.expanded_tool_group == Some(index) {
-                return Some(index);
-            }
             return (row >= self.synthetic_live_tool_group_top_padding()).then_some(index);
         }
         let range = self.tool_group_at(index)?;
-        if self.expanded_tool_group == Some(range.start) {
-            return Some(range.start);
-        }
         let top_padding = Self::tool_group_top_padding(&self.cells, range.start);
         (row >= top_padding).then_some(range.start)
     }

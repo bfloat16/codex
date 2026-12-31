@@ -140,6 +140,8 @@ fn replay_and_live_append_keep_tool_groups_and_assistant_sections_aligned() {
     let mcp = Position::new(/*x*/ 2, /*y*/ 4);
     assert!(view.handle_left_click(AREA, mcp));
     insta::assert_snapshot!("expanded_mcp_with_thoughts", draw(&mut view));
+    let gap = Position::new(mcp.x, mcp.y - 1);
+    assert!(!view.handle_left_click(AREA, gap));
     assert!(view.handle_left_click(AREA, mcp));
     assert_eq!(draw(&mut view), live);
     view.set_render_mode(HistoryRenderMode::Transcript);

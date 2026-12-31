@@ -6,6 +6,7 @@ expression: draw(&mut view)
 
 ● Checking resources.
 
+
 ● Called example.list_resources({})
 
 ∴ Heading
@@ -15,6 +16,7 @@ expression: draw(&mut view)
 ● Called example.list_templates({})
 
 ∴ Mirrored
+
 
 ● Checking configuration.
 

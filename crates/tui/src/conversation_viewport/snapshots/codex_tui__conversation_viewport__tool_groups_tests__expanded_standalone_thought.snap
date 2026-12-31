@@ -2,7 +2,9 @@
 source: crates/tui/src/conversation_viewport/tool_groups_tests.rs
 expression: draw(&mut view)
 ---
+
 ∴ Raw only
+
 
 ● Checking resources.
 
