@@ -188,19 +188,42 @@ function Resolve-RipgrepPath {
         if (-not (Test-Path -LiteralPath $ExplicitPath -PathType Leaf)) {
             throw "Specified -RgPath does not exist: $ExplicitPath"
         }
-        return (Resolve-Path -LiteralPath $ExplicitPath).Path
-    }
-    if (-not $AllowHostAutoDetect) {
+        $candidate = Get-Item -LiteralPath $ExplicitPath
+    } elseif ($AllowHostAutoDetect) {
+        $cmd = Get-Command rg.exe -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if (-not $cmd) {
+            return $null
+        }
+        $candidate = Get-Item -LiteralPath $cmd.Source
+    } else {
         return $null
     }
-    $cmd = Get-Command rg.exe -ErrorAction SilentlyContinue
-    if (-not $cmd) {
-        $cmd = Get-Command rg -ErrorAction SilentlyContinue
+
+    # A shim can pass --version on the build machine and still break after extraction.
+    $shimFile = [System.IO.Path]::ChangeExtension($candidate.FullName, ".shim")
+    if ($candidate.VersionInfo.FileDescription -match 'ShimGen|Chocolatey Shim') {
+        $tools = Join-Path $candidate.Directory.Parent.FullName "lib\ripgrep\tools"
+        $binaries = @(Get-ChildItem -LiteralPath $tools -Filter rg.exe -Recurse -File -ErrorAction SilentlyContinue)
+        if ($binaries.Count -ne 1) {
+            throw "Cannot resolve Chocolatey shim '$($candidate.FullName)' to a unique rg.exe. Pass -RgPath with the real executable."
+        }
+        $candidate = $binaries[0]
+    } elseif (Test-Path -LiteralPath $shimFile -PathType Leaf) {
+        # Scoop keeps the target in a sidecar next to the launcher.
+        $shim = Get-Content -LiteralPath $shimFile -Raw
+        if ($shim -notmatch '(?m)^\s*path\s*=\s*"([^"]+)"\s*$' -or
+            -not (Test-Path -LiteralPath $Matches[1] -PathType Leaf)) {
+            throw "Cannot resolve '$shimFile'. Pass -RgPath with the real executable."
+        }
+        $candidate = Get-Item -LiteralPath $Matches[1]
     }
-    if ($cmd -and $cmd.CommandType -eq "Application" -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
-        return $cmd.Source
+
+    if ($candidate.VersionInfo.FileDescription -match 'ShimGen|Chocolatey Shim' -or
+        (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($candidate.FullName, ".shim")) -PathType Leaf)) {
+        throw "Refusing to package a ripgrep shim: $($candidate.FullName)"
     }
-    return $null
+    return $candidate.FullName
 }
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
@@ -211,6 +234,7 @@ $versionSource = $resolvedVersion.Source
 $codexVersion = Get-WorkspaceVersion -CargoTomlPath $cargoToml
 $hostTriple = Get-HostTargetTriple
 $effectiveTarget = if ($Target) { $Target } else { $hostTriple }
+$resolvedRg = Resolve-RipgrepPath -ExplicitPath $RgPath -DisableRg:$NoRg -AllowHostAutoDetect:($effectiveTarget -eq $hostTriple)
 
 Write-Host "[package-release] version=$version ($versionSource) codexVersion=$codexVersion target=$effectiveTarget profile=$Profile"
 
@@ -278,7 +302,6 @@ Copy-Item -LiteralPath $codexExe -Destination (Join-Path $binDir "codex.exe")
 Copy-Item -LiteralPath $setupExe -Destination (Join-Path $resourcesDir "codex-windows-sandbox-setup.exe")
 Copy-Item -LiteralPath $runnerExe -Destination (Join-Path $resourcesDir "codex-command-runner.exe")
 
-$resolvedRg = Resolve-RipgrepPath -ExplicitPath $RgPath -DisableRg:$NoRg -AllowHostAutoDetect:($effectiveTarget -eq $hostTriple)
 $hasPathDir = $false
 if ($resolvedRg) {
     New-Item -ItemType Directory -Path $pathDir -Force | Out-Null
@@ -318,6 +341,14 @@ $manifestJson = ($manifestObj | ConvertTo-Json -Depth 4) + "`n"
 Write-Utf8NoBom -Path (Join-Path $stageDir "codex-package.json") -Content $manifestJson
 
 if ($effectiveTarget -eq $hostTriple) {
+    if ($hasPathDir) {
+        $stagedRg = Join-Path $pathDir "rg.exe"
+        $rgVersion = @(& $stagedRg --version)
+        if ($LASTEXITCODE -ne 0 -or $rgVersion.Count -eq 0 -or $rgVersion[0] -notmatch '^ripgrep \d+\.') {
+            throw "Staged ripgrep failed smoke check: $stagedRg --version"
+        }
+        Write-Host "[package-release] smoke check passed: $($rgVersion[0])"
+    }
     $stagedCodex = Join-Path $binDir "codex.exe"
     $verOut = & $stagedCodex --version
     if ($LASTEXITCODE -ne 0) {

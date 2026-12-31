@@ -164,10 +164,6 @@ jobs:
               $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             }
           }
-          if (-not (Get-Command rg.exe -ErrorAction SilentlyContinue)) {
-            choco install ripgrep -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
 
       - name: Package Windows release
         if: runner.os == 'Windows'
@@ -177,9 +173,21 @@ jobs:
           TARGET_TRIPLE: ${{ matrix.target }}
         run: |
           $ErrorActionPreference = "Stop"
+          # Chocolatey puts a machine-specific launcher on PATH. Bundle the upstream executable.
+          $rgVersion = "16.0.0"
+          $rgSha256 = "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931"
+          $rgName = "ripgrep-$rgVersion-$env:TARGET_TRIPLE"
+          $rgZip = Join-Path $env:RUNNER_TEMP "$rgName.zip"
+          Invoke-WebRequest -Uri "https://github.com/BurntSushi/ripgrep/releases/download/$rgVersion/$rgName.zip" -OutFile $rgZip
+          if ((Get-FileHash -LiteralPath $rgZip -Algorithm SHA256).Hash -ne $rgSha256) {
+            throw "Unexpected SHA-256 for $rgName.zip"
+          }
+          Expand-Archive -LiteralPath $rgZip -DestinationPath $env:RUNNER_TEMP
+          $rgPath = Join-Path $env:RUNNER_TEMP "$rgName\rg.exe"
           .\scripts\package-release.ps1 `
             -Target $env:TARGET_TRIPLE `
             -Version $env:RELEASE_VERSION `
+            -RgPath $rgPath `
             -OutputDir dist
 
       - name: Package Linux release
