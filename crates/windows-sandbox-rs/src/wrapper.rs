@@ -334,7 +334,6 @@ fn json_flag_value<T: serde::de::DeserializeOwned>(value: String, flag: &str) ->
 fn parse_windows_sandbox_level(value: &str) -> Result<WindowsSandboxLevel> {
     match value {
         "disabled" => Ok(WindowsSandboxLevel::Disabled),
-        "restricted-token" => Ok(WindowsSandboxLevel::RestrictedToken),
         "elevated" => Ok(WindowsSandboxLevel::Elevated),
         _ => bail!("invalid windows sandbox level: {value}"),
     }

@@ -115,6 +115,8 @@ pub(crate) fn get_command(
                 .map(str::trim)
                 .filter(|shell_str| !shell_str.is_empty())
                 .and_then(|shell_str| detect_shell_type(Path::new(shell_str)))
+                // A sandbox probe may have chosen a different installation than the first PATH hit.
+                .filter(|kind| !cfg!(windows) || *kind != session_shell.shell_type)
                 .and_then(get_shell);
             let shell = model_shell.as_ref().unwrap_or(session_shell.as_ref());
             Ok(ResolvedCommand {

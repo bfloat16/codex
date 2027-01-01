@@ -149,6 +149,7 @@ pub(crate) fn prepare_powershell_command_for_elevated_windows_sandbox(
     sandbox_requested: bool,
     windows_sandbox_level: WindowsSandboxLevel,
     environment_is_remote: bool,
+    verified_path: Option<&Path>,
 ) -> Vec<String> {
     prepare_powershell_command_for_elevated_windows_sandbox_with_fallback(
         command,
@@ -157,6 +158,9 @@ pub(crate) fn prepare_powershell_command_for_elevated_windows_sandbox(
         windows_sandbox_level,
         environment_is_remote,
         |path| {
+            if verified_path == Some(path) {
+                return None;
+            }
             codex_shell_command::shell_detect::fallback_powershell_shell_for_elevated_windows_sandbox(
                 path,
             )

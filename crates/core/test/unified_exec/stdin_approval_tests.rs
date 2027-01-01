@@ -190,7 +190,7 @@ async fn internal_grants_require_review_without_exposing_paths() -> anyhow::Resu
 }
 
 #[test_case::test_case(TerminalSandboxSource::Native, SandboxPermissions::RequireEscalated; "native_disabled_sandbox_needs_review_when_enabled")]
-#[test_case::test_case(TerminalSandboxSource::Executor, SandboxPermissions::UseDefault; "executor_keeps_its_restricted_token_default")]
+#[test_case::test_case(TerminalSandboxSource::Executor, SandboxPermissions::UseDefault; "executor_keeps_its_elevated_default")]
 #[tokio::test]
 async fn enabling_windows_sandbox_respects_the_launch_backend(
     source: TerminalSandboxSource,
@@ -220,7 +220,7 @@ async fn enabling_windows_sandbox_respects_the_launch_backend(
         permissions.review_requirement(&current, environment.permission_profile()),
         Ok(SandboxPermissions::UseDefault)
     );
-    environment.config_mut().windows_sandbox_level = WindowsSandboxLevel::RestrictedToken;
+    environment.config_mut().windows_sandbox_level = WindowsSandboxLevel::Elevated;
     let current = TerminalPolicy::capture(
         &environment,
         &turn,

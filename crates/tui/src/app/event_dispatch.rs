@@ -1458,7 +1458,6 @@ impl App {
                                 );
                                 AppEvent::EnableWindowsSandboxForAgentMode {
                                     preset: preset.clone(),
-                                    mode: WindowsSandboxEnableMode::Elevated,
                                     profile_selection: profile_selection.clone(),
                                 }
                             }
@@ -1496,83 +1495,6 @@ impl App {
                             }
                         };
                         tx.send(event);
-                    });
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let _ = (preset, profile_selection);
-                }
-            }
-            AppEvent::BeginWindowsSandboxLegacySetup {
-                preset,
-                profile_selection,
-            } => {
-                #[cfg(any(target_os = "windows", test))]
-                if !self.chat_widget.windows_sandbox_mode_allowed(
-                    codex_config::types::WindowsSandboxModeToml::Unelevated,
-                ) {
-                    tracing::warn!(
-                        "refusing to set up unelevated Windows sandbox mode disallowed by requirements"
-                    );
-                    self.chat_widget.add_info_message(
-                        "That Windows sandbox option is disallowed by requirements.".to_string(),
-                        /*hint*/ None,
-                    );
-                    return Ok(AppRunControl::Continue);
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    let setup_permissions = match self
-                        .windows_setup_permissions(&preset, profile_selection.as_ref())
-                        .await
-                    {
-                        Ok(setup_permissions) => setup_permissions,
-                        Err(err) => {
-                            tracing::warn!(
-                                error = %err,
-                                "failed to resolve permission profile for legacy Windows sandbox setup"
-                            );
-                            self.chat_widget.add_error_message(format!(
-                                "Failed to prepare Windows sandbox for the selected permission profile: {err}"
-                            ));
-                            return Ok(AppRunControl::Continue);
-                        }
-                    };
-                    let permission_profile = setup_permissions.permission_profile;
-                    let workspace_roots = setup_permissions.workspace_roots;
-                    let command_cwd = self.config.cwd.clone();
-                    let env_map: std::collections::HashMap<String, String> =
-                        std::env::vars().collect();
-                    let codex_home = self.config.codex_home.clone();
-                    let tx = self.app_event_tx.clone();
-                    let session_telemetry = self.session_telemetry.clone();
-
-                    self.chat_widget.show_windows_sandbox_setup_status();
-                    tokio::task::spawn_blocking(move || {
-                        if let Err(err) =
-                            codex_windows_sandbox::run_windows_sandbox_legacy_preflight(
-                                &permission_profile,
-                                workspace_roots.as_slice(),
-                                codex_home.as_path(),
-                                command_cwd.as_path(),
-                                &env_map,
-                            )
-                        {
-                            session_telemetry.counter(
-                                "codex.windows_sandbox.legacy_setup_preflight_failed",
-                                /*inc*/ 1,
-                                &[],
-                            );
-                            tracing::warn!(
-                                error = %err,
-                                "failed to preflight non-admin Windows sandbox setup"
-                            );
-                        }
-                        tx.send(AppEvent::EnableWindowsSandboxForAgentMode {
-                            preset,
-                            mode: WindowsSandboxEnableMode::Legacy,
-                            profile_selection,
-                        });
                     });
                 }
                 #[cfg(not(target_os = "windows"))]
@@ -1639,7 +1561,6 @@ impl App {
             },
             AppEvent::EnableWindowsSandboxForAgentMode {
                 preset,
-                mode,
                 profile_selection,
             } => {
                 #[cfg(target_os = "windows")]
@@ -1652,11 +1573,7 @@ impl App {
                             &[("result", "success")],
                         );
                     }
-                    let selected_mode = match mode {
-                        WindowsSandboxEnableMode::Elevated => WindowsSandboxModeToml::Elevated,
-                        WindowsSandboxEnableMode::Legacy => WindowsSandboxModeToml::Unelevated,
-                    };
-                    let elevated_enabled = selected_mode == WindowsSandboxModeToml::Elevated;
+                    let selected_mode = WindowsSandboxModeToml::Elevated;
                     if !self.chat_widget.windows_sandbox_mode_allowed(selected_mode) {
                         tracing::warn!(
                             ?selected_mode,
@@ -1669,8 +1586,7 @@ impl App {
                         );
                         return Ok(AppRunControl::Continue);
                     }
-                    let edits =
-                        crate::config_update::build_windows_sandbox_mode_edits(elevated_enabled);
+                    let edits = crate::config_update::build_windows_sandbox_mode_edits();
                     match crate::config_update::write_config_batch(
                         app_server.request_handle(),
                         edits,
@@ -1682,15 +1598,7 @@ impl App {
                                 .await;
                         }
                         Ok(_) => {
-                            if elevated_enabled {
-                                self.config.set_windows_sandbox_enabled(/*value*/ false);
-                                self.config
-                                    .set_windows_elevated_sandbox_enabled(/*value*/ true);
-                            } else {
-                                self.config.set_windows_sandbox_enabled(/*value*/ true);
-                                self.config
-                                    .set_windows_elevated_sandbox_enabled(/*value*/ false);
-                            }
+                            self.config.permissions.windows_sandbox_mode = Some(selected_mode);
                             self.chat_widget.set_windows_sandbox_mode(
                                 self.config.permissions.windows_sandbox_mode,
                             );
@@ -1802,7 +1710,7 @@ impl App {
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
-                    let _ = (preset, mode, profile_selection);
+                    let _ = (preset, profile_selection);
                 }
             }
             AppEvent::PersistModelSelection { model, effort } => {
@@ -2154,9 +2062,8 @@ impl App {
                         return Ok(AppRunControl::Continue);
                     }
 
-                    let should_check = !crate::windows_sandbox::is_mxc_active(&self.config)
-                        && crate::windows_sandbox::level_from_config(&self.config)
-                            != WindowsSandboxLevel::Disabled
+                    let should_check = crate::windows_sandbox::level_from_config(&self.config)
+                        != WindowsSandboxLevel::Disabled
                         && permission_profile_is_managed_restricted
                         && !self.chat_widget.world_writable_warning_hidden();
                     if should_check {

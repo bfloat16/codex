@@ -539,7 +539,6 @@ pub(crate) struct ChatComposer {
     persistent_command_description: Option<&'static str>,
     personality_command_enabled: bool,
     worktrees_enabled: bool,
-    windows_degraded_sandbox_active: bool,
     side_conversation_active: bool,
     history_search: Option<HistorySearchSession>,
     vim_history: VimHistory,
@@ -705,7 +704,6 @@ impl ChatComposer {
             persistent_command_description: None,
             personality_command_enabled: false,
             worktrees_enabled: false,
-            windows_degraded_sandbox_active: false,
             side_conversation_active: false,
             history_search: None,
             vim_history: VimHistory::default(),
@@ -992,10 +990,6 @@ impl ChatComposer {
 
     fn audio_paste_enabled(&self) -> bool {
         self.config.audio_paste_enabled
-    }
-    #[cfg(target_os = "windows")]
-    pub fn set_windows_degraded_sandbox_active(&mut self, enabled: bool) {
-        self.windows_degraded_sandbox_active = enabled;
     }
     fn layout_areas(&self, area: Rect) -> [Rect; 4] {
         self.layout_areas_with_textarea_right_reserve(area, /*textarea_right_reserve*/ 0)

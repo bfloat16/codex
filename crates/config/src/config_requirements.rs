@@ -1809,17 +1809,10 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
                                 "windows.allowed_sandbox_implementations",
                             ));
                         }
-                        // Prefer elevated when both Windows sandbox implementations are allowed.
-                        let initial_value =
-                            if implementations.contains(&WindowsSandboxModeToml::Elevated) {
-                                WindowsSandboxModeToml::Elevated
-                            } else {
-                                WindowsSandboxModeToml::Unelevated
-                            };
 
                         let requirement_source_for_error = requirement_source.clone();
                         let constrained = Constrained::new(
-                            Some(initial_value),
+                            Some(WindowsSandboxModeToml::Elevated),
                             move |candidate| match candidate {
                                 Some(candidate) if implementations.contains(candidate) => Ok(()),
                                 _ => Err(ConstraintError::InvalidValue {

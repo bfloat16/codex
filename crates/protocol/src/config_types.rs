@@ -297,7 +297,6 @@ fn string_enum_schema_with_description(values: &[&str], description: &str) -> Sc
 pub enum WindowsSandboxLevel {
     #[default]
     Disabled,
-    RestrictedToken,
     Elevated,
 }
 

@@ -18,6 +18,9 @@ pub struct CommandToolOptions {
 pub(crate) enum WindowsShellGuidance {
     GitBash,
     PowerShell,
+    Pwsh,
+    Cmd,
+    Unavailable,
     Generic,
 }
 
@@ -96,7 +99,7 @@ pub(crate) fn create_exec_command_tool_with_environment_id(
         properties.insert(
             "run_in_background".to_string(),
             JsonSchema::boolean(Some(
-                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Continue independent work. When only waiting for the result remains, stop and call `yield` alone. You will be woken automatically."
+                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Continue independent work. When only waiting for the result remains, stop and call `yield` alone, or end your turn if you are the main agent. You will be woken automatically either way."
                     .to_string(),
             )),
         );
@@ -404,10 +407,26 @@ impl WindowsShellGuidance {
             }
             Self::PowerShell => {
                 r#"Windows PowerShell guidance:
-- The default shell is PowerShell. Use PowerShell syntax and native cmdlets for `cmd`.
+- The default shell is PowerShell. Use PowerShell syntax and native cmdlets for `cmd`. For Windows PowerShell 5.1, avoid PowerShell 7 operators such as `&&` and `||`.
 - The `workdir` field is interpreted by the Windows executor. Omit it to use the turn cwd, or pass a relative or native Windows path.
 - Keep destructive filesystem operations in PowerShell. Use `Remove-Item` / `Move-Item` with `-LiteralPath`, avoid string-built shell commands, and verify every resolved recursive delete or move target stays within the intended workspace or explicitly named directory.
 - When using `Start-Process` to launch a background helper or service, pass `-WindowStyle Hidden` unless the user explicitly asked for a visible interactive window."#
+            }
+            Self::Pwsh => {
+                r#"Windows PowerShell 7 guidance:
+- The default shell is pwsh.exe. Use PowerShell 7 syntax and native cmdlets for `cmd`.
+- The Windows executor resolves `workdir` before PowerShell starts. Use native Windows paths.
+- Use `Remove-Item` or `Move-Item` with `-LiteralPath` and verify all targets stay within the requested directory.
+- Use `-WindowStyle Hidden` with `Start-Process` for background helpers unless the user requested a visible window."#
+            }
+            Self::Cmd => {
+                r#"Windows Command Prompt guidance:
+- The default shell is cmd.exe. Use CMD syntax, double quotes for paths, and %NAME% for environment variables.
+- The Windows executor resolves `workdir` before CMD starts. Use native Windows paths.
+- Verify all deletion and move targets stay within the requested directory."#
+            }
+            Self::Unavailable => {
+                "No shell passed the Windows sandbox check. Shell commands are unavailable in this environment."
             }
             Self::Generic => {
                 r#"Windows shell guidance:

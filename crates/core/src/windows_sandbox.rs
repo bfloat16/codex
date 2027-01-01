@@ -25,17 +25,15 @@ impl WindowsSandboxLevelExt for WindowsSandboxLevel {
     fn from_config(config: &Config) -> WindowsSandboxLevel {
         match config.permissions.windows_sandbox_mode {
             Some(WindowsSandboxModeToml::Elevated) => WindowsSandboxLevel::Elevated,
-            Some(WindowsSandboxModeToml::Unelevated) => WindowsSandboxLevel::RestrictedToken,
             None => Self::from_features(&config.features),
         }
     }
 
     fn from_features(features: &Features) -> WindowsSandboxLevel {
-        if features.enabled(Feature::WindowsSandboxElevated) {
-            return WindowsSandboxLevel::Elevated;
-        }
-        if features.enabled(Feature::WindowsSandbox) {
-            WindowsSandboxLevel::RestrictedToken
+        if features.enabled(Feature::WindowsSandboxElevated)
+            || features.enabled(Feature::WindowsSandbox)
+        {
+            WindowsSandboxLevel::Elevated
         } else {
             WindowsSandboxLevel::Disabled
         }
@@ -70,19 +68,16 @@ pub fn legacy_windows_sandbox_mode_from_entries(
         .get(Feature::WindowsSandboxElevated.key())
         .copied()
         .unwrap_or(false)
-    {
-        return Some(WindowsSandboxModeToml::Elevated);
-    }
-    if entries
-        .get(Feature::WindowsSandbox.key())
-        .copied()
-        .unwrap_or(false)
+        || entries
+            .get(Feature::WindowsSandbox.key())
+            .copied()
+            .unwrap_or(false)
         || entries
             .get("enable_experimental_windows_sandbox")
             .copied()
             .unwrap_or(false)
     {
-        Some(WindowsSandboxModeToml::Unelevated)
+        Some(WindowsSandboxModeToml::Elevated)
     } else {
         None
     }
@@ -177,23 +172,6 @@ pub fn run_elevated_provisioning_setup(
 }
 
 #[cfg(target_os = "windows")]
-pub fn run_legacy_setup_preflight(
-    permission_profile: &PermissionProfile,
-    workspace_roots: &[AbsolutePathBuf],
-    command_cwd: &Path,
-    env_map: &HashMap<String, String>,
-    codex_home: &Path,
-) -> anyhow::Result<()> {
-    codex_windows_sandbox::run_windows_sandbox_legacy_preflight(
-        permission_profile,
-        workspace_roots,
-        codex_home,
-        command_cwd,
-        env_map,
-    )
-}
-
-#[cfg(target_os = "windows")]
 pub fn run_setup_refresh_with_extra_read_roots(
     permission_profile: &PermissionProfile,
     workspace_roots: &[AbsolutePathBuf],
@@ -214,17 +192,6 @@ pub fn run_setup_refresh_with_extra_read_roots(
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn run_legacy_setup_preflight(
-    _permission_profile: &PermissionProfile,
-    _workspace_roots: &[AbsolutePathBuf],
-    _command_cwd: &Path,
-    _env_map: &HashMap<String, String>,
-    _codex_home: &Path,
-) -> anyhow::Result<()> {
-    anyhow::bail!("legacy Windows sandbox setup is only supported on Windows")
-}
-
-#[cfg(not(target_os = "windows"))]
 pub fn run_setup_refresh_with_extra_read_roots(
     _permission_profile: &PermissionProfile,
     _workspace_roots: &[AbsolutePathBuf],
@@ -239,7 +206,6 @@ pub fn run_setup_refresh_with_extra_read_roots(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsSandboxSetupMode {
     Elevated,
-    Unelevated,
 }
 
 #[derive(Debug, Clone)]
@@ -289,15 +255,6 @@ async fn run_windows_sandbox_setup_and_persist(
         match mode {
             WindowsSandboxSetupMode::Elevated => {
                 prepare_elevated_sandbox(
-                    &permission_profile,
-                    workspace_roots.as_slice(),
-                    command_cwd.as_path(),
-                    &env_map,
-                    setup_codex_home.as_path(),
-                )?;
-            }
-            WindowsSandboxSetupMode::Unelevated => {
-                run_legacy_setup_preflight(
                     &permission_profile,
                     workspace_roots.as_slice(),
                     command_cwd.as_path(),
@@ -373,50 +330,41 @@ pub fn emit_windows_sandbox_setup_failure_metrics(
         &[("originator", originator_tag), ("mode", mode_tag)],
     );
 
-    if matches!(mode, WindowsSandboxSetupMode::Elevated) {
-        #[cfg(target_os = "windows")]
-        {
-            let mut failure_tags: Vec<(&str, &str)> = vec![("originator", originator_tag)];
-            let mut code_tag: Option<String> = None;
-            let mut message_tag: Option<String> = None;
-            if let Some(failure) = codex_windows_sandbox::extract_setup_failure(_err) {
-                code_tag = Some(failure.code.as_str().to_string());
-                message_tag = Some(codex_windows_sandbox::sanitize_setup_metric_tag_value(
-                    &failure.message,
-                ));
-            }
-            if let Some(code) = code_tag.as_deref() {
-                failure_tags.push(("code", code));
-            }
-            if let Some(message) = message_tag.as_deref() {
-                failure_tags.push(("message", message));
-            }
-            let metric_name =
-                if codex_windows_sandbox::extract_setup_failure(_err).is_some_and(|failure| {
-                    matches!(
-                        failure.code,
-                        codex_windows_sandbox::SetupErrorCode::OrchestratorHelperLaunchCanceled
-                    )
-                }) {
-                    "codex.windows_sandbox.elevated_setup_canceled"
-                } else {
-                    "codex.windows_sandbox.elevated_setup_failure"
-                };
-            let _ = metrics.counter(metric_name, /*inc*/ 1, &failure_tags);
+    #[cfg(target_os = "windows")]
+    {
+        let mut failure_tags: Vec<(&str, &str)> = vec![("originator", originator_tag)];
+        let mut code_tag: Option<String> = None;
+        let mut message_tag: Option<String> = None;
+        if let Some(failure) = codex_windows_sandbox::extract_setup_failure(_err) {
+            code_tag = Some(failure.code.as_str().to_string());
+            message_tag = Some(codex_windows_sandbox::sanitize_setup_metric_tag_value(
+                &failure.message,
+            ));
         }
-    } else {
-        let _ = metrics.counter(
-            "codex.windows_sandbox.legacy_setup_preflight_failed",
-            /*inc*/ 1,
-            &[("originator", originator_tag)],
-        );
+        if let Some(code) = code_tag.as_deref() {
+            failure_tags.push(("code", code));
+        }
+        if let Some(message) = message_tag.as_deref() {
+            failure_tags.push(("message", message));
+        }
+        let metric_name =
+            if codex_windows_sandbox::extract_setup_failure(_err).is_some_and(|failure| {
+                matches!(
+                    failure.code,
+                    codex_windows_sandbox::SetupErrorCode::OrchestratorHelperLaunchCanceled
+                )
+            }) {
+                "codex.windows_sandbox.elevated_setup_canceled"
+            } else {
+                "codex.windows_sandbox.elevated_setup_failure"
+            };
+        let _ = metrics.counter(metric_name, /*inc*/ 1, &failure_tags);
     }
 }
 
 fn windows_sandbox_setup_mode_tag(mode: WindowsSandboxSetupMode) -> &'static str {
     match mode {
         WindowsSandboxSetupMode::Elevated => "elevated",
-        WindowsSandboxSetupMode::Unelevated => "unelevated",
     }
 }
 

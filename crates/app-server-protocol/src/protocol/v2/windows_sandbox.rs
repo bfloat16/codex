@@ -18,7 +18,6 @@ pub struct WindowsWorldWritableWarningNotification {
 #[ts(export_to = "v2/")]
 pub enum WindowsSandboxSetupMode {
     Elevated,
-    Unelevated,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]

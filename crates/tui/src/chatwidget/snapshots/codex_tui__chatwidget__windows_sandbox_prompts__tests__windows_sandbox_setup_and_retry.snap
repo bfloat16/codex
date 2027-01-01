@@ -1,0 +1,22 @@
+---
+source: crates/tui/src/chatwidget/windows_sandbox_prompts_tests.rs
+expression: "format!(\"{setup}\\n\\n{retry}\")"
+---
+
+  Set up the Codex agent sandbox to protect your files and control network access.
+  Learn more <https://developers.openai.com/codex/windows>
+
+› 1. Set up default sandbox (requires Administrator permissions)
+  2. Quit
+
+  Press enter to confirm or esc to go back
+
+
+  Couldn't set up your sandbox with Administrator permissions
+
+  Learn more <https://developers.openai.com/codex/windows>
+
+› 1. Try setting up admin sandbox again
+  2. Quit
+
+  Press enter to confirm or esc to go back

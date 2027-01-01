@@ -4,8 +4,7 @@
 //! sandbox-user-scoped ACLs, and waits for the runner to connect. It is
 //! **elevated-path only** and is
 //! used by the parent to establish the IPC channel for both unified_exec sessions
-//! and elevated capture. The legacy restricted‑token path spawns the child directly
-//! and does not use these helpers.
+//! and elevated capture.
 
 use crate::helper_materialization::HelperExecutable;
 use crate::helper_materialization::resolve_helper_for_launch;

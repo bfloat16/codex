@@ -21111,8 +21111,7 @@
       },
       "WindowsSandboxSetupMode": {
         "enum": [
-          "elevated",
-          "unelevated"
+          "elevated"
         ],
         "type": "string"
       },

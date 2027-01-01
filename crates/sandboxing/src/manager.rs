@@ -9,12 +9,8 @@ use crate::policy_transforms::effective_permission_profile;
 use crate::policy_transforms::should_require_platform_sandbox;
 #[cfg(target_os = "windows")]
 use crate::resolve_windows_elevated_filesystem_overrides;
-#[cfg(target_os = "windows")]
-use crate::resolve_windows_restricted_token_filesystem_overrides;
 #[cfg(target_os = "macos")]
 use crate::seatbelt::MacosSeatbeltProfile;
-#[cfg(target_os = "windows")]
-use crate::windows_sandbox_uses_elevated_backend;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -41,7 +37,6 @@ const WINDOWS_SANDBOX_WRAPPER_SETUP_ENV_ALLOWLIST: &[&str] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxType {
     None,
-    Mxc,
     MacosSeatbelt,
     LinuxSeccomp,
     WindowsRestrictedToken,
@@ -51,7 +46,6 @@ impl SandboxType {
     pub fn as_metric_tag(self) -> &'static str {
         match self {
             SandboxType::None => "none",
-            SandboxType::Mxc => "mxc",
             SandboxType::MacosSeatbelt => "seatbelt",
             SandboxType::LinuxSeccomp => "seccomp",
             SandboxType::WindowsRestrictedToken => "windows_sandbox",
@@ -67,14 +61,6 @@ pub enum SandboxablePreference {
 }
 
 pub fn get_platform_sandbox(windows_sandbox_enabled: bool) -> Option<SandboxType> {
-    // MXC is an implementation of the Windows sandbox, not an independent opt-in.
-    if windows_sandbox_enabled && codex_mxc_sandbox::is_available() {
-        return Some(SandboxType::Mxc);
-    }
-    get_legacy_platform_sandbox(windows_sandbox_enabled)
-}
-
-fn get_legacy_platform_sandbox(windows_sandbox_enabled: bool) -> Option<SandboxType> {
     if cfg!(target_os = "macos") {
         Some(SandboxType::MacosSeatbelt)
     } else if cfg!(target_os = "linux") {
@@ -234,7 +220,6 @@ pub enum SandboxTransformError {
     SeatbeltUnavailable,
     #[cfg(target_os = "windows")]
     WindowsSandboxPreparation(String),
-    MxcSandboxPreparation(String),
 }
 
 impl std::fmt::Display for SandboxTransformError {
@@ -268,9 +253,6 @@ impl std::fmt::Display for SandboxTransformError {
             Self::WindowsSandboxPreparation(err) => {
                 write!(f, "failed to prepare windows sandbox wrapper: {err}")
             }
-            Self::MxcSandboxPreparation(err) => {
-                write!(f, "failed to prepare MXC sandbox wrapper: {err}")
-            }
         }
     }
 }
@@ -290,7 +272,6 @@ impl std::error::Error for SandboxTransformError {
             Self::SeatbeltUnavailable => None,
             #[cfg(target_os = "windows")]
             Self::WindowsSandboxPreparation(_) => None,
-            Self::MxcSandboxPreparation(_) => None,
         }
     }
 }
@@ -336,11 +317,6 @@ impl SandboxManager {
         windows_sandbox_level: WindowsSandboxLevel,
         has_managed_network_requirements: bool,
     ) -> SandboxType {
-        #[cfg(windows)]
-        if windows_sandbox_level != WindowsSandboxLevel::Disabled {
-            crate::windows_mxc::record_availability_once();
-        }
-
         if self.should_sandbox(permission_profile, pref, has_managed_network_requirements) {
             get_platform_sandbox(windows_sandbox_level != WindowsSandboxLevel::Disabled)
                 .unwrap_or(SandboxType::None)
@@ -408,11 +384,6 @@ impl SandboxManager {
 
         let (argv, arg0_override, pending_sandboxed_request) = match sandbox {
             SandboxType::None => (os_argv_to_strings(argv), None, None),
-            SandboxType::Mxc => (
-                os_argv_to_strings(argv),
-                None,
-                Some(pending_sandboxed_request?),
-            ),
             #[cfg(target_os = "macos")]
             SandboxType::MacosSeatbelt => {
                 use crate::seatbelt::CreateSeatbeltCommandArgsParams;
@@ -487,11 +458,9 @@ impl SandboxManager {
             }
             #[cfg(target_os = "windows")]
             SandboxType::WindowsRestrictedToken => {
-                if enforce_managed_network && windows_sandbox_level != WindowsSandboxLevel::Elevated
-                {
+                if windows_sandbox_level != WindowsSandboxLevel::Elevated {
                     return Err(SandboxTransformError::WindowsSandboxPreparation(
-                        "managed networking requires the elevated Windows sandbox backend"
-                            .to_string(),
+                        "Windows sandbox is disabled".to_string(),
                     ));
                 }
                 let pending = pending_sandboxed_request?;
@@ -546,14 +515,13 @@ impl SandboxManager {
         &self,
         request: SandboxDirectSpawnTransformRequest<'_>,
     ) -> Result<SandboxExecRequest, SandboxTransformError> {
+        #[cfg(windows)]
         let workspace_roots = request.workspace_roots;
         #[cfg(target_os = "windows")]
         let proxy_settings_mode = request.windows_sandbox_proxy_settings_mode;
-        let mut transformed = self.transform(request.transform)?;
-        if transformed.sandbox == SandboxType::Mxc {
-            wrap_mxc_sandbox_exec_request_for_direct_spawn(&mut transformed, workspace_roots)?;
-            return Ok(transformed);
-        }
+        let transformed = self.transform(request.transform)?;
+        #[cfg(windows)]
+        let mut transformed = transformed;
         #[cfg(target_os = "windows")]
         if transformed.sandbox == SandboxType::WindowsRestrictedToken {
             let codex_home = codex_utils_home_dir::find_codex_home()
@@ -578,9 +546,7 @@ impl SandboxManager {
         let workspace_roots = request.workspace_roots;
         let proxy_settings_mode = request.windows_sandbox_proxy_settings_mode;
         let mut request = self.transform(request.transform)?;
-        if request.sandbox == SandboxType::Mxc {
-            wrap_mxc_sandbox_exec_request_for_direct_spawn(&mut request, workspace_roots)?;
-        } else if request.sandbox == SandboxType::WindowsRestrictedToken {
+        if request.sandbox == SandboxType::WindowsRestrictedToken {
             wrap_windows_sandbox_exec_request_for_direct_spawn(
                 &mut request,
                 workspace_roots,
@@ -590,61 +556,6 @@ impl SandboxManager {
         }
         Ok(request)
     }
-}
-
-fn wrap_mxc_sandbox_exec_request_for_direct_spawn(
-    request: &mut SandboxExecRequest,
-    workspace_roots: &[AbsolutePathBuf],
-) -> Result<(), SandboxTransformError> {
-    let native_cwd =
-        request
-            .cwd
-            .to_abs_path()
-            .map_err(|source| SandboxTransformError::InvalidCommandCwd {
-                cwd: request.cwd.clone(),
-                source,
-            })?;
-    let native_sandbox_policy_cwd = request.sandbox_policy_cwd.to_abs_path().map_err(|source| {
-        SandboxTransformError::InvalidSandboxPolicyCwd {
-            cwd: request.sandbox_policy_cwd.clone(),
-            source,
-        }
-    })?;
-    let Some(program) = request.command.first() else {
-        return Err(SandboxTransformError::MxcSandboxPreparation(
-            "sandbox command was empty".to_string(),
-        ));
-    };
-    let wrapper_exe = std::path::PathBuf::from(program);
-    let inner_command = std::mem::take(&mut request.command);
-    let network_proxy_url = request.network.as_ref().map(|network| {
-        codex_mxc_sandbox::resolve_network_proxy_url(&request.env, &[])
-            .unwrap_or_else(|| format!("http://{}", network.http_addr()))
-    });
-    let spec = codex_mxc_sandbox::MxcSpawnSpec {
-        command: inner_command,
-        cwd: native_cwd.to_path_buf(),
-        sandbox_policy_cwd: native_sandbox_policy_cwd.to_path_buf(),
-        workspace_roots: workspace_roots.to_vec(),
-        permission_profile: request.permission_profile.clone(),
-        env: std::mem::take(&mut request.env),
-        timeout_ms: None,
-        tty: false,
-        stdin_open: true,
-        network_proxy_url,
-    };
-    let mut launch = codex_mxc_sandbox::prepare_wrapper_launch(&spec)
-        .map_err(|err| SandboxTransformError::MxcSandboxPreparation(err.to_string()))?;
-
-    request.command = Vec::with_capacity(1 + launch.args.len());
-    request
-        .command
-        .push(wrapper_exe.to_string_lossy().into_owned());
-    request.command.append(&mut launch.args);
-    request.env = launch.env;
-    request.sandbox = SandboxType::None;
-    request.arg0 = None;
-    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -693,22 +604,10 @@ fn wrap_windows_sandbox_exec_request_for_direct_spawn(
                 })
         })
         .transpose()?;
-    let use_elevated = windows_sandbox_uses_elevated_backend(request.windows_sandbox_level);
-    let overrides = if use_elevated {
-        resolve_windows_elevated_filesystem_overrides(
-            request.sandbox,
-            &request.permission_profile,
-            &native_sandbox_policy_cwd,
-            use_elevated,
-        )
-    } else {
-        resolve_windows_restricted_token_filesystem_overrides(
-            request.sandbox,
-            &request.permission_profile,
-            &native_sandbox_policy_cwd,
-            request.windows_sandbox_level,
-        )
-    }
+    let overrides = resolve_windows_elevated_filesystem_overrides(
+        &request.permission_profile,
+        &native_sandbox_policy_cwd,
+    )
     .map_err(SandboxTransformError::WindowsSandboxPreparation)?;
     let empty_paths: &[AbsolutePathBuf] = &[];
     let read_roots_override = overrides

@@ -17,6 +17,7 @@ pub struct ElevatedSandboxProfileCaptureRequest<'a> {
     // (TurnEnvironment::sandbox_context for turns), preserving this launch snapshot.
     pub use_private_desktop: bool,
     pub proxy_enforced: bool,
+    pub proxy_settings_mode: crate::WindowsSandboxProxySettingsMode,
     pub network_proxy_restricting_sid: Option<String>,
     pub read_roots_override: Option<&'a [PathBuf]>,
     pub read_roots_include_platform_defaults: bool,
@@ -63,7 +64,7 @@ mod windows_impl {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
-    pub use crate::windows_impl::CaptureResult;
+    pub use crate::CaptureResult;
 
     /// Polls for cancellation and sends the runner's terminate IPC frame when requested.
     ///
@@ -114,6 +115,7 @@ mod windows_impl {
             cancellation,
             use_private_desktop,
             proxy_enforced,
+            proxy_settings_mode,
             network_proxy_restricting_sid,
             read_roots_override,
             read_roots_include_platform_defaults,
@@ -155,7 +157,7 @@ mod windows_impl {
             &deny_read_paths_override,
             &deny_write_paths_override,
             proxy_enforced,
-            crate::WindowsSandboxProxySettingsMode::Reconcile,
+            proxy_settings_mode,
         )?;
         // Build capability SID for ACL grants.
         let caps = load_or_create_cap_sids(codex_home)?;
@@ -249,7 +251,7 @@ mod windows_impl {
                         &deny_read_paths_override,
                         &deny_write_paths_override,
                         proxy_enforced,
-                        crate::WindowsSandboxProxySettingsMode::Reconcile,
+                        proxy_settings_mode,
                     )
                 },
             )?;
@@ -319,13 +321,7 @@ mod stub {
     use anyhow::Result;
     use anyhow::bail;
 
-    #[derive(Debug, Default)]
-    pub struct CaptureResult {
-        pub exit_code: i32,
-        pub stdout: Vec<u8>,
-        pub stderr: Vec<u8>,
-        pub timed_out: bool,
-    }
+    use crate::CaptureResult;
 
     /// Stub implementation for non-Windows targets; sandboxing only works on Windows.
     #[allow(clippy::too_many_arguments)]

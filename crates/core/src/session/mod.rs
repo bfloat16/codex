@@ -3370,6 +3370,13 @@ impl Session {
         let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
         // Keep selections fixed for the turn while allowing their startup work to finish.
         let environments = turn_context.refresh_environment_snapshot(&turn_context.environments);
+        // Deferred attachments and permission updates can become ready between model requests.
+        #[cfg(windows)]
+        let environments = if let Some(probe) = &self.services.turn_environments.windows_shell {
+            probe.resolve(environments, &turn_context.config).await
+        } else {
+            environments
+        };
         self.services
             .agents_md_manager
             .refresh(&turn_context.config, &environments)

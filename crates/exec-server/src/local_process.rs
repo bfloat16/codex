@@ -393,7 +393,6 @@ impl LocalProcess {
         }
         let sandbox_type = match prepared.sandbox {
             SandboxType::None => Some(ProcessSandboxType::None),
-            SandboxType::Mxc => Some(ProcessSandboxType::Mxc),
             SandboxType::MacosSeatbelt => Some(ProcessSandboxType::MacosSeatbelt),
             SandboxType::LinuxSeccomp => Some(ProcessSandboxType::LinuxSeccomp),
             SandboxType::WindowsRestrictedToken => Some(ProcessSandboxType::WindowsRestrictedToken),
@@ -420,7 +419,6 @@ impl LocalProcess {
             arg0: &prepared.arg0,
             sandbox: prepared.sandbox,
             windows_sandbox: prepared.windows_sandbox_spawn_request(),
-            mxc_sandbox: prepared.mxc_sandbox_spawn_request(),
             tty: params.tty,
             stdin_open: params.tty || params.pipe_stdin,
             inherited_fds: &[],

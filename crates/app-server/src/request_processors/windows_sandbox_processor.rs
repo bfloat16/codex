@@ -85,8 +85,7 @@ impl WindowsSandboxRequestProcessor {
             };
             let setup_result = async {
                 #[cfg(target_os = "windows")]
-                if setup_mode == CoreWindowsSandboxSetupMode::Elevated
-                    && config.features.enabled(Feature::WindowsSandboxService)
+                if config.features.enabled(Feature::WindowsSandboxService)
                 {
                     let provisioning = match config
                         .permissions
@@ -159,7 +158,6 @@ impl WindowsSandboxRequestProcessor {
             let notification = WindowsSandboxSetupCompletedNotification {
                 mode: match setup_mode {
                     CoreWindowsSandboxSetupMode::Elevated => WindowsSandboxSetupMode::Elevated,
-                    CoreWindowsSandboxSetupMode::Unelevated => WindowsSandboxSetupMode::Unelevated,
                 },
                 success: setup_result.is_ok(),
                 error: setup_result.err().map(|err| err.to_string()),
@@ -184,10 +182,6 @@ fn resolve_allowed_windows_sandbox_setup_mode(
         WindowsSandboxSetupMode::Elevated => (
             CoreWindowsSandboxSetupMode::Elevated,
             codex_config::types::WindowsSandboxModeToml::Elevated,
-        ),
-        WindowsSandboxSetupMode::Unelevated => (
-            CoreWindowsSandboxSetupMode::Unelevated,
-            codex_config::types::WindowsSandboxModeToml::Unelevated,
         ),
     };
     requirements
@@ -216,7 +210,6 @@ fn determine_windows_sandbox_readiness_from_state(
 ) -> WindowsSandboxReadinessResponse {
     let status = match windows_sandbox_level {
         WindowsSandboxLevel::Disabled => WindowsSandboxReadiness::NotConfigured,
-        WindowsSandboxLevel::RestrictedToken => WindowsSandboxReadiness::Ready,
         WindowsSandboxLevel::Elevated => {
             if sandbox_setup_is_complete {
                 WindowsSandboxReadiness::Ready

@@ -1431,12 +1431,6 @@ fn deserialize_allowed_windows_sandbox_implementations() -> Result<()> {
             .can_set(&Some(WindowsSandboxModeToml::Elevated))
             .is_ok()
     );
-    assert!(
-        requirements
-            .windows_sandbox_mode
-            .can_set(&Some(WindowsSandboxModeToml::Unelevated))
-            .is_err()
-    );
     assert!(requirements.windows_sandbox_mode.can_set(&None).is_err());
 
     Ok(())
@@ -1455,23 +1449,6 @@ fn empty_allowed_windows_sandbox_implementations_is_rejected() -> Result<()> {
         Err(ConstraintError::EmptyField {
             field_name: "windows.allowed_sandbox_implementations".to_string(),
         })
-    );
-
-    Ok(())
-}
-
-#[test]
-fn allowed_windows_sandbox_implementations_prefer_elevated_fallback() -> Result<()> {
-    let toml_str = r#"
-            [windows]
-            allowed_sandbox_implementations = ["unelevated", "elevated"]
-        "#;
-    let config: ConfigRequirementsToml = from_str(toml_str)?;
-    let requirements: ConfigRequirements = with_unknown_source(config).try_into()?;
-
-    assert_eq!(
-        requirements.windows_sandbox_mode.value(),
-        Some(WindowsSandboxModeToml::Elevated)
     );
 
     Ok(())

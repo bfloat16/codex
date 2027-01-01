@@ -4683,17 +4683,11 @@ impl ThreadRequestProcessor {
         let mut cli_overrides = cli_overrides.unwrap_or_default();
         if cfg!(windows) {
             match WindowsSandboxLevel::from_config(&self.config) {
+                WindowsSandboxLevel::Disabled => {}
                 WindowsSandboxLevel::Elevated => {
                     cli_overrides
                         .insert("windows.sandbox".to_string(), serde_json::json!("elevated"));
                 }
-                WindowsSandboxLevel::RestrictedToken => {
-                    cli_overrides.insert(
-                        "windows.sandbox".to_string(),
-                        serde_json::json!("unelevated"),
-                    );
-                }
-                WindowsSandboxLevel::Disabled => {}
             }
         }
         let request_overrides = if cli_overrides.is_empty() {

@@ -1,10 +1,7 @@
 //! ConPTY helpers for spawning sandboxed processes with a PTY on Windows.
 //!
 //! This module encapsulates ConPTY creation and process spawn with the required
-//! `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` plumbing. It is shared by both the legacy
-//! restricted‑token path and the elevated runner path when unified_exec runs with
-//! `tty=true`. The helpers are not tied to the IPC layer and can be reused by other
-//! Windows sandbox flows that need a PTY.
+//! `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` plumbing.
 
 use crate::desktop::LaunchDesktop;
 use crate::proc_thread_attr::ProcThreadAttributeList;
@@ -98,9 +95,6 @@ pub fn create_conpty(cols: i16, rows: i16) -> Result<ConptyInstance> {
 }
 
 /// Spawn a process under `h_token` with ConPTY attached.
-///
-/// This is the main shared ConPTY entry point and is used by both the legacy/direct path
-/// and the elevated runner path whenever a PTY-backed sandboxed process is needed.
 pub fn spawn_conpty_process_as_user(
     h_token: HANDLE,
     argv: &[String],

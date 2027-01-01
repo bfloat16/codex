@@ -3,9 +3,7 @@
 //! This module defines the JSON message schema (spawn request/ready, output, stdin,
 //! exit, error, terminate) plus length‑prefixed framing helpers for a byte stream.
 //! It is **elevated-path only**: the parent uses it to bootstrap the runner and
-//! stream unified_exec I/O over named pipes. The legacy restricted‑token path does
-//! not use this protocol, and non‑unified exec capture uses it only when running
-//! through the elevated runner.
+//! stream unified_exec I/O over named pipes.
 
 use anyhow::Result;
 use base64::Engine as _;

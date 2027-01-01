@@ -256,7 +256,7 @@ async fn file_system_sandbox_context_preserves_executor_workspace_permissions() 
         workspace_roots: std::slice::from_ref(&sandbox_policy_cwd),
         codex_linux_sandbox_exe: None,
         use_legacy_landlock: true,
-        windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
+        windows_sandbox_level: WindowsSandboxLevel::Elevated,
         windows_sandbox_private_desktop: true,
         network_denial_cancellation_token: None,
         network_proxy: None,
@@ -283,10 +283,7 @@ async fn file_system_sandbox_context_preserves_executor_workspace_permissions() 
         sandbox.cwd,
         Some(codex_utils_path_uri::PathUri::from_abs_path(&path))
     );
-    assert_eq!(
-        sandbox.windows_sandbox_level,
-        WindowsSandboxLevel::RestrictedToken
-    );
+    assert_eq!(sandbox.windows_sandbox_level, WindowsSandboxLevel::Elevated);
     assert_eq!(sandbox.windows_sandbox_private_desktop, true);
     assert_eq!(sandbox.use_legacy_landlock, true);
 }
@@ -358,7 +355,7 @@ async fn file_system_sandbox_context_respects_sandbox_request() {
             workspace_roots: vec![cwd],
             user_home_dir: Some(user_home_dir),
             temporary_directories: None,
-            windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
+            windows_sandbox_level: WindowsSandboxLevel::Elevated,
             windows_sandbox_private_desktop: false,
             windows_sandbox_proxy_settings_mode: None,
             use_legacy_landlock: false,

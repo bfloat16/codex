@@ -89,10 +89,6 @@ fn unmatched_powershell_read_requires_approval_without_sandbox() {
 fn read_only_windows_sandbox_runs_unmatched_commands_under_sandbox() {
     let command = vec!["cmd.exe".to_string(), "/c".to_string(), "dir".to_string()];
 
-    for windows_sandbox_level in [
-        WindowsSandboxLevel::RestrictedToken,
-        WindowsSandboxLevel::Elevated,
-    ] {
         assert_eq!(
             Decision::Allow,
             render_decision_for_unmatched_command(
@@ -100,23 +96,18 @@ fn read_only_windows_sandbox_runs_unmatched_commands_under_sandbox() {
                 UnmatchedCommandContext {
                     approval_policy: AskForApproval::Never,
                     permission_profile: &PermissionProfile::read_only(),
-                    windows_sandbox_level,
+                    windows_sandbox_level: WindowsSandboxLevel::Elevated,
                     sandbox_permissions: SandboxPermissions::UseDefault,
                     command_origin: ExecPolicyCommandOrigin::Generic,
                 },
             )
         );
-    }
 }
 
 #[test]
 fn read_only_windows_sandbox_prompts_before_unmatched_on_request_command() {
     let command = vec!["cmd.exe".to_string(), "/c".to_string(), "dir".to_string()];
 
-    for windows_sandbox_level in [
-        WindowsSandboxLevel::RestrictedToken,
-        WindowsSandboxLevel::Elevated,
-    ] {
         assert_eq!(
             Decision::Prompt,
             render_decision_for_unmatched_command(
@@ -124,13 +115,12 @@ fn read_only_windows_sandbox_prompts_before_unmatched_on_request_command() {
                 UnmatchedCommandContext {
                     approval_policy: AskForApproval::OnRequest,
                     permission_profile: &PermissionProfile::read_only(),
-                    windows_sandbox_level,
+                    windows_sandbox_level: WindowsSandboxLevel::Elevated,
                     sandbox_permissions: SandboxPermissions::UseDefault,
                     command_origin: ExecPolicyCommandOrigin::Generic,
                 },
             )
         );
-    }
 }
 
 #[test]

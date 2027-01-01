@@ -1809,50 +1809,6 @@ impl UnifiedExecProcessManager {
             } else {
                 None
             };
-        let mxc_sandbox_policy_cwd = if request.sandbox == codex_sandboxing::SandboxType::Mxc {
-            Some(
-                request
-                    .windows_sandbox_policy_cwd
-                    .to_abs_path()
-                    .map_err(|err| {
-                        UnifiedExecError::create_process(format!(
-                            "invalid sandbox policy cwd: {err}"
-                        ))
-                    })?,
-            )
-        } else {
-            None
-        };
-        let mxc_network_proxy_url = if request.sandbox == codex_sandboxing::SandboxType::Mxc {
-            let loopback_ports = request
-                .exec_server_managed_network
-                .as_ref()
-                .map(|ctx| ctx.loopback_ports.as_slice())
-                .unwrap_or(&[]);
-            if let Some(network) = request.network.as_ref() {
-                Some(
-                    codex_mxc_sandbox::resolve_network_proxy_url(&request.env, loopback_ports)
-                        .unwrap_or_else(|| format!("http://{}", network.http_addr())),
-                )
-            } else if request.exec_server_enforce_managed_network
-                || request.exec_server_managed_network.is_some()
-            {
-                codex_mxc_sandbox::resolve_network_proxy_url(&request.env, loopback_ports)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let mxc_sandbox = mxc_sandbox_policy_cwd.as_ref().map(|sandbox_policy_cwd| {
-            codex_sandboxing::MxcSandboxSpawnRequest {
-                permission_profile: &request.permission_profile,
-                sandbox_policy_cwd: sandbox_policy_cwd.as_path(),
-                workspace_roots: &request.windows_sandbox_workspace_roots,
-                network_proxy_url: mxc_network_proxy_url.as_deref(),
-                wrapper_exe: None,
-            }
-        });
         let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
             command: &request.command,
             cwd: native_cwd.as_path(),
@@ -1860,7 +1816,6 @@ impl UnifiedExecProcessManager {
             arg0: &request.arg0,
             sandbox: request.sandbox,
             windows_sandbox,
-            mxc_sandbox,
             tty,
             stdin_open: tty,
             inherited_fds: &inherited_fds,
@@ -1882,6 +1837,19 @@ impl UnifiedExecProcessManager {
         let shell_environment_policy = request.turn_environment.shell_environment_policy();
         let local_policy_env = create_env(shell_environment_policy, /*thread_id*/ None);
         let mut env = local_policy_env.clone();
+        #[cfg(windows)]
+        if !request.turn_environment.environment.is_remote()
+            && !shell_environment_policy
+                .r#set
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("SHELL"))
+            && let Some((_, inherited)) = env
+                .iter_mut()
+                .find(|(key, _)| key.eq_ignore_ascii_case("SHELL"))
+            && let Some(program) = request.command.first()
+        {
+            inherited.clone_from(program);
+        }
         if cfg!(windows)
             && !request.turn_environment.environment.is_remote()
             && request.turn_environment.config().windows_sandbox_level

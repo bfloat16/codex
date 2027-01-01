@@ -1,11 +1,4 @@
 //! Unified exec session spawner for Windows sandboxing.
-//!
-//! This module is the thin orchestration layer for Windows unified-exec sessions.
-//! Backend-specific mechanics live in sibling modules:
-//! - `backends::legacy` adapts the direct restricted-token spawn path into a live session.
-//! - `backends::elevated` adapts the elevated command-runner IPC path into the same session API.
-//! - `backends::windows_common` holds the small shared Windows backend helpers
-//!   used by both.
 
 mod backends;
 
@@ -20,9 +13,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 /// Fully resolved Windows sandbox session launch request.
-///
-/// Callers should parse their own input shape first, then use this request to
-/// share the elevated-vs-legacy backend selection and session launch path.
 // TODO(anp): Reconcile Windows backend and desktop copies with the supplied sandbox
 // context (TurnEnvironment::sandbox_context for turns), preserving this launch snapshot.
 pub struct WindowsSandboxSessionRequest<'a> {
@@ -73,60 +63,8 @@ pub async fn spawn_windows_sandbox_session_for_level(
         )
         .await
     } else {
-        if request.proxy_enforced {
-            bail!("managed networking requires the elevated Windows sandbox backend");
-        }
-        if request.network_proxy_restricting_sid.is_some() {
-            bail!("network proxy restricting SID requires the elevated Windows sandbox backend");
-        }
-        spawn_windows_sandbox_session_legacy(
-            request.permission_profile,
-            request.workspace_roots,
-            request.codex_home,
-            request.command,
-            request.cwd,
-            request.env_map,
-            request.timeout_ms,
-            request.deny_read_paths_override,
-            request.deny_write_paths_override,
-            request.tty,
-            request.stdin_open,
-            request.use_private_desktop,
-        )
-        .await
+        bail!("Windows sandbox is disabled")
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn spawn_windows_sandbox_session_legacy(
-    permission_profile: &PermissionProfile,
-    workspace_roots: &[AbsolutePathBuf],
-    codex_home: &Path,
-    command: Vec<String>,
-    cwd: &Path,
-    env_map: HashMap<String, String>,
-    timeout_ms: Option<u64>,
-    additional_deny_read_paths: &[AbsolutePathBuf],
-    additional_deny_write_paths: &[AbsolutePathBuf],
-    tty: bool,
-    stdin_open: bool,
-    use_private_desktop: bool,
-) -> Result<SpawnedProcess> {
-    backends::legacy::spawn_windows_sandbox_session_legacy(
-        permission_profile,
-        workspace_roots,
-        codex_home,
-        command,
-        cwd,
-        env_map,
-        timeout_ms,
-        additional_deny_read_paths,
-        additional_deny_write_paths,
-        tty,
-        stdin_open,
-        use_private_desktop,
-    )
-    .await
 }
 
 #[allow(clippy::too_many_arguments)]

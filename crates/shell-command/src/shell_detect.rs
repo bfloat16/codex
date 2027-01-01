@@ -318,6 +318,60 @@ pub fn fallback_powershell_shell_for_elevated_windows_sandbox(
     })
 }
 
+/// Existing Windows executables in default-shell preference order. Probe every
+/// installation of a family before switching command languages.
+#[cfg(windows)]
+pub fn windows_shell_candidates() -> Vec<DetectedShell> {
+    let mut shells = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |shell_type, shell_path: PathBuf| {
+        if shell_path.is_absolute()
+            && shell_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+            && seen.insert(shell_path.to_string_lossy().to_ascii_lowercase())
+            && shell_path.is_file()
+        {
+            shells.push(DetectedShell {
+                shell_type,
+                shell_path,
+            });
+        }
+    };
+    for path in GIT_BASH_FALLBACK_PATHS {
+        add(ShellType::Bash, path.into());
+    }
+    if let Ok(git_paths) = which::which_all("git.exe") {
+        for git in git_paths {
+            if let Some(root) = git.parent().and_then(std::path::Path::parent) {
+                add(ShellType::Bash, root.join("bin/bash.exe"));
+            }
+        }
+    }
+    for (name, paths) in [
+        ("pwsh.exe", PWSH_FALLBACK_PATHS),
+        ("powershell.exe", POWERSHELL_FALLBACK_PATHS),
+    ] {
+        if let Ok(found) = which::which_all(name) {
+            for path in found {
+                add(ShellType::PowerShell, path);
+            }
+        }
+        for path in paths {
+            add(ShellType::PowerShell, path.into());
+        }
+    }
+    let system =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+            .join("System32");
+    add(
+        ShellType::PowerShell,
+        system.join("WindowsPowerShell/v1.0/powershell.exe"),
+    );
+    add(ShellType::Cmd, system.join("cmd.exe"));
+    shells
+}
+
 fn get_cmd_shell() -> Option<DetectedShell> {
     let shell_path = get_shell_path(ShellType::Cmd, "cmd", &[]);
 
@@ -363,9 +417,13 @@ pub fn default_user_shell() -> DetectedShell {
 }
 
 fn default_user_shell_candidate(user_shell_path: Option<PathBuf>) -> Option<DetectedShell> {
-    if cfg!(windows) {
-        get_shell(ShellType::Bash).or_else(|| get_shell(ShellType::PowerShell))
-    } else {
+    #[cfg(windows)]
+    {
+        let _ = user_shell_path;
+        windows_shell_candidates().into_iter().next()
+    }
+    #[cfg(not(windows))]
+    {
         let user_default_shell = user_shell_path
             .and_then(|shell| detect_shell_type(&shell))
             .and_then(get_shell);
@@ -393,10 +451,10 @@ pub fn default_user_shell_from_path(user_shell_path: Option<PathBuf>) -> Detecte
 
 /// Returns the startup error shown when Windows has no supported shell.
 pub fn default_user_shell_unavailable_message() -> &'static str {
-    "Codex on Windows requires either Git for Windows (Git Bash) or PowerShell (pwsh or powershell). Install one of:\n  - Git for Windows: https://git-scm.com/downloads/win\n  - PowerShell: https://aka.ms/powershell"
+    "Codex on Windows requires Git Bash, PowerShell (pwsh or powershell), or cmd.exe. Install one of:\n  - Git for Windows: https://git-scm.com/downloads/win\n  - PowerShell: https://aka.ms/powershell"
 }
 
-/// Rejects startup when Windows has neither Git Bash nor PowerShell.
+/// Rejects startup when no supported Windows shell is installed.
 pub fn ensure_default_user_shell() -> Result<(), &'static str> {
     if cfg!(windows) && try_default_user_shell().is_none() {
         Err(default_user_shell_unavailable_message())

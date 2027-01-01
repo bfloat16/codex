@@ -347,40 +347,6 @@ unsafe fn enable_single_privilege(h_token: HANDLE, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// # Safety
-/// Caller must close the returned token handle.
-pub unsafe fn create_readonly_token_with_cap(
-    psid_capability: *mut c_void,
-) -> Result<(HANDLE, *mut c_void)> {
-    let base = get_current_token_for_restriction()?;
-    let res = create_readonly_token_with_cap_from(base, psid_capability);
-    CloseHandle(base);
-    res
-}
-
-/// # Safety
-/// Caller must close the returned token handle; base_token must be a valid primary token.
-/// # Safety
-/// Caller must close the returned token handle; base_token must be a valid primary token.
-pub unsafe fn create_readonly_token_with_cap_from(
-    base_token: HANDLE,
-    psid_capability: *mut c_void,
-) -> Result<(HANDLE, *mut c_void)> {
-    let new_token = create_token_with_caps_from(base_token, &[psid_capability], &[])?;
-    Ok((new_token, psid_capability))
-}
-
-/// Create a restricted token that includes all provided capability SIDs.
-///
-/// # Safety
-/// Caller must close the returned token handle; base_token must be a valid primary token.
-pub unsafe fn create_workspace_write_token_with_caps_from(
-    base_token: HANDLE,
-    psid_capabilities: &[*mut c_void],
-) -> Result<HANDLE> {
-    create_token_with_caps_from(base_token, psid_capabilities, &[])
-}
-
 /// Create a restricted token that includes all provided capability SIDs, the token user SID, and
 /// any additional restricting SIDs.
 ///
@@ -399,17 +365,6 @@ pub unsafe fn create_workspace_write_token_with_caps_and_user_from(
         psid_capabilities,
         additional_restricting_sids,
     )
-}
-
-/// Create a restricted token that includes all provided capability SIDs.
-///
-/// # Safety
-/// Caller must close the returned token handle; base_token must be a valid primary token.
-pub unsafe fn create_readonly_token_with_caps_from(
-    base_token: HANDLE,
-    psid_capabilities: &[*mut c_void],
-) -> Result<HANDLE> {
-    create_token_with_caps_from(base_token, psid_capabilities, &[])
 }
 
 /// Create a restricted token that includes all provided capability SIDs, the token user SID, and

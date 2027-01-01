@@ -1244,19 +1244,35 @@ impl Session {
             } else {
                 ShellSnapshot::disabled()
             };
-            let turn_environments = Arc::new(ThreadEnvironments::new(
+            let turn_environments = ThreadEnvironments::new(
                 environment_manager,
                 default_shell.clone(),
                 session_configuration.inferred_environment_config(),
                 shell_snapshot,
                 inherited_environments.unwrap_or_default(),
                 config.features.enabled(Feature::DeferredExecutor),
-            ));
+            );
+            #[cfg(windows)]
+            let turn_environments = {
+                let mut environments = turn_environments;
+                if session_configuration.user_shell_override.is_none() {
+                    environments.windows_shell = Some(Default::default());
+                }
+                environments
+            };
+            let turn_environments = Arc::new(turn_environments);
             turn_environments.update_selections(
                 environment_selections,
                 &session_configuration.inferred_environment_config(),
             );
             let resolved_environments = turn_environments.snapshot().await;
+            #[cfg(windows)]
+            let resolved_environments = if let Some(probe) = &turn_environments.windows_shell {
+                probe.resolve(resolved_environments, &config).await
+            } else { resolved_environments };
+            #[cfg(windows)]
+            let default_shell = resolved_environments.single_local_environment()
+                .and_then(|env| env.shell.clone()).unwrap_or(default_shell);
             let agents_md_manager = Arc::new(AgentsMdManager::new(user_instructions));
             let plugin_skill_warmup = warm_skills_for_session_init(
                 Arc::clone(&config),

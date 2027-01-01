@@ -230,7 +230,6 @@ fn requirements_api_includes_allowed_windows_sandbox_implementations() {
         windows: Some(WindowsRequirementsToml {
             allowed_sandbox_implementations: Some(vec![
                 codex_config::types::WindowsSandboxModeToml::Elevated,
-                codex_config::types::WindowsSandboxModeToml::Unelevated,
             ]),
             sandbox_private_desktop: Some(false),
         }),
@@ -239,10 +238,7 @@ fn requirements_api_includes_allowed_windows_sandbox_implementations() {
 
     assert_eq!(
         mapped.allowed_windows_sandbox_implementations,
-        Some(vec![
-            WindowsSandboxSetupMode::Elevated,
-            WindowsSandboxSetupMode::Unelevated,
-        ])
+        Some(vec![WindowsSandboxSetupMode::Elevated,])
     );
     assert_eq!(mapped.windows_sandbox_private_desktop, Some(false));
 }

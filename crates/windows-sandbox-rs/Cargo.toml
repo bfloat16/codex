@@ -58,9 +58,6 @@ default-features = false
 features = ["std", "small_rng"]
 version = "0.8"
 
-[dependencies.dirs-next]
-version = "2.0"
-
 [target.'cfg(windows)'.dependencies.windows-sys]
 features = [
     "Win32_Foundation",

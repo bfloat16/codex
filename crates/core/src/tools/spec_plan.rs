@@ -734,18 +734,14 @@ fn windows_shell_guidance(
     }
 
     match environment.executor_platform_os.as_deref() {
-        Some("windows") => Some(
-            match environment.shell.as_ref().map(|shell| shell.shell_type) {
-                Some(crate::shell::ShellType::Bash) => WindowsShellGuidance::GitBash,
-                Some(crate::shell::ShellType::PowerShell) => WindowsShellGuidance::PowerShell,
-                Some(
-                    crate::shell::ShellType::Zsh
-                    | crate::shell::ShellType::Sh
-                    | crate::shell::ShellType::Cmd,
-                )
-                | None => WindowsShellGuidance::Generic,
-            },
-        ),
+        Some("windows") => Some(match environment.model_shell_name() {
+            Some("bash") => WindowsShellGuidance::GitBash,
+            Some("pwsh") => WindowsShellGuidance::Pwsh,
+            Some("powershell") => WindowsShellGuidance::PowerShell,
+            Some("cmd") => WindowsShellGuidance::Cmd,
+            Some("unavailable") => WindowsShellGuidance::Unavailable,
+            _ => WindowsShellGuidance::Generic,
+        }),
         Some(_) => None,
         None => cfg!(windows).then_some(WindowsShellGuidance::Generic),
     }

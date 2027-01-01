@@ -19,13 +19,13 @@ fn elevated_flag_works_by_itself() {
 }
 
 #[test]
-fn restricted_token_flag_works_by_itself() {
+fn legacy_flag_selects_elevated_sandbox() {
     let mut features = Features::with_defaults();
     features.enable(Feature::WindowsSandbox);
 
     assert_eq!(
         WindowsSandboxLevel::from_features(&features),
-        WindowsSandboxLevel::RestrictedToken
+        WindowsSandboxLevel::Elevated
     );
 }
 
@@ -76,7 +76,7 @@ fn legacy_mode_supports_alias_key() {
 
     assert_eq!(
         legacy_windows_sandbox_mode_from_entries(&entries),
-        Some(WindowsSandboxModeToml::Unelevated)
+        Some(WindowsSandboxModeToml::Elevated)
     );
 }
 
@@ -94,7 +94,7 @@ fn resolve_windows_sandbox_mode_falls_back_to_legacy_keys() {
 
     assert_eq!(
         resolve_windows_sandbox_mode(&cfg),
-        Some(WindowsSandboxModeToml::Unelevated)
+        Some(WindowsSandboxModeToml::Elevated)
     );
 }
 

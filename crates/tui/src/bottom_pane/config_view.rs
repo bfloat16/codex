@@ -51,8 +51,6 @@ pub(crate) enum ConfigSettingId {
     ExperimentalFeatures,
     #[cfg(target_os = "windows")]
     SandboxAddReadDir,
-    #[cfg(target_os = "windows")]
-    ElevateSandbox,
 }
 
 /// Persisted inline setting updates emitted directly from `/config`.

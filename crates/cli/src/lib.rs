@@ -181,7 +181,7 @@ pub struct WindowsCommand {
     #[clap(skip)]
     pub config_overrides: CliConfigOverrides,
 
-    /// Full command args to run under Windows restricted token sandbox.
+    /// Full command args to run under the dedicated Windows sandbox account.
     #[arg(trailing_var_arg = true)]
     pub command: Vec<String>,
 }

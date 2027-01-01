@@ -91,20 +91,12 @@ impl ResolvedWindowsSandboxPermissions {
         Ok(permissions)
     }
 
-    pub(crate) fn should_apply_network_block(&self) -> bool {
-        !self.network.is_enabled()
-    }
-
     pub(crate) fn network_policy(&self) -> NetworkSandboxPolicy {
         self.network
     }
 
     pub(crate) fn is_enforceable_by_windows_sandbox(&self) -> bool {
         matches!(self.file_system.kind, FileSystemSandboxKind::Restricted)
-    }
-
-    pub(crate) fn has_full_disk_read_access(&self) -> bool {
-        self.file_system.has_full_disk_read_access()
     }
 
     pub(crate) fn has_symbolic_root_read_access(&self, cwd: &Path) -> bool {

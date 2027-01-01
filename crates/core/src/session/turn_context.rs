@@ -49,6 +49,7 @@ pub(crate) struct TurnEnvironment {
     /// Cached from the selected executor; `None` means it did not report them.
     pub(crate) temporary_directories: Option<Vec<PathUri>>,
     pub(crate) shell: Option<shell::Shell>,
+    pub(crate) sandbox_shell_version: Option<(u16, u16)>,
     /// OS reported by the selected executor; `None` for legacy executors.
     pub(crate) executor_platform_os: Option<String>,
     pub(crate) shell_snapshot: ShellSnapshotTask,
@@ -70,6 +71,7 @@ impl TurnEnvironment {
             user_home_dir: None,
             temporary_directories: None,
             shell,
+            sandbox_shell_version: None,
             executor_platform_os: None,
             shell_snapshot: futures::future::ready(None).boxed().shared(),
             shell_snapshot_v2_supported: false,
@@ -81,6 +83,19 @@ impl TurnEnvironment {
             unreachable!("ready turn environments always carry resolved configuration")
         };
         config
+    }
+
+    /// Use the same local executable identity for environment XML and tool guidance.
+    pub(crate) fn model_shell_name(&self) -> Option<&'static str> {
+        if self.executor_platform_os.as_deref() == Some("windows") && !self.environment.is_remote()
+        {
+            return Some(
+                self.shell
+                    .as_ref()
+                    .map_or("unavailable", shell::Shell::windows_name),
+            );
+        }
+        self.shell.as_ref().map(shell::Shell::name)
     }
 
     pub(crate) fn shell_environment_policy(&self) -> &ShellEnvironmentPolicy {
@@ -873,6 +888,18 @@ impl Session {
         git_enrichment_policy: GitEnrichmentPolicy,
     ) -> Arc<TurnContext> {
         let turn_environments = self.services.turn_environments.snapshot().await;
+        #[cfg(windows)]
+        let turn_environments = if let Some(probe) = &self.services.turn_environments.windows_shell
+        {
+            probe
+                .resolve(
+                    turn_environments,
+                    &session_configuration.original_config_do_not_use,
+                )
+                .await
+        } else {
+            turn_environments
+        };
         let primary_turn_environment = turn_environments.primary();
         // TODO(anp): Migrate per-turn config and legacy TurnContext cwd consumers to PathUri so
         // a foreign primary environment does not fall back to the session's host cwd.

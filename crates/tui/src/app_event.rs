@@ -137,13 +137,6 @@ pub(crate) enum ConsolidationScrollbackReflow {
     Required,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) enum WindowsSandboxEnableMode {
-    Elevated,
-    Legacy,
-}
-
 /// Distinguishes why a rate-limit refresh was requested so the completion
 /// handler can route the result correctly.
 ///
@@ -941,13 +934,6 @@ pub(crate) enum AppEvent {
         profile_selection: Option<PermissionProfileSelection>,
     },
 
-    /// Begin the non-elevated Windows sandbox setup flow.
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    BeginWindowsSandboxLegacySetup {
-        preset: ApprovalPreset,
-        profile_selection: Option<PermissionProfileSelection>,
-    },
-
     /// Begin a non-elevated grant of read access for an additional directory.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     BeginWindowsSandboxGrantReadRoot {
@@ -965,7 +951,6 @@ pub(crate) enum AppEvent {
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     EnableWindowsSandboxForAgentMode {
         preset: ApprovalPreset,
-        mode: WindowsSandboxEnableMode,
         profile_selection: Option<PermissionProfileSelection>,
     },
 

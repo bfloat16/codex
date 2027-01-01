@@ -138,7 +138,7 @@ fn default_shell_uses_only_supported_shells() {
     if cfg!(windows) {
         assert!(matches!(
             shell.map(|shell| shell.shell_type),
-            Some(ShellType::Bash | ShellType::PowerShell) | None
+            Some(ShellType::Bash | ShellType::PowerShell | ShellType::Cmd) | None
         ));
     } else {
         assert!(shell.is_some());

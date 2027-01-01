@@ -75,8 +75,6 @@ impl ChatWidget {
             ConfigSettingId::Keymap => self.open_keymap_picker(),
             ConfigSettingId::ExperimentalFeatures => self.open_experimental_popup(),
             #[cfg(target_os = "windows")]
-            ConfigSettingId::ElevateSandbox => self.trigger_elevated_windows_sandbox_setup(),
-            #[cfg(target_os = "windows")]
             ConfigSettingId::SandboxAddReadDir => {}
             ConfigSettingId::Animations
             | ConfigSettingId::VimMode
@@ -152,44 +150,6 @@ impl ChatWidget {
             }
         }
         self.request_redraw();
-    }
-
-    #[cfg(target_os = "windows")]
-    fn elevated_sandbox_preset(&self) -> Result<ApprovalPreset, String> {
-        let preset = builtin_approval_presets()
-            .into_iter()
-            .find(|preset| preset.id == "auto")
-            .ok_or_else(|| "Internal error: missing the 'auto' approval preset.".to_string())?;
-        self.config
-            .permissions
-            .approval_policy
-            .can_set(&preset.approval)
-            .map_err(|err| err.to_string())?;
-        Ok(preset)
-    }
-
-    #[cfg(target_os = "windows")]
-    fn trigger_elevated_windows_sandbox_setup(&mut self) {
-        if !crate::windows_sandbox::is_degraded_restricted_token(&self.config) {
-            return;
-        }
-        let preset = match self.elevated_sandbox_preset() {
-            Ok(preset) => preset,
-            Err(err) => {
-                self.add_error_message(err);
-                return;
-            }
-        };
-        self.session_telemetry.counter(
-            "codex.windows_sandbox.setup_elevated_sandbox_command",
-            /*inc*/ 1,
-            &[],
-        );
-        self.app_event_tx
-            .send(AppEvent::BeginWindowsSandboxElevatedSetup {
-                preset,
-                profile_selection: None,
-            });
     }
 
     fn build_config_setting_items(&self) -> Vec<ConfigSettingItem> {
@@ -435,9 +395,7 @@ impl ChatWidget {
                 .is_some()
                 .then_some("Windows sandbox setup requires a local session.");
             let read_dir_disabled = remote.or_else(|| {
-                if crate::windows_sandbox::is_mxc_active(&self.config) {
-                    Some("The MXC sandbox does not support adding read directories here.")
-                } else if crate::windows_sandbox::level_from_config(&self.config)
+                if crate::windows_sandbox::level_from_config(&self.config)
                     == codex_protocol::config_types::WindowsSandboxLevel::Disabled
                 {
                     Some("Enable the Windows sandbox first.")
@@ -466,21 +424,6 @@ impl ChatWidget {
                     placeholder: "Grant the Windows sandbox read access to an absolute directory path.",
                 },
             });
-            if crate::windows_sandbox::is_degraded_restricted_token(&self.config) {
-                items.push(ConfigSettingItem {
-                    id: ConfigSettingId::ElevateSandbox,
-                    label: "Set up elevated sandbox",
-                    keywords: "setup default sandbox windows elevated",
-                    disabled_reason: remote.or_else(|| {
-                        self.elevated_sandbox_preset()
-                            .is_err()
-                            .then_some("The required approval preset is unavailable.")
-                    }),
-                    kind: ConfigItemKind::Submenu {
-                        value: "upgrade".to_string(),
-                    },
-                });
-            }
             items
         };
 

@@ -419,3 +419,54 @@ fn shell_version_diff_clears_previously_visible_version() {
         "<environment_context>\n  <shell_version status=\"unavailable\" />\n</environment_context>"
     );
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn sandbox_shell_change_updates_executable_and_version_together() {
+    use crate::environment_selection::TurnEnvironmentState;
+    use crate::session::tests::make_session_and_context;
+    use crate::shell::Shell;
+    use std::sync::Arc;
+
+    let (_session, mut turn) = make_session_and_context().await;
+    Arc::make_mut(&mut turn.config)
+        .features
+        .enable(Feature::PowerShellShellVersion)
+        .expect("version feature");
+    let mut previous = None;
+    for (name, version) in [("pwsh", (7, 6)), ("powershell", (5, 1))] {
+        let TurnEnvironmentState::Ready(env) = &mut turn.environments.environments[0] else {
+            panic!("local environment")
+        };
+        env.executor_platform_os = Some("windows".into());
+        env.shell = Some(Shell {
+            shell_type: ShellType::PowerShell,
+            shell_path: PathBuf::from(format!("C:/probe-only/{name}.exe")),
+        });
+        env.sandbox_shell_version = Some(version);
+        let state = EnvironmentsState::from_turn_context_with_environments(
+            &turn,
+            &turn.environments,
+            /*current_date*/ None,
+        )
+        .await;
+        let update = state
+            .render_diff(
+                previous
+                    .as_ref()
+                    .map_or(PreviousSectionState::Absent, PreviousSectionState::Known),
+            )
+            .expect("shell changed")
+            .render();
+        assert!(
+            update.contains(&format!("<shell>{name}</shell>")),
+            "{update}"
+        );
+        let (major, minor) = version;
+        assert!(
+            update.contains(&format!("<shell_version>{major}.{minor}</shell_version>")),
+            "{update}"
+        );
+        previous = Some(state.snapshot());
+    }
+}

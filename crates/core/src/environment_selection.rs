@@ -227,7 +227,12 @@ impl StartingTurnEnvironment {
     }
 }
 
+#[cfg(windows)]
+mod windows_shell;
+
 pub(crate) struct ThreadEnvironments {
+    #[cfg(windows)]
+    pub(crate) windows_shell: Option<windows_shell::ShellProbe>,
     environment_manager: Arc<EnvironmentManager>,
     local_shell: Shell,
     shell_snapshot: ShellSnapshot,
@@ -285,6 +290,8 @@ impl ThreadEnvironments {
         Self {
             environment_manager,
             local_shell,
+            #[cfg(windows)]
+            windows_shell: Default::default(),
             shell_snapshot,
             non_blocking_snapshots,
             environments: ArcSwap::from_pointee(environments),

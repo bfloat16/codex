@@ -1,14 +1,11 @@
-use crate::allow::compute_allow_paths_for_permissions;
 use crate::deny_read_acl::plan_deny_read_acl_paths;
 use crate::logging;
 use crate::path_normalization::canonicalize_path;
-use crate::resolved_permissions::ResolvedWindowsSandboxPermissions;
 use crate::setup::SandboxSetupRequest;
 use crate::setup::SetupRootOverrides;
 use crate::setup::build_payload_deny_write_paths;
 use crate::setup::build_payload_roots;
 use crate::setup::gather_read_roots;
-use crate::spawn_prep::LegacySessionSecurity;
 use crate::token::get_current_token_for_restriction;
 use crate::token::get_logon_sid_bytes;
 use crate::token::get_user_sid_bytes;
@@ -91,8 +88,7 @@ pub(crate) struct DesktopPolicy {
     capability_sids: BTreeSet<Vec<u8>>,
     network_enabled: bool,
     network_proxy_restricting_sid: Option<Vec<u8>>,
-    // None denotes the legacy backend's unrestricted reads and different desktop ACLs.
-    read_roots: Option<BTreeSet<PathBuf>>,
+    read_roots: BTreeSet<PathBuf>,
     write_roots: BTreeSet<PathBuf>,
     deny_read_paths: BTreeSet<PathBuf>,
     deny_write_paths: BTreeSet<PathBuf>,
@@ -127,7 +123,7 @@ impl DesktopPolicy {
             network_proxy_restricting_sid: network_proxy_restricting_sid
                 .map(sid_bytes_from_string)
                 .transpose()?,
-            read_roots: Some(read_roots.into_iter().collect()),
+            read_roots: read_roots.into_iter().collect(),
             write_roots: write_roots.into_iter().collect(),
             deny_read_paths: plan_deny_read_acl_paths(
                 overrides.deny_read_paths.as_deref().unwrap_or_default(),
@@ -148,54 +144,6 @@ pub struct LaunchDesktop {
 }
 
 impl LaunchDesktop {
-    pub(crate) fn prepare_legacy(
-        use_private_desktop: bool,
-        permissions: &ResolvedWindowsSandboxPermissions,
-        cwd: &Path,
-        env: &HashMap<String, String>,
-        security: &LegacySessionSecurity,
-        additional_deny_write_paths: &[PathBuf],
-        logs_base_dir: Option<&Path>,
-    ) -> Result<Self> {
-        if !use_private_desktop {
-            return Self::prepare(/*use_private_desktop*/ false, logs_base_dir);
-        }
-        let sandbox_sid = unsafe { get_user_sid_bytes(security.h_token)? };
-        let sandbox_sid = string_from_sid_bytes(&sandbox_sid).map_err(anyhow::Error::msg)?;
-        let paths = compute_allow_paths_for_permissions(permissions, cwd, env);
-        let policy = DesktopPolicy {
-            uses_write_capabilities: security.readonly_sid.is_none(),
-            capability_sids: security
-                .readonly_sid_str
-                .iter()
-                .chain(security.write_root_sids.iter().map(|root| &root.sid_str))
-                .map(|sid| sid_bytes_from_string(sid))
-                .collect::<Result<_>>()?,
-            network_enabled: permissions.network_policy().is_enabled(),
-            network_proxy_restricting_sid: None,
-            read_roots: None,
-            write_roots: paths.allow.into_iter().collect(),
-            deny_read_paths: BTreeSet::new(),
-            deny_write_paths: paths
-                .deny
-                .into_iter()
-                .chain(additional_deny_write_paths.iter().cloned())
-                .map(|path| canonicalize_path(&path))
-                .collect(),
-        };
-        let mut desktops = SHARED_PRIVATE_DESKTOPS
-            .get_or_init(|| Mutex::new(HashMap::new()))
-            .lock()
-            .map_err(|_| anyhow::anyhow!("shared private desktop cache was poisoned"))?;
-        let desktop = match desktops.entry((sandbox_sid, policy)) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(PrivateDesktop::create(logs_base_dir)?)
-            }
-        };
-        Self::open_private(&desktop.name)
-    }
-
     pub fn prepare(use_private_desktop: bool, logs_base_dir: Option<&Path>) -> Result<Self> {
         if use_private_desktop {
             let private_desktop = PrivateDesktop::create(logs_base_dir)?;

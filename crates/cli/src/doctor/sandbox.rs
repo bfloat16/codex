@@ -13,8 +13,6 @@ use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 #[cfg(target_os = "windows")]
-use codex_sandboxing::windows_sandbox_uses_elevated_backend;
-#[cfg(target_os = "windows")]
 use codex_windows_sandbox::SetupErrorCode;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
@@ -122,14 +120,8 @@ pub(super) fn sandbox_check(config: &Config, arg0_paths: &Arg0DispatchPaths) -> 
 
     #[cfg(target_os = "windows")]
     {
-        let configured_backend = WindowsSandboxLevel::from_config(config);
-        let elevated = configured_backend != WindowsSandboxLevel::Disabled
-            && windows_sandbox_uses_elevated_backend(configured_backend);
-        let backend = if elevated {
-            WindowsSandboxLevel::Elevated
-        } else {
-            configured_backend
-        };
+        let backend = WindowsSandboxLevel::from_config(config);
+        let elevated = backend == WindowsSandboxLevel::Elevated;
         let denied = !file_system_sandbox.has_full_disk_read_access();
 
         check.details.push(format!("sandbox backend: {backend}"));

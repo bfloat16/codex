@@ -394,6 +394,10 @@ impl<'a> ToolRuntime<UnifiedExecRequest, UnifiedExecAttempt> for UnifiedExecRunt
             attempt.sandbox_requested,
             attempt.windows_sandbox_level,
             environment_is_remote,
+            req.turn_environment
+                .sandbox_shell_version
+                .as_ref()
+                .map(|_| shell.shell_path.as_path()),
         );
         let command = if matches!(req.shell_type, ShellType::PowerShell) {
             prefix_powershell_script_with_utf8(&command)

@@ -55,7 +55,10 @@ impl EnvironmentsState {
             && let Some(shell) = environment.shell.as_ref()
             && shell.shell_type == ShellType::PowerShell
         {
-            powershell_version(&shell.shell_path).await
+            match environment.sandbox_shell_version {
+                Some((major, minor)) => Some(format!("{major}.{minor}")),
+                None => powershell_version(&shell.shell_path).await,
+            }
         } else {
             None
         };
@@ -440,10 +443,7 @@ fn environment_states(snapshot: &TurnEnvironmentSnapshot) -> BTreeMap<String, En
         .turn_environments()
         .enumerate()
         .map(|(index, environment)| {
-            let shell = environment
-                .shell
-                .as_ref()
-                .map(|shell| shell.name().to_string());
+            let shell = environment.model_shell_name().map(str::to_owned);
             (
                 environment.selection.environment_id.clone(),
                 EnvironmentState {

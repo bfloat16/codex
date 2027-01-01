@@ -52,7 +52,6 @@ pub enum SandboxViolationEvent {
 pub enum SandboxViolationBackend {
     LinuxSandbox,
     ManagedNetworkProxy,
-    Mxc,
     Seatbelt,
     WindowsSandbox,
 }
@@ -62,7 +61,6 @@ impl SandboxViolationBackend {
         match self {
             Self::LinuxSandbox => "linux_sandbox",
             Self::ManagedNetworkProxy => "managed_network_proxy",
-            Self::Mxc => "mxc",
             Self::Seatbelt => "seatbelt",
             Self::WindowsSandbox => "windows_sandbox",
         }
@@ -146,7 +144,6 @@ fn classify_filesystem_sandbox_violation(
     }
     let backend = match sandbox_type {
         SandboxType::None => return None,
-        SandboxType::Mxc => SandboxViolationBackend::Mxc,
         SandboxType::MacosSeatbelt => SandboxViolationBackend::Seatbelt,
         SandboxType::LinuxSeccomp => SandboxViolationBackend::LinuxSandbox,
         SandboxType::WindowsRestrictedToken => SandboxViolationBackend::WindowsSandbox,

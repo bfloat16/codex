@@ -1019,12 +1019,6 @@ impl ChatWidget {
     }
 
     fn builtin_command_flags(&self) -> BuiltinCommandFlags {
-        #[cfg(target_os = "windows")]
-        let allow_elevate_sandbox =
-            crate::windows_sandbox::is_degraded_restricted_token(&self.config);
-        #[cfg(not(target_os = "windows"))]
-        let allow_elevate_sandbox = false;
-
         BuiltinCommandFlags {
             collaboration_modes_enabled: self.collaboration_modes_enabled(),
             token_activity_command_enabled: self.has_codex_backend_auth,
@@ -1034,7 +1028,6 @@ impl ChatWidget {
             personality_command_enabled: self.config.features.enabled(Feature::Personality),
             worktrees_enabled: self.config.features.enabled(Feature::Worktrees)
                 && self.local_worktree_operations,
-            allow_elevate_sandbox,
             side_conversation_active: self.active_side_conversation,
         }
     }

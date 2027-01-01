@@ -429,7 +429,7 @@ pub(crate) fn executor_windows_sandbox_level(
     if windows_sandbox_level == WindowsSandboxLevel::Disabled
         && cwd.infer_path_convention() == Some(PathConvention::Windows)
     {
-        WindowsSandboxLevel::RestrictedToken
+        WindowsSandboxLevel::Elevated
     } else {
         windows_sandbox_level
     }

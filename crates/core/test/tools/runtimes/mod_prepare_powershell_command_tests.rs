@@ -15,6 +15,7 @@ fn inserts_no_profile_for_elevated_windows_sandbox() {
         /*sandbox_requested*/ true,
         WindowsSandboxLevel::Elevated,
         /*environment_is_remote*/ false,
+        /*verified_path*/ None,
     );
 
     assert_eq!(
@@ -42,6 +43,7 @@ fn inserts_no_profile_before_encoded_command() {
         /*sandbox_requested*/ true,
         WindowsSandboxLevel::Elevated,
         /*environment_is_remote*/ false,
+        /*verified_path*/ None,
     );
 
     assert_eq!(
@@ -70,26 +72,7 @@ fn preserves_existing_no_profile() {
         /*sandbox_requested*/ true,
         WindowsSandboxLevel::Elevated,
         /*environment_is_remote*/ false,
-    );
-
-    assert_eq!(rewritten, command);
-}
-
-#[test]
-fn leaves_legacy_restricted_token_backend_alone() {
-    let command = vec![
-        r"C:\Program Files\WindowsApps\Microsoft.PowerShell_7.6.4.0_x64__8wekyb3d8bbwe\pwsh.exe"
-            .to_string(),
-        "-Command".to_string(),
-        "Write-Output ok".to_string(),
-    ];
-
-    let rewritten = prepare_powershell_command_for_elevated_windows_sandbox(
-        &command,
-        Some(&ShellType::PowerShell),
-        /*sandbox_requested*/ true,
-        WindowsSandboxLevel::RestrictedToken,
-        /*environment_is_remote*/ false,
+        /*verified_path*/ None,
     );
 
     assert_eq!(rewritten, command);
@@ -110,6 +93,7 @@ fn leaves_unsandboxed_attempts_alone() {
         /*sandbox_requested*/ false,
         WindowsSandboxLevel::Elevated,
         /*environment_is_remote*/ false,
+        /*verified_path*/ None,
     );
 
     assert_eq!(rewritten, command);
@@ -129,6 +113,7 @@ fn leaves_non_powershell_alone() {
         /*sandbox_requested*/ true,
         WindowsSandboxLevel::Elevated,
         /*environment_is_remote*/ false,
+        /*verified_path*/ None,
     );
 
     assert_eq!(rewritten, command);

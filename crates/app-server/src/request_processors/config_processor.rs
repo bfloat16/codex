@@ -397,9 +397,6 @@ fn map_requirements_toml_to_api(requirements: ConfigRequirementsToml) -> ConfigR
                             codex_config::types::WindowsSandboxModeToml::Elevated => {
                                 WindowsSandboxSetupMode::Elevated
                             }
-                            codex_config::types::WindowsSandboxModeToml::Unelevated => {
-                                WindowsSandboxSetupMode::Unelevated
-                            }
                         })
                         .collect()
                 })

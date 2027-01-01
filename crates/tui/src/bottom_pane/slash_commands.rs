@@ -62,7 +62,6 @@ pub(crate) struct BuiltinCommandFlags {
     pub(crate) persistent_command_description: Option<&'static str>,
     pub(crate) personality_command_enabled: bool,
     pub(crate) worktrees_enabled: bool,
-    pub(crate) allow_elevate_sandbox: bool,
     pub(crate) side_conversation_active: bool,
 }
 

@@ -17,6 +17,20 @@ impl Shell {
         self.shell_type.name()
     }
 
+    /// Keep the protocol shell family stable while identifying the Windows executable to the model.
+    pub(crate) fn windows_name(&self) -> &'static str {
+        if self.shell_type == ShellType::PowerShell
+            && self
+                .shell_path
+                .file_stem()
+                .is_some_and(|name| name.eq_ignore_ascii_case("pwsh"))
+        {
+            "pwsh"
+        } else {
+            self.name()
+        }
+    }
+
     /// Takes a string of shell and returns the full list of command args to
     /// use with `exec()` to run the shell command.
     pub fn derive_exec_args(&self, command: &str, use_login_shell: bool) -> Vec<String> {

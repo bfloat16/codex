@@ -39,15 +39,6 @@ impl ChatWidget {
         let mut items: Vec<SelectionItem> = Vec::new();
         let presets: Vec<ApprovalPreset> = builtin_approval_presets();
 
-        #[cfg(target_os = "windows")]
-        let windows_degraded_sandbox_enabled =
-            crate::windows_sandbox::is_degraded_restricted_token(&self.config);
-        #[cfg(not(target_os = "windows"))]
-        let windows_degraded_sandbox_enabled = false;
-
-        let show_elevate_sandbox_hint =
-            windows_degraded_sandbox_enabled && presets.iter().any(|preset| preset.id == "auto");
-
         let guardian_disabled_reason = |enabled: bool| {
             let mut next_features = self.config.features.get().clone();
             next_features.set_enabled(Feature::GuardianApproval, enabled);
@@ -62,9 +53,7 @@ impl ChatWidget {
             if !include_read_only && preset.id == "read-only" {
                 continue;
             }
-            let base_name = if preset.id == "auto" && windows_degraded_sandbox_enabled {
-                "Manual Mode (non-admin sandbox)".to_string()
-            } else if preset.id == "auto" {
+            let base_name = if preset.id == "auto" {
                 "Manual Mode".to_string()
             } else {
                 preset.label.to_string()
@@ -169,18 +158,8 @@ impl ChatWidget {
             }
         }
 
-        let footer_note = show_elevate_sandbox_hint.then(|| {
-            vec![
-                "The non-admin sandbox protects your files and prevents network access under most circumstances. However, it carries greater risk if prompt injected. To upgrade to the default sandbox, run ".dim(),
-                "/setup-default-sandbox".cyan(),
-                ".".dim(),
-            ]
-            .into()
-        });
-
         self.bottom_pane.show_selection_view(SelectionViewParams {
             title: Some("Update Model Permissions".to_string()),
-            footer_note,
             footer_hint: Some(standard_popup_hint_line()),
             items,
             header: Box::new(()),
@@ -339,7 +318,6 @@ impl ChatWidget {
                         return vec![Box::new(move |tx| {
                             tx.send(AppEvent::EnableWindowsSandboxForAgentMode {
                                 preset: preset.clone(),
-                                mode: WindowsSandboxEnableMode::Elevated,
                                 profile_selection: profile_selection.clone(),
                             });
                         })];

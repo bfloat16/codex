@@ -50,23 +50,22 @@ fn elevated_sandbox_is_allowed_when_included() -> Result<()> {
     validate_requirements(
         &WindowsSandboxProvisioningSettings::default(),
         WindowsSandboxProxyListeners::default(),
-        "[windows]\nallowed_sandbox_implementations = [\"unelevated\", \"elevated\"]",
+        "[windows]\nallowed_sandbox_implementations = [\"elevated\"]",
     )
 }
 
 #[test]
-fn elevated_sandbox_is_rejected_when_prohibited_or_empty() {
-    for implementations in ["[\"unelevated\"]", "[]"] {
-        let policy = format!("[windows]\nallowed_sandbox_implementations = {implementations}");
-        assert!(
-            validate_requirements(
-                &WindowsSandboxProvisioningSettings::default(),
-                WindowsSandboxProxyListeners::default(),
-                &policy,
-            )
-            .is_err()
-        );
-    }
+fn empty_sandbox_allowlist_is_rejected() {
+    let policy = "[windows]
+allowed_sandbox_implementations = []";
+    assert!(
+        validate_requirements(
+            &WindowsSandboxProvisioningSettings::default(),
+            WindowsSandboxProxyListeners::default(),
+            policy,
+        )
+        .is_err()
+    );
 }
 
 #[test]

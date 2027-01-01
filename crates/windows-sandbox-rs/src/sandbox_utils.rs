@@ -1,7 +1,6 @@
 //! Shared helper utilities for Windows sandbox setup.
 //!
-//! These helpers centralize small pieces of setup logic used across both legacy and
-//! elevated paths, including unified_exec sessions and capture flows. They cover
+//! Unified exec sessions and capture flows share these helpers for
 //! codex home directory creation and git safe.directory injection so sandboxed
 //! users can run git inside a repo owned by the primary user.
 
