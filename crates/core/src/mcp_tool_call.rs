@@ -739,7 +739,7 @@ async fn handle_approved_mcp_tool_call(
             let bg_message = format!(
                 "MCP tool `{server}/{tool_name}` is still running in the background (task_id: {call_id}). \
                  Completion arrives automatically as a <task-notification>. Do not repeat the call, poll, or sleep. \
-                 When only waiting for the result remains, call `yield` alone. \
+                 When only waiting for the result remains, call `yield` alone, or end your turn if you are the main agent. \
                  Use `task_stop` to cancel the call."
             );
             HandledMcpToolCall {

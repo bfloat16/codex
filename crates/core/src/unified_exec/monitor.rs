@@ -23,7 +23,7 @@ impl MonitorSpec {
             |d| format!("for up to {}", super::format_timeout_duration(d)),
         );
         format!(
-            "Monitor started {lifetime} (task_id {id}). Events arrive automatically and are not user replies. If only waiting for an event, call `yield` alone. Otherwise continue independent work or finish normally. Do not poll or sleep. Use task_stop to stop watching."
+            "Monitor started {lifetime} (task_id {id}). Events arrive automatically and are not user replies. If only waiting for an event, call `yield` alone, or end your turn if you are the main agent. Otherwise continue independent work or finish normally. Do not poll or sleep. Use task_stop to stop watching."
         )
     }
 
