@@ -226,11 +226,7 @@ pub async fn run_windows_sandbox_setup(request: WindowsSandboxSetupRequest) -> a
 
     match result {
         Ok(()) => {
-            emit_windows_sandbox_setup_success_metrics(
-                mode,
-                originator_tag.as_str(),
-                start.elapsed(),
-            );
+            emit_windows_sandbox_setup_success_metrics(originator_tag.as_str(), start.elapsed());
             Ok(())
         }
         Err(err) => {
@@ -243,7 +239,6 @@ pub async fn run_windows_sandbox_setup(request: WindowsSandboxSetupRequest) -> a
 async fn run_windows_sandbox_setup_and_persist(
     request: WindowsSandboxSetupRequest,
 ) -> anyhow::Result<()> {
-    let mode = request.mode;
     let permission_profile = request.permission_profile;
     let workspace_roots = request.workspace_roots;
     let command_cwd = request.command_cwd;
@@ -252,18 +247,13 @@ async fn run_windows_sandbox_setup_and_persist(
     let setup_codex_home = codex_home.clone();
 
     let setup_result = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        match mode {
-            WindowsSandboxSetupMode::Elevated => {
-                prepare_elevated_sandbox(
-                    &permission_profile,
-                    workspace_roots.as_slice(),
-                    command_cwd.as_path(),
-                    &env_map,
-                    setup_codex_home.as_path(),
-                )?;
-            }
-        }
-        Ok(())
+        prepare_elevated_sandbox(
+            &permission_profile,
+            workspace_roots.as_slice(),
+            command_cwd.as_path(),
+            &env_map,
+            setup_codex_home.as_path(),
+        )
     })
     .await
     .map_err(|join_err| anyhow::anyhow!("windows sandbox setup task failed: {join_err}"))?;
@@ -271,41 +261,39 @@ async fn run_windows_sandbox_setup_and_persist(
     setup_result?;
 
     ConfigEditsBuilder::new(codex_home.as_path())
-        .set_windows_sandbox_mode(windows_sandbox_setup_mode_tag(mode))
+        .set_windows_sandbox_mode(WINDOWS_SANDBOX_MODE_TAG)
         .clear_legacy_windows_sandbox_keys()
         .apply()
         .await
         .map_err(|err| anyhow::anyhow!("failed to persist windows sandbox mode: {err}"))
 }
 
-fn emit_windows_sandbox_setup_success_metrics(
-    mode: WindowsSandboxSetupMode,
-    originator_tag: &str,
-    duration: std::time::Duration,
-) {
+fn emit_windows_sandbox_setup_success_metrics(originator_tag: &str, duration: std::time::Duration) {
     let Some(metrics) = codex_otel::global() else {
         return;
     };
-    let mode_tag = windows_sandbox_setup_mode_tag(mode);
     let _ = metrics.record_duration(
         "codex.windows_sandbox.setup_duration_ms",
         duration,
         &[
             ("result", "success"),
             ("originator", originator_tag),
-            ("mode", mode_tag),
+            ("mode", WINDOWS_SANDBOX_MODE_TAG),
         ],
     );
     let _ = metrics.counter(
         "codex.windows_sandbox.setup_success",
         /*inc*/ 1,
-        &[("originator", originator_tag), ("mode", mode_tag)],
+        &[
+            ("originator", originator_tag),
+            ("mode", WINDOWS_SANDBOX_MODE_TAG),
+        ],
     );
 }
 
 /// Records setup failures, including service attempts that fail before the helper path.
 pub fn emit_windows_sandbox_setup_failure_metrics(
-    mode: WindowsSandboxSetupMode,
+    _mode: WindowsSandboxSetupMode,
     duration: std::time::Duration,
     _err: &anyhow::Error,
 ) {
@@ -314,59 +302,53 @@ pub fn emit_windows_sandbox_setup_failure_metrics(
     };
     let originator_tag = sanitize_metric_tag_value(originator().value.as_str());
     let originator_tag = originator_tag.as_str();
-    let mode_tag = windows_sandbox_setup_mode_tag(mode);
     let _ = metrics.record_duration(
         "codex.windows_sandbox.setup_duration_ms",
         duration,
         &[
             ("result", "failure"),
             ("originator", originator_tag),
-            ("mode", mode_tag),
+            ("mode", WINDOWS_SANDBOX_MODE_TAG),
         ],
     );
     let _ = metrics.counter(
         "codex.windows_sandbox.setup_failure",
         /*inc*/ 1,
-        &[("originator", originator_tag), ("mode", mode_tag)],
+        &[
+            ("originator", originator_tag),
+            ("mode", WINDOWS_SANDBOX_MODE_TAG),
+        ],
     );
 
     #[cfg(target_os = "windows")]
     {
+        let failure = codex_windows_sandbox::extract_setup_failure(_err);
         let mut failure_tags: Vec<(&str, &str)> = vec![("originator", originator_tag)];
-        let mut code_tag: Option<String> = None;
-        let mut message_tag: Option<String> = None;
-        if let Some(failure) = codex_windows_sandbox::extract_setup_failure(_err) {
-            code_tag = Some(failure.code.as_str().to_string());
-            message_tag = Some(codex_windows_sandbox::sanitize_setup_metric_tag_value(
-                &failure.message,
-            ));
-        }
+        let code_tag = failure.map(|failure| failure.code.as_str().to_string());
+        let message_tag = failure.map(|failure| {
+            codex_windows_sandbox::sanitize_setup_metric_tag_value(&failure.message)
+        });
         if let Some(code) = code_tag.as_deref() {
             failure_tags.push(("code", code));
         }
         if let Some(message) = message_tag.as_deref() {
             failure_tags.push(("message", message));
         }
-        let metric_name =
-            if codex_windows_sandbox::extract_setup_failure(_err).is_some_and(|failure| {
-                matches!(
-                    failure.code,
-                    codex_windows_sandbox::SetupErrorCode::OrchestratorHelperLaunchCanceled
-                )
-            }) {
-                "codex.windows_sandbox.elevated_setup_canceled"
-            } else {
-                "codex.windows_sandbox.elevated_setup_failure"
-            };
+        let metric_name = if failure.is_some_and(|failure| {
+            matches!(
+                failure.code,
+                codex_windows_sandbox::SetupErrorCode::OrchestratorHelperLaunchCanceled
+            )
+        }) {
+            "codex.windows_sandbox.elevated_setup_canceled"
+        } else {
+            "codex.windows_sandbox.elevated_setup_failure"
+        };
         let _ = metrics.counter(metric_name, /*inc*/ 1, &failure_tags);
     }
 }
 
-fn windows_sandbox_setup_mode_tag(mode: WindowsSandboxSetupMode) -> &'static str {
-    match mode {
-        WindowsSandboxSetupMode::Elevated => "elevated",
-    }
-}
+const WINDOWS_SANDBOX_MODE_TAG: &str = "elevated";
 
 #[cfg(test)]
 #[path = "../test/windows_sandbox_tests.rs"]

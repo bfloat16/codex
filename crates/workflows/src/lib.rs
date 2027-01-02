@@ -78,6 +78,21 @@ pub enum Event {
     Agent(Box<AgentRequest>, oneshot::Sender<Result<Value, String>>),
 }
 
+static META_PREFIX_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"^\s*export\s+const\s+meta\s*=\s*").expect("valid meta prefix regex")
+});
+static META_TOKEN_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|/\*.*?\*/|[{}\[\]]"#)
+        .expect("valid meta token regex")
+});
+
+fn new_runtime() -> Result<Runtime> {
+    let runtime = Runtime::new()?;
+    runtime.set_memory_limit(64 * 1024 * 1024);
+    runtime.set_max_stack_size(512 * 1024);
+    Ok(runtime)
+}
+
 pub struct Workflow {
     pub meta: Meta,
     source: String,
@@ -92,7 +107,7 @@ impl Workflow {
             !script.contains(invalid_control),
             "Invalid workflow control character"
         );
-        let prefix = Regex::new(r"^\s*export\s+const\s+meta\s*=\s*")?
+        let prefix = META_PREFIX_RE
             .find(script)
             .context("Begin with export const meta = {name, description, phases?}")?;
         let literal = &script[prefix.end()..];
@@ -102,11 +117,9 @@ impl Workflow {
         );
         // Find the literal boundary without evaluating any user code. Limit recursion
         // before passing nested input to the JSON5 deserializer.
-        let tokens =
-            Regex::new(r#"(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|/\*.*?\*/|[{}\[\]]"#)?;
         let mut depth = 0usize;
         let mut end = None;
-        for token in tokens.find_iter(literal) {
+        for token in META_TOKEN_RE.find_iter(literal) {
             match token.as_str() {
                 "{" | "[" => depth += 1,
                 "}" | "]" => {
@@ -146,9 +159,7 @@ impl Workflow {
         );
         let source = format!("const meta = {};\n{body}", serde_json::to_string(&meta)?);
         // Compile without executing the body, including for saved and nested scripts.
-        let runtime = Runtime::new()?;
-        runtime.set_memory_limit(64 * 1024 * 1024);
-        runtime.set_max_stack_size(512 * 1024);
+        let runtime = new_runtime()?;
         let started = Instant::now();
         runtime.set_interrupt_handler(Some(Box::new(move || started.elapsed() >= JS_TIMEOUT)));
         Context::full(&runtime)?.with(|ctx| -> Result<()> {
@@ -189,9 +200,7 @@ impl Workflow {
         let _cancel_on_drop = cancel.clone().drop_guard();
         tokio::task::spawn_blocking(move || {
             ensure!(!cancel.is_cancelled(), "Workflow stopped");
-            let runtime = Runtime::new()?;
-            runtime.set_memory_limit(64 * 1024 * 1024);
-            runtime.set_max_stack_size(512 * 1024);
+            let runtime = new_runtime()?;
             let deadline = Rc::new(Cell::new(Instant::now() + JS_TIMEOUT));
             let interrupted = {
                 let deadline = deadline.clone();

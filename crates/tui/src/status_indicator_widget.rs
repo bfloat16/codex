@@ -179,12 +179,6 @@ impl StatusIndicatorWidget {
         self.hook_status_message = message;
     }
 
-    #[cfg(test)]
-    #[cfg_attr(test, allow(dead_code))]
-    pub(crate) fn details(&self) -> Option<&str> {
-        self.details.as_deref()
-    }
-
     pub(crate) fn with_timer<'a>(
         &'a self,
         timer: &'a StatusTimer,

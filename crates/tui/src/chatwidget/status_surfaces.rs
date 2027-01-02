@@ -4,7 +4,6 @@
 //! behavior easier to review without paging through the rest of `chatwidget.rs`.
 
 use super::*;
-
 use crate::branch_summary;
 use crate::chatwidget::limit_label_for_window;
 use crate::chatwidget::rate_limits::get_limits_duration;
@@ -32,15 +31,14 @@ const PERMISSION_STATUS_WIDTH: usize = 16;
 
 /// Items shown in the terminal title when the user has not configured a
 /// custom selection. Unnamed threads omit the name until generation starts.
-pub(super) const DEFAULT_TERMINAL_TITLE_ITEMS: [&str; 3] =
-    ["activity", "thread-name", "project-name"];
+const DEFAULT_TERMINAL_TITLE_ITEMS: [&str; 3] = ["activity", "thread-name", "project-name"];
 
 /// Braille-pattern dot-spinner frames for the terminal title animation.
 pub(super) const TERMINAL_TITLE_SPINNER_FRAMES: [&str; 10] =
     ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// Time between spinner frame advances in the terminal title.
-pub(super) const TERMINAL_TITLE_SPINNER_INTERVAL: Duration = Duration::from_millis(100);
+const TERMINAL_TITLE_SPINNER_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Time between action-required blink phases in the terminal title.
 const TERMINAL_TITLE_ACTION_REQUIRED_INTERVAL: Duration = Duration::from_secs(1);

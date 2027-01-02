@@ -588,7 +588,7 @@ fn cd_target(args: &[String]) -> Option<String> {
 }
 
 /// Returns whether a command token has an explicit path shape.
-pub fn is_pathish(s: &str) -> bool {
+fn is_pathish(s: &str) -> bool {
     s == "."
         || s == ".."
         || s.starts_with("./")

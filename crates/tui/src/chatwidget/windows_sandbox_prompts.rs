@@ -235,7 +235,7 @@ impl ChatWidget {
 
         let setup_choice_is_required = self.elevated_windows_sandbox_setup_required();
         let mut header = ColumnRenderable::new();
-        header.push(*Box::new(
+        header.push(
             Paragraph::new(if !setup_choice_is_required {
                 vec![
                     line!["Set up the Codex agent sandbox to protect your files and control network access. Learn more <https://developers.openai.com/codex/windows>"],
@@ -247,7 +247,7 @@ impl ChatWidget {
                 ]
             })
             .wrap(Wrap { trim: false }),
-        ));
+        );
 
         let accept_otel = self.session_telemetry.clone();
         let quit_otel = self.session_telemetry.clone();
@@ -334,7 +334,7 @@ impl ChatWidget {
         ]);
 
         let mut header = ColumnRenderable::new();
-        header.push(*Box::new(Paragraph::new(lines).wrap(Wrap { trim: false })));
+        header.push(Paragraph::new(lines).wrap(Wrap { trim: false }));
 
         let retry_preset = preset.clone();
         let retry_profile_selection = profile_selection.clone();

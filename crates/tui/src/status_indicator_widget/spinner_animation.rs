@@ -30,7 +30,7 @@ const FADE_SECS: f32 = 10.0;
 const SMOOTH_STEP_MS: u128 = 50;
 
 /// Claude Code coral-orange spinner colors (`theme.ts`: `claude` / `claudeShimmer`).
-pub(crate) const CLAUDE_BASE_RGB: (u8, u8, u8) = (215, 119, 87);
+const CLAUDE_BASE_RGB: (u8, u8, u8) = (215, 119, 87);
 const DARK_SHIMMER_RGB: (u8, u8, u8) = (235, 159, 127);
 const LIGHT_SHIMMER_RGB: (u8, u8, u8) = (245, 149, 117);
 
@@ -177,7 +177,7 @@ impl SpinnerPalette {
     }
 }
 
-pub(crate) fn interpolate_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
+fn interpolate_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
     let t = t.clamp(0.0, 1.0);
     let lerp = |c1: u8, c2: u8| -> u8 {
         (f32::from(c1) + (f32::from(c2) - f32::from(c1)) * t)

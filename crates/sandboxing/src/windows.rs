@@ -18,9 +18,7 @@ pub struct WindowsSandboxFilesystemOverrides {
     pub additional_deny_write_paths: Vec<AbsolutePathBuf>,
 }
 
-fn permission_profile_supports_windows_restricted_token_sandbox(
-    permission_profile: &PermissionProfile,
-) -> bool {
+fn permission_profile_supports_windows_sandbox(permission_profile: &PermissionProfile) -> bool {
     match permission_profile {
         PermissionProfile::Managed { file_system, .. } => {
             !file_system.to_sandbox_policy().has_full_disk_write_access()
@@ -36,7 +34,7 @@ pub fn resolve_windows_elevated_filesystem_overrides(
     let (mut file_system_sandbox_policy, network_sandbox_policy) =
         permission_profile.to_runtime_permissions();
 
-    if !permission_profile_supports_windows_restricted_token_sandbox(permission_profile) {
+    if !permission_profile_supports_windows_sandbox(permission_profile) {
         let permission_profile_name = permission_profile_display_name(permission_profile);
         return Err(format!(
             "windows sandbox backend cannot enforce file_system={:?}, network={network_sandbox_policy:?}, permission_profile={permission_profile_name}; refusing to run unsandboxed",

@@ -450,7 +450,7 @@ pub fn default_user_shell_from_path(user_shell_path: Option<PathBuf>) -> Detecte
 }
 
 /// Returns the startup error shown when Windows has no supported shell.
-pub fn default_user_shell_unavailable_message() -> &'static str {
+fn default_user_shell_unavailable_message() -> &'static str {
     "Codex on Windows requires Git Bash, PowerShell (pwsh or powershell), or cmd.exe. Install one of:\n  - Git for Windows: https://git-scm.com/downloads/win\n  - PowerShell: https://aka.ms/powershell"
 }
 

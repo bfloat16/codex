@@ -1,7 +1,5 @@
 use std::path::PathBuf;
 
-use codex_utils_absolute_path::AbsolutePathBuf;
-
 use crate::command_safety::try_parse_powershell_commands;
 use crate::shell_detect::ShellType;
 use crate::shell_detect::detect_shell_type;
@@ -87,74 +85,6 @@ pub fn parse_powershell_command_into_plain_commands(
 /// evaluated without running them before approval.
 pub fn parse_powershell_script_into_plain_commands(script: &str) -> Option<Vec<Vec<String>>> {
     try_parse_powershell_commands(script)
-}
-
-/// This function attempts to find a powershell.exe executable on the system.
-pub fn try_find_powershell_executable_blocking() -> Option<AbsolutePathBuf> {
-    try_find_powershellish_executable_in_path(&["powershell.exe"])
-}
-
-/// This function attempts to find a pwsh.exe executable on the system.
-/// Note that pwsh.exe and powershell.exe are different executables:
-///
-/// - pwsh.exe is the cross-platform PowerShell Core (v6+) executable
-/// - powershell.exe is the Windows PowerShell (v5.1 and earlier) executable
-///
-/// Further, while powershell.exe is included by default on Windows systems,
-/// pwsh.exe must be installed separately by the user. And even when the user
-/// has installed pwsh.exe, it may not be available in the system PATH, in which
-/// case we attempt to locate it via other means.
-pub fn try_find_pwsh_executable_blocking() -> Option<AbsolutePathBuf> {
-    if let Some(ps_home) = std::process::Command::new("cmd")
-        .args(["/C", "pwsh", "-NoProfile", "-Command", "$PSHOME"])
-        .output()
-        .ok()
-        .and_then(|out| {
-            if !out.status.success() {
-                return None;
-            }
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let trimmed = stdout.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
-        })
-    {
-        let candidate = AbsolutePathBuf::resolve_path_against_base("pwsh.exe", &ps_home);
-
-        if is_powershellish_executable_available(candidate.as_path()) {
-            return Some(candidate);
-        }
-    }
-
-    try_find_powershellish_executable_in_path(&["pwsh.exe"])
-}
-
-fn try_find_powershellish_executable_in_path(candidates: &[&str]) -> Option<AbsolutePathBuf> {
-    for candidate in candidates {
-        let Ok(resolved_path) = which::which(candidate) else {
-            continue;
-        };
-
-        if !is_powershellish_executable_available(&resolved_path) {
-            continue;
-        }
-
-        let Ok(abs_path) = AbsolutePathBuf::from_absolute_path(resolved_path) else {
-            continue;
-        };
-
-        return Some(abs_path);
-    }
-
-    None
-}
-
-fn is_powershellish_executable_available(powershell_or_pwsh_exe: &std::path::Path) -> bool {
-    // This test works for both powershell.exe and pwsh.exe.
-    std::process::Command::new(powershell_or_pwsh_exe)
-        .args(["-NoLogo", "-NoProfile", "-Command", "Write-Output ok"])
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
 }
 
 #[cfg(test)]

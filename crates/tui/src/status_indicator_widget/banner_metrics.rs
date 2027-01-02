@@ -211,7 +211,7 @@ impl TokenCounterAnimation {
     }
 }
 
-pub(crate) fn units_to_tokens(units: u64) -> u64 {
+fn units_to_tokens(units: u64) -> u64 {
     units.saturating_add(BANNER_BYTES_PER_TOKEN / 2) / BANNER_BYTES_PER_TOKEN
 }
 

@@ -95,10 +95,6 @@ impl ResolvedWindowsSandboxPermissions {
         self.network
     }
 
-    pub(crate) fn is_enforceable_by_windows_sandbox(&self) -> bool {
-        matches!(self.file_system.kind, FileSystemSandboxKind::Restricted)
-    }
-
     pub(crate) fn has_symbolic_root_read_access(&self, cwd: &Path) -> bool {
         self.file_system.entries.iter().any(|entry| {
             matches!(&entry.path, FileSystemPath::Special { value: Root })

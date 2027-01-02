@@ -187,28 +187,26 @@ pub unsafe fn create_process_as_user(
 }
 
 /// Controls whether the child's stdin handle is kept open for writing.
-#[allow(dead_code)]
 pub enum StdinMode {
     Closed,
     Open,
 }
 
 /// Controls how stderr is wired for a pipe-spawned process.
-#[allow(dead_code)]
 pub enum StderrMode {
     MergeStdout,
     Separate,
 }
 
 /// Handles returned by `spawn_process_with_pipes`.
-#[allow(dead_code)]
 pub struct PipeSpawnHandles {
     pub process: PROCESS_INFORMATION,
     job: Arc<JobObject>,
     pub stdin_write: Option<HANDLE>,
     pub stdout_read: HANDLE,
     pub stderr_read: Option<HANDLE>,
-    pub(crate) desktop: LaunchDesktop,
+    /// Keeps any associated desktop handle alive for the child process lifetime.
+    pub(crate) _desktop: LaunchDesktop,
 }
 
 impl PipeSpawnHandles {
@@ -321,7 +319,7 @@ pub fn spawn_process_with_pipes(
             StderrMode::Separate => Some(err_r),
             StderrMode::MergeStdout => None,
         },
-        desktop,
+        _desktop: desktop,
     })
 }
 
