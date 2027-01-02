@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
-    let (session, _) = make_session_and_context().await;
+    let (session, context) = make_session_and_context().await;
     let turn = ActiveTurn::default();
     let state = turn.turn_state.clone();
     *session.active_turn.lock().await = Some(turn);
@@ -23,11 +23,11 @@ async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
             /*arguments_preview*/ None,
         )
         .await;
-    let idle = session.yield_for_background_work(&cancel).await;
+    let idle = session.yield_for_background_work(&context, &cancel).await;
     assert!(idle.contains("No background work"));
     tasks.background_foreground_tasks().await;
     let queue = &session.input_queue;
-    let wait = session.yield_for_background_work(&cancel);
+    let wait = session.yield_for_background_work(&context, &cancel);
     tokio::pin!(wait);
     assert!(futures::poll!(&mut wait).is_pending());
     let steer = TurnInput::UserInput {
@@ -43,7 +43,10 @@ async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
         .await;
     let ready = wait.await;
     assert_ne!(ready, idle);
-    assert_eq!(session.yield_for_background_work(&cancel).await, ready);
+    assert_eq!(
+        session.yield_for_background_work(&context, &cancel).await,
+        ready
+    );
     assert_eq!(
         queue.get_pending_input(&session.active_turn).await.0,
         vec![steer]
@@ -53,7 +56,7 @@ async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
     let delivery = queue.background_deliveries.token();
     tasks.stop_task("task").await;
     assert_eq!(session.running_background_count().await, 0);
-    let wait = session.yield_for_background_work(&cancel);
+    let wait = session.yield_for_background_work(&context, &cancel);
     tokio::pin!(wait);
     assert!(futures::poll!(&mut wait).is_pending());
     let event = BackgroundTaskNotification::monitor_event(
@@ -64,7 +67,10 @@ async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
         .await;
     drop(delivery);
     assert_eq!(wait.await, ready);
-    assert_eq!(session.yield_for_background_work(&cancel).await, ready);
+    assert_eq!(
+        session.yield_for_background_work(&context, &cancel).await,
+        ready
+    );
     assert_eq!(
         queue.get_pending_input(&session.active_turn).await.0,
         vec![TurnInput::ResponseItem(
@@ -76,7 +82,7 @@ async fn yield_wakes_for_queued_and_new_input_without_consuming_it() {
 
 #[tokio::test]
 async fn long_wait_stays_parked_until_cancelled_without_stopping_the_task() {
-    let (session, _) = make_session_and_context().await;
+    let (session, context) = make_session_and_context().await;
     let tasks = &session.services.mcp_background_tasks;
     let task = tasks
         .register_running(
@@ -89,7 +95,7 @@ async fn long_wait_stays_parked_until_cancelled_without_stopping_the_task() {
     tasks.background_foreground_tasks().await;
     tokio::time::pause();
     let cancel = CancellationToken::new();
-    let wait = session.yield_for_background_work(&cancel);
+    let wait = session.yield_for_background_work(&context, &cancel);
     tokio::pin!(wait);
     assert!(futures::poll!(&mut wait).is_pending());
     tokio::time::advance(std::time::Duration::from_secs(/*secs*/ 900)).await;
@@ -101,7 +107,7 @@ async fn long_wait_stays_parked_until_cancelled_without_stopping_the_task() {
     assert!(!task.abort_token.is_cancelled());
     assert_eq!(session.running_background_count().await, 1);
     let fresh = CancellationToken::new();
-    let wait = session.yield_for_background_work(&fresh);
+    let wait = session.yield_for_background_work(&context, &fresh);
     tokio::pin!(wait);
     assert!(futures::poll!(&mut wait).is_pending());
     assert!(session.stop_mcp_task("task").await);
@@ -116,7 +122,7 @@ async fn mcp_monitor_wakes_its_owner_before_the_frontend_reads_progress() {
     use codex_protocol::protocol::McpToolCallProgressEvent;
     use std::sync::Arc;
 
-    let (session, _) = make_session_and_context().await;
+    let (session, context) = make_session_and_context().await;
     let session = Arc::new(session);
     *session.active_turn.lock().await = Some(ActiveTurn::default());
     let tasks = &session.services.mcp_background_tasks;
@@ -150,7 +156,7 @@ async fn mcp_monitor_wakes_its_owner_before_the_frontend_reads_progress() {
     let cancel = CancellationToken::new();
     tokio::time::timeout(
         std::time::Duration::from_secs(/*secs*/ 5),
-        session.yield_for_background_work(&cancel),
+        session.yield_for_background_work(&context, &cancel),
     )
     .await
     .unwrap();

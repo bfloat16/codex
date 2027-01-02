@@ -1,4 +1,7 @@
 //! Event-driven waiting never consumes input. The next sampling step drains it once.
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ModelRequestProgressEvent;
+use codex_protocol::protocol::ModelRequestProgressPhase;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_tools::ToolName;
@@ -11,8 +14,10 @@ use crate::context::ContextualUserFragment;
 use crate::context::InternalContextSource;
 use crate::context::InternalModelContextFragment;
 
-enum WaitFor {
-    AnyReport,
+use super::turn_context::TurnContext;
+
+enum WaitFor<'a> {
+    AnyReport(&'a TurnContext),
     BeforeCompletion,
 }
 
@@ -34,9 +39,10 @@ impl Session {
 
     pub(crate) async fn yield_for_background_work(
         &self,
+        turn: &TurnContext,
         cancellation: &CancellationToken,
     ) -> String {
-        self.wait_for_background_activity(WaitFor::AnyReport, cancellation)
+        self.wait_for_background_activity(WaitFor::AnyReport(turn), cancellation)
             .await
             .into()
     }
@@ -59,7 +65,7 @@ impl Session {
 
     async fn wait_for_background_activity(
         &self,
-        wait_for: WaitFor,
+        wait_for: WaitFor<'_>,
         cancellation: &CancellationToken,
     ) -> &'static str {
         let queue = &self.input_queue;
@@ -69,7 +75,7 @@ impl Session {
             // from before it marks its task terminal until its report is on this queue.
             let (mut activity, pending) = queue.subscribe_activity(/*turn_state*/ None).await;
             let running = match wait_for {
-                WaitFor::AnyReport => self.running_background_count().await > 0,
+                WaitFor::AnyReport(_) => self.running_background_count().await > 0,
                 WaitFor::BeforeCompletion => {
                     self.services
                         .unified_exec_manager
@@ -94,17 +100,44 @@ impl Session {
             if has_reports {
                 return "A report is waiting for the end of this turn. End your turn to receive it.";
             }
-            tokio::select! {
-                biased;
-                _ = cancellation.cancelled() => return "Wait interrupted.",
-                _ = activity.changed() => match *activity.borrow_and_update() {
-                    InputQueueActivity::BackgroundStopped if matches!(wait_for, WaitFor::BeforeCompletion) => continue,
-                    InputQueueActivity::BackgroundStopped => return "A background task was stopped. Do not assume success or restart it automatically.",
-                    InputQueueActivity::Steer | InputQueueActivity::BackgroundTask => return ready,
-                },
-                _ = queue.background_deliveries.wait(), if !running => {
-                    return "No background work is running. Check any incoming reports; do not wait again."
+            let wake = async {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => Some("Wait interrupted."),
+                    _ = activity.changed() => match *activity.borrow_and_update() {
+                        InputQueueActivity::BackgroundStopped if matches!(wait_for, WaitFor::BeforeCompletion) => None,
+                        InputQueueActivity::BackgroundStopped => Some("A background task was stopped. Do not assume success or restart it automatically."),
+                        InputQueueActivity::Steer | InputQueueActivity::BackgroundTask => Some(ready),
+                    },
+                    _ = queue.background_deliveries.wait(), if !running => {
+                        Some("No background work is running. Check any incoming reports; do not wait again.")
+                    }
                 }
+            };
+            let mut wake = std::pin::pin!(wake);
+            // Probe the subscribed wait once so an immediate return never flashes the banner.
+            let result = match (&wait_for, futures::poll!(&mut wake)) {
+                (_, std::task::Poll::Ready(result)) => result,
+                (WaitFor::BeforeCompletion, std::task::Poll::Pending) => wake.await,
+                (WaitFor::AnyReport(turn), std::task::Poll::Pending) => {
+                    let progress = |phase| {
+                        self.send_event(
+                            turn,
+                            EventMsg::ModelRequestProgress(ModelRequestProgressEvent {
+                                phase,
+                                sent_bytes: 0,
+                                received_bytes: 0,
+                            }),
+                        )
+                    };
+                    progress(ModelRequestProgressPhase::YieldStarted).await;
+                    let result = wake.await;
+                    progress(ModelRequestProgressPhase::YieldEnded).await;
+                    result
+                }
+            };
+            if let Some(message) = result {
+                return message;
             }
         }
     }

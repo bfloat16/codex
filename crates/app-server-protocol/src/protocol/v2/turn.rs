@@ -494,6 +494,8 @@ pub struct TurnStartedNotification {
 pub enum ModelRequestProgressPhase {
     Sending,
     Receiving,
+    YieldStarted,
+    YieldEnded,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

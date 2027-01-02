@@ -153,6 +153,7 @@ fn thinking_label_for_elapsed(elapsed: Duration) -> &'static str {
 pub(crate) struct BannerStatusSnapshot {
     pub(crate) mode: BannerSpinnerMode,
     pub(crate) has_active_tools: bool,
+    pub(crate) yielding: bool,
     pub(crate) direction: BannerTransferDirection,
     /// Monotonic turn output volume in byte-units (`tokens = round(units / 4)`).
     pub(crate) target_output_units: u64,

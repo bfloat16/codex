@@ -399,6 +399,10 @@ pub(crate) async fn apply_bespoke_event_handling(
             let phase = match event.phase {
                 CoreModelRequestProgressPhase::Sending => ModelRequestProgressPhase::Sending,
                 CoreModelRequestProgressPhase::Receiving => ModelRequestProgressPhase::Receiving,
+                CoreModelRequestProgressPhase::YieldStarted => {
+                    ModelRequestProgressPhase::YieldStarted
+                }
+                CoreModelRequestProgressPhase::YieldEnded => ModelRequestProgressPhase::YieldEnded,
             };
             outgoing
                 .send_server_notification(ServerNotification::ModelRequestProgress(

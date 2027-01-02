@@ -65,7 +65,10 @@ impl ToolExecutor<ToolInvocation> for YieldHandler {
             } else {
                 invocation
                     .session
-                    .yield_for_background_work(&invocation.cancellation_token)
+                    .yield_for_background_work(
+                        &invocation.step_context.turn,
+                        &invocation.cancellation_token,
+                    )
                     .await
             };
             Ok(boxed_tool_output(FunctionToolOutput::from_text(

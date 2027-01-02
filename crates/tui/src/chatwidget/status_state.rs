@@ -35,6 +35,7 @@ impl CompactionStatusKind {
 struct BannerMetricsTracker {
     mode: BannerSpinnerMode,
     compacting: bool,
+    yielding: bool,
     active_tools: HashSet<String>,
     request_has_content: bool,
     last_seen_total_output_tokens: Option<i64>,
@@ -97,7 +98,13 @@ impl BannerMetricsTracker {
         now: Instant,
     ) -> BannerStatusSnapshot {
         match phase {
+            ModelRequestProgressPhase::YieldStarted => {
+                self.finish_active_thinking(now);
+                self.yielding = true;
+            }
+            ModelRequestProgressPhase::YieldEnded => self.yielding = false,
             ModelRequestProgressPhase::Sending => {
+                self.yielding = false;
                 // Fold any unconfirmed streaming estimate if the prior request
                 // did not report `TokenCount` (e.g., providers omitting usage).
                 let live_units = self.current_request_live_units();
@@ -260,6 +267,7 @@ impl BannerMetricsTracker {
             .saturating_add(self.request_received_bytes);
         BannerStatusSnapshot {
             mode: effective_mode,
+            yielding: self.yielding,
             has_active_tools: !self.active_tools.is_empty(),
             direction: effective_mode.direction(),
             target_output_units: self.high_water_units,

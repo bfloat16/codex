@@ -1,6 +1,12 @@
 use std::time::Duration;
 
 use codex_features::Feature;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ModelRequestProgressPhase;
+use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::turn_input::TurnInputRequest;
+use codex_protocol::user_input::UserInput;
 use core_test_support::TestTargetOs;
 use core_test_support::responses;
 use core_test_support::responses::ev_assistant_message;
@@ -12,6 +18,7 @@ use core_test_support::responses::sse;
 use core_test_support::test_codex::TestCodexHarness;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_target_os;
+use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use wiremock::Mock;
@@ -104,18 +111,40 @@ async fn child_receives_its_own_late_shell_report_before_parent_wakes() -> anyho
         response("done", ev_assistant_message("last", "Done")),
     )
     .await;
-    let release = async {
-        tokio::time::timeout(
-            Duration::from_secs(/*secs*/ 10),
-            interim.wait_until_satisfied(),
+    let codex = &harness.test().codex;
+    codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "Ask the agent and wait for its report".into(),
+                text_elements: Vec::new(),
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                permission_profile: Some(PermissionProfile::Disabled),
+                ..Default::default()
+            }),
         )
         .await?;
-        harness.write_file("release", "done").await
-    };
-    tokio::try_join!(
-        harness.submit("Ask the agent and wait for its report"),
-        release
-    )?;
+    wait_for_event(codex, |event| matches!(event, EventMsg::ModelRequestProgress(progress) if matches!(progress.phase, ModelRequestProgressPhase::YieldStarted))).await;
+    tokio::time::timeout(
+        Duration::from_secs(/*secs*/ 10),
+        interim.wait_until_satisfied(),
+    )
+    .await?;
+    harness.write_file("release", "done").await?;
+    let mut resumed = false;
+    wait_for_event(codex, |event| {
+        if let EventMsg::ModelRequestProgress(progress) = event {
+            match progress.phase {
+                ModelRequestProgressPhase::YieldEnded => resumed = true,
+                ModelRequestProgressPhase::Sending => assert!(resumed),
+                ModelRequestProgressPhase::YieldStarted => panic!("duplicate wait"),
+                ModelRequestProgressPhase::Receiving => {}
+            }
+        }
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    assert!(resumed);
     assert!(
         waiting
             .single_request()

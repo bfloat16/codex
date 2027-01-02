@@ -293,9 +293,12 @@ impl StatusIndicator<'_> {
         let mut palette =
             SpinnerPalette::for_mode(spinner_mode, effective_stdout_color_level(), default_bg());
         let waiting = row.header == "Waiting";
+        let yielding =
+            metrics.yielding && !waiting && spinner_mode != BannerSpinnerMode::Compacting;
         let stall_suppressed = spinner_mode.suppresses_stall()
             || metrics.has_active_tools
             || waiting
+            || yielding
             || row.retry_animation.is_some()
             || self.timer.is_paused;
         let mut stall = row.stall_animation.get();
@@ -341,6 +344,7 @@ impl StatusIndicator<'_> {
         }
         let mut thinking = metrics
             .thinking
+            .filter(|_| !yielding)
             .map_or(ThinkingDisplay::None, |phase| phase.display_at(now));
         if let ThinkingDisplay::Active { elapsed } = thinking {
             if metrics.has_active_tools || spinner_mode == BannerSpinnerMode::Compacting {
@@ -361,7 +365,9 @@ impl StatusIndicator<'_> {
             glyph
         });
         spans.push(" ".into());
-        let label = if row.header == "Working" {
+        let label = if yielding {
+            "Codex · Waiting"
+        } else if row.header == "Working" {
             self.labels
                 .plan_step
                 .as_deref()

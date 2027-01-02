@@ -195,3 +195,43 @@ fn thinking_warms_to_amber_without_tinting_the_timer_or_completed_duration() {
     });
     insta::assert_snapshot!(frames.join("\n\n"));
 }
+
+#[test]
+fn yielding_temporarily_replaces_the_plan_title() {
+    use super::super::StatusIndicator;
+    use super::super::StatusIndicatorWidget;
+    use super::super::StatusTimer;
+    use crate::app_event_sender::AppEventSender;
+    use crate::tui::FrameRequester;
+
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut row = StatusIndicatorWidget::new(
+        AppEventSender::new(tx),
+        FrameRequester::test_dummy(),
+        /*animations_enabled*/ false,
+    );
+    let timer = StatusTimer::default();
+    let labels = BannerLabels {
+        plan_step: Some("Reviewing files".into()),
+        ..Default::default()
+    };
+    let lines = [false, true, false].map(|yielding| {
+        row.update_banner_metrics(BannerStatusSnapshot {
+            yielding,
+            ..Default::default()
+        });
+        let view = StatusIndicator {
+            row: &row,
+            timer: &timer,
+            labels: &labels,
+        };
+        view.banner_line_at(
+            /*width*/ 70,
+            timer.last_resume_at,
+            /*advance_animation*/ false,
+        )
+        .to_string()
+    });
+    assert_eq!(lines[0], lines[2]);
+    insta::assert_snapshot!(lines.join("\n"));
+}

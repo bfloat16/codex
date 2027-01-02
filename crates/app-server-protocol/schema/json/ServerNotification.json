@@ -2529,7 +2529,9 @@
     "ModelRequestProgressPhase": {
       "enum": [
         "sending",
-        "receiving"
+        "receiving",
+        "yieldStarted",
+        "yieldEnded"
       ],
       "type": "string"
     },

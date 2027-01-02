@@ -89,18 +89,19 @@ impl ChatWidget {
                 }
             }
             ServerNotification::ModelRequestProgress(notification) => {
+                use codex_app_server_protocol::ModelRequestProgressPhase;
+                let current_turn = self.turn_lifecycle.last_turn_id.as_deref()
+                    == Some(notification.turn_id.as_str());
                 // A new request means the previous tool call returned. A text
                 // delta can still belong to the stream that started the shell.
-                if self.turn_lifecycle.last_turn_id.as_deref()
-                    == Some(notification.turn_id.as_str())
-                    && matches!(
-                        notification.phase,
-                        codex_app_server_protocol::ModelRequestProgressPhase::Sending
-                    )
-                {
+                if current_turn && notification.phase == ModelRequestProgressPhase::Sending {
                     self.clear_foreground_unified_exec_calls();
                 }
-                if !from_replay {
+                if !from_replay && current_turn && self.turn_lifecycle.agent_turn_running {
+                    if notification.phase == ModelRequestProgressPhase::YieldStarted {
+                        // The preceding streamed message may have hidden the working row.
+                        self.restore_status_indicator_after_modal();
+                    }
                     let snapshot = self.status_state.on_model_request_progress(
                         notification.phase,
                         notification.received_bytes,

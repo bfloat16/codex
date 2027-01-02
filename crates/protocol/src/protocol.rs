@@ -1764,6 +1764,8 @@ pub struct TurnStartedEvent {
 pub enum ModelRequestProgressPhase {
     Sending,
     Receiving,
+    YieldStarted,
+    YieldEnded,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema, TS)]
