@@ -4,7 +4,7 @@
 //! behavior easier to review without paging through the rest of `chatwidget.rs`.
 
 use super::*;
-use crate::bottom_pane::status_line_from_segments;
+
 use crate::branch_summary;
 use crate::chatwidget::limit_label_for_window;
 use crate::chatwidget::rate_limits::get_limits_duration;
@@ -25,6 +25,8 @@ use codex_protocol::models::PermissionProfile;
 use codex_utils_sandbox_summary::summarize_permission_profile;
 
 use super::status_state::TerminalTitleStatusKind;
+
+mod agent;
 
 const PERMISSION_STATUS_WIDTH: usize = 16;
 
@@ -214,40 +216,10 @@ impl ChatWidget {
             crate::bottom_pane::PermissionModeBadge::from_label(&permission_label),
         ));
 
-        let show_context_window = selections
-            .status_line_items
-            .contains(&StatusLineItem::ContextUsed)
-            && selections
-                .status_line_items
-                .contains(&StatusLineItem::ContextWindowSize);
-        let mut segments = Vec::new();
-        for item in &selections.status_line_items {
-            if *item == StatusLineItem::Permissions
-                || (show_context_window && *item == StatusLineItem::ContextWindowSize)
-            {
-                continue;
-            }
-            let value = if show_context_window && *item == StatusLineItem::ContextUsed {
-                self.status_line_context_used_with_window()
-            } else {
-                self.status_line_value_for_item(*item)
-            };
-            if let Some(value) = value {
-                segments.push((*item, value));
-            }
-        }
-
-        let enabled = !segments.is_empty();
-        self.bottom_pane.set_status_line_enabled(enabled);
-        self.set_status_line(status_line_from_segments(
-            segments,
-            self.local_settings.tui.status_line_use_colors,
-        ));
-        let hyperlink_url = selections
-            .status_line_items
-            .contains(&StatusLineItem::PullRequestNumber)
-            .then(|| self.status_line_pull_request_url())
-            .flatten();
+        let (line, hyperlink_url) =
+            self.status_line_content(&selections.status_line_items, /*agent*/ None);
+        self.bottom_pane.set_status_line_enabled(line.is_some());
+        self.set_status_line(line);
         self.set_status_line_hyperlink(hyperlink_url);
     }
 
@@ -1043,6 +1015,9 @@ impl ChatWidget {
 
         if !self.bottom_pane.is_task_running() {
             return "Ready".to_string();
+        }
+        if self.status_state.is_yielding() {
+            return "Waiting".to_string();
         }
         match self.status_state.terminal_title_status_kind {
             TerminalTitleStatusKind::Working => "Working".to_string(),

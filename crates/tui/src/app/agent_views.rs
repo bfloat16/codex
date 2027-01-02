@@ -16,6 +16,7 @@ pub(super) struct AgentView {
     pub(super) screen: OwnedScreen,
     events: mpsc::UnboundedReceiver<AppEvent>,
     animating: bool,
+    needs_thread_metadata: bool,
     finished: Option<Instant>,
 }
 
@@ -83,7 +84,12 @@ impl AgentView {
                 self.note_finished();
                 return;
             }
-            ServerNotification::ItemStarted(_)
+            ServerNotification::ThreadSettingsUpdated(_) => {
+                self.needs_thread_metadata = false;
+                None
+            }
+            ServerNotification::ThreadNameUpdated(_)
+            | ServerNotification::ItemStarted(_)
             | ServerNotification::ItemCompleted(_)
             | ServerNotification::AgentMessageDelta(_)
             | ServerNotification::PlanDelta(_)
@@ -168,6 +174,7 @@ impl App {
             screen,
             events,
             animating: false,
+            needs_thread_metadata: false,
             finished: None,
         })
     }
@@ -200,7 +207,8 @@ impl App {
             return;
         };
         session.thread_id = child;
-        session.thread_name = task.name.clone();
+        session.thread_name = task.name.clone().or_else(|| Some(task.agent_type.clone()));
+        session.reasoning_effort = None;
         session.forked_from_id = None;
         session.fork_parent_title = None;
         session.message_history = None;
@@ -214,7 +222,8 @@ impl App {
         {
             session.set_cwd_retargeting_implicit_runtime_workspace_root(cwd);
         }
-        let view = self.create_agent_view(session);
+        let mut view = self.create_agent_view(session);
+        view.needs_thread_metadata = true;
         self.agent_views.views.insert(child, view);
     }
 
@@ -246,6 +255,19 @@ impl App {
                 view.finished = Some(Instant::now());
             }
             self.agent_views.views.insert(id, view);
+        } else if let Some(view) = self.agent_views.views.get_mut(&id)
+            && view.needs_thread_metadata
+            && let Ok(thread) = server.thread_read(id, /*include_turns*/ false).await
+        {
+            // Live task summaries omit reasoning effort. Read metadata without
+            // resuming the thread or replacing its in-flight transcript.
+            if let Some(model) = thread.model
+                && model != view.widget.current_model()
+            {
+                view.widget.set_model(&model);
+            }
+            view.widget.set_reasoning_effort(thread.reasoning_effort);
+            view.needs_thread_metadata = false;
         }
         self.agent_views.select(Some(id));
         self.chat_widget.set_viewed_agent_id(Some(id.to_string()));

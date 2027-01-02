@@ -174,6 +174,9 @@ impl App {
             return false;
         }
         self.agent_views = Default::default();
+        self.chat_widget.set_viewed_agent_id(/*agent_id*/ None);
+        self.chat_widget
+            .set_active_agent_label(/*active_agent_label*/ None);
         if !self.reconnect.offline {
             self.reconnect.offline = true;
             self.reconnect.failed = false;

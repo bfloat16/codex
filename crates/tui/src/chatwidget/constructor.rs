@@ -17,6 +17,8 @@ impl ChatWidget {
         widget.set_parent_owned_thread();
         widget.set_queue_autosend_suppressed(/*suppressed*/ true);
         widget.handle_thread_session_quiet(session);
+        // A child can be attached after it started. Wait for its own usage report.
+        widget.set_token_info(/*info*/ None);
         (widget, events)
     }
 

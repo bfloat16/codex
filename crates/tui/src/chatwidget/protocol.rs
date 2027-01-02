@@ -102,12 +102,16 @@ impl ChatWidget {
                         // The preceding streamed message may have hidden the working row.
                         self.restore_status_indicator_after_modal();
                     }
+                    let was_yielding = self.status_state.is_yielding();
                     let snapshot = self.status_state.on_model_request_progress(
                         notification.phase,
                         notification.received_bytes,
                         Instant::now(),
                     );
                     self.bottom_pane.update_banner_metrics(snapshot);
+                    if was_yielding != snapshot.yielding {
+                        self.refresh_status_line();
+                    }
                 }
             }
             ServerNotification::TurnCompleted(notification) => {

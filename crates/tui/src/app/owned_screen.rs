@@ -728,6 +728,7 @@ impl App {
                     .set_raw_output_mode(self.chat_widget.raw_output_mode());
             }
             view.widget.update_owned_screen_width(width);
+            self.chat_widget.sync_agent_status_line(&mut view.widget);
             (&mut view.screen, &view.widget)
         } else if let Some(screen) = self.owned_screen.as_mut() {
             (screen, &self.chat_widget)

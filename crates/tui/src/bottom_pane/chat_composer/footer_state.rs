@@ -27,7 +27,39 @@ impl super::ChatComposer {
     }
 }
 
+/// Only these fields follow the displayed thread. Input and its controls stay on main.
+#[derive(Default)]
+pub(super) struct StatusLineState {
+    pub(super) context_window_percent: Option<i64>,
+    pub(super) context_window_used_tokens: Option<i64>,
+    pub(super) context_window_pending: bool,
+    pub(super) status_line_value: Option<Line<'static>>,
+    pub(super) status_line_hyperlink_url: Option<String>,
+    pub(super) status_line_enabled: bool,
+}
+
+impl crate::bottom_pane::BottomPane {
+    pub(crate) fn display_agent_status_line(
+        &mut self,
+        agent: &Self,
+        line: Option<Line<'static>>,
+        hyperlink: Option<String>,
+    ) {
+        let source = &agent.composer.footer.main;
+        self.composer.footer.agent = Some(StatusLineState {
+            context_window_percent: source.context_window_percent,
+            context_window_used_tokens: source.context_window_used_tokens,
+            context_window_pending: source.context_window_pending,
+            status_line_enabled: line.is_some(),
+            status_line_value: line,
+            status_line_hyperlink_url: hyperlink,
+        });
+    }
+}
+
 pub(super) struct FooterState {
+    pub(super) main: StatusLineState,
+    pub(super) agent: Option<StatusLineState>,
     pub(super) quit_shortcut_expires_at: Option<Instant>,
     pub(super) quit_shortcut_key: KeyBinding,
     pub(super) esc_backtrack_hint: bool,
@@ -35,15 +67,9 @@ pub(super) struct FooterState {
     pub(super) mode: FooterMode,
     pub(super) hint_override: Option<Vec<(String, String)>>,
     pub(super) flash: Option<FooterFlash>,
-    pub(super) context_window_percent: Option<i64>,
-    pub(super) context_window_used_tokens: Option<i64>,
-    pub(super) context_window_pending: bool,
     pub(super) collaboration_mode_indicator: Option<CollaborationModeIndicator>,
     pub(super) goal_status_indicator: Option<GoalStatusIndicator>,
     pub(super) ide_context_active: bool,
-    pub(super) status_line_value: Option<Line<'static>>,
-    pub(super) status_line_hyperlink_url: Option<String>,
-    pub(super) status_line_enabled: bool,
     pub(super) side_conversation_context_label: Option<String>,
     pub(super) active_agent_label: Option<String>,
     pub(super) permission_mode_badge: Option<PermissionModeBadge>,
@@ -65,6 +91,10 @@ pub(super) struct FooterFlash {
 }
 
 impl FooterState {
+    pub(super) fn displayed(&self) -> &StatusLineState {
+        self.agent.as_ref().unwrap_or(&self.main)
+    }
+
     pub(super) fn flash_visible(&self) -> bool {
         self.flash
             .as_ref()
@@ -81,7 +111,7 @@ impl FooterState {
     #[cfg(test)]
     #[cfg_attr(test, allow(dead_code))]
     pub(super) fn status_line_text(&self) -> Option<String> {
-        self.status_line_value.as_ref().map(|line| {
+        self.displayed().status_line_value.as_ref().map(|line| {
             line.spans
                 .iter()
                 .map(|span| span.content.as_ref())

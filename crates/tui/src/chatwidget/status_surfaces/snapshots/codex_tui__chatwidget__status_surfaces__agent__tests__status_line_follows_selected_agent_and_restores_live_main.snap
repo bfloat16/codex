@@ -1,0 +1,8 @@
+---
+source: crates/tui/src/chatwidget/status_surfaces/agent_tests.rs
+expression: "format!(\"{initial}\\n{running}\\n{waiting}\\n{restored}\")"
+---
+Main · main-model default · Ready · Context 20K / 100k (9%) · 20K in · 42 out
+Explorer · child-model high · Working · Context 10K / 100k (0%) · 10K in · 42 out · Input to main · Esc to return
+Explorer · child-model high · Waiting · Context 30K / 100k (20%) · 30K in · 42 out · Input to main · Esc to return
+Main · main-model default · Ready · Context 40K / 100k (32%) · 40K in · 42 out

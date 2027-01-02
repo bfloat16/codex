@@ -416,6 +416,10 @@ impl Default for StatusState {
 }
 
 impl StatusState {
+    pub(super) fn is_yielding(&self) -> bool {
+        self.banner_metrics.yielding
+    }
+
     pub(super) fn set_status(&mut self, status: StatusIndicatorState) {
         if self.waiting_status.is_some() && status.header != "Waiting" {
             self.waiting_status = Some(status);

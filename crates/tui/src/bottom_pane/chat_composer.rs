@@ -638,6 +638,8 @@ impl ChatComposer {
             history: ChatComposerHistory::new(),
             agent_panel: super::agent_panel::AgentPanel::default(),
             footer: FooterState {
+                main: Default::default(),
+                agent: None,
                 quit_shortcut_expires_at: None,
                 quit_shortcut_key: key_hint::ctrl(KeyCode::Char('c')),
                 esc_backtrack_hint: false,
@@ -645,15 +647,9 @@ impl ChatComposer {
                 mode: FooterMode::ComposerEmpty,
                 hint_override: None,
                 flash: None,
-                context_window_percent: None,
-                context_window_used_tokens: None,
-                context_window_pending: false,
                 collaboration_mode_indicator: None,
                 goal_status_indicator: None,
                 ide_context_active: false,
-                status_line_value: None,
-                status_line_hyperlink_url: None,
-                status_line_enabled: false,
                 side_conversation_context_label: None,
                 active_agent_label: None,
                 permission_mode_badge: None,
@@ -752,7 +748,8 @@ impl ChatComposer {
             let style = IgnitionStyle::random(self.effort_animation_style);
             self.effort_ignition = Some(EffortIgnition::new(tier, style));
             self.effort_animation_style = Some(style);
-            if self.footer.status_line_enabled
+            if self.footer.agent.is_none()
+                && self.footer.main.status_line_enabled
                 && let Some(previous) = passive_footer_status_line(&self.footer_props())
             {
                 self.effort_status_line_transition =
@@ -1522,12 +1519,12 @@ impl ChatComposer {
     }
 
     fn right_footer_line_with_context(&self) -> Line<'static> {
-        let mut line = if self.footer.context_window_pending {
+        let mut line = if self.footer.displayed().context_window_pending {
             Line::default()
         } else {
             context_window_line(
-                self.footer.context_window_percent,
-                self.footer.context_window_used_tokens,
+                self.footer.displayed().context_window_percent,
+                self.footer.displayed().context_window_used_tokens,
             )
         };
         self.append_mode_indicators(&mut line.spans);
@@ -3979,8 +3976,8 @@ impl ChatComposer {
             quit_shortcut_key: self.footer.quit_shortcut_key,
             collaboration_modes_enabled: self.collaboration_modes_enabled,
             is_wsl,
-            status_line_value: self.footer.status_line_value.clone(),
-            status_line_enabled: self.footer.status_line_enabled,
+            status_line_value: self.footer.displayed().status_line_value.clone(),
+            status_line_enabled: self.footer.displayed().status_line_enabled,
             key_hints: FooterKeyHints {
                 agents: self
                     .agents_navigation_available()
@@ -4414,17 +4411,17 @@ impl ChatComposer {
     }
 
     pub(crate) fn set_context_window(&mut self, percent: Option<i64>, used_tokens: Option<i64>) {
-        if self.footer.context_window_percent == percent
-            && self.footer.context_window_used_tokens == used_tokens
+        if self.footer.main.context_window_percent == percent
+            && self.footer.main.context_window_used_tokens == used_tokens
         {
             return;
         }
-        self.footer.context_window_percent = percent;
-        self.footer.context_window_used_tokens = used_tokens;
+        self.footer.main.context_window_percent = percent;
+        self.footer.main.context_window_used_tokens = used_tokens;
     }
 
     pub(crate) fn set_context_window_pending(&mut self, pending: bool) {
-        self.footer.context_window_pending = pending;
+        self.footer.main.context_window_pending = pending;
     }
 
     pub(crate) fn set_esc_backtrack_hint(&mut self, show: bool) {
@@ -4437,26 +4434,26 @@ impl ChatComposer {
     }
 
     pub(crate) fn set_status_line(&mut self, status_line: Option<Line<'static>>) -> bool {
-        if self.footer.status_line_value == status_line {
+        if self.footer.main.status_line_value == status_line {
             return false;
         }
-        self.footer.status_line_value = status_line;
+        self.footer.main.status_line_value = status_line;
         true
     }
 
     pub(crate) fn set_status_line_hyperlink(&mut self, url: Option<String>) -> bool {
-        if self.footer.status_line_hyperlink_url == url {
+        if self.footer.main.status_line_hyperlink_url == url {
             return false;
         }
-        self.footer.status_line_hyperlink_url = url;
+        self.footer.main.status_line_hyperlink_url = url;
         true
     }
 
     pub(crate) fn set_status_line_enabled(&mut self, enabled: bool) -> bool {
-        if self.footer.status_line_enabled == enabled {
+        if self.footer.main.status_line_enabled == enabled {
             return false;
         }
-        self.footer.status_line_enabled = enabled;
+        self.footer.main.status_line_enabled = enabled;
         true
     }
 
@@ -4474,6 +4471,9 @@ impl ChatComposer {
     /// field is intentionally just cached presentation state; `ChatComposer` does not infer which
     /// thread is active on its own.
     pub(crate) fn set_active_agent_label(&mut self, active_agent_label: Option<String>) -> bool {
+        if active_agent_label.is_none() {
+            self.footer.agent = None;
+        }
         if self.footer.active_agent_label == active_agent_label {
             return false;
         }
@@ -4775,7 +4775,9 @@ impl ChatComposer {
                         let truncated =
                             truncate_line_with_ellipsis_if_overflow(line, available_width);
                         render_footer_line(row1_rect, buf, truncated);
-                        if let Some(url) = self.footer.status_line_hyperlink_url.as_deref() {
+                        if let Some(url) =
+                            self.footer.displayed().status_line_hyperlink_url.as_deref()
+                        {
                             mark_underlined_hyperlink(buf, row1_rect, url);
                         }
                     }
@@ -5099,7 +5101,8 @@ impl ChatComposer {
                         render_context_right(hint_rect, buf, line);
                     }
                     if status_line_active
-                        && let Some(url) = self.footer.status_line_hyperlink_url.as_deref()
+                        && let Some(url) =
+                            self.footer.displayed().status_line_hyperlink_url.as_deref()
                     {
                         mark_underlined_hyperlink(buf, hint_rect, url);
                     }
