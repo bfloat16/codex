@@ -23,6 +23,22 @@ This is a personal, independent fork based on Codex `0.154.0`, focused on the `c
   - `model_provider` is resolved from user config (`config.toml`), not `-c model_provider=...` overrides; unknown `-c` keys are ignored.
   - Hook discovery is confined to `CODEX_HOME` (no project-local `.codex/hooks.json`).
 
+### Changelog Format
+
+Each release entry at the top of `changelog.md` uses the heading `## X.Y.Z (YYYY-MM-DD)` (matching `VERSION`). Choose only the applicable sections below in this exact order; **omit any section that has no entries** (do not leave empty sections or invent ad-hoc headings):
+
+1. `### 破坏性变更` — Breaking changes to APIs, config, CLI, or runtime behavior, plus migration notes.
+2. `### 新增` — New features, commands, config options, or public capabilities.
+3. `### 优化` — Improvements to UX, performance, prompts, architecture, or refactoring.
+4. `### 修复` — Bug fixes, race/edge-case fixes, and accompanying regression coverage.
+5. `### 移除` — Removed crates, dependencies, deprecated branches, or unused files.
+6. `### 维护` — CI, scripts, documentation, repository conventions, and version bumps (e.g. `- 发行版号升级至 X.Y.Z。`).
+
+Formatting rules:
+- Write concise Chinese bullets starting with `- `; group multiple related details under `- **主题**` with indented sub-bullets when helpful.
+- Wrap identifiers, filenames, flags, and commands in backticks; never put local `file:///` paths inside `changelog.md`.
+- Keep `changelog.md` in LF line endings.
+
 ## Rust Conventions
 
 In `crates/` where the Rust crates live:
