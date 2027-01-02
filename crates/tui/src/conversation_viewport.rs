@@ -352,12 +352,6 @@ impl ConversationViewport {
         self.content.is_following_bottom()
     }
 
-    #[cfg(test)]
-    #[cfg_attr(test, allow(dead_code))]
-    pub(crate) fn committed_cell_count(&self) -> usize {
-        self.cells.len()
-    }
-
     fn has_prior_cells(cells: &[Arc<dyn HistoryCell>], mode: HistoryRenderMode) -> bool {
         if mode == HistoryRenderMode::Raw {
             return cells

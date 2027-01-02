@@ -186,7 +186,7 @@ pub(crate) fn uses_two_line_footer(props: &FooterProps) -> bool {
                 | FooterMode::ComposerHasDraft
                 | FooterMode::QuitShortcutReminder
         )
-        && status_line_row(props).is_some()
+        && (props.status_line_value.is_some() || props.active_agent_label.is_some())
 }
 
 #[derive(Clone, Copy, Debug)]

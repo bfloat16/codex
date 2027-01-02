@@ -20,7 +20,6 @@ use codex_windows_sandbox::extract_setup_failure;
 use codex_windows_sandbox::hide_newly_created_users;
 use codex_windows_sandbox::install_wfp_filters;
 use codex_windows_sandbox::local_user_flags;
-use codex_windows_sandbox::log_note;
 use codex_windows_sandbox::open_directory_no_reparse;
 use codex_windows_sandbox::path_mask_allows;
 use codex_windows_sandbox::path_write_aces_need_refresh;
@@ -491,7 +490,6 @@ fn real_main() -> Result<()> {
     let result = run_setup(&payload, &mut log, &sbx_dir);
     if let Err(err) = &result {
         let _ = log_line(&mut log, &format!("setup error: {err:?}"));
-        log_note(&format!("setup error: {err:?}"), Some(sbx_dir.as_path()));
         let failure = extract_setup_failure(err)
             .map(|f| SetupFailure::new(f.code, f.message.clone()))
             .unwrap_or_else(|| {
@@ -515,10 +513,6 @@ fn real_main() -> Result<()> {
             let _ = log_line(
                 &mut log,
                 &format!("setup error report write failed: {write_err}"),
-            );
-            log_note(
-                &format!("setup error report write failed: {write_err}"),
-                Some(sbx_dir.as_path()),
             );
         }
     }
@@ -802,7 +796,6 @@ fn run_provision_only(payload: &Payload, log: &mut dyn Write, sbx_dir: &Path) ->
 
     lock_sandbox_bin_dir(payload, &sandbox_group_sid)?;
     lock_persistent_sandbox_dirs(payload, &sandbox_group_sid)?;
-    log_note("setup provisioning binary completed", Some(sbx_dir));
     Ok(())
 }
 
@@ -1071,6 +1064,5 @@ fn run_setup_full(payload: &Payload, log: &mut dyn Write, sbx_dir: &Path) -> Res
         )?;
         anyhow::bail!("setup refresh had errors");
     }
-    log_note("setup binary completed", Some(sbx_dir));
     Ok(())
 }

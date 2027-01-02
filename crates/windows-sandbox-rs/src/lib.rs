@@ -251,8 +251,6 @@ pub use ipc_framed::read_frame;
 #[cfg(target_os = "windows")]
 pub use ipc_framed::write_frame;
 #[cfg(target_os = "windows")]
-pub use logging::log_note;
-#[cfg(target_os = "windows")]
 pub use no_reparse_dir::DirectoryOpenDisposition;
 #[cfg(target_os = "windows")]
 pub use no_reparse_dir::create_directory_guard;

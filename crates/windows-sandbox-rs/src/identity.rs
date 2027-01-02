@@ -178,7 +178,6 @@ pub fn require_logon_sandbox_creds(
     proxy_enforced: bool,
     proxy_settings_mode: crate::WindowsSandboxProxySettingsMode,
 ) -> Result<SandboxCreds> {
-    let sandbox_dir = crate::setup::sandbox_dir(codex_home);
     let needed_read = read_roots_override
         .map(<[PathBuf]>::to_vec)
         .unwrap_or_else(|| gather_read_roots(command_cwd, permissions, env_map, codex_home));
@@ -196,29 +195,16 @@ pub fn require_logon_sandbox_creds(
     // NOTE: Do not add CODEX_HOME/.sandbox to `needed_write`; it must remain non-writable by the
     // restricted capability token. The setup helper's `lock_sandbox_dir` is responsible for
     // granting the sandbox group access to this directory without granting the capability SID.
-    let mut setup_reason: Option<String> = None;
-
     let mut identity = match marker {
-        Some(marker) if marker.version_matches() => {
-            if let Some(reason) =
-                marker.request_mismatch_reason(network_identity, &desired_offline_proxy_settings)
-            {
-                setup_reason = Some(reason);
-                None
-            } else {
-                let selected = select_identity(network_identity, codex_home)?;
-                if selected.is_none() {
-                    setup_reason = Some(
-                        "sandbox users missing or incompatible with marker version".to_string(),
-                    );
-                }
-                selected
-            }
+        Some(marker)
+            if marker.version_matches()
+                && marker
+                    .request_mismatch_reason(network_identity, &desired_offline_proxy_settings)
+                    .is_none() =>
+        {
+            select_identity(network_identity, codex_home)?
         }
-        _ => {
-            setup_reason = Some("sandbox setup marker missing or incompatible".to_string());
-            None
-        }
+        _ => None,
     };
 
     if identity.is_some() {
@@ -231,7 +217,6 @@ pub fn require_logon_sandbox_creds(
                 Err(_) => false,
             };
             if needs_repair {
-                setup_reason = Some("sandbox account is missing or disabled".to_string());
                 identity = None;
                 break;
             }
@@ -239,14 +224,6 @@ pub fn require_logon_sandbox_creds(
     }
 
     if identity.is_none() {
-        if let Some(reason) = &setup_reason {
-            crate::logging::log_note(
-                &format!("sandbox setup required: {reason}"),
-                Some(&sandbox_dir),
-            );
-        } else {
-            crate::logging::log_note("sandbox setup required", Some(&sandbox_dir));
-        }
         run_elevated_setup_with_proxy_settings(
             crate::setup::SandboxSetupRequest {
                 permissions,

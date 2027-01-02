@@ -38,7 +38,6 @@ use codex_windows_sandbox::decode_bytes;
 use codex_windows_sandbox::encode_bytes;
 use codex_windows_sandbox::get_current_token_for_restriction;
 use codex_windows_sandbox::hide_current_user_profile_dir;
-use codex_windows_sandbox::log_note;
 use codex_windows_sandbox::read_frame;
 use codex_windows_sandbox::read_handle_loop;
 use codex_windows_sandbox::spawn_process_with_pipes;
@@ -209,18 +208,7 @@ fn read_acl_mutex_exists() -> Result<bool> {
 
 /// Pick an effective CWD, using a junction if the ACL helper is active.
 fn effective_cwd(req_cwd: &Path, log_dir: Option<&Path>) -> PathBuf {
-    let use_junction = match read_acl_mutex_exists() {
-        Ok(exists) => exists,
-        Err(err) => {
-            log_note(
-                &format!(
-                    "junction: failed to probe ACL mutex state: {err}; defaulting to junction cwd"
-                ),
-                log_dir,
-            );
-            true
-        }
-    };
+    let use_junction = read_acl_mutex_exists().unwrap_or(true);
     if use_junction {
         cwd_junction::create_cwd_junction(req_cwd, log_dir).unwrap_or_else(|| req_cwd.to_path_buf())
     } else {
@@ -299,7 +287,7 @@ fn spawn_ipc_process(req: &SpawnRequest) -> Result<IpcSpawnedProcess> {
                 .context("runner: missing parent-owned private desktop")?,
         )?
     } else {
-        LaunchDesktop::prepare(/*use_private_desktop*/ false, Some(log_dir.as_path()))?
+        LaunchDesktop::prepare_default()
     };
 
     let mut conpty_owner = None;
@@ -380,7 +368,7 @@ fn spawn_output_reader(
     writer: Arc<StdMutex<File>>,
     handle: HANDLE,
     stream: OutputStream,
-    log_dir: Option<PathBuf>,
+    _log_dir: Option<PathBuf>,
 ) -> std::thread::JoinHandle<()> {
     read_handle_loop(handle, move |chunk| {
         let msg = FramedMessage {
@@ -392,30 +380,16 @@ fn spawn_output_reader(
                 },
             },
         };
-        if let Ok(mut guard) = writer.lock()
-            && let Err(err) = write_frame(&mut *guard, &msg)
-        {
-            log_note(
-                &format!("runner output write failed: {err}"),
-                log_dir.as_deref(),
-            );
+        if let Ok(mut guard) = writer.lock() {
+            let _ = write_frame(&mut *guard, &msg);
         }
     })
 }
 
-fn terminate_job_or_process(job: &JobObject, process: HANDLE, log_dir: Option<&Path>) {
-    if let Err(job_err) = job.terminate() {
-        log_note(
-            &format!("runner failed to terminate process tree: {job_err}"),
-            log_dir,
-        );
-        if unsafe { TerminateProcess(process, 1) } == 0 {
-            log_note(
-                &format!("runner failed to terminate root process: {}", unsafe {
-                    GetLastError()
-                }),
-                log_dir,
-            );
+fn terminate_job_or_process(job: &JobObject, process: HANDLE, _log_dir: Option<&Path>) {
+    if job.terminate().is_err() {
+        unsafe {
+            TerminateProcess(process, 1);
         }
     }
 }
@@ -468,13 +442,6 @@ fn spawn_input_loop(
                                 )
                             };
                             if ok == 0 {
-                                log_note(
-                                    &format!(
-                                        "runner stdin write failed after {offset} bytes: {}",
-                                        unsafe { GetLastError() }
-                                    ),
-                                    log_dir.as_deref(),
-                                );
                                 unsafe {
                                     CloseHandle(handle);
                                 }
@@ -482,10 +449,6 @@ fn spawn_input_loop(
                                 break;
                             }
                             if written == 0 {
-                                log_note(
-                                    "runner stdin write made no progress; closing child stdin",
-                                    log_dir.as_deref(),
-                                );
                                 unsafe {
                                     CloseHandle(handle);
                                 }
@@ -655,22 +618,9 @@ pub fn main() -> Result<()> {
     let child_stopped = if timed_out {
         terminate_job_or_process(&job, pi.hProcess, log_dir);
         let termination_wait = unsafe { WaitForSingleObject(pi.hProcess, TERMINATION_WAIT_MS) };
-        if termination_wait == WAIT_TIMEOUT {
-            log_note(
-                "runner root process did not exit after termination",
-                log_dir,
-            );
-            false
-        } else {
-            true
-        }
+        termination_wait != WAIT_TIMEOUT
     } else {
-        if let Err(err) = job.preserve_descendants() {
-            log_note(
-                &format!("runner failed to preserve descendants after root exit: {err}"),
-                log_dir,
-            );
-        }
+        let _ = job.preserve_descendants();
         true
     };
 
@@ -697,13 +647,9 @@ pub fn main() -> Result<()> {
     drop(conpty_owner.take());
 
     if child_stopped {
-        if out_thread.join().is_err() {
-            log_note("runner stdout reader thread panicked", log_dir);
-        }
-        if let Some(thread) = err_thread
-            && thread.join().is_err()
-        {
-            log_note("runner stderr reader thread panicked", log_dir);
+        let _ = out_thread.join();
+        if let Some(thread) = err_thread {
+            let _ = thread.join();
         }
     }
 
@@ -716,10 +662,8 @@ pub fn main() -> Result<()> {
             },
         },
     };
-    if let Ok(mut guard) = pipe_write.lock()
-        && let Err(err) = write_frame(&mut *guard, &exit_msg)
-    {
-        log_note(&format!("runner exit write failed: {err}"), log_dir);
+    if let Ok(mut guard) = pipe_write.lock() {
+        let _ = write_frame(&mut *guard, &exit_msg);
     }
 
     std::process::exit(exit_code);

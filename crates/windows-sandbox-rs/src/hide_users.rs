@@ -1,4 +1,3 @@
-use crate::logging::log_note;
 use crate::winutil::format_last_error;
 use crate::winutil::to_wide;
 use anyhow::anyhow;
@@ -33,12 +32,7 @@ pub fn hide_newly_created_users(usernames: &[String], log_base: &Path) {
     if usernames.is_empty() {
         return;
     }
-    if let Err(err) = hide_users_in_winlogon(usernames, log_base) {
-        log_note(
-            &format!("hide users: failed to update Winlogon UserList: {err}"),
-            Some(log_base),
-        );
-    }
+    let _ = hide_users_in_winlogon(usernames, log_base);
 }
 
 pub(crate) fn unhide_sandbox_users(usernames: &[&str]) -> anyhow::Result<()> {
@@ -80,7 +74,7 @@ pub(crate) fn unhide_sandbox_users(usernames: &[&str]) -> anyhow::Result<()> {
 /// Windows only creates profile directories when that user first logs in.
 /// This intentionally runs in the command-runner (as the sandbox user) because
 /// command running is what causes us to log in as a particular sandbox user.
-pub fn hide_current_user_profile_dir(log_base: &Path) {
+pub fn hide_current_user_profile_dir(_log_base: &Path) {
     let Some(profile) = std::env::var_os("USERPROFILE") else {
         return;
     };
@@ -89,31 +83,10 @@ pub fn hide_current_user_profile_dir(log_base: &Path) {
         return;
     }
 
-    match hide_directory(&profile_dir) {
-        Ok(true) => {
-            // Log only when we actually change attributes, so this stays one-time per profile dir.
-            log_note(
-                &format!(
-                    "hide users: profile dir hidden for current user ({})",
-                    profile_dir.display()
-                ),
-                Some(log_base),
-            );
-        }
-        Ok(false) => {}
-        Err(err) => {
-            log_note(
-                &format!(
-                    "hide users: failed to hide current user profile dir ({}): {err}",
-                    profile_dir.display()
-                ),
-                Some(log_base),
-            );
-        }
-    }
+    let _ = hide_directory(&profile_dir);
 }
 
-fn hide_users_in_winlogon(usernames: &[String], log_base: &Path) -> anyhow::Result<()> {
+fn hide_users_in_winlogon(usernames: &[String], _log_base: &Path) -> anyhow::Result<()> {
     let key = create_userlist_key()?;
     for username in usernames {
         let name_w = to_wide(OsStr::new(username));
@@ -128,15 +101,7 @@ fn hide_users_in_winlogon(usernames: &[String], log_base: &Path) -> anyhow::Resu
                 std::mem::size_of_val(&value) as u32,
             )
         };
-        if status != 0 {
-            log_note(
-                &format!(
-                    "hide users: failed to set UserList value for {username}: {status} ({error})",
-                    error = format_last_error(status as i32)
-                ),
-                Some(log_base),
-            );
-        }
+        if status != 0 {}
     }
     unsafe {
         RegCloseKey(key);

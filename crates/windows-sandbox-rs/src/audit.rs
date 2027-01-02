@@ -5,7 +5,6 @@ use crate::cap::load_or_create_cap_sids;
 use crate::cap::workspace_write_cap_sid_for_root;
 use crate::cap::workspace_write_root_contains_path;
 use crate::logging::debug_log;
-use crate::logging::log_note;
 use crate::path_normalization::canonical_path_key;
 use crate::resolved_permissions::ResolvedWindowsSandboxPermissions;
 use crate::setup::effective_write_roots_for_permissions;
@@ -195,26 +194,9 @@ pub fn audit_everyone_writable(
             }
         }
     }
-    let elapsed_ms = start.elapsed().as_millis();
     if !flagged.is_empty() {
-        let mut list = String::new();
-        for p in &flagged {
-            list.push_str(&format!("\n - {}", p.display()));
-        }
-        crate::logging::log_note(
-            &format!(
-                "AUDIT: world-writable scan FAILED; cwd={cwd:?}; checked={checked}; duration_ms={elapsed_ms}; flagged:{list}",
-            ),
-            logs_base_dir,
-        );
-
         return Ok(flagged);
     }
-    // Log success once if nothing flagged
-    crate::logging::log_note(
-        &format!("AUDIT: world-writable scan OK; checked={checked}; duration_ms={elapsed_ms}"),
-        logs_base_dir,
-    );
     Ok(Vec::new())
 }
 
@@ -230,21 +212,15 @@ pub fn apply_world_writable_scan_and_denies_for_permissions(
         return Ok(0);
     }
     let flagged_count = flagged.len();
-    let result = apply_capability_denies_for_world_writable_for_permissions(
+    apply_capability_denies_for_world_writable_for_permissions(
         codex_home,
         &flagged,
         permissions,
         cwd,
         env_map,
         logs_base_dir,
-    );
-    if let Err(err) = &result {
-        log_note(
-            &format!("AUDIT: failed to apply capability deny ACEs: {err}"),
-            logs_base_dir,
-        );
-    }
-    result.map(|()| flagged_count)
+    )
+    .map(|()| flagged_count)
 }
 
 fn apply_capability_denies_for_world_writable_for_permissions(
@@ -295,7 +271,7 @@ fn apply_capability_denies_to_paths(
     flagged: &[PathBuf],
     workspace_roots: &[PathBuf],
     active_sids: &[LocalSid],
-    logs_base_dir: Option<&Path>,
+    _logs_base_dir: Option<&Path>,
     mut apply_deny: impl FnMut(&Path, *mut c_void) -> Result<bool>,
 ) -> Result<()> {
     let mut errors = Vec::new();
@@ -308,10 +284,7 @@ fn apply_capability_denies_to_paths(
         }
         for active_sid in active_sids {
             match apply_deny(path, active_sid.as_ptr()) {
-                Ok(true) => log_note(
-                    &format!("AUDIT: applied capability deny ACE to {}", path.display()),
-                    logs_base_dir,
-                ),
+                Ok(true) => {}
                 Ok(false) => {}
                 Err(err) => {
                     let error = format!(
@@ -319,7 +292,6 @@ fn apply_capability_denies_to_paths(
                         path.display(),
                         err
                     );
-                    log_note(&error, logs_base_dir);
                     errors.push(error);
                 }
             }

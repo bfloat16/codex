@@ -8,7 +8,6 @@ use crate::env::inherit_path_env;
 use crate::env::normalize_null_device_env;
 use crate::identity::SandboxCreds;
 use crate::identity::require_logon_sandbox_creds;
-use crate::logging::log_start;
 use crate::path_normalization::canonicalize_path;
 use crate::resolved_permissions::ResolvedWindowsSandboxPermissions;
 use crate::sandbox_utils::ensure_codex_home_exists;
@@ -33,7 +32,7 @@ pub(crate) fn prepare_elevated_spawn_context_for_permissions(
     codex_home: &Path,
     cwd: &Path,
     env_map: &mut HashMap<String, String>,
-    command: &[String],
+    _command: &[String],
     read_roots_override: Option<&[PathBuf]>,
     read_roots_include_platform_defaults: bool,
     write_roots_override: Option<&[PathBuf]>,
@@ -51,7 +50,6 @@ pub(crate) fn prepare_elevated_spawn_context_for_permissions(
     let sandbox_base = codex_home.join(".sandbox");
     ensure_codex_home_exists(&sandbox_base)?;
     let logs_base_dir = Some(sandbox_base.clone());
-    log_start(command, logs_base_dir.as_deref());
 
     let uses_write_capabilities = permissions.uses_write_capabilities_for_cwd(cwd, env_map);
 

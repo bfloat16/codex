@@ -133,7 +133,7 @@ fn replay_and_live_append_keep_tool_groups_and_assistant_sections_aligned() {
     insta::assert_snapshot!(live);
     view.replace_cells(cells);
     assert_eq!(draw(&mut view), live);
-    assert_eq!(view.committed_cell_count(), 11);
+    assert_eq!(view.cells().len(), 11);
     assert_eq!(view.tool_group_at(/*index*/ 3), Some(2..6));
     assert_eq!(view.tool_group_at(/*index*/ 8), Some(7..10));
     let thought = Position::new(/*x*/ 2, /*y*/ 0);

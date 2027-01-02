@@ -44,9 +44,6 @@ mod windows_impl {
     use crate::ipc_framed::decode_bytes;
     use crate::ipc_framed::read_frame;
     use crate::ipc_framed::write_frame;
-    use crate::logging::log_failure;
-    use crate::logging::log_start;
-    use crate::logging::log_success;
     use crate::resolved_permissions::ResolvedWindowsSandboxPermissions;
     use crate::runner_client::retry_runner_spawn_once;
     use crate::runner_client::spawn_runner_transport;
@@ -145,7 +142,6 @@ mod windows_impl {
         ensure_codex_home_exists(&sandbox_base)?;
 
         let logs_base_dir: Option<&Path> = Some(sandbox_base.as_path());
-        log_start(&command, logs_base_dir);
         let sandbox_creds = require_logon_sandbox_creds(
             &permissions,
             cwd,
@@ -295,12 +291,6 @@ mod windows_impl {
             }
             drop(pipe_write);
             let (exit_code, timed_out) = result?;
-
-            if exit_code == 0 {
-                log_success(&command, logs_base_dir);
-            } else {
-                log_failure(&command, &format!("exit code {exit_code}"), logs_base_dir);
-            }
 
             Ok(CaptureResult {
                 exit_code,

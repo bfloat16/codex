@@ -12,7 +12,6 @@ use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 use tempfile::NamedTempFile;
 
-use crate::logging::log_note;
 use crate::sandbox_bin_dir;
 
 const DEV_BUILD_VERSION_SENTINEL: &str = "0.0.0";
@@ -30,18 +29,6 @@ impl HelperExecutable {
             Self::CommandRunner => "codex-command-runner.exe",
         }
     }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::CommandRunner => "command-runner",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CopyOutcome {
-    Reused,
-    ReCopied,
 }
 
 static HELPER_PATH_CACHE: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
@@ -64,31 +51,7 @@ pub(crate) fn resolve_helper_for_launch(
     codex_home: &Path,
     log_dir: Option<&Path>,
 ) -> PathBuf {
-    match copy_helper_if_needed(kind, codex_home, log_dir) {
-        Ok(path) => {
-            log_note(
-                &format!(
-                    "helper launch resolution: using copied {} path {}",
-                    kind.label(),
-                    path.display()
-                ),
-                log_dir,
-            );
-            path
-        }
-        Err(err) => {
-            let fallback = legacy_lookup(kind);
-            log_note(
-                &format!(
-                    "helper copy failed for {}: {err:#}; falling back to legacy path {}",
-                    kind.label(),
-                    fallback.display()
-                ),
-                log_dir,
-            );
-            fallback
-        }
-    }
+    copy_helper_if_needed(kind, codex_home, log_dir).unwrap_or_else(|_| legacy_lookup(kind))
 }
 
 pub fn resolve_current_exe_for_launch(codex_home: &Path, fallback_executable: &str) -> PathBuf {
@@ -104,66 +67,26 @@ pub fn resolve_exe_for_launch(source: &Path, codex_home: &Path) -> PathBuf {
         return source.to_path_buf();
     };
     let destination = helper_bin_dir(codex_home).join(file_name);
-    match copy_from_source_if_needed(source, &destination) {
-        Ok(_) => destination,
-        Err(err) => {
-            let sandbox_log_dir = crate::sandbox_dir(codex_home);
-            log_note(
-                &format!(
-                    "helper copy failed for executable: {err:#}; falling back to legacy path {}",
-                    source.display()
-                ),
-                Some(&sandbox_log_dir),
-            );
-            source.to_path_buf()
-        }
+    if copy_from_source_if_needed(source, &destination).is_ok() {
+        destination
+    } else {
+        source.to_path_buf()
     }
 }
 
 pub(crate) fn copy_helper_if_needed(
     kind: HelperExecutable,
     codex_home: &Path,
-    log_dir: Option<&Path>,
+    _log_dir: Option<&Path>,
 ) -> Result<PathBuf> {
     let cache_key = format!("{}|{}", kind.file_name(), codex_home.display());
     if let Some(path) = cached_helper_path(&cache_key) {
-        log_note(
-            &format!(
-                "helper copy: using in-memory cache for {} -> {}",
-                kind.label(),
-                path.display()
-            ),
-            log_dir,
-        );
         return Ok(path);
     }
 
     let source = sibling_source_path(kind)?;
     let destination = helper_destination_for_source(kind, codex_home, &source)?;
-    log_note(
-        &format!(
-            "helper copy: validating {} source={} destination={}",
-            kind.label(),
-            source.display(),
-            destination.display()
-        ),
-        log_dir,
-    );
-    let outcome = copy_from_source_if_needed(&source, &destination)?;
-    let action = match outcome {
-        CopyOutcome::Reused => "reused",
-        CopyOutcome::ReCopied => "recopied",
-    };
-    log_note(
-        &format!(
-            "helper copy: {} {} source={} destination={}",
-            action,
-            kind.label(),
-            source.display(),
-            destination.display()
-        ),
-        log_dir,
-    );
+    copy_from_source_if_needed(&source, &destination)?;
     store_helper_path(cache_key, destination.clone());
     Ok(destination)
 }
@@ -273,9 +196,9 @@ fn dev_build_suffix(source: &Path) -> Result<String> {
     Ok(format!("{}-{:x}", metadata.len(), duration.as_secs(),))
 }
 
-fn copy_from_source_if_needed(source: &Path, destination: &Path) -> Result<CopyOutcome> {
+fn copy_from_source_if_needed(source: &Path, destination: &Path) -> Result<()> {
     if destination_is_fresh(source, destination)? {
-        return Ok(CopyOutcome::Reused);
+        return Ok(());
     }
 
     let destination_dir = destination.parent().ok_or_else(|| {
@@ -330,10 +253,10 @@ fn copy_from_source_if_needed(source: &Path, destination: &Path) -> Result<CopyO
     }
 
     match fs::rename(&temp_path_buf, destination) {
-        Ok(()) => Ok(CopyOutcome::ReCopied),
+        Ok(()) => Ok(()),
         Err(rename_err) => {
             if destination_is_fresh(source, destination)? {
-                Ok(CopyOutcome::Reused)
+                Ok(())
             } else {
                 Err(rename_err).with_context(|| {
                     format!(
