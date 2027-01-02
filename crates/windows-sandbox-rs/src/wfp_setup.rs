@@ -1,5 +1,5 @@
-use crate::install_wfp_filters_for_account;
 use crate::setup_error::sanitize_setup_metric_tag_value;
+use crate::wfp::install_wfp_filters_for_account;
 use anyhow::Result;
 use codex_otel::OtelExporter;
 use codex_otel::OtelProvider;

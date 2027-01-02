@@ -54,14 +54,6 @@ pub(crate) fn resolve_helper_for_launch(
     copy_helper_if_needed(kind, codex_home, log_dir).unwrap_or_else(|_| legacy_lookup(kind))
 }
 
-pub fn resolve_current_exe_for_launch(codex_home: &Path, fallback_executable: &str) -> PathBuf {
-    let source = match std::env::current_exe() {
-        Ok(path) => path,
-        Err(_) => return PathBuf::from(fallback_executable),
-    };
-    resolve_exe_for_launch(&source, codex_home)
-}
-
 pub fn resolve_exe_for_launch(source: &Path, codex_home: &Path) -> PathBuf {
     let Some(file_name) = source.file_name() else {
         return source.to_path_buf();

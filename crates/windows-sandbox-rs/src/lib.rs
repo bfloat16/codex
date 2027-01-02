@@ -100,8 +100,6 @@ mod wfp;
 mod wfp_setup;
 #[cfg(target_os = "windows")]
 mod winutil;
-#[cfg(target_os = "windows")]
-mod workspace_acl;
 
 mod deny_read_resolver;
 #[cfg(target_os = "windows")]
@@ -155,20 +153,14 @@ pub(crate) use elevated::runner_client;
 pub(crate) use elevated::runner_pipe;
 
 #[cfg(target_os = "windows")]
-pub use acl::add_deny_read_ace;
-#[cfg(target_os = "windows")]
 pub use acl::add_deny_write_ace;
 
 #[cfg(target_os = "windows")]
 pub use acl::allow_null_device;
 #[cfg(target_os = "windows")]
-pub use acl::ensure_allow_mask_aces;
-#[cfg(target_os = "windows")]
 pub use acl::ensure_allow_mask_aces_with_inheritance;
 #[cfg(target_os = "windows")]
 pub use acl::ensure_allow_write_aces;
-#[cfg(target_os = "windows")]
-pub use acl::fetch_dacl_handle;
 #[cfg(target_os = "windows")]
 pub use acl::path_mask_allows;
 #[cfg(target_os = "windows")]
@@ -176,23 +168,13 @@ pub use acl::path_write_aces_need_refresh;
 #[cfg(target_os = "windows")]
 pub use audit::apply_world_writable_scan_and_denies_for_permissions;
 #[cfg(target_os = "windows")]
-pub use cap::load_or_create_cap_sids;
-#[cfg(target_os = "windows")]
-pub use cap::workspace_cap_sid_for_cwd;
-#[cfg(target_os = "windows")]
 pub use cap::workspace_write_cap_sid_for_root;
-#[cfg(target_os = "windows")]
-pub use cap::workspace_write_root_contains_path;
 #[cfg(target_os = "windows")]
 pub use cap::workspace_write_root_overlaps_path;
 #[cfg(target_os = "windows")]
 pub use conpty::ConptyInstance;
 #[cfg(target_os = "windows")]
 pub use conpty::spawn_conpty_process_as_user;
-#[cfg(target_os = "windows")]
-pub use deny_read_acl::apply_deny_read_acls;
-#[cfg(target_os = "windows")]
-pub use deny_read_acl::plan_deny_read_acl_paths;
 pub use deny_read_resolver::resolve_windows_deny_read_paths;
 #[cfg(target_os = "windows")]
 pub use deny_read_state::sync_persistent_deny_read_acls;
@@ -206,8 +188,6 @@ pub use elevated_impl::ElevatedSandboxProfileCaptureRequest;
 pub use elevated_impl::run_windows_sandbox_capture_for_permission_profile as run_windows_sandbox_capture_for_permission_profile_elevated;
 #[cfg(target_os = "windows")]
 pub use file_write::write_file_atomically;
-#[cfg(target_os = "windows")]
-pub use helper_materialization::resolve_current_exe_for_launch;
 #[cfg(target_os = "windows")]
 pub use helper_materialization::resolve_exe_for_launch;
 #[cfg(target_os = "windows")]
@@ -259,8 +239,6 @@ pub use no_reparse_dir::open_directory_no_reparse;
 #[cfg(target_os = "windows")]
 pub use no_reparse_dir::validate_local_directory_path;
 #[cfg(target_os = "windows")]
-pub use path_normalization::canonicalize_path;
-#[cfg(target_os = "windows")]
 pub use process::ConsoleMode;
 #[cfg(target_os = "windows")]
 pub use process::PipeSpawnHandles;
@@ -268,8 +246,6 @@ pub use process::PipeSpawnHandles;
 pub use process::StderrMode;
 #[cfg(target_os = "windows")]
 pub use process::StdinMode;
-#[cfg(target_os = "windows")]
-pub use process::create_process_as_user;
 #[cfg(target_os = "windows")]
 pub use process::read_handle_loop;
 #[cfg(target_os = "windows")]
@@ -310,8 +286,6 @@ pub use setup::ONLINE_USERNAME;
 pub use setup::SETUP_VERSION;
 #[cfg(target_os = "windows")]
 pub use setup::SandboxSetupRequest;
-#[cfg(target_os = "windows")]
-pub use setup::SetupRootOverrides;
 #[cfg(target_os = "windows")]
 pub use setup::run_elevated_provisioning_setup;
 #[cfg(target_os = "windows")]
@@ -362,13 +336,9 @@ pub use token::get_current_token_for_restriction;
 #[cfg(target_os = "windows")]
 pub use unified_exec::WindowsSandboxSessionRequest;
 #[cfg(target_os = "windows")]
-pub use unified_exec::spawn_windows_sandbox_session_elevated_for_permission_profile;
-#[cfg(target_os = "windows")]
 pub use unified_exec::spawn_windows_sandbox_session_for_level;
 #[cfg(target_os = "windows")]
 pub use uninstall_windows::clean_up_packaged_windows_sandbox;
-#[cfg(target_os = "windows")]
-pub use wfp::install_wfp_filters_for_account;
 #[cfg(target_os = "windows")]
 pub use wfp_setup::install_wfp_filters;
 #[cfg(target_os = "windows")]
@@ -378,8 +348,6 @@ pub use winutil::ensure_sandbox_users_group;
 #[cfg(target_os = "windows")]
 pub use winutil::local_user_flags;
 #[cfg(target_os = "windows")]
-pub use winutil::quote_windows_arg;
-#[cfg(target_os = "windows")]
 pub use winutil::resolve_sid;
 #[cfg(target_os = "windows")]
 pub use winutil::set_local_user_flags;
@@ -387,8 +355,6 @@ pub use winutil::set_local_user_flags;
 pub use winutil::string_from_sid_bytes;
 #[cfg(target_os = "windows")]
 pub use winutil::to_wide;
-#[cfg(target_os = "windows")]
-pub use workspace_acl::is_command_cwd_root;
 #[cfg(target_os = "windows")]
 pub use wrapper::CODEX_WINDOWS_SANDBOX_ARG1;
 #[cfg(target_os = "windows")]

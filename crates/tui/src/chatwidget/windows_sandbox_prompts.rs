@@ -139,6 +139,29 @@ impl ChatWidget {
         // Build actions ensuring acknowledgement happens before applying the
         // new permission profile, so downstream policy-change hooks don't
         // re-trigger the warning.
+        let apply_selection_actions = || -> Vec<SelectionAction> {
+            if let Some(selection) = profile_selection.clone() {
+                Self::permission_profile_selection_actions(selection)
+            } else if let (
+                Some(approval),
+                Some(permission_profile),
+                Some(active_permission_profile),
+            ) = (
+                approval,
+                permission_profile.clone(),
+                active_permission_profile.clone(),
+            ) {
+                Self::approval_preset_actions(
+                    approval,
+                    permission_profile,
+                    active_permission_profile,
+                    ApprovalsReviewer::User,
+                )
+            } else {
+                Vec::new()
+            }
+        };
+
         let mut accept_actions: Vec<SelectionAction> = Vec::new();
         // Suppress the immediate re-scan only when a preset will be applied via
         // /permissions, to avoid duplicate warnings from the ensuing policy change.
@@ -147,39 +170,13 @@ impl ChatWidget {
                 tx.send(AppEvent::SkipNextWorldWritableScan);
             }));
         }
-        if let Some(selection) = profile_selection.clone() {
-            accept_actions.extend(Self::permission_profile_selection_actions(selection));
-        } else if let (Some(approval), Some(permission_profile), Some(active_permission_profile)) = (
-            approval,
-            permission_profile.clone(),
-            active_permission_profile.clone(),
-        ) {
-            accept_actions.extend(Self::approval_preset_actions(
-                approval,
-                permission_profile,
-                active_permission_profile,
-                ApprovalsReviewer::User,
-            ));
-        }
+        accept_actions.extend(apply_selection_actions());
 
-        let mut accept_and_remember_actions: Vec<SelectionAction> = Vec::new();
-        accept_and_remember_actions.push(Box::new(|tx| {
+        let mut accept_and_remember_actions: Vec<SelectionAction> = vec![Box::new(|tx| {
             tx.send(AppEvent::UpdateWorldWritableWarningAcknowledged(true));
             tx.send(AppEvent::PersistWorldWritableWarningAcknowledged);
-        }));
-        if let Some(selection) = profile_selection {
-            accept_and_remember_actions
-                .extend(Self::permission_profile_selection_actions(selection));
-        } else if let (Some(approval), Some(permission_profile), Some(active_permission_profile)) =
-            (approval, permission_profile, active_permission_profile)
-        {
-            accept_and_remember_actions.extend(Self::approval_preset_actions(
-                approval,
-                permission_profile,
-                active_permission_profile,
-                ApprovalsReviewer::User,
-            ));
-        }
+        })];
+        accept_and_remember_actions.extend(apply_selection_actions());
 
         let items = vec![
             SelectionItem {
