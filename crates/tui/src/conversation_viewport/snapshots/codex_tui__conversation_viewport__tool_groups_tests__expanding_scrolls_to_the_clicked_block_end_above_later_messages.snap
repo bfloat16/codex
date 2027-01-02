@@ -1,0 +1,35 @@
+---
+source: crates/tui/src/conversation_viewport/tool_groups_tests.rs
+expression: "format!(\"{collapsed}\n--- tools ---\n{tools}\n--- patch ---\n{patch}\n--- closed ---\n{closed}\")"
+---
+  Ran 12 shell commands
+
+● Added example.txt (+2 -0)
+
+Later message
+--- tools ---
+  └ (no output)
+
+● Ran echo tool-10
+  └ (no output)
+
+● Ran echo tool-11
+  └ (no output)
+--- patch ---
+● Ran echo tool-11
+  └ (no output)
+
+
+● Added example.txt (+2 -0)
+    1 +first
+    2 +last
+  Show less ↑
+--- closed ---
+
+● Ran echo tool-11
+  └ (no output)
+
+
+● Added example.txt (+2 -0)
+
+Later message

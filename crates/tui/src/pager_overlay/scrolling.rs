@@ -3,6 +3,20 @@ use crate::render::renderable::Renderable;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
+impl super::PagerContent {
+    /// Align a freshly expanded item with the bottom of the conversation viewport.
+    pub(crate) fn scroll_to_item_bottom(&mut self, index: usize, area: Rect) {
+        let view = &mut self.view;
+        let height = usize::from(area.height);
+        view.content_height(area.width);
+        let end = index + 1;
+        // Earlier rows may still be unmeasured when expanding near the top of the screen.
+        view.reveal_above(height.saturating_sub(view.layout.offsets[end]));
+        view.scroll_offset = view.layout.offsets[end].saturating_sub(height);
+        view.pending_rows_from_bottom = 0;
+    }
+}
+
 impl super::PagerView {
     /// Extend the measured suffix without moving the visible rows. Static pagers always
     /// have a complete layout.

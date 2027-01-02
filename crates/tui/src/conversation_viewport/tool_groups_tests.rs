@@ -33,10 +33,14 @@ fn command(id: &str) -> Arc<dyn HistoryCell> {
 }
 
 fn draw(view: &mut ConversationViewport) -> String {
-    let mut buf = Buffer::empty(AREA);
-    view.render(AREA, &mut buf);
+    draw_area(view, AREA)
+}
+
+fn draw_area(view: &mut ConversationViewport, area: Rect) -> String {
+    let mut buf = Buffer::empty(area);
+    view.render(area, &mut buf);
     buf.content()
-        .chunks(usize::from(AREA.width))
+        .chunks(usize::from(area.width))
         .map(|row| {
             let line: String = row.iter().map(ratatui::buffer::Cell::symbol).collect();
             line.trim_end().to_string()
@@ -270,4 +274,58 @@ fn active_thinking_adds_to_the_group_then_commits_once() {
         |_| None,
     );
     assert_eq!(draw(&mut view), "  Thought for 10m 2s, ran 1 shell command");
+}
+
+#[test]
+fn expanding_scrolls_to_the_clicked_block_end_above_later_messages() {
+    use crate::diff_model::FileChange;
+    use crate::history_cell::PlainHistoryCell;
+    use crate::history_cell::new_patch_event;
+
+    let area = Rect { height: 8, ..AREA };
+    let mut cells: Vec<Arc<dyn HistoryCell>> =
+        (0..12).map(|i| command(&format!("tool-{i}"))).collect();
+    cells.push(Arc::new(new_patch_event(
+        "example.txt".into(),
+        FileChange::Add {
+            content: "first
+last
+"
+            .into(),
+        },
+        std::path::Path::new("."),
+    )));
+    cells.push(Arc::new(PlainHistoryCell::new(vec![
+        "Later message".into(),
+    ])));
+    let mut view = ConversationViewport::new(
+        cells,
+        HistoryRenderMode::Rich,
+        RuntimeKeymap::defaults().pager,
+    );
+    let collapsed = draw_area(&mut view, area);
+    assert!(view.handle_left_click(area, Position::new(/*x*/ 2, /*y*/ 0)));
+    let tools = draw_area(&mut view, area);
+    assert!(!view.is_following_bottom());
+    assert!(tools.contains("tool-11"));
+    view.scroll_to_bottom();
+    let tail = draw_area(&mut view, area);
+    let heading = tail
+        .lines()
+        .position(|line| line.contains("example.txt"))
+        .unwrap() as u16;
+    assert!(view.handle_left_click(area, Position::new(/*x*/ 2, heading)));
+    let patch = draw_area(&mut view, area);
+    assert!(patch.ends_with("Show less ↑"));
+    assert!(view.handle_left_click(area, Position::new(/*x*/ 2, area.bottom() - 1)));
+    let closed = draw_area(&mut view, area);
+    insta::assert_snapshot!(format!(
+        "{collapsed}
+--- tools ---
+{tools}
+--- patch ---
+{patch}
+--- closed ---
+{closed}"
+    ));
 }

@@ -37,10 +37,14 @@ impl ConversationViewport {
         let Some(index) = self.file_change_hit(area, position) else {
             return false;
         };
-        if !self.expanded_file_changes.remove(&index) {
+        let expanding = !self.expanded_file_changes.remove(&index);
+        if expanding {
             self.expanded_file_changes.insert(index);
         }
         self.refresh_file_changes([index], area.width);
+        if expanding {
+            self.content.scroll_to_item_bottom(index, area);
+        }
         true
     }
 

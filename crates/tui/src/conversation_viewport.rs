@@ -152,6 +152,9 @@ impl ConversationViewport {
                     .flatten(),
                 area.width,
             );
+            if self.expanded_tool_group.is_some() {
+                self.content.scroll_to_item_bottom(group_start, area);
+            }
             return true;
         }
         self.toggle_file_change_at(area, position)
