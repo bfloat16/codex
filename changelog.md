@@ -1,8 +1,27 @@
 # Changelog
 
+## 1.1.7 (2027-01-02)
+
+### 优化
+
+- **统一后台等待指引**
+  - 收口主代理与子代理的等待策略至 `TurnContext::background_wait_guidance`：主代理在仅剩等待后台结果时直接结束当前回合（报告到达后自动开启新回合），子代理仍单独调用 `yield`。
+  - 在 `background_wait.rs`、`yield_work.rs`、`agent.rs`、`exec_command.rs`、`monitor.rs`、`mcp_tool_call.rs` 与 `workflow.rs` 中复用该指引，并同步精简 `models.json`、`default.md`、`prompts/src/agent.rs`、`shell_spec.rs` 与 `workflow.md` 中重复的静态说明。
+  - 更新 `background.rs`、`interrupt.rs`、`workflow.rs` 与 `shell_spec_tests.rs` 中的提示词断言。
+
+### 修复
+
+- **TUI 展开块后自动对齐视口**
+  - 新增 `PagerContent::scroll_to_item_bottom`，在展开工具组（`conversation_viewport.rs`）或文件变更（`file_changes.rs`）时先测量上方前缀并将展开项底部对齐视口底部，避免展开内容落在视口之外；新增快照测试 `expanding_scrolls_to_the_clicked_block_end_above_later_messages`。
+
+### 维护
+
+- 在 `AGENTS.md` 中新增 `Changelog Format` 章节，统一 `## X.Y.Z (YYYY-MM-DD)` 标题与按序选用的 6 个三级章节（`破坏性变更`、`新增`、`优化`、`修复`、`移除`、`维护`），规定无内容章节省略不写。
+- 发行版号升级至 `1.1.7`。
+
 ## 1.1.6 (2027-01-02)
 
-### 新功能与改进
+### 新增
 
 - **Yield 等待状态展示**
   - 在 `ModelRequestProgressPhase` 中新增 `YieldStarted` / `YieldEnded`（同步更新 `app-server-protocol` JSON/TS schema 与 `app-server` 事件转发）。
@@ -15,84 +34,97 @@
   - 当没有更高优先级配置层覆盖 `workflows.size` 且启用 ultracode 时，在配置菜单提供 `Dynamic workflow size` 选项（`unrestricted` / `small` / `medium` / `large`），持久化至用户配置并实时更新当前运行时配置；`Session::refresh_runtime_config` 按配置层优先级重新解析 `workflows.size`。
   - 新增集成测试 `workflow_size_refresh_changes_the_next_turn_tool_description` 与 TUI 快照 `dynamic_workflow_size_cycles_and_persists_typed_choices`。
 
-### 更新
+### 维护
 
 - 发行版号升级至 `1.1.6`。
 
 ## 1.1.5 (2027-01-01)
 
-### 破坏性变更与清理
+### 破坏性变更
 
 - **统一 Windows 沙箱后端为 `elevated`**
-  - 移除 `codex-mxc-sandbox` crate、`mxc-sdk` 依赖、MXC 运行时接入以及 `unelevated` / legacy restricted-token Windows 沙箱后端（删除 `crates/mxc-sandbox`、`crates/sandboxing/src/windows_mxc.rs` 与 `crates/windows-sandbox-rs/src/unified_exec/backends/legacy.rs` 等）。
   - 仅保留基于专用沙箱账号的 `windows.sandbox = "elevated"` 后端；旧的 `windows.sandbox` 别名与 `features.experimental_windows_sandbox` / `features.windows_sandbox` 开关统一映射到 `Elevated`，原有 `unelevated` 配置需更新为 `elevated`。
   - 同步更新 `app-server-protocol`（移除 `WindowsSandboxSetupMode::Unelevated` 及对应 JSON/TS schema）、`config.schema.json`、`deny.toml`、`Cargo.lock`、`codex doctor` 与 TUI 沙箱设置/重试弹窗及快照（新增 `windows_sandbox_prompts_tests.rs`）。
-  - 补全 `crates/core/README.md` 标点并更新说明。
 
-### 新功能与修复
+### 新增
 
 - **Windows 沙箱默认 Shell 启动探测与回退**
   - 新增 `windows_shell_candidates` 与 `environment_selection::windows_shell::ShellProbe`，在 Windows `elevated` 沙箱本地会话中按 `Git Bash -> pwsh -> powershell -> cmd` 顺序实际启动探测并缓存已验证的 shell 与 PowerShell 版本；失败时在下一回合重试，且无可用 shell 时显式提示 `unavailable`。
   - 同步对齐 `<environment_context>` 的 `<shell>` / `<shell_version>`、工具说明（新增 `Pwsh` / `Cmd` / `Unavailable` 指引），并在已验证路径上跳过 PowerShell 二次回退；当继承环境变量存在 `SHELL` 且未显式覆盖时，随实际执行的 shell 程序同步更新。
   - 新增单元测试 `windows_shell_tests.rs`、集成测试 `crates/core/tests/suite/windows_sandbox_tests.rs` 与渲染测试 `sandbox_shell_change_updates_executable_and_version_together`。
 
-### 提示词与维护
+### 优化
 
 - **明确主代理与子代理的后台等待语义**
   - 拆分 `background_wait` 为 `ROOT_WAIT_REMINDER` 与 `SUBAGENT_WAIT_REMINDER`，并在 `models.json`、默认基础指令及 `agent` / `yield` / `monitor` / `exec_command` / MCP 工具提示词中说明：主代理在仅剩等待后台工作时可直接结束当前回合（报告到达后会自动开启新回合），子代理仍需单独调用 `yield`。
-  - 删除 6 个未被引用的旧版提示词文件（`crates/core/gpt-*.md` 与 `crates/core/templates/model_instructions/gpt-5.2-codex_instructions_template.md`）。
+
+### 移除
+
+- 移除 `codex-mxc-sandbox` crate、`mxc-sdk` 依赖、MXC 运行时接入以及 `unelevated` / legacy restricted-token Windows 沙箱后端（删除 `crates/mxc-sandbox`、`crates/sandboxing/src/windows_mxc.rs` 与 `crates/windows-sandbox-rs/src/unified_exec/backends/legacy.rs` 等）。
+- 删除 6 个未被引用的旧版提示词文件（`crates/core/gpt-*.md` 与 `crates/core/templates/model_instructions/gpt-5.2-codex_instructions_template.md`）。
+
+### 维护
+
+- 补全 `crates/core/README.md` 标点并更新说明。
 - 发行版号升级至 `1.1.5`。
 
 ## 1.1.4 (2027-01-01)
 
-### Bug 修复
+### 优化
+
+- 统一精简 `agent`、`monitor`、`yield`、`exec_command` 与 `background_wait` 提示词中关于独立工作与单独调用 `yield` 的说明，补齐回归与集成测试。
+- `ConversationViewport` 与 `PagerView` 引入惰性前缀布局（`deferred`）、`RecentLayouts` 行索引 LRU 缓存及稀疏 `tool_render_states` 追踪，避免滚动和切换视图时全量重排；`ScreenSnapshot::capture` 复用行缓冲。
+
+### 修复
 
 - **后台任务等待与协调**
   - 移除 `yield` 的 270 秒检查点限制，改为事件驱动持续挂起直到有报告、新输入或取消；新增 `WaitFor::BeforeCompletion`，确保子代理在首次 `TurnComplete` 前等待自己的后台命令、workflow、subagent 与 MCP 任务完成。
   - 新增 `InputQueue::background_waiters` 令牌，使子代理失速检测不会误判主动 `yield` 等待；子会话改用 `AgentControl::for_child_session`，避免子线程关闭时误杀父线程的兄弟 subagent。
   - 将 MCP 进度记录下沉至 `McpBackgroundTaskManager::event_sender`，确保无前端消费 `next_event` 的子代理也能收到进度与唤醒；`codex exec` 的后台工作检查纳入分页查询中的运行中 workflow。
-  - 统一精简 `agent`、`monitor`、`yield`、`exec_command` 与 `background_wait` 提示词中关于独立工作与单独调用 `yield` 的说明，补齐回归与集成测试。
 - **Windows 无沙箱与 MXC 门控**
   - `codex-sandboxing` 与 TUI 仅在 `windows_sandbox_level != Disabled` 时启用/检测 MXC 沙箱；`ToolOrchestrator` 在 Windows 本地无沙箱且存在网络/受限读取策略时显式拒绝。
   - 新增 `exec_policy::read_only` 对 Git Bash 字面只读管道做逐段白名单放行，严格只读模式下注入 `GIT_OPTIONAL_LOCKS=0`，受限配置下跳过本地 `shell_snapshot` 预热。
-- **TUI 性能与启动告警**
-  - `ConversationViewport` 与 `PagerView` 引入惰性前缀布局（`deferred`）、`RecentLayouts` 行索引 LRU 缓存及稀疏 `tool_render_states` 追踪，避免滚动和切换视图时全量重排；`ScreenSnapshot::capture` 复用行缓冲并修复一处裸 ESC 控制字节为 `'\x1b'`。
+- **TUI 控制字节与启动告警**
+  - 修复 `ScreenSnapshot::capture` 附近一处裸 ESC 控制字节为 `'\x1b'`。
   - `--dangerously-bypass-deletion-approval` 与 `--dangerously-bypass-hook-trust` 在配置/会话告警间去重并单独展示为 notice，不再计入 `MCP startup issue` 或 `startup warning` 计数。
 
-### 优化与维护
+### 移除
 
 - 清理内置提示词中已移除的 Plugins/Apps 引导，合并 `models-manager/prompt.md` 与 `protocol` 默认提示词并去除多处重复描述。
+
+### 维护
+
 - Release CI 支持在 `main` 上确实 bump 了更高版本 `VERSION` 时自动触发发布，保留手动 `workflow_dispatch`；同步更新 `AGENTS.md`。
 - 发行版号升级至 `1.1.4`。
 
 ## 1.1.3 (2026-12-31)
 
-### Bug 修复
+### 修复
 
 - **TUI `Shift+Tab` 权限模式切换**
   - 启动时若处于 `Read Only` + `on-request` 组合，首次 `Shift+Tab` 现能从当前可见的 `Read Only` 模式正确推进到下一模式；同时保留 `/plan` 保存模式时的严格精确匹配（通过 `ShortcutPurpose::{Cycle, SaveForPlan}` 区分）。
   - 提取 `permission_popups::profile_matches_preset` 与共享测试辅助模块 `chatwidget/widget_tests.rs`，并新增回归测试 `permission_shortcuts_tests.rs`。
 
-### 更新
+### 维护
 
 - 发行版号升级至 `1.1.3`。
 
 ## 1.1.2 (2026-12-31)
 
-### Bug 修复
+### 修复
 
 - **TUI `Esc` 中断与回滚竞态**
   - `turn/interrupt` 仅作用于当前显示的 `turn_id`：不再在 `active_turn_interrupt_race` 时重试中断新唤醒的回合，不再在 `no active turn to interrupt` 时误调用 `ThreadBackgroundTerminalsClean` 清理后台终端，并在失败路径正确清理 `pending_interrupt_turn_id`。
   - 输出前按 `Esc` 恢复草稿时，若存在运行中的后台工作，不再触发 `RollbackOutputFreeTurnForPromptRestore`（仅恢复可编辑草稿）；并在分发回滚请求前二次校验无活跃回合、无运行中后台工作且 `latest_turn_id` 仍匹配目标回合。
   - 新增回归测试 `input_restore_tests.rs` 与配套快照。
 
-### 更新
+### 维护
 
 - 发行版号升级至 `1.1.2`。
 
 ## 1.1.1 (2026-12-31)
 
-### Bug 修复
+### 修复
 
 - **前台中断与后台任务隔离**
   - 新增独立的 `tasks/interrupt.rs` 处理前台中断（`AbortScope::Foreground`），保留运行中的后台 shell、subagent、workflow 与 MCP 监控及其结果唤醒；仅在会话关闭、rewind 或硬终止时通过 `background_blocked` 屏蔽后台通知投递并终止全部进程。
@@ -102,17 +134,17 @@
   - `codex-core` 在显式调整 `effort`、切换模型或切换未携带 `reasoning_effort` 的协作模式时单次刷新 `configuration_update`。
   - TUI 提取 `model_catalog::effort_for_model` 统一模型切换与努力度滑块的级别解析，新增 `AppEvent::UpdateAllModesReasoningEffort` 在单次线程设置更新中同步 Default 与 Plan 模式，并在同步模型/Plan 推理设置时始终携带当前 `effort`。
   - `EffortSlider` 支持未移动光标时按 `Enter`/`s` 重新应用当前努力度，并安全处理空 `levels`。
+
+### 维护
+
 - **Windows Release 打包**
   - Release CI 改为直接下载并按 SHA-256 校验官方 `ripgrep 16.0.0` 二进制替代 Chocolatey launcher。
   - `scripts/package-release.ps1` 增加 Chocolatey/Scoop shim 解析与拒绝打包保护，并在目标平台与宿主机一致时执行 `rg --version` 冒烟检查。
-
-### 更新
-
 - 发行版号升级至 `1.1.1`。
 
 ## 1.1.0 (2026-12-31)
 
-### 更新
+### 新增
 
 - **Workflows 与 Ultracode**
   - 新增独立的 `codex-workflows` QuickJS 运行时 crate（64 MiB 内存 / 512 KiB 栈 / 3s 超时 / 事件与子代理数量上限、仅编译校验、防符号链接与 reparse point 的脚本读写与原子保存）。
@@ -121,53 +153,64 @@
 - **TUI 交互与桌面通知**
   - `AgentPanel` 与 `/tasks` 支持混合展示并筛选/分组 workflow 与子代理，支持 workflow 详情树、脚本预览、保存冲突提示与实时更新；切换详情视图同步适配 workflow 运行节点。
   - 新增努力度滑块（`effort_slider.rs`），重构模型弹窗与 `ultracode` 底部入口及已保存 workflow 补全。
-  - `/config` 对受限/禁用设置项改为只读并说明原因。
   - 新增跨平台原生系统桌面通知（Windows Toast / macOS `osascript` / Linux `notify-send`），支持审批倒计时、失焦过滤与环境隔离，避免在通知正文或脚本中注入敏感信息。
-- **测试与脚本**
-  - `scripts/fake_server` 新增 `ultracode` 场景及配套的 CLI/协议测试和文档说明。
-- **发布流程**
-  - 发行版号升级至 `1.1.0`。
+
+### 优化
+
+- `/config` 对受限/禁用设置项改为只读并说明原因。
+
+### 维护
+
+- `scripts/fake_server` 新增 `ultracode` 场景及配套的 CLI/协议测试和文档说明。
+- 发行版号升级至 `1.1.0`。
 
 ## 1.0.4 (2026-12-31)
 
-### 优化与重构
+### 优化
 
-- 发行版号升级至 `1.0.4`。
 - 统一全屏设置与任务浏览器菜单的边距、终端背景色和底部快捷键换行/截断逻辑（新增 `bottom_pane/full_screen.rs`），对齐 `ConfigView`、`AgentsView`、`TasksView`、`AutoCompactConfigView`、`ExperimentalFeaturesView`、`StatusLineSetupView`、`TerminalTitleSetupView`、`ListSelectionView`、`MultiSelectPicker` 及 `stop_notice` 与光标定位。
 
-### Bug 修复
+### 修复
 
 - 修复展开工具组在边缘空行和局部滚动时的背景渲染，保持消息间空隙为终端背景色并保留分隔符与超链接元数据。
 - 修复点击展开工具组顶部留白区域仍触发折叠的问题。
 
+### 维护
+
+- 发行版号升级至 `1.0.4`。
+
 ## 1.0.3 (2026-12-31)
 
-### 更新
+### 新增
 
 - **思考展示与详情切换**
   - `app-server-protocol` 的 `ThreadItem::Reasoning` 新增可选 `durationMs` 字段，用于统一实时流与历史回放中的思考耗时（已同步 JSON/TS schema）。
   - TUI 将思考合并进活动分组（`Thought for ...`），将 `Ctrl+T` 改为就地切换会话详情视图（含内联终端临时 alt-screen 模式），切换时保持当前可见消息锚定。
-- **发布流程**
-  - 发行版号升级至 `1.0.3`。
-  - GitHub Release 工作流升级 `actions/checkout`、`actions/upload-artifact`、`actions/download-artifact` 至原生 Node.js 24 版本。
 
-### Bug 修复
+### 修复
 
 - 统一思考横幅与 reasoning 文本/摘要前景色（明暗主题与 ANSI 回退），显式覆盖 markdown 与换行子 span 样式。
 - 修复手动 `/compact` 在 `turn/started` 重置横幅指标时丢失 `Compacting` 状态的问题。
 
+### 维护
+
+- GitHub Release 工作流升级 `actions/checkout`、`actions/upload-artifact`、`actions/download-artifact` 至原生 Node.js 24 版本。
+- 发行版号升级至 `1.0.3`。
+
 ## 1.0.1 (2026-12-30)
 
-### 更新
+### 新增
 
 - **后台任务协调与 `yield` 工具**
   - 新增事件驱动的 `yield` 工具，并在后台任务移交队列期间通过 `background_deliveries` token 防止通知丢失或提前唤醒。
   - 在 `codex exec` 与回合结束检查中纳入运行中的后台 MCP 任务；精简并收紧后台子代理、shell、`monitor` 与 MCP 调用的提示词和工具描述。
-- **发布流程**
-  - 发行版号升级至 `1.0.1`。
-  - Release CI 新增 `Changes since <prev_tag>`，逐行展示自上一个版本 tag 以来的 commit 链接和标题。
 
-### Bug 修复
+### 优化
+
+- 清理全仓 clippy 警告：为 `TurnInput::ResponseItem` 装箱、`FromStr` 补齐常用 ID/路径类型、去重 `windows_path_units`、替换 TUI 启动流程中的 `expect` 链，并简化 slash 命令、媒体恢复、MCP 启动状态通知等辅助接口。
+- 将原有的单文件 `fake_llm_server.py`、`mock_responses_websocket_server.py` 与 `test_fake_llm_server_reasoning.py` 拆分为模块化的 `scripts/fake_server/` 测试包。
+
+### 修复
 
 - **Messages API 与 Responses 流处理**
   - 完善 `anthropic_style` 协议支持：自适应 thinking 与 `output_config`、基于 `max_context_window` / `context_window` 的自动 `context-1m-2025-08-07` beta header、远端按需 compaction（`remotev1` / `remotev2`，`compact-2026-09-04`）、live `web_search` 与引用回放、防冲突且满足 64 字符限制的工具名映射及 `tool_search`、`/messages/count_tokens` 与 `/responses/input_tokens` 计数接口。
@@ -180,16 +223,16 @@
   - 调整 `ask_user_question` 预览区隐藏行数提示样式为暗色（dim）。
   - 统一流式完成、回放和分页历史中的 reasoning 投影，避免重复拼接；支持工具组跨越仅 transcript 可见的 reasoning 节点进行折叠，并保持点击目标与实时预览一致。
 
-### 优化与重构
+### 维护
 
-- 清理全仓 clippy 警告：为 `TurnInput::ResponseItem` 装箱、`FromStr` 补齐常用 ID/路径类型、去重 `windows_path_units`、替换 TUI 启动流程中的 `expect` 链，并简化 slash 命令、媒体恢复、MCP 启动状态通知等辅助接口。
-- 将原有的单文件 `fake_llm_server.py`、`mock_responses_websocket_server.py` 与 `test_fake_llm_server_reasoning.py` 拆分为模块化的 `scripts/fake_server/` 测试包。
+- Release CI 新增 `Changes since <prev_tag>`，逐行展示自上一个版本 tag 以来的 commit 链接和标题。
+- 发行版号升级至 `1.0.1`。
 
 ## 1.0.0 (2026-12-30)
 
 基于上游 Codex（当前兼容版本 `0.177.3`）的个人分支首个正式版本号。本版本开始将发行版号与上游兼容版号拆开维护：发行版号记录在根目录 `VERSION` 文件（打包时优先取 git tag），`Cargo.toml` 中的 `[workspace.package].version` 仅用于跟进官方接口和模型最低版本要求。
 
-### 更新
+### 新增
 
 - **子代理与后台任务**
   - 支持后台子代理、后台 shell、`monitor` 监控任务（命令输出 / WebSocket / MCP 进度）以及 MCP 任务管理。
@@ -214,20 +257,19 @@
 - **安全、权限与 Hook**
   - 集成 `microsoft/mxc`，对齐权限模式与文件删除确认流程，在删除审批弹窗中高亮命中的删除规则，无人值守时自动拒绝文件删除请求。
   - 新增 `--dangerously-bypass-deletion-approval` 和 `--disable-hooks` 参数。
-- **版本与发布**
-  - 独立发行版号 `VERSION`（`1.0.0`），CLI / TUI / `codex exec` / `codex doctor` 统一显示发行版号，`codex doctor` 同时列出上游兼容版号。
-  - 新增 `scripts/package-release.ps1` 与 `scripts/package-release.sh` 打包脚本，优先读取 git tag 版本，其次读取 `VERSION` 文件。
-  - 新增仅手动触发（`workflow_dispatch`）的 GitHub Actions 发布工作流，支持 Windows / Linux / macOS 三端打包并发布到 Release，同版本重复运行直接覆盖对应 Release 与资产。
-  - 升级 Rust 工具链至 `1.101.0`，补充并重写 `README.md` 与配置说明文档。
 
 ### 优化
 
-- 缩小 release 产物并加快链接速度：替换 starlark、移除 OTLP/gRPC、TLS 统一到 rustls，调整链接配置。
-- 优化大体积会话恢复速度，以及工具/历史回放性能。
-- 精简无用依赖与后台组件，降低维护和构建开销。
-- 收紧 `rollout`、`state`、`exec`、`tui`、`mcp` 退出时的 SQLite 关闭流程。
+- **构建与运行性能**
+  - 缩小 release 产物并加快链接速度：替换 starlark、移除 OTLP/gRPC、TLS 统一到 rustls，调整链接配置。
+  - 优化大体积会话恢复速度，以及工具/历史回放性能。
+  - 精简无用依赖与后台组件，降低维护和构建开销。
+  - 收紧 `rollout`、`state`、`exec`、`tui`、`mcp` 退出时的 SQLite 关闭流程。
+- **统一重复实现**
+  - 统一 TUI 光标、菜单外观、强调样式、圆点、工具预览、显示宽度截断、子代理视图和字节格式化逻辑。
+  - 清理并重构未使用的代码，将各 crate 下的 `tests/` 统一收拢到 `test/`。
 
-### Bug 修复
+### 修复
 
 - 修复 OpenAI / Anthropic 加密与非加密 reasoning 的上下文 token 计算问题。
 - 修复 `auto-compact` 重复计数导致过早触发，以及中断后一直卡在 `Waiting` 的问题。
@@ -243,7 +285,7 @@
 - 修复 `file-checkpoint`、`mxc-sandbox`、`sandboxing`、`core`、`exec-server`、`windows-sandbox` 在 Windows / Unix 下的跨平台编译错误和警告。
 - 修复 `zsh` 脚本未绑定变量、`package-release.sh` 可执行权限、`flat_tool_name` 及测试预期问题。
 
-### 铲屎山
+### 移除
 
 - **移除废弃/不用的模块与代码**
   - 移除 `memories` 子系统（含 `memories_1.sqlite`、相关 RPC 和 TUI 界面）。
@@ -251,9 +293,13 @@
   - 移除遗留的 `apps` / `connector`、`plugins` / `orchestrator`、`codex_apps` 刷新管线、废弃 MCP 事件流、review 事件、旧 config 兼容垫片。
   - 移除失效的 `user_verification` watcher、`Config.tool_suggest`、重复配置加载、过期 `dead_code` 允许标记和重复的 Xcode 辅助代码。
   - 移除 TUI 中的多余残留、无用防御性代码以及 Astra 闪烁图标。
-- **统一重复实现**
-  - 统一 TUI 光标、菜单外观、强调样式、圆点、工具预览、显示宽度截断、子代理视图和字节格式化逻辑。
-  - 清理并重构未使用的代码，将各 crate 下的 `tests/` 统一收拢到 `test/`。
 - **清理无效与过时测试**
   - 删除已移除功能（Apps、Plugins、Marketplace、Code Mode 等）的测试、静态预设测试、写死旧模型名的测试以及受限/过期快照。
   - 核心后端测试只保留纯内存测试并清理编译警告。
+
+### 维护
+
+- 独立发行版号 `VERSION`（`1.0.0`），CLI / TUI / `codex exec` / `codex doctor` 统一显示发行版号，`codex doctor` 同时列出上游兼容版号。
+- 新增 `scripts/package-release.ps1` 与 `scripts/package-release.sh` 打包脚本，优先读取 git tag 版本，其次读取 `VERSION` 文件。
+- 新增仅手动触发（`workflow_dispatch`）的 GitHub Actions 发布工作流，支持 Windows / Linux / macOS 三端打包并发布到 Release，同版本重复运行直接覆盖对应 Release 与资产。
+- 升级 Rust 工具链至 `1.101.0`，补充并重写 `README.md` 与配置说明文档。
