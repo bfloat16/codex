@@ -9,6 +9,7 @@ mod render;
 use codex_config::types::AltScreenMode;
 use codex_config::types::Notifications;
 use codex_config::types::TuiNotificationSettings;
+use codex_config::types::WorkflowSize;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -41,6 +42,7 @@ pub(crate) enum ConfigSettingId {
     AlternateScreen,
     Model,
     Effort,
+    WorkflowSize,
     Provider,
     Permissions,
     Personality,
@@ -65,6 +67,7 @@ pub(crate) enum ConfigSettingUpdate {
     AutoResumeOnUsageLimit(bool),
     StatusLineColors(bool),
     AlternateScreen(AltScreenMode),
+    WorkflowSize(WorkflowSize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +97,30 @@ pub(crate) struct ConfigSettingItem {
     pub(crate) kind: ConfigItemKind,
 }
 
+const WORKFLOW_SIZES: [(WorkflowSize, &str); 4] = [
+    (WorkflowSize::Unrestricted, "unrestricted"),
+    (WorkflowSize::Small, "small (aim for <5 agents)"),
+    (WorkflowSize::Medium, "medium (aim for <10 agents)"),
+    (WorkflowSize::Large, "large (aim for <50 agents)"),
+];
+
 impl ConfigSettingItem {
+    pub(crate) fn workflow_size(size: WorkflowSize) -> Self {
+        Self {
+            id: ConfigSettingId::WorkflowSize,
+            label: "Dynamic workflow size",
+            keywords: "ultracode agents scale guideline",
+            disabled_reason: None,
+            kind: ConfigItemKind::Enum {
+                selected: WORKFLOW_SIZES
+                    .iter()
+                    .position(|(option, _)| *option == size)
+                    .unwrap_or_default(),
+                options: WORKFLOW_SIZES.iter().map(|(_, label)| *label).collect(),
+            },
+        }
+    }
+
     pub(crate) fn approval_notifications(settings: &TuiNotificationSettings) -> [Self; 2] {
         let enabled = match &settings.notifications {
             Notifications::Enabled(enabled) => *enabled,
@@ -409,6 +435,9 @@ fn setting_update_for_bool(id: ConfigSettingId, value: bool) -> Option<ConfigSet
 
 fn setting_update_for_enum(id: ConfigSettingId, value: &str) -> Option<ConfigSettingUpdate> {
     match id {
+        ConfigSettingId::WorkflowSize => WORKFLOW_SIZES.iter().find_map(|(size, label)| {
+            (*label == value).then_some(ConfigSettingUpdate::WorkflowSize(*size))
+        }),
         ConfigSettingId::AlternateScreen => {
             let mode = match value {
                 "always" => AltScreenMode::Always,

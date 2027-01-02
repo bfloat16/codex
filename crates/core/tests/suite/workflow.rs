@@ -54,6 +54,49 @@ fn answer(id: &str, message: &str) -> String {
 }
 
 #[tokio::test]
+async fn workflow_size_refresh_changes_the_next_turn_tool_description() -> anyhow::Result<()> {
+    let server = responses::start_mock_server().await;
+    let test = workflow_test().build_with_auto_env(&server).await?;
+    for (size, expected) in [
+        ("small", Some("fewer than 5 agents")),
+        ("large", Some("fewer than 50 agents")),
+        ("unrestricted", None),
+        ("medium", Some("fewer than 10 agents")),
+    ] {
+        let mut config = test.config.clone();
+        config.config_layer_stack = config.config_layer_stack.with_user_config(
+            &config.codex_home.join("config.toml"),
+            toml::from_str(&format!(
+                r#"[workflows]
+size = "{size}""#
+            ))?,
+        )?;
+        test.codex.refresh_runtime_config(config).await;
+        let mock = responses::mount_sse_once(&server, answer(size, "OK")).await;
+        test.codex
+            .start_or_steer_turn(user_turn("Inspect this module"))
+            .await?;
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnComplete(_))
+        })
+        .await;
+        let body = mock.single_request().body_json();
+        let workflow = body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "workflow")
+            .unwrap();
+        let description = workflow["description"].as_str().unwrap();
+        assert_eq!(description.contains("fewer than"), expected.is_some());
+        if let Some(expected) = expected {
+            assert!(description.contains(expected), "{description}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn ultracode_toggle_applies_to_the_requested_turn() -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
     let test = workflow_test().build_with_auto_env(&server).await?;
@@ -557,6 +600,44 @@ async fn interrupt_keeps_workflow_running_and_its_result_wakes_the_agent() -> an
             .filter(|text| text.contains(&id) && text.contains("<result>probe complete</result>"))
             .count(),
         1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn immediate_yield_does_not_emit_wait_progress() -> anyhow::Result<()> {
+    use codex_protocol::protocol::ModelRequestProgressPhase;
+    let server = responses::start_mock_server().await;
+    let test = workflow_test().build_with_auto_env(&server).await?;
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("empty"),
+            ev_function_call("empty-wait", "yield", "{}"),
+            ev_completed("empty"),
+        ]),
+    )
+    .await;
+    let finish = responses::mount_sse_once(&server, answer("finish", "Done")).await;
+    test.codex
+        .start_or_steer_turn(user_turn("Wait for any background jobs"))
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        if let EventMsg::ModelRequestProgress(progress) = event {
+            assert!(matches!(
+                progress.phase,
+                ModelRequestProgressPhase::Sending | ModelRequestProgressPhase::Receiving
+            ));
+        }
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    assert!(
+        finish
+            .single_request()
+            .function_call_output_text("empty-wait")
+            .unwrap()
+            .contains("No background work is running")
     );
     Ok(())
 }

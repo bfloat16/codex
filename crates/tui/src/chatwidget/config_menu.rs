@@ -84,6 +84,7 @@ impl ChatWidget {
             | ConfigSettingId::AutoRecap
             | ConfigSettingId::AutoResumeOnUsageLimit
             | ConfigSettingId::StatusLineColors
+            | ConfigSettingId::WorkflowSize
             | ConfigSettingId::AlternateScreen => {}
         }
     }
@@ -130,6 +131,7 @@ impl ChatWidget {
                 self.local_settings.tui.status_line_use_colors = *enabled;
                 self.config.tui_status_line_use_colors = *enabled;
             }
+            ConfigSettingUpdate::WorkflowSize(size) => self.config.workflows.size = *size,
             ConfigSettingUpdate::AlternateScreen(mode) => {
                 self.local_settings.tui.alternate_screen = *mode;
                 self.config.tui_alternate_screen = *mode;
@@ -220,7 +222,7 @@ impl ChatWidget {
                 &self.local_settings.tui.notification_settings,
             );
 
-        let items = vec![
+        let mut items = vec![
             ConfigSettingItem {
                 id: ConfigSettingId::AutoCompactContext,
                 label: "Auto-compact context",
@@ -387,9 +389,16 @@ impl ChatWidget {
             },
         ];
 
+        // Only offer the user preference when no other layer controls the size.
+        if self.ultracode_available() && !self.config.config_layer_stack.layers_high_to_low().any(|layer| {
+            !matches!(&layer.name, codex_config::ConfigLayerSource::User { file, .. } if file == &self.local_settings.user_config_path)
+                && layer.config.get("workflows").and_then(|table| table.get("size")).is_some()
+        }) {
+            items.push(ConfigSettingItem::workflow_size(self.config.workflows.size));
+        }
+
         #[cfg(target_os = "windows")]
-        let items = {
-            let mut items = items;
+        {
             let remote = self
                 .remote_connection
                 .is_some()
@@ -424,8 +433,7 @@ impl ChatWidget {
                     placeholder: "Grant the Windows sandbox read access to an absolute directory path.",
                 },
             });
-            items
-        };
+        }
 
         items
     }

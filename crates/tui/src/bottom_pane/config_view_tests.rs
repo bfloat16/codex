@@ -66,6 +66,30 @@ fn render_view(view: &ConfigView, width: u16, height: u16) -> String {
 }
 
 #[test]
+fn dynamic_workflow_size_cycles_and_persists_typed_choices() {
+    let (tx, mut rx) = unbounded_channel();
+    let mut view = ConfigView::new(
+        vec![ConfigSettingItem::workflow_size(WorkflowSize::Medium)],
+        AppEventSender::new(tx),
+        crate::keymap::RuntimeKeymap::defaults().list,
+    );
+    view.handle_key_event(KeyCode::Down.into());
+    insta::assert_snapshot!(render_view(&view, /*width*/ 76, /*height*/ 12));
+    for (key, expected) in [
+        (KeyCode::Right, WorkflowSize::Large),
+        (KeyCode::Right, WorkflowSize::Unrestricted),
+        (KeyCode::Right, WorkflowSize::Small),
+        (KeyCode::Left, WorkflowSize::Unrestricted),
+    ] {
+        view.handle_key_event(key.into());
+        let AppEvent::PersistConfigSetting(update) = rx.try_recv().unwrap() else {
+            panic!("expected a config write");
+        };
+        assert_eq!(update, ConfigSettingUpdate::WorkflowSize(expected));
+    }
+}
+
+#[test]
 fn renders_claude_code_style_two_column_config_panel() {
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
     let view = ConfigView::new(

@@ -1775,6 +1775,12 @@ impl App {
             AppEvent::PersistConfigSetting(update) => {
                 use crate::bottom_pane::ConfigSettingUpdate;
                 let edit = match &update {
+                    ConfigSettingUpdate::WorkflowSize(size) => {
+                        crate::config_update::replace_config_value(
+                            "workflows.size",
+                            serde_json::json!(size),
+                        )
+                    }
                     ConfigSettingUpdate::Animations(enabled) => {
                         crate::config_update::replace_config_value(
                             "tui.animations",
@@ -1843,6 +1849,9 @@ impl App {
                 {
                     Ok(_) => {
                         match &update {
+                            ConfigSettingUpdate::WorkflowSize(size) => {
+                                self.config.workflows.size = *size
+                            }
                             ConfigSettingUpdate::Animations(enabled) => {
                                 self.local_settings.tui.animations = *enabled;
                                 self.config.animations = *enabled;

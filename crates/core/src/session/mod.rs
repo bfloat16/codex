@@ -1983,6 +1983,15 @@ impl Session {
             config.config_layer_stack = config
                 .config_layer_stack
                 .with_user_layer_from(&next_config.config_layer_stack);
+            // Resolve the size against the refreshed user layer and this thread's overrides.
+            let size = config
+                .config_layer_stack
+                .layers_high_to_low()
+                .find_map(|layer| layer.config.get("workflows")?.get("size").cloned());
+            match size.map(toml::Value::try_into).transpose() {
+                Ok(size) => config.workflows.size = size.unwrap_or_default(),
+                Err(err) => warn!("failed to refresh workflow size: {err}"),
+            }
             config.mcp_servers = next_config.mcp_servers.clone();
             config.mcp_optional_startup_grace = next_config.mcp_optional_startup_grace;
             config.mcp_oauth_credentials_store_mode = next_config.mcp_oauth_credentials_store_mode;

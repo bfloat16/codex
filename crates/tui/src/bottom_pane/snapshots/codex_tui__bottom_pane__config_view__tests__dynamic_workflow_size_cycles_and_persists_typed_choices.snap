@@ -1,0 +1,16 @@
+---
+source: crates/tui/src/bottom_pane/config_view_tests.rs
+expression: "render_view(&view, 76, 12)"
+---
+"                                                                            "
+"  Settings  Status   Config   Usage   Stats                                 "
+"                                                                            "
+"  ⌕ Search settings…                                                        "
+"                                                                            "
+"  › Dynamic workflow size  ‹ medium (aim for <10 agents) ›                  "
+"                                                                            "
+"                                                                            "
+"                                                                            "
+"                                                                            "
+"  ↑/↓ navigate · ←/→ adjust · / search · Esc close                          "
+"                                                                            "
