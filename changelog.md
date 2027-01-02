@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.8 (2027-01-02)
+
+### 新增
+
+- **子代理视图独立状态栏与 `Waiting` 同步**
+  - 新增 `chatwidget/status_surfaces/agent.rs`，拆分 `FooterState` 为 `main` 与可选 `agent` 两个 `StatusLineState`：查看子代理时状态栏投影所选代理的模型、推理努力度、上下文与 token 统计（共享配额及同工作区 git/PR 信息），切回主线程立即恢复主线程最新实时状态。
+  - 在查看实时子代理且缺少元信息时调用 `thread_read(id, false)` 补全 `model` 与 `reasoning_effort`（不恢复线程也不覆盖进行中 transcript）。
+  - `yielding` 状态切换时刷新 status line，并将终端标题与状态栏的运行状态同步为 `Waiting`。
+  - 新增测试 `status_line_follows_selected_agent_and_restores_live_main` 及配套快照。
+
+### 优化
+
+- **Footer 任务计数高亮样式**
+  - 移除聚焦任务计数时的 `❯ ` 前缀，统一改为反色高亮（`Style::default().reversed()`），移除重复的 `panel_highlight_style` 辅助函数并同步更新 `agent_panel` 断言与 2 个快照。
+
+### 修复
+
+- 新建子代理视图时清空继承的 `token_info` 与 `reasoning_effort` 并回退名称至 `agent_type`，避免误显示主线程用量。
+- 断线重连清空 `agent_views` 时同步重置 `viewed_agent_id` 与 `active_agent_label`。
+
+### 维护
+
+- 发行版号升级至 `1.1.8`。
+
 ## 1.1.7 (2027-01-02)
 
 ### 优化
