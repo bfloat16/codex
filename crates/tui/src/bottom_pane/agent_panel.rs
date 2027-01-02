@@ -124,7 +124,7 @@ impl AgentPanel {
         );
         self.task_hit.set(Some(rect));
         if self.tasks_focused() || self.hovered_row == Some((rect, Focus::Tasks)) {
-            buf.set_style(rect, panel_highlight_style());
+            buf.set_style(rect, ratatui::style::Style::default().reversed());
         }
     }
 
@@ -452,15 +452,6 @@ impl BottomPane {
     }
 }
 
-fn panel_highlight_style() -> ratatui::style::Style {
-    let style = crate::style::user_message_style();
-    if matches!(style.bg, None | Some(Color::Reset)) {
-        style.reversed()
-    } else {
-        style
-    }
-}
-
 pub(super) struct AgentPanelView<'a> {
     pub(super) panel: &'a AgentPanel,
     pub(super) separator: bool,
@@ -646,7 +637,11 @@ impl Renderable for AgentPanelView<'_> {
                     .iter()
                     .any(|(hit, target)| *hit == rect && target == &panel.focus);
             if highlight {
-                buf.set_style(rect, panel_highlight_style());
+                let mut style = crate::style::user_message_style();
+                if matches!(style.bg, None | Some(Color::Reset)) {
+                    style = style.reversed();
+                }
+                buf.set_style(rect, style);
             }
             Widget::render(line, rect, buf);
         }

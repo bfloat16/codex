@@ -230,8 +230,6 @@ pub(crate) fn layout_action_row_with_right(
     }
 
     let badge = effective_badge(props, params.collaboration_mode_indicator);
-    // The hit area is highlighted independently, so drop the pointer before
-    // sacrificing either the permission label or the count on narrow screens.
     let compact = ActionRowOptions {
         tasks_focused: false,
         show_cycle_hint: false,
@@ -379,11 +377,7 @@ fn render_action_row_candidate(
             let plural = if count == 1 { "" } else { "s" };
             format!("{count} background {kind}{plural}")
         };
-        let mut task = if options.tasks_focused {
-            vec![format!("❯ {label}").cyan().bold()]
-        } else {
-            vec![label.cyan()]
-        };
+        let mut task = vec![label.cyan()];
         if options.show_manage_hint {
             let key = if options.tasks_focused {
                 "Enter"

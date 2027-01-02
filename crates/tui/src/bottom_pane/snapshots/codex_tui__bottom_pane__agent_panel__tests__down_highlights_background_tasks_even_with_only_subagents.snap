@@ -5,7 +5,7 @@ expression: text
 
 › Ask
 
-  ❯ 1 background agent (Enter to manage)
+  1 background agent (Enter to manage)
 
   ● main
   ○ run-1  Inspect                                                3s

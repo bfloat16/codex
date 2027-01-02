@@ -141,13 +141,16 @@ fn idle_shell_footer_offers_task_management() {
     assert!(rx.try_recv().is_err());
     assert!(pane.update_agent_panel_hover(Some(pos)));
     let (hover, _) = draw(&pane, /*width*/ 70);
-    assert_ne!(buf[pos], hover[pos]);
+    assert!(hover[pos].modifier.contains(Modifier::REVERSED));
+    assert_eq!(hover[pos].bg, buf[pos].bg);
     pane.handle_agent_panel_click(pos, &tasks);
     assert!(matches!(rx.try_recv(), Ok(AppEvent::OpenTasksView { .. })));
     assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
     assert!(rx.try_recv().is_err());
     pane.pre_draw_tick();
-    let (_, focused) = draw(&pane, /*width*/ 70);
+    let (selected, focused) = draw(&pane, /*width*/ 70);
+    assert!(selected[pos].modifier.contains(Modifier::REVERSED));
+    assert!(!selected[(4, y)].modifier.contains(Modifier::REVERSED));
     assert!(pane.handle_agent_panel_key(KeyCode::Up.into(), &tasks));
     assert_eq!(draw(&pane, /*width*/ 70).1, idle);
     assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
@@ -175,7 +178,6 @@ fn narrow_shell_count_releases_focus_when_tasks_disappear() {
         focused[(18, height - 1)]
             .modifier
             .contains(Modifier::REVERSED)
-            || focused[(18, height - 1)].bg != Color::Reset
     );
     pane.set_background_tasks_footer_state(Default::default());
     assert!(!pane.composer.agent_panel.focused());
@@ -197,10 +199,9 @@ fn down_highlights_background_tasks_even_with_only_subagents() {
     let (focused, text) = draw(&pane, /*width*/ 70);
     let y = focused.area.bottom() - 4;
     let pos = (6, y);
-    assert_ne!(
-        (idle[pos].bg, idle[pos].modifier),
-        (focused[pos].bg, focused[pos].modifier)
-    );
+    let mut expected = idle[pos].clone();
+    expected.modifier.insert(Modifier::REVERSED);
+    assert_eq!(focused[pos], expected);
     assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
     assert!(matches!(
         rx.try_recv(),
