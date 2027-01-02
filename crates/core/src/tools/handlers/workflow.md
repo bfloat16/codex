@@ -19,4 +19,4 @@ Begin with a literal `export const meta` object containing name and description.
 - `await workflow(name, args)` or `await workflow({scriptPath}, args)` returns a child's result. One level only. Children share limits, cancellation and budget.
 - Check `budget.total`, `budget.spent()` and `budget.remaining()` before each batch. A directive like `+500k` sets a shared turn target. Reserve room for verification. Without a limit total is null and remaining is Infinity. Bound every loop independently.
 
-Follow progress in `/workflows`. Completion arrives automatically. Use `yield` when blocked and `task_stop` to cancel.
+Follow progress in `/workflows`. Completion arrives automatically. If only waiting remains, end the current turn. The report starts a new turn automatically. Use `task_stop` to cancel.

@@ -32,11 +32,22 @@ async fn interrupt_stops_foreground_shell_and_background_exit_starts_one_turn() 
             "while [ ! -f release ]; do echo waiting; sleep 0.1; done"
         }
     };
-    let launch = responses::mount_function_call_agent_response(
+    responses::mount_sse_once(
         server,
-        "detached",
-        &json!({"cmd": cmd, "run_in_background": true}).to_string(),
-        "exec_command",
+        sse(vec![
+            ev_response_created("launch"),
+            ev_exec_command_call_with_args(
+                "detached",
+                &json!({"cmd": cmd, "run_in_background": true}),
+            ),
+            ev_completed("launch"),
+        ]),
+    )
+    .await;
+    // The main agent can leave the turn without a placeholder reply or a yield call.
+    let pause = responses::mount_sse_once(
+        server,
+        sse(vec![ev_response_created("pause"), ev_completed("pause")]),
     )
     .await;
     harness
@@ -44,15 +55,12 @@ async fn interrupt_stops_foreground_shell_and_background_exit_starts_one_turn() 
         .submit_turn("Start a background command")
         .await?;
     let before = thread.list_background_terminals().await;
-    assert_eq!(
-        before.len(),
-        1,
-        "{:?}",
-        launch
-            .completion
-            .single_request()
-            .function_call_output_text("detached")
-    );
+    let notice = pause
+        .single_request()
+        .function_call_output_text("detached")
+        .unwrap();
+    assert!(notice.contains("end this turn now"), "{notice}");
+    assert_eq!(before.len(), 1);
     assert!(before[0].is_backgrounded);
 
     let foreground = responses::mount_sse_once(

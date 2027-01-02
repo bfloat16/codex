@@ -481,10 +481,13 @@ impl ExecCommandHandler {
                 if let Some(id) = response.process_id
                     && !background_disabled
                 {
+                    let guidance = turn.background_wait_guidance();
                     let notice = if let Some(monitor) = &context.monitor {
-                        monitor.started(&id.to_string())
+                        monitor.started(&id.to_string(), guidance)
                     } else {
-                        "This command is still running. Completion will be reported automatically. If only waiting remains, call `yield` alone, or end your turn if you are the main agent. Do not start a second copy or poll the log. Read partial output only for requested progress or a required readiness signal.".to_string()
+                        format!(
+                            "This command is still running. Completion will be reported automatically. Do not start a second copy or poll the log. Read partial output only for requested progress or a required readiness signal. {guidance}"
+                        )
                     };
                     response.raw_output = [notice.as_bytes(), b"\n", &response.raw_output].concat();
                     response.original_token_count = None;

@@ -145,11 +145,31 @@ async fn child_receives_its_own_late_shell_report_before_parent_wakes() -> anyho
     })
     .await;
     assert!(resumed);
-    assert!(
-        waiting
-            .single_request()
-            .body_contains_text("background_wait")
-    );
+    let main = waiting.single_request();
+    let child_turn = child_request(&child);
+    for (request, call, guidance) in [
+        (&main, "child", "end this turn now"),
+        (&child_turn, "child-command", "call `yield` alone"),
+    ] {
+        let reminder = request
+            .message_input_texts("user")
+            .into_iter()
+            .find(|text| text.contains(r#"source="background_wait""#))
+            .unwrap();
+        let notice = request.function_call_output_text(call).unwrap();
+        let body = request.body_json();
+        let description = body["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "yield")
+            .unwrap()["description"]
+            .as_str()
+            .unwrap();
+        for prompt in [reminder.as_str(), notice.as_str(), description] {
+            assert!(prompt.contains(guidance), "{prompt}");
+        }
+    }
     let reports = |request: responses::ResponsesRequest| {
         request
             .message_input_texts("user")
@@ -157,7 +177,7 @@ async fn child_receives_its_own_late_shell_report_before_parent_wakes() -> anyho
             .filter(|text| text.contains("<task-notification>"))
             .collect::<Vec<_>>()
     };
-    let child_reports = reports(child_request(&child));
+    let child_reports = reports(child_turn);
     let parent_reports = reports(parent.single_request());
     assert_eq!(child_reports.len(), 1);
     assert!(child_reports[0].contains("<tool-use-id>child-command</tool-use-id>"));

@@ -74,7 +74,7 @@ fn exec_command_tool_matches_expected_spec() {
         (
             "run_in_background".to_string(),
             JsonSchema::boolean(Some(
-                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Continue independent work. When only waiting for the result remains, stop and call `yield` alone, or end your turn if you are the main agent. You will be woken automatically either way."
+                "Set to true to start a one-shot command in the background and immediately receive its session ID and output file path. Completion is reported automatically. Continue only independent work and do not poll or sleep."
                     .to_string(),
             )),
         ),

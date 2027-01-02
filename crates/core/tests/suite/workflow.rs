@@ -219,7 +219,9 @@ async fn ultracode_workflow_delivers_child_result_after_yield() -> anyhow::Resul
     assert_eq!(detail.agents[0].status, WorkflowAgentStatus::Completed);
     assert_eq!(detail.result.as_deref(), Some("Inspection complete"));
     let started = waiting.single_request().function_call_output("run-demo");
-    assert!(started["output"].as_str().unwrap().contains(&task.id));
+    let notice = started["output"].as_str().unwrap();
+    assert!(notice.contains(&task.id));
+    assert!(notice.contains("end this turn now"), "{notice}");
     let final_request = finish.single_request();
     assert!(
         final_request

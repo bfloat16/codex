@@ -935,7 +935,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
     // `task_stop` stops background subagents AND background shell commands.
     registry.add_with_exposure(TaskStopToolHandler, ToolExposure::Direct);
     if !is_background_tasks_disabled() {
-        registry.add(YieldHandler::default());
+        registry.add(YieldHandler::new(turn_context.background_wait_guidance()));
     }
 
     if workflows_enabled(turn_context) {

@@ -297,8 +297,8 @@ impl AgentToolHandler {
                      agentId: {agent_id} (use `send_message` with `to: '{agent_id}'` to follow up)\n\
                      description: {description}{output_line}\n\
                      A `<task-notification>` will arrive on completion. If asked before then, say the agent is still running. \
-                     Leave the delegated work to this agent. When only its report is needed, stop and call `yield` alone, \
-                     or end your turn if you are the main agent; the report wakes you either way."
+                     Leave the delegated work to this agent. {}",
+                    turn.background_wait_guidance()
                 );
                 Ok(boxed_tool_output(FunctionToolOutput::from_text(
                     text,

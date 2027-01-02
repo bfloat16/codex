@@ -181,7 +181,7 @@ impl ToolExecutor<ToolInvocation> for MonitorHandler {
                         .await
                         .map_err(FunctionCallError::RespondToModel)?;
                     Ok(boxed_tool_output(FunctionToolOutput::from_text(
-                        spec.started(id),
+                        spec.started(id, invocation.turn.background_wait_guidance()),
                         Some(true),
                     )))
                 }

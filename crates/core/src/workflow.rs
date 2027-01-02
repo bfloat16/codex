@@ -204,9 +204,10 @@ impl Launch {
             .await
             .insert(id.clone(), entry.clone());
         let message = format!(
-            "Workflow {} started in the background (task_id and runId: {id}). Script: {}. Its report arrives automatically. Use yield when blocked, task_stop to cancel.",
+            "Workflow {} started in the background (task_id and runId: {id}). Script: {}. Its report arrives automatically. Use `task_stop` to cancel. {}",
             workflow.meta.name,
-            path.display()
+            path.display(),
+            turn.background_wait_guidance()
         );
         driver::spawn(session, turn, scripts, entry, workflow, replay);
         Ok(message)

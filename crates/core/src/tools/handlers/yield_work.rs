@@ -24,9 +24,18 @@ struct YieldArgs {}
 
 // The router is built once per sampling step. Multiple calls in the same
 // response must not independently wait for successive notifications.
-#[derive(Default)]
 pub(crate) struct YieldHandler {
+    guidance: &'static str,
     used: AtomicBool,
+}
+
+impl YieldHandler {
+    pub(crate) fn new(guidance: &'static str) -> Self {
+        Self {
+            guidance,
+            used: AtomicBool::new(false),
+        }
+    }
 }
 
 impl ToolExecutor<ToolInvocation> for YieldHandler {
@@ -41,10 +50,17 @@ impl ToolExecutor<ToolInvocation> for YieldHandler {
     fn spec(&self) -> ToolSpec {
         ToolSpec::Function(ResponsesApiTool {
             name: "yield".into(),
-            description: "Pause this agent until a background command, subagent, workflow, MCP task, monitor, or new input wakes it. When only waiting remains, call this tool alone and stop. It returns immediately if input is queued or nothing is running. Read the notification and yield again if another required result is still pending. If you are the main agent, ending your turn is an equally valid way to wait: a pending report starts a new turn.".into(),
+            description: format!(
+                "Pause within the current turn until a background report or new input arrives. Returns immediately if input is queued or nothing is running. {}",
+                self.guidance
+            ),
             strict: false,
             defer_loading: None,
-            parameters: JsonSchema::object(BTreeMap::new(), /*required*/ None, Some(false.into())),
+            parameters: JsonSchema::object(
+                BTreeMap::new(),
+                /*required*/ None,
+                Some(false.into()),
+            ),
             output_schema: None,
         })
     }
