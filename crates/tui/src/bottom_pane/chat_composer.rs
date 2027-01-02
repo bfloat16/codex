@@ -3998,7 +3998,7 @@ impl ChatComposer {
             active_agent_label: self.footer.active_agent_label.clone(),
             permission_mode_badge: self.footer.permission_mode_badge.clone(),
             background_tasks: BackgroundTasksFooterState {
-                agent_panel_visible: !self.agent_panel.is_empty()
+                agent_panel_visible: self.agent_panel.has_detail_rows()
                     && self.agent_panel_navigation_available(),
                 ..self.footer.background_tasks
             },
@@ -4691,6 +4691,7 @@ impl ChatComposer {
         mask_char: Option<char>,
         textarea_right_reserve: u16,
     ) {
+        self.agent_panel.clear_task_hit();
         let [composer_rect, remote_images_rect, textarea_rect, popup_rect] =
             self.layout_areas_with_textarea_right_reserve(area, textarea_right_reserve);
         match &self.popups.active {
@@ -4834,9 +4835,15 @@ impl ChatComposer {
                                 show_shortcuts_hint,
                                 show_queue_hint,
                                 two_line_active: true,
+                                tasks_focused: self.agent_panel.tasks_focused(),
                             },
                             available_width,
                             max_left_for_right,
+                        );
+                        self.agent_panel.register_task_hit(
+                            inset_footer_hint_area(row2_rect),
+                            layout.task_columns,
+                            buf,
                         );
                         render_footer_line(row2_rect, buf, layout.left);
                         layout.show_right
@@ -4974,9 +4981,15 @@ impl ChatComposer {
                                 show_shortcuts_hint,
                                 show_queue_hint,
                                 two_line_active: false,
+                                tasks_focused: self.agent_panel.tasks_focused(),
                             },
                             available_width,
                             max_left_for_right,
+                        );
+                        self.agent_panel.register_task_hit(
+                            inset_footer_hint_area(hint_rect),
+                            layout.task_columns,
+                            buf,
                         );
                         Some((SummaryLeft::Custom(layout.left), layout.show_right))
                     } else {

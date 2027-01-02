@@ -1,5 +1,6 @@
 //! Live rows below the composer footer. Selection follows a run, not its position
 //! in the list, so a completion never redirects an X press to a different agent.
+use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -68,12 +69,21 @@ pub(super) struct AgentPanel {
     workflows: Vec<WorkflowSnapshot>,
     dismissed: HashSet<String>,
     now_ms: i64,
+    task_hit: Cell<Option<Rect>>,
     hit_rows: RefCell<Vec<(Rect, Focus)>>,
     hovered_row: Option<(Rect, Focus)>,
 }
 
 impl AgentPanel {
     fn hit_at(&self, position: Position) -> Option<(Rect, Focus)> {
+        if let Some(rect) = self.task_hit.get()
+            && rect.contains(position)
+        {
+            return Some((rect, Focus::Tasks));
+        }
+        if !self.has_detail_rows() {
+            return None;
+        }
         self.hit_rows
             .borrow()
             .iter()
@@ -83,18 +93,51 @@ impl AgentPanel {
 
     pub(super) fn set_other_tasks(&mut self, tasks: super::BackgroundTasksFooterState) {
         self.tasks = tasks;
-        if !self.show_tasks() && self.focus == Focus::Tasks {
+        if !self.tasks.has_tasks() && self.focus == Focus::Tasks {
             self.blur();
         }
     }
 
-    fn show_tasks(&self) -> bool {
-        self.tasks.total_background_count() > self.tasks.background_workflow_count
-            || self.tasks.has_recent_tasks()
+    pub(super) fn tasks_focused(&self) -> bool {
+        self.focus == Focus::Tasks
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.workflows.is_empty()
+    pub(super) fn clear_task_hit(&self) {
+        self.task_hit.set(None);
+    }
+
+    pub(super) fn register_task_hit(
+        &self,
+        area: Rect,
+        columns: Option<std::ops::Range<usize>>,
+        buf: &mut Buffer,
+    ) {
+        let Some(columns) = columns else { return };
+        if area.is_empty() || columns.is_empty() {
+            return;
+        }
+        let rect = Rect::new(
+            area.x + columns.start as u16,
+            area.y,
+            columns.len() as u16,
+            /*height*/ 1,
+        );
+        self.task_hit.set(Some(rect));
+        if self.tasks_focused() || self.hovered_row == Some((rect, Focus::Tasks)) {
+            buf.set_style(rect, panel_highlight_style());
+        }
+    }
+
+    fn has_targets(&self) -> bool {
+        self.has_detail_rows() || self.tasks.has_tasks()
+    }
+
+    pub(super) fn needs_tick(&self) -> bool {
+        self.has_detail_rows() || self.tasks_focused() || self.tasks.has_recent_tasks()
+    }
+
+    pub(super) fn has_detail_rows(&self) -> bool {
+        !self.rows.is_empty() || !self.workflows.is_empty()
     }
 
     pub(super) fn focused(&self) -> bool {
@@ -166,8 +209,10 @@ impl AgentPanel {
                 })
         });
         self.retained_until.retain(|_, &mut until| until > now_ms);
-        if self.is_empty() {
+        if !self.has_targets() {
             self.hovered_row = None;
+            self.blur();
+        } else if self.tasks_focused() && !self.tasks.has_tasks() {
             self.blur();
         } else if let Focus::Agent(call) = &self.focus
             && !self.rows.iter().any(|r| &r.call_id == call)
@@ -181,8 +226,7 @@ impl AgentPanel {
     pub(super) fn hints(&self, width: u16) -> Option<Line<'static>> {
         let mut keys = vec!["↑↓ select"];
         match self.focus {
-            Focus::Composer => return None,
-            Focus::Tasks => keys.push("Enter view tasks"),
+            Focus::Composer | Focus::Tasks => return None,
             Focus::Workflow(_) => keys.push("Enter view workflow"),
             Focus::Main => {
                 if self.viewed_agent_id.is_some() {
@@ -302,7 +346,7 @@ impl BottomPane {
         let panel = &mut self.composer.agent_panel;
         panel.blur();
         match target {
-            Some(Focus::Tasks) if panel.show_tasks() => {
+            Some(Focus::Tasks) if panel.tasks.has_tasks() => {
                 self.app_event_tx.send(AppEvent::OpenTasksView {
                     initial_tab: super::TasksViewTab::All,
                 });
@@ -347,10 +391,9 @@ impl BottomPane {
         {
             return true;
         }
-        if self.composer.agent_panel.is_empty() {
-            return false;
-        }
-        if !self.composer.agent_panel_navigation_available() {
+        if !self.composer.agent_panel.has_targets()
+            || !self.composer.agent_panel_navigation_available()
+        {
             self.composer.agent_panel.blur();
             return false;
         }
@@ -370,7 +413,7 @@ impl BottomPane {
         } else if key_hint::plain(KeyCode::Enter).is_press(key) {
             let target = panel.focus.clone();
             self.activate_panel_target(Some(target), tasks);
-        } else if key_hint::plain(KeyCode::Char('x')).is_press(key) {
+        } else if !panel.tasks_focused() && key_hint::plain(KeyCode::Char('x')).is_press(key) {
             if let Some(i) = panel.selected()
                 && key.kind == KeyEventKind::Press
             {
@@ -409,6 +452,15 @@ impl BottomPane {
     }
 }
 
+fn panel_highlight_style() -> ratatui::style::Style {
+    let style = crate::style::user_message_style();
+    if matches!(style.bg, None | Some(Color::Reset)) {
+        style.reversed()
+    } else {
+        style
+    }
+}
+
 pub(super) struct AgentPanelView<'a> {
     pub(super) panel: &'a AgentPanel,
     pub(super) separator: bool,
@@ -416,7 +468,7 @@ pub(super) struct AgentPanelView<'a> {
 
 impl Renderable for AgentPanelView<'_> {
     fn desired_height(&self, _width: u16) -> u16 {
-        if self.panel.is_empty() {
+        if !self.panel.has_detail_rows() {
             return 0;
         }
         let rows = self.panel.rows.len();
@@ -434,7 +486,7 @@ impl Renderable for AgentPanelView<'_> {
         hits.clear();
         // The pointer occupies the footer's left gutter. Only the right gutter is padding.
         area.width = area.width.saturating_sub(LIVE_PREFIX_COLS);
-        if panel.is_empty() || area.is_empty() {
+        if !panel.has_detail_rows() || area.is_empty() {
             return;
         }
         let selected = panel.selected();
@@ -594,11 +646,7 @@ impl Renderable for AgentPanelView<'_> {
                     .iter()
                     .any(|(hit, target)| *hit == rect && target == &panel.focus);
             if highlight {
-                let mut style = crate::style::user_message_style();
-                if matches!(style.bg, None | Some(Color::Reset)) {
-                    style = style.reversed();
-                }
-                buf.set_style(rect, style);
+                buf.set_style(rect, panel_highlight_style());
             }
             Widget::render(line, rect, buf);
         }

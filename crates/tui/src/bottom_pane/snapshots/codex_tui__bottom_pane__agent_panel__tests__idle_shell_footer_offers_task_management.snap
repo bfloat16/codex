@@ -1,8 +1,14 @@
 ---
 source: crates/tui/src/bottom_pane/agent_panel_tests.rs
-expression: text
+expression: "format!(\"Idle\\n{idle}\\nSelected\\n{focused}\")"
 ---
+Idle
 
 › Ask
 
-  1 shell (↓ to manage)                            100% context left
+  ⏵⏵ Full Access · 1 background shell              100% context left
+Selected
+
+› Ask
+
+  ⏵⏵ Full Access · ❯ 1 background shell (Enter to manage)

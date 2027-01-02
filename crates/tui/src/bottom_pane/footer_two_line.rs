@@ -6,7 +6,7 @@
 //!   and optional active-agent label.
 //! - Row 2: active permission/collaboration mode badge, live foreground
 //!   backgrounding (`ctrl+b to background`) and running background terminal
-//!   status (`1 shell (↓ to manage)`), plus contextual
+//!   status (`1 background shell (↓ to manage)`), plus contextual
 //!   action hints (`← for agents`, `tab to queue message`, `? for shortcuts`).
 
 use std::time::Instant;
@@ -72,15 +72,17 @@ impl BackgroundTasksFooterState {
         })
     }
 
+    pub(super) fn has_tasks(self) -> bool {
+        self.total_background_count() > 0 || self.has_recent_tasks()
+    }
+
     fn show_background_hint(self) -> bool {
         self.background_hint_at
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     pub(crate) fn is_empty(self) -> bool {
-        !self.agent_panel_visible
-            && self.total_background_count() == 0
-            && !self.show_background_hint()
+        !self.agent_panel_visible && !self.has_tasks() && !self.show_background_hint()
     }
 }
 
@@ -138,12 +140,14 @@ pub(crate) struct ActionRowLayoutParams {
     pub(crate) show_shortcuts_hint: bool,
     pub(crate) show_queue_hint: bool,
     pub(crate) two_line_active: bool,
+    pub(super) tasks_focused: bool,
 }
 
 /// Result of laying out the Row 2 left bar against an optional right-side indicator.
 pub(crate) struct ActionRowLayout {
     pub(crate) left: Line<'static>,
     pub(crate) show_right: bool,
+    pub(super) task_columns: Option<std::ops::Range<usize>>,
 }
 
 /// Returns the Row 1 status-line content (telemetry + optional active agent label).
@@ -187,6 +191,7 @@ pub(crate) fn uses_two_line_footer(props: &FooterProps) -> bool {
 
 #[derive(Clone, Copy, Debug)]
 struct ActionRowOptions {
+    tasks_focused: bool,
     show_cycle_hint: bool,
     show_manage_hint: bool,
     show_agents_hint: bool,
@@ -213,45 +218,41 @@ pub(crate) fn layout_action_row_with_right(
     available_width: usize,
     max_left_for_right: Option<usize>,
 ) -> ActionRowLayout {
-    if let Some(max_left) = max_left_for_right
-        && let Some(line) = try_fit_action_row(props, params, max_left)
+    if !params.tasks_focused
+        && let Some(max_left) = max_left_for_right
+        && let Some(mut layout) = try_fit_action_row(props, params, max_left)
     {
-        return ActionRowLayout {
-            left: line,
-            show_right: true,
-        };
+        layout.show_right = true;
+        return layout;
     }
-
-    ActionRowLayout {
-        left: build_action_row_left(props, params, available_width),
-        show_right: false,
-    }
-}
-
-/// Builds the Row 2 left-side action bar, progressively compacting optional
-/// hints so mode and background-task status remain visible on narrow terminals.
-pub(crate) fn build_action_row_left(
-    props: &FooterProps,
-    params: ActionRowLayoutParams,
-    max_width: usize,
-) -> Line<'static> {
-    if let Some(line) = try_fit_action_row(props, params, max_width) {
-        return line;
+    if let Some(layout) = try_fit_action_row(props, params, available_width) {
+        return layout;
     }
 
     let badge = effective_badge(props, params.collaboration_mode_indicator);
-    let minimal = render_action_row_candidate(
-        props,
-        badge.as_ref(),
-        ActionRowOptions {
-            show_cycle_hint: false,
-            show_manage_hint: false,
-            show_agents_hint: false,
-            show_shortcuts_hint: false,
-            queue_mode: QueueHintMode::None,
-        },
-    );
-    truncate_line_with_ellipsis_if_overflow(minimal, max_width)
+    // The hit area is highlighted independently, so drop the pointer before
+    // sacrificing either the permission label or the count on narrow screens.
+    let compact = ActionRowOptions {
+        tasks_focused: false,
+        show_cycle_hint: false,
+        show_manage_hint: false,
+        show_agents_hint: false,
+        show_shortcuts_hint: false,
+        queue_mode: QueueHintMode::None,
+    };
+    let mut minimal = render_action_row_candidate(props, badge.as_ref(), compact);
+    if params.tasks_focused
+        && let Some(columns) = &minimal.task_columns
+        && columns.start + 3 > available_width
+    {
+        // Even the count would be clipped. Keep the selected target visible.
+        minimal = render_action_row_candidate(props, None, compact);
+    }
+    if let Some(columns) = minimal.task_columns.as_mut() {
+        columns.end = columns.end.min(available_width);
+    }
+    minimal.left = truncate_line_with_ellipsis_if_overflow(minimal.left, available_width);
+    minimal
 }
 
 fn effective_badge(
@@ -268,11 +269,11 @@ fn try_fit_action_row(
     props: &FooterProps,
     params: ActionRowLayoutParams,
     max_width: usize,
-) -> Option<Line<'static>> {
+) -> Option<ActionRowLayout> {
     let badge = effective_badge(props, params.collaboration_mode_indicator);
     let bg = props.background_tasks;
     let primary_item_count = usize::from(badge.is_some())
-        + usize::from(bg.total_background_count() > 0 || bg.agent_panel_visible)
+        + usize::from(bg.has_tasks() || bg.agent_panel_visible)
         + usize::from(bg.show_background_hint());
 
     // Mirror Claude Code: hide the `(shift+tab to cycle)` parenthetical once
@@ -294,6 +295,7 @@ fn try_fit_action_row(
 
     let candidates = [
         ActionRowOptions {
+            tasks_focused: params.tasks_focused,
             show_cycle_hint: allow_cycle_hint,
             show_manage_hint: true,
             show_agents_hint: allow_agents_hint,
@@ -301,6 +303,7 @@ fn try_fit_action_row(
             queue_mode: base_queue_mode,
         },
         ActionRowOptions {
+            tasks_focused: params.tasks_focused,
             show_cycle_hint: false,
             show_manage_hint: true,
             show_agents_hint: allow_agents_hint,
@@ -308,6 +311,7 @@ fn try_fit_action_row(
             queue_mode: base_queue_mode,
         },
         ActionRowOptions {
+            tasks_focused: params.tasks_focused,
             show_cycle_hint: false,
             show_manage_hint: false,
             show_agents_hint: allow_agents_hint,
@@ -319,6 +323,7 @@ fn try_fit_action_row(
             },
         },
         ActionRowOptions {
+            tasks_focused: params.tasks_focused,
             show_cycle_hint: false,
             show_manage_hint: false,
             show_agents_hint: false,
@@ -333,7 +338,7 @@ fn try_fit_action_row(
 
     for options in candidates {
         let line = render_action_row_candidate(props, badge.as_ref(), options);
-        if max_width == 0 || line.width() <= max_width {
+        if line.left.width() <= max_width {
             return Some(line);
         }
     }
@@ -344,47 +349,59 @@ fn render_action_row_candidate(
     props: &FooterProps,
     badge: Option<&PermissionModeBadge>,
     options: ActionRowOptions,
-) -> Line<'static> {
+) -> ActionRowLayout {
     let mut segments: Vec<Vec<Span<'static>>> = Vec::new();
 
     if let Some(badge) = badge {
         segments.push(badge.styled_spans(options.show_cycle_hint));
     }
 
-    if props.background_tasks.show_background_hint() {
-        segments.push(vec!["ctrl+b".into(), " to background".dim()]);
-    }
-
     let bg = props.background_tasks;
     let count = bg.total_background_count();
-    if bg.agent_panel_visible {
-        if options.show_manage_hint {
-            segments.push(vec!["↓ to manage".dim()]);
-        }
-    } else if count > 0 {
-        let label = if count > 1 {
-            format!("↳ {count} background")
-        } else if bg.background_monitor_count == 1 {
-            "1 monitor".to_string()
-        } else if bg.background_agent_count == 1 {
-            "1 background agent".to_string()
-        } else if bg.background_workflow_count == 1 {
-            "1 workflow".to_string()
-        } else if bg.background_mcp_count == 1 {
-            "1 MCP task".to_string()
+    let mut task_index = None;
+    if bg.has_tasks() {
+        let label = if count == 0 {
+            "Recent tasks".to_string()
         } else {
-            "1 shell".to_string()
+            let kind = if bg.background_terminal_count == count {
+                "shell"
+            } else if bg.background_agent_count == count {
+                "agent"
+            } else if bg.background_monitor_count == count {
+                "monitor"
+            } else if bg.background_workflow_count == count {
+                "workflow"
+            } else if bg.background_mcp_count == count {
+                "MCP task"
+            } else {
+                "task"
+            };
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{count} background {kind}{plural}")
         };
-        let mut task = vec![label.cyan()];
+        let mut task = if options.tasks_focused {
+            vec![format!("❯ {label}").cyan().bold()]
+        } else {
+            vec![label.cyan()]
+        };
         if options.show_manage_hint {
-            let key = if props.mode == FooterMode::ComposerHasDraft {
+            let key = if options.tasks_focused {
+                "Enter"
+            } else if props.mode == FooterMode::ComposerHasDraft {
                 "shift+↓"
             } else {
                 "↓"
             };
             task.push(format!(" ({key} to manage)").dim());
         }
+        task_index = Some(segments.len());
         segments.push(task);
+    } else if bg.agent_panel_visible && options.show_manage_hint {
+        segments.push(vec!["↓ to manage".dim()]);
+    }
+
+    if props.background_tasks.show_background_hint() {
+        segments.push(vec!["ctrl+b".into(), " to background".dim()]);
     }
 
     match options.queue_mode {
@@ -417,11 +434,20 @@ fn render_action_row_candidate(
     }
 
     let mut line = Line::from("");
+    let mut task_columns = None;
     for (idx, spans) in segments.into_iter().enumerate() {
         if idx > 0 {
             line.push_span(" · ".dim());
         }
+        let start = line.width();
         line.extend(spans);
+        if task_index == Some(idx) {
+            task_columns = Some(start..line.width());
+        }
     }
-    line
+    ActionRowLayout {
+        left: line,
+        show_right: false,
+        task_columns,
+    }
 }

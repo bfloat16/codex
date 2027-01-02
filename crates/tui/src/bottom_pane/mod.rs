@@ -887,7 +887,7 @@ impl BottomPane {
 
     fn pre_draw_tick_at(&mut self, now: Instant) {
         self.composer.sync_popups();
-        if !self.composer.agent_panel.is_empty() {
+        if self.composer.agent_panel.needs_tick() {
             self.composer
                 .agent_panel
                 .tick(chrono::Utc::now().timestamp_millis());
@@ -2150,7 +2150,7 @@ impl BottomPane {
                 }))
             };
             flex2.push(/*flex*/ 0, composer);
-            if !self.composer.popup_active() && !self.composer.agent_panel.is_empty() {
+            if !self.composer.popup_active() && self.composer.agent_panel.has_detail_rows() {
                 // The second footer row already separates telemetry from the agent list.
                 let separator =
                     !footer_two_line::uses_two_line_footer(&self.composer.footer_props());

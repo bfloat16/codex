@@ -128,13 +128,60 @@ fn workflow(id: &str) -> WorkflowSnapshot {
 
 #[test]
 fn idle_shell_footer_offers_task_management() {
-    let (mut pane, _rx, _tasks) = panel_fixture(/*count*/ 0);
+    let (mut pane, mut rx, tasks) = panel_fixture(/*count*/ 0);
+    pane.set_permission_mode_badge(Some(super::super::PermissionModeBadge::FullAccess));
     pane.set_background_tasks_footer_state(super::super::BackgroundTasksFooterState {
         background_terminal_count: 1,
         ..Default::default()
     });
-    let (_, text) = draw(&pane, /*width*/ 70);
-    insta::assert_snapshot!(text);
+    let (buf, idle) = draw(&pane, /*width*/ 70);
+    let y = buf.area.bottom() - 1;
+    let pos = Position::new(/*x*/ 22, y);
+    pane.handle_agent_panel_click(Position::new(/*x*/ 4, y), &tasks);
+    assert!(rx.try_recv().is_err());
+    assert!(pane.update_agent_panel_hover(Some(pos)));
+    let (hover, _) = draw(&pane, /*width*/ 70);
+    assert_ne!(buf[pos], hover[pos]);
+    pane.handle_agent_panel_click(pos, &tasks);
+    assert!(matches!(rx.try_recv(), Ok(AppEvent::OpenTasksView { .. })));
+    assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    assert!(rx.try_recv().is_err());
+    pane.pre_draw_tick();
+    let (_, focused) = draw(&pane, /*width*/ 70);
+    assert!(pane.handle_agent_panel_key(KeyCode::Up.into(), &tasks));
+    assert_eq!(draw(&pane, /*width*/ 70).1, idle);
+    assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(matches!(rx.try_recv(), Ok(AppEvent::OpenTasksView { .. })));
+    insta::assert_snapshot!(format!("Idle\n{idle}\nSelected\n{focused}"));
+}
+
+#[test]
+fn narrow_shell_count_releases_focus_when_tasks_disappear() {
+    let (mut pane, mut rx, tasks) = panel_fixture(/*count*/ 0);
+    pane.set_permission_mode_badge(Some(super::super::PermissionModeBadge::Workspace));
+    let width = 36;
+    let height = pane.desired_height(width);
+    pane.set_background_tasks_footer_state(super::super::BackgroundTasksFooterState {
+        background_terminal_count: 2,
+        ..Default::default()
+    });
+    assert_eq!(pane.desired_height(width), height);
+    let (_, idle) = draw(&pane, width);
+    assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    let (focused, selected) = draw(&pane, width);
+    assert_eq!(selected, idle);
+    assert!(
+        focused[(18, height - 1)]
+            .modifier
+            .contains(Modifier::REVERSED)
+            || focused[(18, height - 1)].bg != Color::Reset
+    );
+    pane.set_background_tasks_footer_state(Default::default());
+    assert!(!pane.composer.agent_panel.focused());
+    assert!(!pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
+    assert!(rx.try_recv().is_err());
+    insta::assert_snapshot!(format!("Idle\n{idle}\nSelected\n{selected}"));
 }
 
 #[test]
@@ -148,8 +195,8 @@ fn down_highlights_background_tasks_even_with_only_subagents() {
     let (idle, _) = draw(&pane, /*width*/ 70);
     assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
     let (focused, text) = draw(&pane, /*width*/ 70);
-    let y = focused.area.bottom() - 3;
-    let pos = (30, y);
+    let y = focused.area.bottom() - 4;
+    let pos = (6, y);
     assert_ne!(
         (idle[pos].bg, idle[pos].modifier),
         (focused[pos].bg, focused[pos].modifier)
@@ -181,6 +228,7 @@ fn workflow_click_and_enter_target_the_run_and_hide_its_agents() {
     pane.handle_agent_panel_click(Position::new(/*x*/ 6, buf.area.bottom() - 1), &tasks);
     assert!(matches!(rx.try_recv(),Ok(AppEvent::OpenWorkflow {id}) if id==run.id));
     assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
+    assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
     let (_, focused) = draw(&pane, /*width*/ 72);
     assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
     assert!(matches!(rx.try_recv(),Ok(AppEvent::OpenWorkflow {id}) if id==run.id));
@@ -200,6 +248,12 @@ fn mixed_panel_follows_selected_workflow_across_updates() {
         background_workflow_count: 2,
         ..Default::default()
     });
+    pane.set_permission_mode_badge(Some(super::super::PermissionModeBadge::Workspace));
+    pane.set_status_line_enabled(/*enabled*/ true);
+    pane.set_status_line(Some("model · 1M".into()));
+    let (buf, idle) = draw(&pane, /*width*/ 62);
+    pane.handle_agent_panel_click(Position::new(/*x*/ 20, buf.area.bottom() - 5), &tasks);
+    assert!(matches!(rx.try_recv(), Ok(AppEvent::OpenTasksView { .. })));
     for _ in 0..3 {
         assert!(pane.handle_agent_panel_key(KeyCode::Down.into(), &tasks));
     }
@@ -208,5 +262,5 @@ fn mixed_panel_follows_selected_workflow_across_updates() {
     pane.sync_panel_workflows(&runs);
     assert!(pane.handle_agent_panel_key(KeyCode::Enter.into(), &tasks));
     assert!(matches!(rx.try_recv(),Ok(AppEvent::OpenWorkflow {id}) if id=="b"));
-    insta::assert_snapshot!(text);
+    insta::assert_snapshot!(format!("Idle\n{idle}\nSelected\n{text}"));
 }

@@ -34,7 +34,7 @@ impl BottomPane {
 impl AgentPanel {
     pub(super) fn move_focus(&mut self, delta: isize) {
         let order = std::iter::once(Focus::Composer)
-            .chain(self.show_tasks().then_some(Focus::Tasks))
+            .chain(self.tasks.has_tasks().then_some(Focus::Tasks))
             .chain(self.workflows.iter().map(|w| Focus::Workflow(w.id.clone())))
             .chain((!self.rows.is_empty()).then_some(Focus::Main))
             .chain(
@@ -53,7 +53,7 @@ impl AgentPanel {
     }
 
     pub(super) fn background_height(&self) -> usize {
-        usize::from(self.show_tasks()) + self.workflows.len().min(MAX_ROWS)
+        self.workflows.len().min(MAX_ROWS)
     }
 
     pub(super) fn render_background(
@@ -66,8 +66,8 @@ impl AgentPanel {
         let width = usize::from(area.width);
         let reserve = match self.focus {
             Focus::Agent(_) => 2,
-            Focus::Main | Focus::Workflow(_) => 1,
-            Focus::Composer | Focus::Tasks => 0,
+            Focus::Main => 1,
+            Focus::Composer | Focus::Tasks | Focus::Workflow(_) => 0,
         };
         let mut push = |target: Focus, mut line: Line<'static>| {
             let rect = Rect::new(
@@ -85,23 +85,7 @@ impl AgentPanel {
             lines.push(line);
             hits.push((rect, target));
         };
-        let show_tasks = self.show_tasks() && available > reserve;
-        if show_tasks {
-            let count = self.tasks.total_background_count();
-            let mut line = Line::from("Background tasks".cyan());
-            if count > 0 {
-                line.push_span(format!(" · {count} active").dim());
-            }
-            push(Focus::Tasks, line);
-        }
-        let reserved = if matches!(self.focus, Focus::Workflow(_)) {
-            0
-        } else {
-            reserve
-        };
-        let count = available
-            .saturating_sub(usize::from(show_tasks) + reserved)
-            .min(MAX_ROWS);
+        let count = available.saturating_sub(reserve).min(MAX_ROWS);
         let selected = self
             .workflows
             .iter()

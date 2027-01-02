@@ -29,27 +29,24 @@ impl ChatComposer {
             && !self.draft.is_bash_mode
             && !self.is_in_paste_burst()
             && !self.popup_active()
+            && self.draft.textarea.vim_query().is_none()
             && !self.history.is_navigating()
             && !self.draft.textarea.is_vim_operator_pending()
             && self.footer.mode != FooterMode::ShortcutOverlay
     }
 
     pub(in crate::bottom_pane) fn handle_tasks_shortcut(&mut self, key_event: KeyEvent) -> bool {
-        let tasks = self.footer.background_tasks;
-        let has_background_tasks = tasks.total_background_count() > 0 || tasks.has_recent_tasks();
-        let tasks_shortcut_allowed = has_background_tasks
+        // Empty-prompt Down belongs to the footer selection, including shell-only sessions.
+        if key_hint::shift(KeyCode::Down).is_press(key_event)
+            && !self.is_empty()
+            && self.footer.background_tasks.has_tasks()
             && self.has_focus
             && self.draft.input_enabled
             && !self.draft.is_bash_mode
             && self.draft.textarea.vim_query().is_none()
             && !self.is_in_paste_burst()
             && !self.popup_active()
-            && !self.draft.textarea.is_vim_operator_pending();
-        if tasks_shortcut_allowed
-            && ((!self.is_empty() && key_hint::shift(KeyCode::Down).is_press(key_event))
-                || (self.is_empty()
-                    && !self.history.is_navigating()
-                    && key_hint::plain(KeyCode::Down).is_press(key_event)))
+            && !self.draft.textarea.is_vim_operator_pending()
         {
             self.app_event_tx.send(AppEvent::OpenTasksView {
                 initial_tab: crate::bottom_pane::TasksViewTab::All,
